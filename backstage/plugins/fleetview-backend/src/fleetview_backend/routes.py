@@ -56,7 +56,6 @@ from fleetview_backend import (
     greenlane,
     harv,
     ledger_tail,
-    memory,
     notes,
     sessions,
     signals,
@@ -71,7 +70,6 @@ __all__ = [
     "SIGNALS_PATH",
     "BLAST_RADIUS_PATH",
     "GRAPH_PATH",
-    "MEMORY_PATH",
     "CHECK_RECEIPTS_PATH",
     "MUTATIONS_PATH",
     "MUTATIONS_APPROVE_PATH",
@@ -90,9 +88,6 @@ __all__ = [
     "signals_envelope",
     "blast_radius_envelope",
     "graph_envelope",
-    "memory_envelope",
-    "greenlane_envelope",
-    "harv_envelope",
     "check_receipts_envelope",
     "mutations_envelope",
     "approve_mutation",
@@ -112,9 +107,6 @@ NUDGE_PATH = "/nudge"
 SIGNALS_PATH = "/signals"
 BLAST_RADIUS_PATH = "/blast-radius"
 GRAPH_PATH = "/graph"
-MEMORY_PATH = "/memory"
-GREENLANE_PATH = "/greenlane"
-HARV_PATH = "/harv"
 CHECK_RECEIPTS_PATH = "/check-receipts"
 MUTATIONS_PATH = "/mutations"
 MUTATIONS_APPROVE_PATH = "/mutations/approve"
@@ -248,21 +240,6 @@ def graph_envelope() -> tuple[dict[str, Any], int]:
     return result, 200
 
 
-def memory_envelope() -> tuple[dict[str, Any], int]:
-    # Each part carries its own available/error; one unreadable part never hides the others.
-    return memory.memory_status(), 200
-
-
-def greenlane_envelope() -> tuple[dict[str, Any], int]:
-    # The lane's invariants as measured now; unreadable is unavailable with a reason, never green.
-    return greenlane.greenlane_status(), 200
-
-
-def harv_envelope() -> tuple[dict[str, Any], int]:
-    # The harvester's funnel as measured now; unreadable is unavailable with a reason, never empty.
-    return harv.harv_status(), 200
-
-
 def check_receipts_envelope(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     try:
         results = evals.check_receipts_batch(body.get("session_ids", []))
@@ -376,51 +353,11 @@ def submit_agent_job(body: Any) -> tuple[dict[str, Any], int]:
     return agent_jobs.handle_post(body)
 
 
-# ── concierge tasks (concierge_tasks.py): a browser task for the founder, watched as it happens ──
-CONCIERGE_TASKS_PATH = "/concierge-tasks"
+# ── channels (channels.py): one Fleet channel per platform component, explained and live ──
+CHANNELS_PATH = "/channels"
 
 
-def concierge_tasks_envelope() -> tuple[dict[str, Any], int]:
-    from fleetview_backend import concierge_tasks
+def channels_envelope() -> tuple[dict[str, Any], int]:
+    from fleetview_backend import channels
 
-    return concierge_tasks.list_tasks()
-
-
-def submit_concierge_task(body: Any) -> tuple[dict[str, Any], int]:
-    from fleetview_backend import concierge_tasks
-
-    return concierge_tasks.handle_post(body)
-
-
-# ── key sync (key_sync.py): is every key the estate expects arriving from Bitwarden ──
-KEY_SYNC_PATH = "/key-sync"
-
-
-def key_sync_envelope() -> tuple[dict[str, Any], int]:
-    # Names and states only, never a value; unreadable is unavailable with a reason, never empty.
-    from fleetview_backend import key_sync
-
-    return key_sync.key_sync_status(), 200
-
-
-def device_status_envelope() -> tuple[dict[str, Any], int]:
-    """`GET /device-status`: this device's read-only identity, for the Fleet device tile."""
-    return device_access.device_status_envelope()
-
-
-def device_authorize_envelope() -> tuple[dict[str, Any], int]:
-    """`POST /device-authorize`: mint a single-use challenge and return the LOCAL handoff URL.
-
-    Key delivery stays out of the portal (founder, 2026-09-18): the browser opens
-    `idp-device://`, the device's own helper delivers, and only the nonce crosses between them.
-    """
-    challenge = handoff.new_challenge()
-    try:
-        body = handoff.handoff_payload(challenge, state="awaiting_helper")
-        body["url"] = handoff.handoff_url(challenge)
-        body["scheme"] = "idp-device"
-        # Re-checked with the two fields added, so the URL itself is proven clean.
-        handoff.assert_no_secret(body, where="device-authorize")
-    except handoff.SecretLeak as exc:
-        return {"state": "error", "error": f"refusing to emit: {exc}"}, 500
-    return body, 200
+    return channels.list_channels()
