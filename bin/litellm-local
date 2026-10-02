@@ -330,6 +330,7 @@ status() {
   for l in "$FRONT_LABEL" "$(slot_label 4001)" "$(slot_label 4002)" "$LEGACY_LABEL"; do
     loaded "$l" && echo "      $l: $(launchctl print "gui/$(id -u)/$l" | grep -E '^\s*state =' | xargs)"
   done
+  return 0
 }
 
 case "${1:-run}" in
