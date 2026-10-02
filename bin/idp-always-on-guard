@@ -21,6 +21,15 @@ header claimed 'a test pins this list to the directory'; no such test existed. T
 The same walk therefore also refuses a clusters/oke/*.yaml that is not reachable from
 resources:, so 'the row was added to the tree but never wired to Flux' is a red CI rather
 than a silent month.
+
+NOT ATTEMPTED HERE, and deliberately: validating dependsOn targets. flux dependsOn waits on
+ANY object in the namespace -- a ConfigMap (estate-config), a Secret (github-app-estate-vault),
+a Deployment (catalogue) -- not only a Kustomization, so a resolver that knows only the
+Kustomization names in this directory reports 17 correct dependencies as dangling on a healthy
+tree. A guard that refuses a working tree is worse than no guard. The wiring defect it would
+have caught (quad-ledger depended on 'secrets'; the row is 'external-secrets') is covered by
+the object-existence check below only if that check is built to see every kind, which needs a
+cluster read this hook does not have. Left to the CI gate that renders the tree.
 """
 import os
 import re
@@ -177,6 +186,7 @@ def main():
         return 1
     # A file that exists but is not listed in resources: is never applied by Flux, so it is
     # exactly as absent as one that was deleted -- the same outage, one indirection quieter.
+    orphan_detail = ""
     orphans = orphaned_files()
     if orphans:
         print(
@@ -187,10 +197,12 @@ def main():
             print(f"  - {name}")
         print("Every *.yaml beside kustomization.yaml MUST be listed in its resources:.")
         print("An unlisted file is silently not applied; add the row, or delete the file.")
+        orphan_detail = f", {len(orphans)} orphaned"
+    if orphans:
         return 1
     print(
         f"idp-always-on-guard: {len(current_on)} always-on Kustomization(s), none dropped, "
-        f"none orphaned"
+        f"none orphaned{orphan_detail}"
     )
     return 0
 
