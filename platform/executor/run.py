@@ -362,6 +362,18 @@ def main(argv: list[str]) -> int:
             return 2
         argv = argv[2:]
         verb = argv[0]
+
+    # A leading `--`-prefixed word that matched none of the verbs above is a usage error, not a
+    # command name. Without this guard `run -- foo` resolved `--` as an executable and reported
+    # `No such file or directory: '--'`, which reads like a missing binary rather than a bad flag.
+    # A real job name never starts with `--` (the daemon mints `exec-<ts>-<n>`), so refusing here
+    # cannot reject a legitimate job; `--` before a command is only meaningful after
+    # `--supervise` and `--cwd`, both handled above.
+    if verb.startswith("--"):
+        print(f"run: unknown option {verb!r}", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 2
+
     return start(verb, argv[1:], cwd, ceiling)
 
 
