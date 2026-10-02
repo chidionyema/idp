@@ -135,12 +135,13 @@ substitutions and lane state persisting). Three defects measured on that build, 
 `lane/anticipatory-router`:
 
 1. **Non-chat probe death.** A completion-shaped probe on an `audio_speech` lane is a 400
-   about the caller, never about the lane — so the probe can never heal it, and a lane it
-   condemned (orpheus TTS) sat dead forever with no real traffic to correct it: `voice-tts: []`
-   in the compiled table, every TTS request rescued to a CHAT lane. **Fix:** probes skip
-   non-chat modes entirely (those lanes are real-traffic-only), and boot reconcile heals a
-   probe-era death on a non-chat lane — the next real call re-condemns it in one observation
-   if it is truly dead.
+   about the caller, never about the lane — so the probe can never heal it. The measured kill:
+   orpheus TTS took ONE 429 with no reset header → `exhausted, reset_at=None` → not servable →
+   no real traffic ever arrives to correct it → `voice-tts: []` permanently, every TTS request
+   rescued to a CHAT lane (4 rows measured in substitutions.jsonl). **Fix:** probes skip
+   non-chat modes entirely (those lanes are real-traffic-only), and boot reconcile hands a
+   non-chat lane stuck `dead` or `exhausted` back to `ready` — the next real call re-condemns
+   it in one observation if it is truly out (vendor rate windows are minutes).
 2. **Ghost records.** A failure that never resolved to a deployment (model-group miss) was
    attributed to the requested NAME (`"gemini"`, `"cheap"`, `"groq"` as aliases): dead:auth
    records with no params to probe and no healing path — noise the /fleet surface would show

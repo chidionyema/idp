@@ -310,13 +310,20 @@ class LaneRegistry(CustomLogger):
                 if mode in _CHAT_MODES:
                     continue
                 lane = self._lanes.get(key)
-                if lane and lane.get("state") == DEAD:
+                if lane and lane.get("state") in (DEAD, EXHAUSTED):
+                    # measured 2026-10-02 on the live router: a TTS lane took ONE 429
+                    # with no reset header -> exhausted with reset_at=None -> not
+                    # servable -> no real traffic -> chat-shaped probes 400 as caller
+                    # errors -> permanent. Real traffic is the only observer for
+                    # non-chat lanes: hand back, the next real call re-condemns in ONE
+                    # observation if the lane is truly out (rate windows are minutes).
+                    old = lane["state"]
                     lane["state"] = READY
                     lane["reason"] = ""
                     lane["since"] = time.time()
-                    # if truly dead, the next real call re-condemns in ONE observation
+                    lane["reset_at"] = None
                     self._persist(
-                        "load-heal", key, {"from": DEAD, "to": READY, "why": "non-chat"}
+                        "load-heal", key, {"from": old, "to": READY, "why": "non-chat"}
                     )
         except Exception as exc:  # noqa: BLE001 - LAW 38
             log.warning("[lane-registry] loaded state not reconciled: %s", exc)
@@ -628,8 +635,8 @@ class LaneRegistry(CustomLogger):
             try:
                 if str(m) in _modes():
                     return str(m)
-            except Exception:  # noqa: BLE001 - attribution must never raise
-                pass
+            except Exception as exc:  # noqa: BLE001 - attribution must never raise
+                log.debug("[lane-registry] model-name attribution skipped: %s", exc)
         return None
 
     async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):

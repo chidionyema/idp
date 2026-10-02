@@ -50,6 +50,12 @@ model_list:
       api_key: os.environ/NO_SUCH_KEY
     model_info:
       mode: audio_speech
+  - model_name: voice-asr
+    litellm_params:
+      model: groq/whisper-large-v3-turbo
+      api_key: os.environ/NO_SUCH_KEY
+    model_info:
+      mode: audio_transcription
 """
 
 
@@ -291,8 +297,9 @@ def test_probe_params_skip_non_chat_modes(mod):
 
 def test_load_reconciles_ghost_and_probe_era_deaths(mod, tmp_path):
     """Boot-window state squares with the config actually staged: ghosts drop, a
-    non-chat lane dead from a probe-era condemnation heals (real traffic re-condemns
-    in one observation if it is truly dead), a chat lane's death is real evidence."""
+    non-chat lane stuck dead OR exhausted-no-reset heals (real traffic re-condemns in
+    one observation if it is truly out — the measured orpheus shape), a chat lane's
+    death is real evidence."""
     d = tmp_path / "router"
     d.mkdir(parents=True)
     (d / "lanes.json").write_text(
@@ -309,6 +316,15 @@ def test_load_reconciles_ghost_and_probe_era_deaths(mod, tmp_path):
                     },
                     {
                         "deployment": "groq/canopylabs/orpheus-v1-english",
+                        "state": "exhausted",
+                        "reason": "rate",
+                        "reset_at": None,
+                        "since": 1,
+                        "last_observation": 1,
+                        "last_probe": 0,
+                    },
+                    {
+                        "deployment": "groq/whisper-large-v3-turbo",
                         "state": "dead",
                         "reason": "credit",
                         "since": 1,
@@ -329,5 +345,8 @@ def test_load_reconciles_ghost_and_probe_era_deaths(mod, tmp_path):
     )
     reg = _registry(mod)
     assert "gemini" not in reg._lanes  # ghost: dropped
-    assert reg.state("groq/canopylabs/orpheus-v1-english") == "ready"  # healed
+    # the measured orpheus shape (exhausted, rate, no reset) and a dead non-chat lane
+    # both heal: real traffic is their only observer now
+    assert reg.state("groq/canopylabs/orpheus-v1-english") == "ready"
+    assert reg.state("groq/whisper-large-v3-turbo") == "ready"
     assert reg.state("moonshot/kimi-k3") == "dead"  # chat death is evidence, kept
