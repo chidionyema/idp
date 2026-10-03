@@ -3,6 +3,7 @@ kind: Service
 metadata:
   name: temporal-frontend-mesh
   namespace: temporal
+  labels: { app.kubernetes.io/name: temporal-frontend-mesh, app.kubernetes.io/part-of: idp, backstage.io/kubernetes-id: layer-temporal }
 spec:
   type: LoadBalancer
   loadBalancerClass: tailscale
