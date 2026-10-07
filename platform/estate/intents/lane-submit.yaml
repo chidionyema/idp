@@ -16,6 +16,8 @@ steps:
       b=$(git rev-parse --abbrev-ref HEAD); lane={{lane}}; lane=${lane:-lane/$b}
       git push -q origin "HEAD:refs/heads/$lane" && echo "ok      lane-submit  $lane = $(git rev-parse --short HEAD)"
   - name: wait for the verdict
+    # above the `wait` default (1800); estate-execute reads timeout raw, so {{wait}} cannot go here
+    timeout: 1900
     cmd: |
       cd {{cwd}} || exit 2
       b=$(git rev-parse --abbrev-ref HEAD); lane={{lane}}; lane=${lane:-lane/$b}
