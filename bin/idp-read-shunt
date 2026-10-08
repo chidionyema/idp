@@ -28,7 +28,7 @@ import urllib.request
 THRESHOLD_LINES = int(os.environ.get("ESTATE_READ_SHUNT_LINES", "350"))
 MAX_CHARS = int(os.environ.get("ESTATE_READ_SHUNT_MAX_CHARS", "200000"))
 TIMEOUT_S = float(os.environ.get("ESTATE_READ_SHUNT_TIMEOUT", "20"))
-MAX_TOKENS = 1500
+MAX_TOKENS = 3000
 # deepseek, measured 2026-10-08 on a 1119-line file: 6s, a well-formed digest, line ranges
 # exact. The free gpt-oss lanes (groq, cerebras, fast) took 13-44s and returned an empty or
 # reasoning-only answer about half the time, since their reasoning length ignores
@@ -147,9 +147,8 @@ def decide(event: dict) -> "dict | None":
         except Exception as exc:  # noqa: BLE001 - a worker failure passes the Read through
             _ledger({**row, "outcome": "passed-through", "error": str(exc)[:200]})
             return None
-        if not all(
-            h in digest.upper() for h in ("PURPOSE", "STRUCTURE", "READ EXACTLY")
-        ):
+        digest = digest[:8000]
+        if not all(h in digest.upper() for h in ("PURPOSE", "STRUCTURE")):
             # Not the digest asked for (empty, or the worker's reasoning): the real file beats it.
             bad = {"outcome": "passed-through", "error": "malformed digest"}
             _ledger({**row, **bad, "head": digest[:80]})

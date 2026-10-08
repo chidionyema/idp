@@ -75,7 +75,7 @@ def test_opencode_pi_and_claude_code_reads_all_become_the_digest(monkeypatch, tm
     ):
         step = gw._shunt_reads(data)
         assert step["action"] == "shunted" and step["bytes"] > 0
-        assert "router read-shunt" in _result(data) and "READ EXACTLY" in _result(data)
+        assert "router read-shunt" in _result(data) and "STRUCTURE" in _result(data)
     assert seen == [
         "/a.py"
     ]  # one content hash, one worker call, one digest for all three

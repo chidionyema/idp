@@ -400,7 +400,7 @@ def _shunt_digest(path: str, text: str, lines: int) -> str:
     body = {
         "model": READ_SHUNT_MODEL,
         "temperature": 0,
-        "max_tokens": 1500,
+        "max_tokens": 3000,
         "metadata": {"estate_internal": INTERNAL},
         "messages": [
             {
@@ -421,9 +421,11 @@ def _shunt_digest(path: str, text: str, lines: int) -> str:
     )
     with urllib.request.urlopen(req, timeout=READ_SHUNT_TIMEOUT) as r:  # noqa: S310
         out = (json.load(r)["choices"][0]["message"]["content"] or "").strip()
-    if not all(h in out.upper() for h in ("PURPOSE", "STRUCTURE", "READ EXACTLY")):
+    # deepseek overruns the 2500-char budget on big files (a 1404-line file hit 1500 tokens
+    # before READ EXACTLY, 2026-10-08): PURPOSE + STRUCTURE is the digest, the tail is a bonus.
+    if not all(h in out.upper() for h in ("PURPOSE", "STRUCTURE")):
         raise ValueError("malformed digest")
-    return out
+    return out[:8000]
 
 
 def _shunt_decision(path: str, text: str, lines: int) -> Optional[str]:
