@@ -26,11 +26,15 @@ cross-call observation handles) rewrote the prefix on every call and is deleted.
   [9] checks tool call/result pairing and the first role, and never drops anything;
   [1] proves the cache survives: hashes system+tools and every transformed message per
       conversation and records how much of the previous call's prefix this call re-sent;
+  [10] read shunt: a whole-file read over 350 lines reaches the model as a worker digest,
+      for every harness (the tool is recognised by name and arguments), decided once per
+      content hash so every later call re-sends the same bytes;
   [3] does NOT act: tool schemas sit in the cached prefix and trimming them degrades tool use.
 async_log_success_event then records what the vendor actually billed for the call (uncached,
 cache read, cache write 5m/1h, output), so "saved" is measured, not estimated.
 """
 
+import asyncio
 import hashlib
 import importlib.util
 import json
@@ -301,6 +305,205 @@ def _tool_result_text(block: dict) -> Optional[str]:
     ):
         return "\n".join(str(b.get("text") or "") for b in c)
     return None
+
+
+# --------------------------------------------------------------------------- read shunt
+#
+# [10] READ SHUNT, for every harness (2026-10-08). The read-shunt was a Claude Code PreToolUse
+# hook (bin/idp-read-shunt), so opencode, pi and every other harness sent whole files to the
+# frontier model. The estate is harness-agnostic and the router is the one place every harness
+# passes, so the shunt lives here too: a whole-file read of a big text file -- recognised by
+# the tool's name and arguments, not by harness -- reaches the model as a digest from a cheap
+# worker. Ranged reads are never shunted, so exact text is always one call away.
+#
+# Append-stable like every step here: the harness re-sends the full file on every later call,
+# so the decision (digest, or "pass" when the worker failed) is persisted by content hash on
+# first sight, first writer wins, and every later call gets exactly the same bytes.
+READ_SHUNT = os.environ.get("ESTATE_READ_SHUNT", "1") != "0"
+READ_SHUNT_LINES = int(os.environ.get("ESTATE_READ_SHUNT_LINES", "350"))
+READ_SHUNT_MAX_CHARS = int(os.environ.get("ESTATE_READ_SHUNT_MAX_CHARS", "200000"))
+READ_SHUNT_TIMEOUT = float(os.environ.get("ESTATE_READ_SHUNT_TIMEOUT", "20"))
+# deepseek, measured 2026-10-08 on a 1119-line file: 6s, well-formed, exact line ranges; the
+# free gpt-oss lanes returned empty or reasoning-only answers about half the time.
+READ_SHUNT_MODEL = os.environ.get("ESTATE_READ_SHUNT_MODEL", "deepseek")
+_READ_SHUNT_DIR_ENV = "ESTATE_READ_SHUNT_DIR"
+_READ_SHUNT_DIR_DEFAULT = "~/.estate/read-shunt-router"
+# Claude Code Read, opencode read, pi read, Cline read_file, editor view tools.
+READ_TOOLS = {"read", "read_file", "readfile", "view", "view_file", "open_file"}
+PATH_ARGS = ("file_path", "filePath", "path", "file", "filename")
+RANGE_ARGS = {
+    "offset", "limit", "pages", "start_line", "end_line", "startLine", "endLine",
+    "line_start", "line_end", "view_range", "range", "lines",
+}  # fmt: skip
+READ_SHUNT_PROMPT = """You are a code-reading worker for a senior engineer who will NOT see this file. Produce a digest they can act on without reading it. Be exact and dense; no preamble. HARD BUDGET: the whole digest must be under 2500 characters.
+
+FILE: {path} ({lines} lines; the line numbers below are the ones the engineer's read tool uses)
+
+Return, in this order, as plain text with these headings:
+PURPOSE: one or two sentences.
+STRUCTURE: the top-level units as `L<start>-L<end> <name>: <=8 words`.
+KEY VALUES: constants, env vars, paths, ports, hosts, versions, flags.
+NOTABLE: bugs, TODOs, dead code, security smells.
+READ EXACTLY: the 1-3 line ranges most worth reading verbatim.
+
+FILE CONTENT:
+{content}"""
+
+
+def _tool_calls(m: Any) -> "dict[str, tuple[str, dict]]":
+    """id -> (tool name, arguments) for every tool call an assistant message opens."""
+    out: dict = {}
+    if not isinstance(m, dict) or m.get("role") != "assistant":
+        return out
+    for tc in m.get("tool_calls") or []:
+        fn = (tc or {}).get("function") or {}
+        args = fn.get("arguments")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = {}
+        out[tc.get("id")] = (
+            str(fn.get("name") or ""),
+            args if isinstance(args, dict) else {},
+        )
+    c = m.get("content")
+    if isinstance(c, list):
+        for b in c:
+            if isinstance(b, dict) and b.get("type") == "tool_use":
+                args = b.get("input")
+                out[b.get("id")] = (
+                    str(b.get("name") or ""),
+                    args if isinstance(args, dict) else {},
+                )
+    return out
+
+
+def _whole_file_read(name: str, args: dict) -> Optional[str]:
+    """The path of an unranged file read, or None."""
+    if name.lower().rsplit("__", 1)[-1] not in READ_TOOLS:
+        return None
+    if any(args.get(k) not in (None, "", 0, []) for k in RANGE_ARGS):
+        return None
+    for k in PATH_ARGS:
+        if isinstance(args.get(k), str) and args[k]:
+            return args[k]
+    return None
+
+
+def _shunt_digest(path: str, text: str, lines: int) -> str:
+    import urllib.request
+
+    key = os.environ.get("ESTATE_LOCAL_CALLER_KEY") or os.environ.get(
+        "LITELLM_MASTER_KEY", ""
+    )
+    body = {
+        "model": READ_SHUNT_MODEL,
+        "temperature": 0,
+        "max_tokens": 1500,
+        "metadata": {"estate_internal": INTERNAL},
+        "messages": [
+            {
+                "role": "user",
+                "content": READ_SHUNT_PROMPT.format(
+                    path=path, lines=lines, content=text[:READ_SHUNT_MAX_CHARS]
+                ),
+            }
+        ],
+    }
+    headers = {"Content-Type": "application/json", "X-Estate-Internal": INTERNAL}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    if not SHADOW_URL.startswith(("http://", "https://")):
+        raise ValueError(f"ESTATE_SHADOW_URL must be http(s): {SHADOW_URL!r}")
+    req = urllib.request.Request(  # noqa: S310 - scheme checked above
+        SHADOW_URL, data=json.dumps(body).encode(), headers=headers
+    )
+    with urllib.request.urlopen(req, timeout=READ_SHUNT_TIMEOUT) as r:  # noqa: S310
+        out = (json.load(r)["choices"][0]["message"]["content"] or "").strip()
+    if not all(h in out.upper() for h in ("PURPOSE", "STRUCTURE", "READ EXACTLY")):
+        raise ValueError("malformed digest")
+    return out
+
+
+def _shunt_decision(path: str, text: str, lines: int) -> Optional[str]:
+    """The persisted replacement for this exact text: a digest, or None to pass it through."""
+    root = os.path.expanduser(
+        os.environ.get(_READ_SHUNT_DIR_ENV) or _READ_SHUNT_DIR_DEFAULT
+    )
+    f = os.path.join(root, hashlib.sha256(text.encode()).hexdigest()[:32] + ".json")
+    try:
+        with open(f, encoding="utf-8") as fh:
+            return json.load(fh).get("digest")
+    except (OSError, ValueError):
+        pass
+    try:
+        digest: Optional[str] = _shunt_digest(path, text, lines)
+        err = None
+    except Exception as exc:  # noqa: BLE001 - a worker failure passes the read through
+        digest, err = None, str(exc)[:200]
+    rec = {"path": path, "lines": lines, "model": READ_SHUNT_MODEL, "digest": None}
+    if digest:
+        rec["digest"] = (
+            f"[router read-shunt: {path} is {lines} lines (over {READ_SHUNT_LINES}); the "
+            f"whole file went to the worker model `{READ_SHUNT_MODEL}` and this digest came "
+            f"back instead. For exact text, read it again with a line range (offset/limit) "
+            f"-- a ranged read is never shunted.]\n\n{digest}"
+        )
+    else:
+        rec["error"] = err
+    try:
+        os.makedirs(root, exist_ok=True)
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+    except FileExistsError:
+        # A concurrent call decided first; its bytes are the ones every call must send.
+        try:
+            with open(f, encoding="utf-8") as fh:
+                return json.load(fh).get("digest")
+        except (OSError, ValueError):
+            return None
+    except OSError:
+        # Unpersisted, a later call could decide differently and break the prefix: pass.
+        return None
+    return rec["digest"]
+
+
+def _shunt_reads(data: dict) -> dict:
+    msgs = data.get("messages") or []
+    shunted = saved = 0
+    calls: dict = {}
+    for m in msgs:
+        if isinstance(m, dict) and m.get("role") == "assistant":
+            calls = _tool_calls(m)
+            continue
+        for b in _result_blocks(m):
+            if b.get("is_error"):
+                continue
+            name, args = calls.get(
+                b.get("tool_use_id") or b.get("tool_call_id"), ("", {})
+            )
+            path = _whole_file_read(name, args)
+            text = _tool_result_text(b) if path else None
+            if text is None:
+                continue
+            lines = text.count("\n") + 1
+            if lines <= READ_SHUNT_LINES:
+                continue
+            digest = _shunt_decision(path, text, lines)
+            if not digest:
+                continue
+            before = _json_bytes(b.get("content"))
+            b["content"] = digest
+            shunted += 1
+            saved += before - _json_bytes(digest)
+    return {
+        "action": "shunted" if shunted else "none",
+        "results": shunted,
+        "bytes": saved,
+        "why": f"whole-file read over {READ_SHUNT_LINES} lines -> worker digest, decided once per content hash",
+    }
 
 
 # --------------------------------------------------------------------------- epochs
@@ -1037,23 +1240,38 @@ class EstateEfficiencyGateway(CustomLogger):
             return (
                 data  # the router's own shadow-state fold: never compacted or recorded
             )
+        pre: dict = {}
         try:
-            return self._anthropic_call(data, call_type, started)
+            session = _session_id(data)
+            # keyed before [10] edits a tool result, so the arm is the one the caller's bytes give
+            pre["conv"] = _conversation_key(data, session)
+            pre["bytes_before"] = _json_bytes(data.get("messages") or [])
+            if READ_SHUNT and _arm(pre["conv"]) == "treat":
+                # the worker call blocks for seconds on a first sight; keep the loop free
+                pre["m10"] = await asyncio.to_thread(_shunt_reads, data)
+        except Exception as exc:  # noqa: BLE001 - never fail the request (LAW 38)
+            log.warning("[10-ReadShunt] skipped: %s", exc)
+            pre["m10"] = {"action": "error", "bytes": 0, "error": str(exc)[:200]}
+        try:
+            return self._anthropic_call(data, call_type, started, pre)
         except Exception as exc:  # noqa: BLE001 - never fail the request (LAW 38)
             log.warning("[EfficiencyGateway] chain skipped: %s", exc)
             return data
 
     # ------------------------------------------------------------ anthropic lane
 
-    def _anthropic_call(self, data: dict, call_type: Any, started: float) -> dict:
+    def _anthropic_call(
+        self, data: dict, call_type: Any, started: float, pre: Optional[dict] = None
+    ) -> dict:
+        pre = pre or {}
         session = _session_id(data)
         requested = data.get("model") or ""
         data["model"] = _route_model(data)
         if data["model"] != requested:
             _fit_executor(data)
         msgs = data.get("messages") or []
-        before = _json_bytes(msgs)
-        conv = _conversation_key(data, session)
+        before = pre.get("bytes_before") or _json_bytes(msgs)
+        conv = pre.get("conv") or _conversation_key(data, session)
         arm = _arm(conv)
         if arm == "control":
             steps: dict = {}  # the holdout: the vendor gets exactly what the caller sent
@@ -1061,6 +1279,8 @@ class EstateEfficiencyGateway(CustomLogger):
             epoch = self._run_epochs(data, session)
             steps = self._anthropic.run(data, session)
             steps.update(epoch)
+            if "m10" in pre:
+                steps["m10"] = pre["m10"]
         after = _json_bytes(data.get("messages") or [])
         self._calls += 1
         self._cumulative_tokens += (steps.get("m7") or {}).get("est_tokens", 0)

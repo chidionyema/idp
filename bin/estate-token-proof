@@ -60,6 +60,7 @@ STEPS = {
     "m5": "pointer for a repeated tool result",
     "m7": "epoch compaction (old turns -> saved state)",
     "m8": "strip reasoning inside the locked range",
+    "m10": "whole-file read -> worker digest",
 }
 SUBSCRIPTION_LANES = ("claude-",)  # billed by subscription: LiteLLM records $0 a call
 PRICE_KEYS = (
