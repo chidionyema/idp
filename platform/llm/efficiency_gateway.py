@@ -32,6 +32,7 @@ cache read, cache write 5m/1h, output), so "saved" is measured, not estimated.
 """
 
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -939,6 +940,65 @@ def _usage_numbers(response_obj: Any, kwargs: dict) -> Optional[dict]:
     }
 
 
+# [4] Budget Orchestrator, record only (2026-10-08). Counted in every "8 mechanisms" figure
+# but wired only into platform/pi_agent; this lane never imported it. It cannot run here as
+# written: route_call blocks a call over budget (LAW 38: never fail the request) and routes by
+# a task_type Claude Code never sends -- plan/execute routing is _route_model's job. So each
+# conversation is an agent, charged what Anthropic billed, and the outcome row says where it
+# stands. 5M input-equivalents is about the p90 conversation in the ledger that day. Spend is
+# in memory, so a router restart starts every conversation's count again.
+CONV_TOKEN_BUDGET = int(os.environ.get("ESTATE_CONV_TOKEN_BUDGET", str(5_000_000)))
+BUDGET_CONVS = 4096
+
+
+def _load_budget_orchestrator() -> Any:
+    """Staged beside this module by bin/litellm-local, or in the repo tree for tests."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (
+        os.path.join(here, "budget_orchestrator.py"),
+        os.path.join(here, "..", "efficiency", "budget_orchestrator.py"),
+    ):
+        if not os.path.isfile(path):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "estate_budget_orchestrator", path
+            )
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            # it logs every charge at INFO: one line per vendor call is noise in the router log
+            logging.getLogger(mod.__name__).setLevel(logging.WARNING)
+            return mod.TokenBudgetOrchestrator()
+        except Exception as exc:  # noqa: BLE001 - m4 off, never the request
+            log.warning("[4-Budget] not loaded from %s: %s", path, exc)
+    return None
+
+
+class _ConvBudget:
+    def __init__(self) -> None:
+        self._orch = _load_budget_orchestrator()
+
+    def charge(self, conv: Optional[str], usage: Optional[dict]) -> Optional[dict]:
+        if self._orch is None or not conv or not usage:
+            return None
+        budgets = self._orch.agent_budgets
+        if conv not in budgets:
+            self._orch.register_agent(conv, CONV_TOKEN_BUDGET)
+            while len(budgets) > BUDGET_CONVS:
+                old = next(iter(budgets))
+                budgets.pop(old)
+                self._orch.agent_models.pop(old, None)
+        spent = round(usage["input_equiv_billed"] + usage["output_tokens"])
+        self._orch.consume_tokens(conv, spent)
+        remaining = budgets[conv]
+        return {
+            "budget": CONV_TOKEN_BUDGET,
+            "charged": spent,
+            "remaining": remaining,
+            "over": remaining < 0,
+        }
+
+
 class EstateEfficiencyGateway(CustomLogger):
     """One append-stable chain on every call, every lane: m7 epoch, m8 edge purge, m2, m5, m9, m1."""
 
@@ -951,6 +1011,8 @@ class EstateEfficiencyGateway(CustomLogger):
         self._pending: dict = {}
         # [7][8] on every lane: epoch snap + hash lock + edge purge (idp#4893)
         self._epochs = _Epochs()
+        # [4] per-conversation token budget, record only
+        self._budget = _ConvBudget()
 
     # ---------------------------------------------------------------------- hook
 
@@ -1098,6 +1160,9 @@ class EstateEfficiencyGateway(CustomLogger):
             else:
                 row["usage"] = _usage_numbers(response_obj, kwargs)
                 row["cost_usd"] = _cost_usd(kwargs)
+                m4 = self._budget.charge(pre.get("conv"), row["usage"])
+                if m4 is not None:
+                    row["m4"] = m4
             _ledger_write(row)
         except Exception as exc:  # noqa: BLE001 - the ledger may never fail the request
             log.warning("[ledger] outcome not written: %s", exc)
