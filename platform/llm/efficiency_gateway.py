@@ -941,7 +941,7 @@ def _usage_numbers(response_obj: Any, kwargs: dict) -> Optional[dict]:
 
 
 # [4] Budget Orchestrator, record only (2026-10-08). Counted in every "8 mechanisms" figure
-# but wired only into platform/pi_agent; this lane never imported it. It cannot run here as
+# but imported only by platform/execution/n10_validator.py; this lane never ran it. It cannot run here as
 # written: route_call blocks a call over budget (LAW 38: never fail the request) and routes by
 # a task_type Claude Code never sends -- plan/execute routing is _route_model's job. So each
 # conversation is an agent, charged what Anthropic billed, and the outcome row says where it

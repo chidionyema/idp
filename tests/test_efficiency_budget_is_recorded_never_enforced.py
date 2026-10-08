@@ -1,7 +1,7 @@
 """m4, the Budget Orchestrator, in the LiteLLM gateway: a conversation's spend is recorded and
 never enforced.
 
-The orchestrator was counted in every "8 mechanisms" figure but only the pi agent ran it.
+The orchestrator was counted in every "8 mechanisms" figure but only n10_validator ran it.
 In the gateway it charges each conversation what the vendor billed and writes where that
 conversation stands on the outcome row. What must not happen is the thing the orchestrator
 does elsewhere: block a call. A conversation far over budget still gets its request through
