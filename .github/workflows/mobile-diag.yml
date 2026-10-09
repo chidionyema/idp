@@ -17,7 +17,7 @@ jobs:
       - working-directory: backstage
         env:
           PLAYWRIGHT_URL: https://catalogue.mumchimp.com
-        run: yarn playwright test --config playwright.mobile.config.ts --retries 0 packages/app/e2e-tests/mobile-diag.test.ts packages/app/e2e-tests/mobile-shell.test.ts || true
+        run: yarn playwright test --config playwright.mobile.config.ts --retries 0 packages/app/e2e-tests/mobile-diag.test.ts || true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v5.0.1
         if: always()
         with:
