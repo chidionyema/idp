@@ -916,6 +916,15 @@ export function useEstateVoice(): EstateVoice {
       ].slice(-8);
 
       if (c.turn === turn) c.turn = null;
+      // The answer has finished playing: hand the microphone back (see the statechange guard in
+      // start), in case WebKit took the context without saying so.
+      const vadAudio: AudioContext | undefined = c.vad?.audioContext;
+      if (
+        vadAudio &&
+        vadAudio.state !== 'running' &&
+        vadAudio.state !== 'closed'
+      )
+        void vadAudio.resume().catch(() => undefined);
       setState('listening');
       setDetail(
         firstClauseSeconds === null
@@ -1111,6 +1120,21 @@ export function useEstateVoice(): EstateVoice {
           window.addEventListener('touchend', unlock, { once: true });
           window.addEventListener('pointerup', unlock, { once: true });
         }
+      }
+      // AND IT IS TAKEN AGAIN EVERY TIME THE FACE SPEAKS (2026-10-10, "must press the button every
+      // conversational turn"). On iOS the answer's playback takes the audio session and WebKit
+      // suspends -- or "interrupts" -- the VAD's context; the page still says "Listening…" but
+      // hears nothing, so the person taps, which stops it, and taps again. Desktop Chrome kept
+      // listening across two turns from one tap on the live /face; iOS needs the context put back
+      // whenever it leaves `running` while this conversation is still the live one.
+      if (vadAudio) {
+        vadAudio.addEventListener('statechange', () => {
+          if (ctxRef.current !== ctx) return;
+          if ((vadAudio.state as string) === 'running') return;
+          if ((vadAudio.state as string) === 'closed') return;
+          traceMic('vad-resume', vadAudio.state);
+          void vadAudio.resume().catch(() => undefined);
+        });
       }
       traceMic('listening', vadAudio?.state ?? 'no-context');
       setState('listening');
