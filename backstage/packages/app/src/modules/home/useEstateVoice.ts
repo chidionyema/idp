@@ -556,7 +556,7 @@ export function useEstateVoice(): EstateVoice {
     kokoro: [],
     piper: [],
   });
-  const [current, setCurrent] = useState({ engine: 'cloud', voice: 'troy' });
+  const [current, setCurrent] = useState({ engine: 'cloud', voice: 'hannah' });
   // THE VOICE LOG. Polled slowly: a turn log changes only when a turn happens, and the board is
   // already polling four other endpoints every 2 seconds.
   const [voiceLog, setVoiceLog] = useState<any[]>([]);

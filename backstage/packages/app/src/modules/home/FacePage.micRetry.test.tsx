@@ -49,6 +49,9 @@ function voiceIn(state: EstateVoiceState, micRecoveryUrl?: string) {
     available: true,
     start: jest.fn(),
     stop: jest.fn(),
+    catalogue: { cloud: ['troy', 'hannah'], say: [], kokoro: [], piper: [] },
+    current: { engine: 'cloud', voice: 'hannah' },
+    selectVoice: jest.fn(),
   };
 }
 
@@ -145,5 +148,16 @@ describe('FacePage — the mic button', () => {
     mocked.mockReturnValue(voiceIn('error'));
     render(<FacePage />);
     expect(screen.queryByText('Open in Safari to use the mic')).toBeNull();
+  });
+
+  // 2026-10-10, founder: "no voice selection" on /face.
+  it('lets the person choose the voice, through the same select /fleet uses', () => {
+    const voice = voiceIn('off');
+    mocked.mockReturnValue(voice);
+    render(<FacePage />);
+    const picker = screen.getByTestId('face-voice') as HTMLSelectElement;
+    expect(picker.value).toBe('hannah');
+    fireEvent.change(picker, { target: { value: 'troy' } });
+    expect(voice.selectVoice).toHaveBeenCalledWith('cloud', 'troy');
   });
 });

@@ -89,6 +89,39 @@ export function FacePage() {
         {title}
       </div>
 
+      {/* THE VOICE, top right (2026-10-10, founder: "no voice selection" on /face). /fleet has had
+          a picker since 2026-09-26; the face had none, so it spoke with whatever the service last
+          held. The same /voice/select, so a pick here is the pick on /fleet too. */}
+      {(voice.catalogue.cloud?.length ?? 0) > 0 && (
+        <select
+          data-testid="face-voice"
+          aria-label="Voice"
+          value={voice.current.engine === 'cloud' ? voice.current.voice : ''}
+          onChange={e => void voice.selectVoice('cloud', e.target.value)}
+          style={{
+            position: 'absolute',
+            top: 'calc(env(safe-area-inset-top, 0px) + 10px)',
+            right: 16,
+            padding: '6px 10px',
+            borderRadius: 999,
+            fontSize: 13,
+            color: '#e8edf5',
+            background: 'rgba(11,14,20,0.55)',
+            border: '1px solid rgba(232,237,245,0.14)',
+            textTransform: 'capitalize',
+          }}
+        >
+          {voice.current.engine !== 'cloud' && (
+            <option value="">{voice.current.voice}</option>
+          )}
+          {voice.catalogue.cloud.map(v => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+        </select>
+      )}
+
       {/* THE CONTROLS, one glass pill floating over the avatar's lower edge. `pointerEvents:
           'none'` on the pill lets gaze/mouse through to the face everywhere except the button. */}
       <div
