@@ -365,6 +365,94 @@ def history_block(history: list[dict[str, str]] | None, limit: int = 6) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+def estate_block() -> str:
+    """The estate's headline facts in the prompt: green lane, router burn, newest research.
+
+    WHY. The voice could name every agent but not answer "is main green", "what is today
+    costing" or "what did research verify last" -- three questions the founder actually asks
+    -- because the prompt carried sessions only. This block adds the three estate facts the
+    /estate strip shows, FROM THE SAME SOURCES the strip reads (routes.estate_envelope's
+    parts), so the voice and the screen can never describe two different estates.
+
+    Fail-soft and stall-safe: the green snapshot is read from greenlane's 30s cache only --
+    never the subprocess, whose 25s timeout must never sit between a question and its answer;
+    burn and research go through their own 60s-cached readers (4s timeouts). Any part that
+    cannot be measured is simply absent from the block; a voice that invents a green lane is
+    worse than one that says nothing about it.
+    """
+    parts: list[str] = []
+
+    try:
+        from fleetview_backend import greenlane
+
+        cached = greenlane._cache.get("body")
+        if isinstance(cached, dict) and cached.get("available"):
+            main = cached.get("main") or {}
+            lanes = (cached.get("state") or {}).get("lanes") or {}
+            red = [
+                f"{name} ({(lane or {}).get('reason') or (lane or {}).get('status')})"
+                for name, lane in lanes.items()
+                if isinstance(lane, dict) and lane.get("status") != "green"
+            ]
+            if main.get("green") and not red:
+                parts.append(
+                    "GREEN LANE: main is green, no red lanes; all changes are landing."
+                )
+            else:
+                bits = []
+                if not main.get("green"):
+                    bits.append("main is RED")
+                if red:
+                    bits.append("red lanes: " + ", ".join(red[:5]))
+                lost = cached.get("work_lost") or []
+                if lost:
+                    bits.append(
+                        f"{len(lost)} closed pull request(s) whose work is in no branch"
+                    )
+                parts.append("GREEN LANE: " + "; ".join(bits) + ".")
+    except Exception:  # noqa: BLE001 -- an unreadable lane vanishes from the prompt, never lies
+        pass
+
+    try:
+        from fleetview_backend import spend
+
+        burn = spend.spend_total()
+        if burn.get("measured"):
+            parts.append(
+                f"ROUTER BURN: ${burn.get('total_usd', 0):.2f} across "
+                f"{burn.get('calls', 0)} tagged calls in the ledger's window."
+            )
+    except Exception:  # noqa: BLE001 -- as above
+        pass
+
+    try:
+        from fleetview_backend import research_feed
+
+        research = research_feed.research_claims()
+        if research.get("available"):
+            claims = research.get("claims") or []
+            if claims:
+                newest = claims[0] or {}
+                statement = str(newest.get("statement") or "").strip()
+                if statement:
+                    parts.append(
+                        f"NEWEST VERIFIED RESEARCH: {statement[:220]} "
+                        f"(status {newest.get('status', 'unknown')}, "
+                        f"{newest.get('created_at', 'unknown')}; "
+                        f"{len(claims)} recent claims)."
+                    )
+    except Exception:  # noqa: BLE001 -- as above
+        pass
+
+    if not parts:
+        return ""
+    return (
+        "ESTATE NOW (same sources the /fleet estate strip reads)\n"
+        + "\n".join(parts)
+        + "\n\n"
+    )
+
+
 def ask(
     question: str,
     sessions: list[dict[str, Any]],
@@ -411,6 +499,7 @@ def ask(
                 "content": (
                     f"LIVE AGENTS (right now)\n{fleet_summary(sessions)}\n\n"
                     f"{catalog_block()}"
+                    f"{estate_block()}"
                     f"{history_block(history)}"
                     f"QUESTION\n{question}"
                 ),
@@ -608,6 +697,7 @@ def stream_ask(
                 "content": (
                     f"LIVE AGENTS (right now)\n{fleet_summary(sessions)}\n\n"
                     f"{catalog_block()}"
+                    f"{estate_block()}"
                     f"{history_block(history)}"
                     f"QUESTION\n{question}"
                 ),
