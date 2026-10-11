@@ -137,7 +137,14 @@ spec:
       cookie-domain: ".${ESTATE_ZONE}"
       cookie-secure: true
       cookie-samesite: lax
-      cookie-expire: 12h
+      # 2026-10-05, founder: "i want Face ID, on the phone." Phase 1 of that is making the
+      # phone stop asking daily -- 12h meant a full IdP round-trip every morning (and again after
+      # every pod restart). 720h = one re-auth a month at most; phase 2 (FIDO2 factor on the
+      # domain, platform/oci/identity) makes the re-auth itself a Face ID prompt. Trade-off,
+      # stated: the cookie guards every authenticated hostname on .<zone>, so a stolen cookie
+      # is now valid up to 30 days instead of 12 hours. One-founder estate, cookie is Secure,
+      # SameSite=Lax, encrypted with the vault-held cookie secret; accepted deliberately.
+      cookie-expire: 720h
     service:
       portNumber: 80
     securityContext:
