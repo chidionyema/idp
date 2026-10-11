@@ -83,16 +83,26 @@ export function GatesPanel() {
     [fetchApi, load],
   );
 
+  if (env && !Array.isArray(env.mutations)) {
+    // A body that is not a queue is an unavailable source, not an empty one -- rendering an
+    // erroring relay as 'nothing waits on you' would hide an agent that needs a verdict.
+    return (
+      <div data-testid="gates-panel">
+        <Chip title={env.error ?? 'the gate source answered no queue'}>Gates: unavailable</Chip>
+      </div>
+    );
+  }
+  if (env && env.connected === false) {
+    // The laptop executor is offline: the queue is UNKNOWN, not empty.
+    return (
+      <div data-testid="gates-panel">
+        <Chip title={env.error ?? 'the laptop executor is not connected'}>Gates: executor offline</Chip>
+      </div>
+    );
+  }
   if (env && env.mutations?.length === 0) {
     // An empty gate queue is a real state (nothing awaits a verdict) and is drawn as one,
     // only when the source itself answered.
-    if (env.error) {
-      return (
-        <div data-testid="gates-panel">
-          <Chip title={env.error}>Gates: unavailable</Chip>
-        </div>
-      );
-    }
     return (
       <div data-testid="gates-panel">
         <Chip>Gates: nothing waits on you</Chip>

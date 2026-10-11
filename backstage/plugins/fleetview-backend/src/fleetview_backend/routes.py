@@ -278,15 +278,23 @@ def estate_envelope() -> tuple[dict[str, Any], int]:
     # readers already proven on their own, joined per-part so one dead part reads
     # available: False with its reason while the others still answer. The /estate strip and
     # the voice's brief both draw from this -- one source, so the founder and the voice
-    # cannot describe two different estates.
+    # cannot describe two different estates. Each part is wrapped: the readers are
+    # contractually soft, but a raise from any of them must degrade ITS segment only,
+    # never 500 the whole envelope.
+    def _soft(fn):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 -- a dead segment says so; the envelope lives
+            return {"available": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+
     from fleetview_backend import research_feed
     from fleetview_backend import spend
 
     body: dict[str, Any] = {
         "generated_at": _now(),
-        "green": greenlane.greenlane_status(),
-        "burn": spend.spend_total(),
-        "research": research_feed.research_claims(),
+        "green": _soft(greenlane.greenlane_status),
+        "burn": _soft(spend.spend_total),
+        "research": _soft(research_feed.research_claims),
     }
     return body, 200
 

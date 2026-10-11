@@ -98,6 +98,7 @@ export function EstateStrip() {
   const { green, burn, research } = loaded.body;
 
   // GREEN: the lane's own verdict. Unreadable is unavailable with a reason, never green.
+  // A main object the source did not supply is 'unknown', not RED -- RED is a measured fact.
   let greenChip = <Chip title={green?.error ?? 'the lane did not answer'}>Green: unavailable</Chip>;
   if (green?.available) {
     const lanes = green.state?.lanes ?? {};
@@ -105,11 +106,14 @@ export function EstateStrip() {
       .filter(([, l]) => (l?.status ?? '') !== 'green')
       .map(([name, l]) => `${name}${l?.reason ? ` (${l.reason})` : ''}`);
     const lost = green.work_lost?.length ?? 0;
-    if (green.main?.green && redLanes.length === 0 && lost === 0) {
-      greenChip = <Chip title={`main ${green.main.sha ?? ''}`}>Green: main green, all lanes green</Chip>;
+    const mainGreen = green.main?.green;
+    if (mainGreen === undefined) {
+      greenChip = <Chip title='the lane answered without main state'>Green: main unknown</Chip>;
+    } else if (mainGreen && redLanes.length === 0 && lost === 0) {
+      greenChip = <Chip title={`main ${green.main?.sha ?? ''}`}>Green: main green, all lanes green</Chip>;
     } else {
       const bits: string[] = [];
-      if (!green.main?.green) bits.push('main RED');
+      if (!mainGreen) bits.push('main RED');
       if (redLanes.length) bits.push(`red: ${redLanes.join(', ')}`);
       if (lost) bits.push(`${lost} closed PR(s) with nowhere to land`);
       greenChip = <Chip title={bits.join('; ')}>Green: attention</Chip>;
