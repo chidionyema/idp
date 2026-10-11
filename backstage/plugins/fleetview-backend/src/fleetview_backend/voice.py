@@ -410,7 +410,7 @@ def estate_block() -> str:
                         f"{len(lost)} closed pull request(s) whose work is in no branch"
                     )
                 parts.append("GREEN LANE: " + "; ".join(bits) + ".")
-    except Exception:  # noqa: BLE001 -- an unreadable lane vanishes from the prompt, never lies
+    except Exception:  # noqa: BLE001,S110 -- an unreadable lane vanishes from the prompt, never lies
         pass
 
     try:
@@ -422,7 +422,7 @@ def estate_block() -> str:
                 f"ROUTER BURN: ${burn.get('total_usd', 0):.2f} across "
                 f"{burn.get('calls', 0)} tagged calls in the ledger's window."
             )
-    except Exception:  # noqa: BLE001 -- as above
+    except Exception:  # noqa: BLE001,S110 -- as above
         pass
 
     try:
@@ -441,7 +441,7 @@ def estate_block() -> str:
                         f"{newest.get('created_at', 'unknown')}; "
                         f"{len(claims)} recent claims)."
                     )
-    except Exception:  # noqa: BLE001 -- as above
+    except Exception:  # noqa: BLE001,S110 -- as above
         pass
 
     if not parts:
