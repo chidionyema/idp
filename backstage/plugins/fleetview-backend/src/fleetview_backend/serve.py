@@ -300,18 +300,19 @@ def build_app() -> FastAPI:
 
     @app.get(routes.RESEARCH_PATH)
     def research():
-        # Loopback GET to the portal's research-output plugin: off the event loop like the
-        # other envelope reads that can pay a network cost.
-        loop = asyncio.get_running_loop()
-        body, status = loop.run_in_executor(None, routes.research_envelope)
+        # Loopback GET to the portal's research-output plugin. Sync handler on purpose:
+        # FastAPI runs sync handlers in its threadpool, so the urllib read is off the event
+        # loop for free -- no get_running_loop/run_in_executor dance (that combo 500s: a sync
+        # handler has no running loop, and an awaited Future does not unpack as a tuple).
+        body, status = routes.research_envelope()
         return JSONResponse(content=body, status_code=status)
 
     @app.get(routes.ESTATE_PATH)
     def estate():
         # Green + burn + research in one envelope (routes.estate_envelope); each part
-        # individually cached, so this stays cheap on a 10-15s poll.
-        loop = asyncio.get_running_loop()
-        body, status = loop.run_in_executor(None, routes.estate_envelope)
+        # individually cached, so this stays cheap on a 10-15s poll. Sync handler, same
+        # reasoning as research() above.
+        body, status = routes.estate_envelope()
         return JSONResponse(content=body, status_code=status)
 
     @app.get(routes.HARV_PATH)

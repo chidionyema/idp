@@ -130,6 +130,14 @@ def spend_total(now: float | None = None) -> dict[str, Any]:
                     total += float(row.get("spend") or 0)
                 except (TypeError, ValueError):
                     continue
-            body = {"measured": True, "total_usd": round(total, 4), "calls": calls}
-    _total_cache.update(at=t, body=body)
+            body = {
+                "measured": True,
+                "total_usd": round(total, 4),
+                "calls": calls,
+                "rows_in_slice": len(rows),
+            }
+    # A success is worth the full cache window; a failure only five seconds, so a proxy that
+    # blips at t=0 is not frozen into every /estate read and every voice turn for a minute.
+    stamp = t if body.get("measured") else t - _CACHE_S + 5
+    _total_cache.update(at=stamp, body=body)
     return body

@@ -72,10 +72,14 @@ export function FaceEstateLine() {
   if (green?.available) {
     const lanes = green.state?.lanes ?? {};
     const red = Object.values(lanes).filter(l => (l?.status ?? '') !== 'green').length;
-    if (green.main?.green && red === 0 && (green.work_lost?.length ?? 0) === 0) {
+    // Three states, exactly as the strip draws them: unknown is not red. Collapsing undefined
+    // into 'main RED' would have the face cry wolf during every lane-reader hiccup.
+    if (green.main?.green === undefined) {
+      bits.push('main unknown');
+    } else if (green.main.green && red === 0 && (green.work_lost?.length ?? 0) === 0) {
       bits.push('main green · all lanes green');
     } else {
-      bits.push(green.main?.green ? `${red} red lane(s)` : 'main RED');
+      bits.push(green.main.green ? `${red} red lane(s)` : 'main RED');
     }
   }
   if (burn?.measured) bits.push(`$${(burn.total_usd ?? 0).toFixed(2)} burn`);

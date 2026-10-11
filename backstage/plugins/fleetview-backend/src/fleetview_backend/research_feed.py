@@ -36,6 +36,8 @@ import hashlib
 import json
 import logging
 import os
+import re
+import threading
 import urllib.error
 import urllib.request
 from typing import Any
@@ -51,6 +53,21 @@ _EVERY_S_ENV = "ESTATE_RESEARCH_EVERY_S"
 _WINDOW_ENV = "ESTATE_RESEARCH_CLAIMS"
 _TIMEOUT_S = 4
 _CACHE_S = 60
+
+_lock = threading.Lock()
+# Role markers let a claim impersonate a prompt voice; backticks/fences let it fake a code
+# block. Claims are DATA -- they are crawled text from GPT Researcher -- and they cross into
+# voice prompts and the news bus, so they are defanged at the one place every consumer reads
+# through (research_claims), not per consumer.
+_ROLE_RE = re.compile(r"(?i)\b(system|assistant|developer|user|tool)\s*:")
+
+
+def _defang_statement(text: str) -> str:
+    s = " ".join(str(text).split())
+    s = _ROLE_RE.sub("\1 -", s)
+    s = s.replace("```", "'").replace("**", "")
+    return s[:300]
+
 
 _cache: dict[str, Any] = {"at": 0.0, "body": None}
 
@@ -86,8 +103,9 @@ def research_claims(now: float | None = None, fetch=None) -> dict[str, Any]:
     import time
 
     t = now if now is not None else time.time()
-    if _cache["body"] is not None and t - _cache["at"] < _CACHE_S:
-        return _cache["body"]
+    with _lock:
+        if _cache["body"] is not None and t - _cache["at"] < _CACHE_S:
+            return _cache["body"]
 
     url = f"{_portal_url()}/api/research-output/claims?limit={_window()}"
     body: dict[str, Any]
@@ -102,15 +120,24 @@ def research_claims(now: float | None = None, fetch=None) -> dict[str, Any]:
             if not isinstance(claims, list):
                 body = {"available": False, "error": "/claims returned no claims list"}
             else:
+                clean: list[dict[str, Any]] = []
+                for c in claims:
+                    if not isinstance(c, dict):
+                        continue
+                    c = dict(c)
+                    if c.get("statement"):
+                        c["statement"] = _defang_statement(str(c["statement"]))
+                    clean.append(c)
                 body = {
                     "available": True,
-                    "count": len(claims),
-                    "claims": claims,
+                    "count": len(clean),
+                    "claims": clean,
                     "source": "estate-db/research.claims via research-output",
                 }
     except Exception as exc:  # noqa: BLE001 -- every failure is an envelope, never a raise
         body = {"available": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
-    _cache.update(at=t, body=body)
+    with _lock:
+        _cache.update(at=t, body=body)
     return body
 
 
@@ -132,8 +159,12 @@ def claim_story(claim: dict[str, Any]) -> dict[str, Any] | None:
         return None
     at = created if created.endswith("Z") else created + "Z"
     entity = f"research/{hashlib.sha256(statement.encode()).hexdigest()[:12]}"
+    # created_at in the id: two distinct findings that share their first 120 chars are two
+    # findings, and the publisher's seen-set must not swallow the second one.
     return {
-        "id": hashlib.sha256(f"{entity}|{statement[:120]}".encode()).hexdigest()[:16],
+        "id": hashlib.sha256(
+            f"{entity}|{created}|{statement[:120]}".encode()
+        ).hexdigest()[:16],
         "channel": "news",
         "source": "estate.research",
         "severity": "info",
@@ -143,7 +174,7 @@ def claim_story(claim: dict[str, Any]) -> dict[str, Any] | None:
         "headline": statement[:160],
         "anchor": statement[:200],
         "entity": entity,
-        "evidence": [f"status {claim.get('status', 'unknown')}", f"verified {at}"],
+        "evidence": [f"status {claim.get('status', 'unknown')} at {at}"],
         "score": 1.0,
         "count": 1,
         "breaking": False,

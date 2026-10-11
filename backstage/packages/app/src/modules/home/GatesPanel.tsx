@@ -7,9 +7,9 @@
 // Every state is named: a disconnected laptop executor is a chip with its reason (not an empty
 // list), a failed approve keeps its error text on the row, and a button is disabled while its
 // request is in flight so a double-click cannot approve twice.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchApiRef, useApi } from '@backstage/frontend-plugin-api';
-import { Chip, Summary } from '../shell';
+import { Chip, Summary } from '../shell/atoms';
 import { REFRESH_MS } from './useEstate';
 
 export type Mutation = {
@@ -32,21 +32,25 @@ const label = (m: Mutation) =>
   m.description?.trim() || m.ledger_id || 'unnamed mutation';
 
 export function GatesPanel() {
+  // The client arrives through a ref (see useEstateStrip): a fresh object per render from a
+  // mocked or embedded useApi must not re-arm the poll effect forever.
   const fetchApi = useApi(fetchApiRef);
+  const fetchRef = useRef(fetchApi);
+  fetchRef.current = fetchApi;
   const [env, setEnv] = useState<MutationsEnvelope | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
 
   const load = useCallback(async () => {
     try {
-      const r = await fetchApi.fetch('plugin://proxy/fleetview/mutations');
+      const r = await fetchRef.current.fetch('plugin://proxy/fleetview/mutations');
       const body = (await r.json()) as MutationsEnvelope;
       setEnv(body);
       setFailed(r.ok ? null : `/mutations answered ${r.status}`);
     } catch (e) {
       setFailed(String((e as Error)?.message ?? e));
     }
-  }, [fetchApi]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -58,7 +62,7 @@ export function GatesPanel() {
     async (ledgerId: string, verb: 'approve' | 'reject') => {
       setRows(c => ({ ...c, [ledgerId]: { busy: true } }));
       try {
-        const r = await fetchApi.fetch(`plugin://proxy/fleetview/mutations/${verb}`, {
+        const r = await fetchRef.current.fetch(`plugin://proxy/fleetview/mutations/${verb}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ledger_id: ledgerId }),
@@ -80,23 +84,35 @@ export function GatesPanel() {
         }));
       }
     },
-    [fetchApi, load],
+    [load],
   );
 
+  if (env === null && failed === null) {
+    // Loading is its own state: an empty queue and an unreadable one are both real answers,
+    // and neither may be shown before the first poll answers.
+    return (
+      <div data-testid="gates-panel">
+        <Summary>Pending gates</Summary>
+        <Chip>checking…</Chip>
+      </div>
+    );
+  }
+  if (env && env.connected === false) {
+    // The laptop executor is offline: the queue is UNKNOWN, not empty. Checked before the
+    // shape guard -- a torn relay that says connected:false must read as offline, not as a
+    // generic unavailable.
+    return (
+      <div data-testid="gates-panel">
+        <Chip title={env.error ?? 'the laptop executor is not connected'}>Gates: executor offline</Chip>
+      </div>
+    );
+  }
   if (env && !Array.isArray(env.mutations)) {
     // A body that is not a queue is an unavailable source, not an empty one -- rendering an
     // erroring relay as 'nothing waits on you' would hide an agent that needs a verdict.
     return (
       <div data-testid="gates-panel">
         <Chip title={env.error ?? 'the gate source answered no queue'}>Gates: unavailable</Chip>
-      </div>
-    );
-  }
-  if (env && env.connected === false) {
-    // The laptop executor is offline: the queue is UNKNOWN, not empty.
-    return (
-      <div data-testid="gates-panel">
-        <Chip title={env.error ?? 'the laptop executor is not connected'}>Gates: executor offline</Chip>
       </div>
     );
   }

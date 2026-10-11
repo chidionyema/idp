@@ -7,10 +7,10 @@
 // renders "unavailable" WITH ITS REASON, never a green dot, never a fabricated zero. A measured
 // burn of $0.00 is rendered as $0.00 -- measured-zero and not-measured look different here, the
 // same contract spendLabel already enforces one column over.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchApiRef, useApi } from '@backstage/frontend-plugin-api';
-import { Chip } from '../shell';
-import { REFRESH_MS } from './useEstate';
+import { Chip } from '../shell/atoms';
+import { REFRESH_MS } from './timing';
 
 export type EstateEnvelope = {
   generated_at?: string;
@@ -43,14 +43,25 @@ export const parseEstate = (body: unknown): LoadedEstate => {
 };
 
 export const useEstateStrip = (): LoadedEstate => {
+  // The client arrives through a ref: useApi is stable in a real Backstage app, but a test
+  // (or any embedder) may hand back a fresh object per render, and an effect keyed on that
+  // identity would re-fetch and re-render forever. The effect runs once per mount and reads
+  // the latest client through the ref.
   const fetchApi = useApi(fetchApiRef);
+  const fetchRef = useRef(fetchApi);
+  fetchRef.current = fetchApi;
   const [loaded, setLoaded] = useState<LoadedEstate>({ state: 'loading' });
 
   useEffect(() => {
     let cancelled = false;
+    let inFlight = false;
     const tick = async () => {
+      // One read at a time: a slow /estate must never let ticks stack, or completion order
+      // can step the screen ready@t1 -> ready@t0 -- stale data wearing a fresh label.
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const r = await fetchApi.fetch('plugin://proxy/fleetview/estate');
+        const r = await fetchRef.current.fetch('plugin://proxy/fleetview/estate');
         const body = (await r.json()) as unknown;
         const next: LoadedEstate = r.ok
           ? parseEstate(body)
@@ -60,6 +71,8 @@ export const useEstateStrip = (): LoadedEstate => {
         if (!cancelled) {
           setLoaded({ state: 'error', error: String((e as Error)?.message ?? e) });
         }
+      } finally {
+        inFlight = false;
       }
     };
     tick();
@@ -68,7 +81,7 @@ export const useEstateStrip = (): LoadedEstate => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [fetchApi]);
+  }, []);
 
   return loaded;
 };
@@ -139,7 +152,7 @@ export function EstateStrip() {
     const claim = (research.claims ?? [])[0];
     researchChip = claim ? (
       <Chip title={`${claim.status} · ${claim.created_at}`}>
-        Research: {trim(claim.statement, 72)}
+        {`${trim(claim.statement, 72)} · ${claim.status} ${String(claim.created_at ?? '').slice(11, 16)}`.trimEnd()}
       </Chip>
     ) : (
       <Chip>Research: no claims yet</Chip>
