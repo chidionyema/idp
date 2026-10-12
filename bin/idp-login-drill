@@ -293,7 +293,7 @@ def webauthn_requests(page):
 # A passkey/security-key offer is, mechanically, a call to navigator.credentials with a publicKey.
 # No amount of page copy can fake that, so the drill records every such request and can answer with
 # the ceremony rather than with a phrase.
-WEBAUTHN_HOOK = """() => {
+WEBAUTHN_HOOK = """(() => {
   window.__drillWebauthn = [];
   const wrap = (k) => {
     const orig = navigator.credentials && navigator.credentials[k];
@@ -311,7 +311,7 @@ WEBAUTHN_HOOK = """() => {
     };
   };
   wrap('create'); wrap('get');
-}"""
+})()"""
 
 
 started = time.time()
@@ -327,6 +327,11 @@ with sync_playwright() as p:
     except KeyError:
         fail("config", f"DRILL_DEVICE={DEVICE!r} is not a Playwright device name, so no phone was measured")
     ctx.set_default_timeout(TIMEOUT)
+    # The hook must be INVOKED here. Added as a bare function expression it is an expression
+    # statement: Playwright evaluates the init script as a script, the function is created and
+    # thrown away, and window.__drillWebauthn never exists -- so every "no WebAuthn request"
+    # verdict this drill has produced was about this line, not the door (measured 2026-10-12:
+    # four rounds of FAIL on a door whose own payload had already created the enrolment request).
     ctx.add_init_script(script=WEBAUTHN_HOOK)
     page = ctx.new_page()
     page_errors = []
@@ -392,6 +397,10 @@ with sync_playwright() as p:
     host = urlparse(page.url).hostname or ""
     if host != DOMAIN_HOST:
         fail("redirect", f"{HOME} landed on {host}, expected the identity domain {DOMAIN_HOST}")
+    # A gate that can fail: grade the detector before grading the door with it.
+    if page.evaluate("() => typeof window.__drillWebauthn") != "object":
+        fail("config", "the drill's WebAuthn hook did not install, so any 'no WebAuthn request' "
+                       "from this run would be this script's, not the door's")
 
     # 2. sign in as the drill user
     for b in BANNER_SELECTORS:
@@ -580,10 +589,6 @@ with sync_playwright() as p:
                 if not pt:
                     trace.append(f"{len(presses) + 1}. could not reach {str(pick.get('name'))[:40]!r} "
                                  f"to press it (idx={pick.get('idx')}, frame={pick.get('frame')})")
-                    break
-                try:
-                    page.mouse.click(int(pt["x"]), int(pt["y"]))
-                except (PWError, KeyError, TypeError, ValueError):
                     break
                 presses.append(str(pick.get("name"))[:40])
                 page.wait_for_timeout(2000 if len(presses) > 1 else 1500)
