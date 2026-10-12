@@ -756,10 +756,47 @@ with sync_playwright() as p:
     if ENROLL:
         # The authenticator was attached before the first navigation with presence simulation on,
         # the way a person's Touch ID answers, so the ceremony below completes for real.
+        #
+        # One press is not the ceremony on this domain: the factor's own control selects the FIDO
+        # card and a control INSIDE that card is what calls navigator.credentials.create() --
+        # measured by this drill's own observation path (button:'FIDO Authenticator', then
+        # button:'Setup', and the first press does not change the URL). Until 2026-10-12 this
+        # branch pressed once, then waited for a ceremony it had never asked for, and reported
+        # "the Face ID ceremony was offered but never completed" over a door that had offered it:
+        # the red was this branch's missing press, read as the door's. So press, read the WebAuthn
+        # record, press again -- the way the observation path above walks the same screen.
+        presses, tried = [], set()
+        for _ in range(6):
+            if webauthn_requests(page):
+                break
+            live = [c for c in controls(page) if not c.get("off") and str(c.get("name")) not in tried
+                    and (FACEID_TEXT.search(str(c.get("name", "")))
+                         or CONTINUE_TEXT.search(str(c.get("name", ""))))]
+            live.sort(key=lambda c: (0 if FACEID_TEXT.search(str(c.get("name", ""))) else 1))
+            if not live or not press(live[0]):
+                break
+            tried.add(str(live[0].get("name")))
+            presses.append(str(live[0].get("name"))[:40])
+            page.wait_for_timeout(2000)
+        # Every press, the WebAuthn record and the page's own markup, written next to the picture
+        # the workflow already uploads. This branch failed without one, so each reader of its red
+        # had to reproduce the whole run to see the screen (2026-10-12).
         try:
-            page.locator("button:has-text('Face ID'), a:has-text('Face ID'), button:has-text('security key'), a:has-text('security key'), button:has-text('passkey'), a:has-text('passkey'), button:has-text('FIDO'), a:has-text('FIDO'), button:has-text('Continue'), a:has-text('Continue')").first.click(timeout=5000)
-        except PWError:
+            with open(os.environ.get("DRILL_SHOT", "/tmp/login-drill-home.png").replace(".png", ".dom.txt"), "w") as fh:
+                fh.write("url: " + page.url + "\nenroll=1 presses: " + " -> ".join(presses)
+                         + "\nwebauthn: " + str(webauthn_requests(page))[:500]
+                         + "\n\ncopy:\n" + safe(page_text(page)) + "\n\ncontrols:\n"
+                         + "\n".join('{}:"{} at {},{} disabled={} card="{}"\n    html={}\n    parent={}'.format(
+                             c.get("tag"), c.get("name"), c.get("x"), c.get("y"), bool(c.get("off")),
+                             c.get("card"), c.get("html"), c.get("parent")) for c in controls(page))
+                         + "\n\napi:\n" + "\n".join(seen) + "\n")
+        except (OSError, TypeError, PWError):
             pass
+        if not webauthn_requests(page):
+            fail("mfa",
+                 f"the door shows the enrolment screen at {page.url.split('?')[0]} but pressing "
+                 f"{' -> '.join(presses) or 'nothing'} raised no WebAuthn request, so no passkey can "
+                 f"be created for {USER}. Controls the door does offer: {inventory()}")
         # Let the WebAuthn ceremony resolve, then continue to the session stage.
         try:
             page.wait_for_url(lambda u: urlparse(u).hostname != DOMAIN_HOST, timeout=TIMEOUT)
