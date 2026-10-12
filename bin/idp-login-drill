@@ -397,10 +397,24 @@ with sync_playwright() as p:
     host = urlparse(page.url).hostname or ""
     if host != DOMAIN_HOST:
         fail("redirect", f"{HOME} landed on {host}, expected the identity domain {DOMAIN_HOST}")
-    # A gate that can fail: grade the detector before grading the door with it.
-    if page.evaluate("() => typeof window.__drillWebauthn") != "object":
-        fail("config", "the drill's WebAuthn hook did not install, so any 'no WebAuthn request' "
-                       "from this run would be this script's, not the door's")
+    # A gate that can fail: grade the detector before grading the door with it. The door redirects
+    # and navigates, and reading the page in the middle of that raises "execution context was
+    # destroyed" -- an instrument that dies on the door's own redirect grades nothing (measured
+    # 2026-10-12, run 38238382947: the check itself raised and the run ended in a traceback). So
+    # read it on a settled page, retry across the navigations, and still refuse if it never appears.
+    hook_state, hook_deadline = None, time.time() + 30
+    while time.time() < hook_deadline:
+        try:
+            hook_state = page.evaluate("() => typeof window.__drillWebauthn")
+            if hook_state == "object":
+                break
+        except PWError:
+            hook_state = None
+        page.wait_for_timeout(500)
+    if hook_state != "object":
+        fail("config", "the drill's WebAuthn hook did not install (window.__drillWebauthn is "
+                       f"{hook_state!r}), so any 'no WebAuthn request' from this run would be this "
+                       "script's, not the door's")
 
     # 2. sign in as the drill user
     for b in BANNER_SELECTORS:
@@ -536,7 +550,7 @@ with sync_playwright() as p:
     # With the UI suppressed and no virtual authenticator attached, a request can be recorded but
     # no credential can be created, so an observe-only run never burns an enrolment slot. Skipped
     # under DRILL_ENROLL=1, where the ceremony below is the proof and must not be disturbed.
-    presses, uvpa, trace = [], None, []
+    presses, uvpa, trace, walk_error = [], None, [], None
     if not ENROLL:
         try:
             # The authenticator has been attached since before the door rendered (the block above);
@@ -546,9 +560,15 @@ with sync_playwright() as p:
             # and the first press does not change the URL -- so a probe that stopped after one press
             # called a working door "decoration". Follow the screen forward the way a person does,
             # pressing the control that belongs to the FIDO card, until a request appears.
-            uvpa = page.evaluate(
-                "() => (window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)"
-                " ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable() : null")
+            uvpa = None
+            try:
+                uvpa = page.evaluate(
+                    "() => (window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)"
+                    " ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable() : null")
+            except PWError:
+                # A capability read that fails must not become "the door refused": it stays measured
+                # as unknown and the verdict below reports it as unknown.
+                uvpa = None
             presses, clicked, stale = [], set(), set()
             try:
                 shot0 = prev_shot = hashlib.sha256(page.screenshot()).hexdigest()[:8]
@@ -626,10 +646,17 @@ with sync_playwright() as p:
                     setup = [c for c in controls(page) if str(c.get("name")) == "Setup"]
                     trace.append("panel after selecting {!r}: {}".format(card_name, "; ".join(
                         "Setup disabled={}".format(bool(c.get("off"))) for c in setup) or "no Setup control"))
-        except PWError:
-            pass
+        except PWError as e:
+            walk_error = e
         webauthn = webauthn_requests(page)
         pressed = " -> ".join(presses)
+        if walk_error is not None and not webauthn:
+            # The walk died before it could measure the screen. An empty record here is the
+            # instrument's, not the door's -- reporting "the door produced no WebAuthn request" from
+            # a walk that never completed is the exact defect this drill has now produced four
+            # times (2026-10-12), so it is refused as a config failure instead.
+            fail("config", f"the drill could not walk the factor screen to the ceremony, so it never "
+                           f"measured the door: {type(walk_error).__name__}: {walk_error}")
         offer = '{}:"{}"'.format(faceid_controls[0].get("tag"), faceid_controls[0].get("name"))
         if not webauthn:
             now = controls(page)
