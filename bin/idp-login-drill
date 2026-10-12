@@ -127,6 +127,7 @@ RESET_TEXT = re.compile(r"(change your password|new password|password (has )?exp
 ENROLL_TEXT = re.compile(r"(set (up|it) (now|today)|enroll|get started|first[- ]time|add (a |an )(method|device|security|key|passkey))", re.I)
 CHALLENGE_TEXT = re.compile(r"(verify (your identity|it.?s you)|two[- ]step|multi[- ]factor|enter the (code|otp)|approve the (notification|push))", re.I)
 CONTINUE_TEXT = re.compile(r"(setup|set up|continue|next|get started|add |enrol|enroll|try |use )", re.I)
+CONFIRM_TEXT = re.compile(r"^(done|finish|i.?m done|continue|next|close|ok|okay|proceed|got it)\b", re.I)
 # The Face ID / security-key option. IDCS presents it as a button or a link in the MFA screen's
 # "Other options" menu; the regex matches any of the common phrasings, case-insensitive, across
 # ... and the domain's own label for the factor, which this drill learned the hard way: the front
@@ -778,31 +779,55 @@ with sync_playwright() as p:
             tried.add(str(live[0].get("name")))
             presses.append(str(live[0].get("name"))[:40])
             page.wait_for_timeout(2000)
-        # Every press, the WebAuthn record and the page's own markup, written next to the picture
-        # the workflow already uploads. This branch failed without one, so each reader of its red
-        # had to reproduce the whole run to see the screen (2026-10-12).
-        try:
-            with open(os.environ.get("DRILL_SHOT", "/tmp/login-drill-home.png").replace(".png", ".dom.txt"), "w") as fh:
-                fh.write("url: " + page.url + "\nenroll=1 presses: " + " -> ".join(presses)
-                         + "\nwebauthn: " + str(webauthn_requests(page))[:500]
-                         + "\n\ncopy:\n" + safe(page_text(page)) + "\n\ncontrols:\n"
-                         + "\n".join('{}:"{} at {},{} disabled={} card="{}"\n    html={}\n    parent={}'.format(
-                             c.get("tag"), c.get("name"), c.get("x"), c.get("y"), bool(c.get("off")),
-                             c.get("card"), c.get("html"), c.get("parent")) for c in controls(page))
-                         + "\n\napi:\n" + "\n".join(seen) + "\n")
-        except (OSError, TypeError, PWError):
-            pass
+        def dump(note):
+            # Every press, the WebAuthn record and the page's own markup, written next to the
+            # picture the workflow already uploads. This branch failed without one, so each reader
+            # of its red had to reproduce the whole run to see the screen (2026-10-12).
+            try:
+                with open(os.environ.get("DRILL_SHOT", "/tmp/login-drill-home.png").replace(".png", ".dom.txt"), "w") as fh:
+                    fh.write("url: " + page.url + "\nenroll=1 presses: " + " -> ".join(presses) + note
+                             + "\nwebauthn: " + str(webauthn_requests(page))[:500]
+                             + "\n\ncopy:\n" + safe(page_text(page)) + "\n\ncontrols:\n"
+                             + "\n".join('{}:"{} at {},{} disabled={} card="{}"\n    html={}\n    parent={}'.format(
+                                 c.get("tag"), c.get("name"), c.get("x"), c.get("y"), bool(c.get("off")),
+                                 c.get("card"), c.get("html"), c.get("parent")) for c in controls(page))
+                             + "\n\napi:\n" + "\n".join(seen) + "\n")
+            except (OSError, TypeError, PWError):
+                pass
+
         if not webauthn_requests(page):
+            dump("")
             fail("mfa",
                  f"the door shows the enrolment screen at {page.url.split('?')[0]} but pressing "
                  f"{' -> '.join(presses) or 'nothing'} raised no WebAuthn request, so no passkey can "
                  f"be created for {USER}. Controls the door does offer: {inventory()}")
+        # The ceremony's own screen does not leave the domain on its own. 2026-10-12: the run that
+        # first completed a ceremony (the record above) sat on "...enrollment-router=success-enroll"
+        # with "Successfully Enrolled FIDO Authenticator is now set up. Done" on screen, waited
+        # there, and reported the ceremony as never completed -- over an enrolment that had just
+        # happened. So walk the confirmation forward the same way, then wait for the door.
+        confirmed = []
+        for _ in range(4):
+            if urlparse(page.url).hostname != DOMAIN_HOST:
+                break
+            done = [c for c in controls(page) if not c.get("off")
+                    and CONFIRM_TEXT.search(str(c.get("name", "")).strip())]
+            if not done or not press(done[0]):
+                break
+            confirmed.append(str(done[0].get("name"))[:40])
+            page.wait_for_timeout(2000)
+        if confirmed:
+            dump("  |  confirm: " + " -> ".join(confirmed))
         # Let the WebAuthn ceremony resolve, then continue to the session stage.
         try:
             page.wait_for_url(lambda u: urlparse(u).hostname != DOMAIN_HOST, timeout=TIMEOUT)
         except PWError:
             u2 = page.url
-            fail("mfa", f"the Face ID ceremony was offered but never completed; still at {u2}")
+            w = webauthn_requests(page)
+            fail("mfa", (f"the passkey ceremony raised {w[0].get('call')} and the door stayed at "
+                         f"{u2.split('?')[0]} after pressing "
+                         f"{' -> '.join(presses + confirmed) or 'nothing'}") if w else
+                 f"the Face ID ceremony was offered but never completed; still at {u2}")
     else:
         # Observation-only run: do not complete the ceremony. The verdict is "Face ID is offered",
         # which is the answer the founder needs, and no credential is created.
