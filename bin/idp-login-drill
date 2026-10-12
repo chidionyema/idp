@@ -209,7 +209,7 @@ def controls(page):
           if (/fido|security key|passkey|mobile app/i.test(t)) break;
           n = n.parentElement || (n.getRootNode() && n.getRootNode().host) || null;
         }
-        return (t || '').replace(/\s+/g, ' ').slice(0, 120);
+        return (t || '').replace(/\\s+/g, ' ').slice(0, 120);
       };
       const walk = (root) => {
         for (const el of root.querySelectorAll('button,a,[role=button],[role=link],input[type=submit],input[type=button],summary')) {
@@ -355,10 +355,16 @@ with sync_playwright() as p:
     seen = []
 
     def note_response(resp):
+        # Read the body as it arrives. By the time the drill refuses, the enroll screen's own
+        # payloads are gone from the browser and asking for them then raises (measured 2026-10-12:
+        # Network.getResponseBody -- no resource with given identifier found).
         try:
-            if resp.request.resource_type in ("xhr", "fetch") and len(seen) < 60:
-                seen.append(resp)
-        except PWError:
+            if resp.request.resource_type not in ("xhr", "fetch") or len(seen) >= 60:
+                return
+            if "json" not in (resp.headers or {}).get("content-type", ""):
+                return
+            seen.append("{} {}\n    {}".format(resp.status, resp.url, safe(resp.text())[:600]))
+        except (PWError, OSError, TypeError, ValueError):
             pass
 
     page.on("response", note_response)
@@ -632,11 +638,8 @@ with sync_playwright() as p:
                              + "\n".join('{}:"{}" at {},{} disabled={} card="{}"\n    html={}\n    parent={}'.format(
                                  c.get("tag"), c.get("name"), c.get("x"), c.get("y"), bool(c.get("off")),
                                  c.get("card"), c.get("html"), c.get("parent")) for c in now)
-                             + "\n\napi:\n" + "\n".join(
-                                 "{} {}\n    {}".format(r.status, r.url, safe(r.text())[:600])
-                                 for r in seen if safe(r.headers.get("content-type", "")).find("json") >= 0)
-                             + "\n")
-            except (OSError, TypeError):
+                             + "\n\napi:\n" + "\n".join(seen) + "\n")
+            except (OSError, TypeError, PWError):
                 pass
             shut = [c for c in now if c.get("off") and rank(c)[0] < 9]
             fail("mfa",
