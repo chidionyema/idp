@@ -195,12 +195,28 @@ def controls(page):
       const out = [];
       const nm = (el) => (el.getAttribute('aria-label') || el.getAttribute('title') ||
         (el.innerText || el.textContent || '').trim() || el.value || el.getAttribute('alt') || '').trim();
+      const card = (el) => {
+        // The door offers "Mobile App" and "FIDO Authenticator" side by side, each with its own
+        // Setup control, so a selector that matches only the word presses whichever comes first in
+        // the DOM -- measured 2026-10-12 on the real door: button:"Setup" pressed after
+        // button:"FIDO Authenticator" produced no ceremony. Report each control's own card, so the
+        // press can be bound to the factor that was asked for.
+        let n = el, t = '';
+        for (let i = 0; i < 7 && n; i++) {
+          t = (n.innerText || n.textContent || '').trim();
+          if (t.length > 400) break;
+          if (/fido|security key|passkey|mobile app/i.test(t)) break;
+          n = n.parentElement || (n.getRootNode() && n.getRootNode().host) || null;
+        }
+        return (t || '').replace(/\s+/g, ' ').slice(0, 120);
+      };
       const walk = (root) => {
         for (const el of root.querySelectorAll('button,a,[role=button],[role=link],input[type=submit],input[type=button],summary')) {
           const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
           if (cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0) {
             const n = nm(el);
-            if (n) out.push({name: n.slice(0, 80), tag: el.tagName.toLowerCase()});
+            if (n) out.push({name: n.slice(0, 80), tag: el.tagName.toLowerCase(),
+              x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), card: card(el)});
           }
         }
         for (const el of root.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot);
@@ -426,37 +442,59 @@ with sync_playwright() as p:
     # With the UI suppressed and no virtual authenticator attached, a request can be recorded but
     # no credential can be created, so an observe-only run never burns an enrolment slot. Skipped
     # under DRILL_ENROLL=1, where the ceremony below is the proof and must not be disturbed.
-    presses = []
+    presses, uvpa = [], None
     if not ENROLL:
         try:
-            ctx.new_cdp_session(page).send("WebAuthn.enable", {"enableUI": False})
-            # The factor's control and the control that raises the ceremony are two different
-            # presses on this domain (measured 2026-10-12 on the real door: button:"FIDO
-            # Authenticator", then button:"Setup"), and the first press does not change the URL --
-            # so a probe that stopped after one press called a working door "decoration". Follow
-            # the screen forward, the way a person does, until a WebAuthn request appears.
+            # The domain asks the browser whether it HAS a platform authenticator before it offers
+            # the ceremony, and headless Chromium has none: a probe without one measured the
+            # browser's own emptiness and reported it as the door's (2026-10-12). Attach a virtual
+            # authenticator, but with presence simulation OFF -- the request is made and recorded,
+            # and the ceremony never completes, so no credential is created and no slot is spent.
+            cl = ctx.new_cdp_session(page)
+            try:
+                cl.send("WebAuthn.enable", {"enableUI": False})
+                cl.send("WebAuthn.addVirtualAuthenticator", {"options": {
+                    "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+                    "hasUserVerification": True, "isUserVerified": True,
+                    "automaticPresenceSimulation": False}})
+            except PWError as e:
+                # No authenticator means the door's own capability check cannot pass, so any
+                # "no request" from here would be about this browser, not the door. Say so.
+                fail("config", f"the drill could not attach a virtual authenticator: {e}")
+            # The factor's own control and the control that raises the ceremony are two different
+            # presses on this domain (measured: button:"FIDO Authenticator", then button:"Setup"),
+            # and the first press does not change the URL -- so a probe that stopped after one press
+            # called a working door "decoration". Follow the screen forward the way a person does,
+            # pressing the control that belongs to the FIDO card, until a request appears.
+            uvpa = page.evaluate(
+                "() => (window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)"
+                " ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable() : null")
             presses, clicked = [], set()
+
+            def rank(c):
+                name, own = str(c.get("name", "")), str(c.get("card", ""))
+                factor_card = 0 if re.search(r"fido|security key|passkey", own, re.I) else (
+                    1 if not re.search(r"mobile app", own, re.I) else 2)
+                if FACEID_TEXT.search(name):
+                    return (0, factor_card)
+                if CONTINUE_TEXT.search(name):
+                    return (1, factor_card)
+                return (9, 9)
+
             for _ in range(4):
-                here = controls(page)
+                here = [c for c in controls(page) if (str(c.get("name")), c.get("x"), c.get("y")) not in clicked]
+                here = [c for c in here if rank(c)[0] < 9]
                 if not here:
                     break
-                pick = next((c for c in here if FACEID_TEXT.search(str(c.get("name", "")))
-                             and str(c.get("name")) not in clicked), None)
-                if pick is None:
-                    pick = next((c for c in here if CONTINUE_TEXT.search(str(c.get("name", "")))
-                                 and str(c.get("name")) not in clicked), None)
-                if pick is None:
-                    break
-                cand = re.sub(r"['\"\\\\]", "", str(pick.get("name", "")))[:40]
-                clicked.add(str(pick.get("name", "")))
-                if not cand:
-                    break
+                pick = sorted(here, key=rank)[0]
+                clicked.add((str(pick.get("name")), pick.get("x"), pick.get("y")))
+                # Press it where it is, with a real mouse: a trusted input at the control's own
+                # box, which also reaches a control inside a shadow root.
                 try:
-                    page.locator(f"button:has-text('{cand}'), a:has-text('{cand}'), "
-                                 f"[role=button]:has-text('{cand}'), [role=link]:has-text('{cand}')").first.click(timeout=4000)
-                except PWError:
+                    page.mouse.click(int(pick["x"]), int(pick["y"]))
+                except (PWError, KeyError, TypeError, ValueError):
                     break
-                presses.append(cand)
+                presses.append(str(pick.get("name"))[:40])
                 page.wait_for_timeout(2000 if len(presses) > 1 else 1500)
                 if webauthn_requests(page):
                     break
@@ -469,7 +507,8 @@ with sync_playwright() as p:
             fail("mfa",
                  f"the door shows the control {offer} for Face ID, but it is unusable: pressing "
                  f"{pressed or 'it'} produced no WebAuthn request on the "
-                 f"{page.url.split('?')[0]} screen, so the founder cannot use the passkey enabled in "
+                 f"{page.url.split('?')[0]} screen (the browser reports a platform authenticator:"
+                 f" {uvpa}), so the founder cannot use the passkey enabled in "
                  f"the domain. Controls the door does offer: {inventory()}. "
                  f"The door's own copy: {safe(page_text(page))[:300]}")
         # A platform authenticator is Touch ID / Face ID; cross-platform is an external security
