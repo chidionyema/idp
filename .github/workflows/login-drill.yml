@@ -20,6 +20,11 @@ on:
         type: boolean
         required: false
         default: false
+      device:
+        description: "Take the drill on this phone, by Playwright device name (e.g. 'iPhone 15', 'Pixel 7') -- empty means the desktop context"
+        type: string
+        required: false
+        default: ""
   push:
     branches: [main]
     paths:
@@ -71,6 +76,7 @@ jobs:
           OCI_REGION: ${{ vars.OCI_REGION }}
           DRILL_SHOT: ${{ runner.temp }}/login-drill-home.png
           DRILL_ENROLL: ${{ inputs.enroll == 'true' && '1' || '0' }}
+          DRILL_DEVICE: ${{ inputs.device }}
         run: |
           set -o pipefail
           bin/idp-login-drill 2>&1 | tee drill.out
