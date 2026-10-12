@@ -13,7 +13,6 @@ first of them fails if the gate itself stops being able to fail.
 
 import importlib.machinery
 import importlib.util
-import json
 from pathlib import Path
 
 import pytest
