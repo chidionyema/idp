@@ -220,6 +220,7 @@ def controls(page):
               el.setAttribute('data-drill-idx', String(els.length));
               els.push(el);
               out.push({name: n.slice(0, 80), tag: el.tagName.toLowerCase(), idx: els.length - 1,
+                off: !!(el.disabled || el.getAttribute('aria-disabled') === 'true'),
                 x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), card: card(el),
                 html: (el.outerHTML || '').replace(/\\s+/g, ' ').slice(0, 300),
                 parent: el.parentElement ? (el.parentElement.tagName.toLowerCase() + ' ' +
@@ -330,6 +331,24 @@ with sync_playwright() as p:
     page = ctx.new_page()
     page_errors = []
     page.on("pageerror", lambda e: page_errors.append(safe(str(e))))
+
+    # The domain asks the BROWSER whether it has a platform authenticator when it renders the
+    # factor screen, and answers that question in its own markup: with none present the FIDO enrol
+    # button comes back disabled="" and every press on it does nothing. Attaching after the page
+    # had rendered (2026-10-12) therefore graded this browser, not the door: the press landed, the
+    # button carried oj-focus, and it was dead by the door's own attribute. Attach before the first
+    # navigation, so the door's capability check sees what a person's phone would show it.
+    try:
+        auth = ctx.new_cdp_session(page)
+        auth.send("WebAuthn.enable", {"enableUI": False})
+        auth.send("WebAuthn.addVirtualAuthenticator", {"options": {
+            "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+            "hasUserVerification": True, "isUserVerified": True,
+            "automaticPresenceSimulation": bool(ENROLL)}})
+    except PWError as e:
+        fail("config", f"the drill could not attach a virtual authenticator before the door "
+                       f"rendered, so its own capability check cannot pass and any refusal would "
+                       f"be this browser's, not the door's: {e}")
 
     # 1. the door must hand an anonymous visitor to the identity domain, not serve the catalogue
     try:
@@ -477,22 +496,8 @@ with sync_playwright() as p:
     presses, uvpa, trace = [], None, []
     if not ENROLL:
         try:
-            # The domain asks the browser whether it HAS a platform authenticator before it offers
-            # the ceremony, and headless Chromium has none: a probe without one measured the
-            # browser's own emptiness and reported it as the door's (2026-10-12). Attach a virtual
-            # authenticator, but with presence simulation OFF -- the request is made and recorded,
-            # and the ceremony never completes, so no credential is created and no slot is spent.
-            cl = ctx.new_cdp_session(page)
-            try:
-                cl.send("WebAuthn.enable", {"enableUI": False})
-                cl.send("WebAuthn.addVirtualAuthenticator", {"options": {
-                    "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
-                    "hasUserVerification": True, "isUserVerified": True,
-                    "automaticPresenceSimulation": False}})
-            except PWError as e:
-                # No authenticator means the door's own capability check cannot pass, so any
-                # "no request" from here would be about this browser, not the door. Say so.
-                fail("config", f"the drill could not attach a virtual authenticator: {e}")
+            # The authenticator has been attached since before the door rendered (the block above);
+            # there is nothing to add here, only the requests to read back.
             # The factor's own control and the control that raises the ceremony are two different
             # presses on this domain (measured: button:"FIDO Authenticator", then button:"Setup"),
             # and the first press does not change the URL -- so a probe that stopped after one press
@@ -501,11 +506,11 @@ with sync_playwright() as p:
             uvpa = page.evaluate(
                 "() => (window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)"
                 " ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable() : null")
-            presses, clicked = [], set()
+            presses, clicked, stale = [], set(), set()
             try:
-                shot0 = hashlib.sha256(page.screenshot()).hexdigest()[:8]
+                shot0 = prev_shot = hashlib.sha256(page.screenshot()).hexdigest()[:8]
             except PWError:
-                shot0 = "?"
+                shot0 = prev_shot = "?"
             trace.append(f"before any press: shot={shot0} url={page.url.split('?')[0]}")
 
             def rank(c):
@@ -518,12 +523,22 @@ with sync_playwright() as p:
                     return (1, factor_card)
                 return (9, 9)
 
-            for _ in range(4):
+            for _ in range(8):
                 here = [c for c in controls(page) if (str(c.get("name")), c.get("x"), c.get("y")) not in clicked]
                 here = [c for c in here if rank(c)[0] < 9]
-                if not here:
+                # A control the door renders disabled cannot act, so pressing it tests nothing; and
+                # a control that changed nothing when pressed is not the way forward either. Both
+                # are recorded rather than counted as the door refusing.
+                fresh = [c for c in here if str(c.get("name")) not in stale]
+                if fresh:
+                    here = fresh
+                live = [c for c in here if not c.get("off")]
+                if not live:
+                    trace.append(f"{len(presses) + 1}. the only control left for this factor is one "
+                                 f"the door renders disabled: " + "; ".join(
+                                     f"{c.get('tag')}:{str(c.get('name'))[:40]}" for c in here))
                     break
-                pick = sorted(here, key=rank)[0]
+                pick = sorted(live, key=rank)[0]
                 clicked.add((str(pick.get("name")), pick.get("x"), pick.get("y")))
                 # Press it where it is, with a real mouse: a trusted input at the control's own box,
                 # scrolled into view first, so it lands on the control that was chosen.
@@ -565,12 +580,16 @@ with sync_playwright() as p:
                              f"webauthn={len(webauthn_requests(page))}")
                 if webauthn_requests(page):
                     break
+                if shot != "?" and shot == prev_shot:
+                    stale.add(str(pick.get("name")))
+                prev_shot = shot
         except PWError:
             pass
         webauthn = webauthn_requests(page)
         pressed = " -> ".join(presses)
         offer = '{}:"{}"'.format(faceid_controls[0].get("tag"), faceid_controls[0].get("name"))
         if not webauthn:
+            now = controls(page)
             # The door's own markup, its own copy and the record of every press, written next to
             # the screenshot and uploaded with it: the next reader measures the door, not a story
             # about it, and needs no second run to see what the page was made of.
@@ -578,19 +597,23 @@ with sync_playwright() as p:
                 with open(os.environ.get("DRILL_SHOT", "/tmp/login-drill-home.png").replace(".png", ".dom.txt"), "w") as fh:
                     fh.write("url: " + page.url + "\n\npresses:\n" + "\n".join(trace)
                              + "\n\ncopy:\n" + safe(page_text(page)) + "\n\ncontrols:\n"
-                             + "\n".join('{}:"{}" at {},{} card="{}"\n    html={}\n    parent={}'.format(
-                                 c.get("tag"), c.get("name"), c.get("x"), c.get("y"),
-                                 c.get("card"), c.get("html"), c.get("parent")) for c in controls(page))
+                             + "\n".join('{}:"{}" at {},{} disabled={} card="{}"\n    html={}\n    parent={}'.format(
+                                 c.get("tag"), c.get("name"), c.get("x"), c.get("y"), bool(c.get("off")),
+                                 c.get("card"), c.get("html"), c.get("parent")) for c in now)
                              + "\n")
             except (OSError, TypeError):
                 pass
+            shut = [c for c in now if c.get("off") and rank(c)[0] < 9]
             fail("mfa",
                  f"the door shows the control {offer} for Face ID, but it is unusable: pressing "
                  f"{pressed or 'it'} produced no WebAuthn request on the "
                  f"{page.url.split('?')[0]} screen (the browser reports a platform authenticator:"
                  f" {uvpa}), so the founder cannot use the passkey enabled in "
-                 f"the domain. Controls the door does offer: {inventory()}. "
-                 f"The door's own copy: {safe(page_text(page))[:300]}")
+                 f"the domain. Controls the door does offer: {inventory()}."
+                 + ("; the door renders its own factor control disabled: "
+                    + ", ".join('{}:"{}"'.format(c.get("tag"), str(c.get("name"))[:40]) for c in shut)
+                    if shut else "")
+                 + f" The door's own copy: {safe(page_text(page))[:300]}")
         # A platform authenticator is Touch ID / Face ID; cross-platform is an external security
         # key. If the door only ever asks for a cross-platform one, this machine's biometrics are
         # never offered and saying "faceid=offered" would be the same false green as before.
@@ -614,19 +637,8 @@ with sync_playwright() as p:
     # without it, observe only -- enrolling creates a FIDO2 credential and a real one per
     # hour would hit the domain's maxEnrolledDevices cap.
     if ENROLL:
-        try:
-            client = ctx.new_cdp_session(page)
-            # navigator.credentials.create with a virtual authenticator (platform, UV preferred)
-            client.send("WebAuthn.enable", {"enableUI": False})
-            client.send("WebAuthn.addVirtualAuthenticator", {
-                "options": {
-                    "protocol": "ctap2", "transport": "internal",
-                    "hasResidentKey": True, "hasUserVerification": True,
-                    "isUserVerified": True, "automaticPresenceSimulation": True,
-                }
-            }, )
-        except PWError as e:
-            fail("mfa", f"Face ID option is offered but a virtual authenticator could not be attached: {e}")
+        # The authenticator was attached before the first navigation with presence simulation on,
+        # the way a person's Touch ID answers, so the ceremony below completes for real.
         try:
             page.locator("button:has-text('Face ID'), a:has-text('Face ID'), button:has-text('security key'), a:has-text('security key'), button:has-text('passkey'), a:has-text('passkey'), button:has-text('FIDO'), a:has-text('FIDO'), button:has-text('Continue'), a:has-text('Continue')").first.click(timeout=5000)
         except PWError:
