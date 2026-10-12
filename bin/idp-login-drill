@@ -83,7 +83,7 @@ export DRILL_SHOT="${DRILL_SHOT:-${TMPDIR:-/tmp}/login-drill-home.png}"
 # The password crosses into python as an environment variable only. It is never an argument, so
 # it never appears in ps, and the driver never prints it.
 "$PY" - <<'PYDRIVER'
-import os, re, sys, time
+import os, re, sys, time, hashlib
 from urllib.parse import urlparse
 
 USER = os.environ["DRILL_USER"]
@@ -193,6 +193,7 @@ def controls(page):
     # "offered" is answered with controls a visitor can press.
     js = """() => {
       const out = [];
+      const els = [];
       const nm = (el) => (el.getAttribute('aria-label') || el.getAttribute('title') ||
         (el.innerText || el.textContent || '').trim() || el.value || el.getAttribute('alt') || '').trim();
       const card = (el) => {
@@ -215,19 +216,30 @@ def controls(page):
           const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
           if (cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0) {
             const n = nm(el);
-            if (n) out.push({name: n.slice(0, 80), tag: el.tagName.toLowerCase(),
-              x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), card: card(el)});
+            if (n) {
+              el.setAttribute('data-drill-idx', String(els.length));
+              els.push(el);
+              out.push({name: n.slice(0, 80), tag: el.tagName.toLowerCase(), idx: els.length - 1,
+                x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), card: card(el),
+                html: (el.outerHTML || '').replace(/\\s+/g, ' ').slice(0, 300),
+                parent: el.parentElement ? (el.parentElement.tagName.toLowerCase() + ' ' +
+                  Array.from(el.parentElement.attributes || []).map((a) => a.name + '=' + a.value)
+                    .join(' ')).slice(0, 200) : ''});
+            }
           }
         }
         for (const el of root.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot);
       };
       walk(document.body);
+      window.__drillCtl = els;
       return out;
     }"""
     found = []
     for fr in page.frames:
         try:
-            found += fr.evaluate(js) or []
+            for c in fr.evaluate(js) or []:
+                c["frame"] = fr.url[:80]
+                found.append(c)
         except PWError:
             continue
     seen, uniq = set(), []
@@ -237,6 +249,26 @@ def controls(page):
             seen.add(k)
             uniq.append(c)
     return uniq
+
+
+SCROLL_JS = """(i) => {
+  // Put the control on screen and answer with where it now is. A phone viewport leaves the
+  // factor card below the fold, and a box measured in another frame is not a place this page
+  // can click -- both would press empty space and report the door as refusing.
+  const all = [];
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('[data-drill-idx]')) all.push(el);
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot);
+  };
+  walk(document.body);
+  const el = all.find((e) => e.getAttribute('data-drill-idx') === String(i)) ||
+             (window.__drillCtl || [])[i];
+  if (!el) return null;
+  el.scrollIntoView({block: 'center', inline: 'center'});
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};
+}"""
 
 
 def webauthn_requests(page):
@@ -442,7 +474,7 @@ with sync_playwright() as p:
     # With the UI suppressed and no virtual authenticator attached, a request can be recorded but
     # no credential can be created, so an observe-only run never burns an enrolment slot. Skipped
     # under DRILL_ENROLL=1, where the ceremony below is the proof and must not be disturbed.
-    presses, uvpa = [], None
+    presses, uvpa, trace = [], None, []
     if not ENROLL:
         try:
             # The domain asks the browser whether it HAS a platform authenticator before it offers
@@ -470,6 +502,11 @@ with sync_playwright() as p:
                 "() => (window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)"
                 " ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable() : null")
             presses, clicked = [], set()
+            try:
+                shot0 = hashlib.sha256(page.screenshot()).hexdigest()[:8]
+            except PWError:
+                shot0 = "?"
+            trace.append(f"before any press: shot={shot0} url={page.url.split('?')[0]}")
 
             def rank(c):
                 name, own = str(c.get("name", "")), str(c.get("card", ""))
@@ -488,14 +525,44 @@ with sync_playwright() as p:
                     break
                 pick = sorted(here, key=rank)[0]
                 clicked.add((str(pick.get("name")), pick.get("x"), pick.get("y")))
-                # Press it where it is, with a real mouse: a trusted input at the control's own
-                # box, which also reaches a control inside a shadow root.
+                # Press it where it is, with a real mouse: a trusted input at the control's own box,
+                # scrolled into view first, so it lands on the control that was chosen.
+                pt = None
+                for fr in page.frames:
+                    if pick.get("frame") and fr.url[:80] != pick["frame"]:
+                        continue
+                    try:
+                        pt = fr.evaluate(SCROLL_JS, int(pick.get("idx", -1)))
+                    except (PWError, ValueError, TypeError):
+                        pt = None
+                    if pt:
+                        break
+                if not pt:
+                    trace.append(f"{len(presses) + 1}. could not reach {str(pick.get('name'))[:40]!r} "
+                                 f"to press it (idx={pick.get('idx')}, frame={pick.get('frame')})")
+                    break
                 try:
-                    page.mouse.click(int(pick["x"]), int(pick["y"]))
+                    page.mouse.click(int(pt["x"]), int(pt["y"]))
                 except (PWError, KeyError, TypeError, ValueError):
                     break
                 presses.append(str(pick.get("name"))[:40])
                 page.wait_for_timeout(2000 if len(presses) > 1 else 1500)
+                # Prove the press LANDED, never assume it: a page that does not change after a
+                # press means the input missed its target, and a verdict read from there would be
+                # about the instrument, not the door (2026-10-12: two presses, byte-identical
+                # screen, and no way to tell which of the two had happened).
+                try:
+                    active = page.evaluate("() => { const a = document.activeElement; return a ? a.tagName"
+                                           " + ':' + (a.innerText || a.value || '').slice(0, 30) : 'none'; }")
+                except PWError:
+                    active = "?"
+                try:
+                    shot = hashlib.sha256(page.screenshot()).hexdigest()[:8]
+                except PWError:
+                    shot = "?"
+                trace.append(f"{len(presses)}. pressed {str(pick.get('name'))[:40]!r} at "
+                             f"{pt['x']},{pt['y']} -> active={active} shot={shot} "
+                             f"webauthn={len(webauthn_requests(page))}")
                 if webauthn_requests(page):
                     break
         except PWError:
@@ -504,6 +571,19 @@ with sync_playwright() as p:
         pressed = " -> ".join(presses)
         offer = '{}:"{}"'.format(faceid_controls[0].get("tag"), faceid_controls[0].get("name"))
         if not webauthn:
+            # The door's own markup, its own copy and the record of every press, written next to
+            # the screenshot and uploaded with it: the next reader measures the door, not a story
+            # about it, and needs no second run to see what the page was made of.
+            try:
+                with open(os.environ.get("DRILL_SHOT", "/tmp/login-drill-home.png").replace(".png", ".dom.txt"), "w") as fh:
+                    fh.write("url: " + page.url + "\n\npresses:\n" + "\n".join(trace)
+                             + "\n\ncopy:\n" + safe(page_text(page)) + "\n\ncontrols:\n"
+                             + "\n".join('{}:"{}" at {},{} card="{}"\n    html={}\n    parent={}'.format(
+                                 c.get("tag"), c.get("name"), c.get("x"), c.get("y"),
+                                 c.get("card"), c.get("html"), c.get("parent")) for c in controls(page))
+                             + "\n")
+            except (OSError, TypeError):
+                pass
             fail("mfa",
                  f"the door shows the control {offer} for Face ID, but it is unusable: pressing "
                  f"{pressed or 'it'} produced no WebAuthn request on the "

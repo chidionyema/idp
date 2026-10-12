@@ -85,7 +85,9 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: login-drill-home
-          path: ${{ runner.temp }}/login-drill-home.png
+          path: |
+            ${{ runner.temp }}/login-drill-home.png
+            ${{ runner.temp }}/login-drill-home.dom.txt
           if-no-files-found: warn
           retention-days: 14
       - name: the verdict is on the run summary, pass or fail
