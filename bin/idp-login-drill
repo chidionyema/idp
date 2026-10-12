@@ -350,6 +350,34 @@ with sync_playwright() as p:
                        f"rendered, so its own capability check cannot pass and any refusal would "
                        f"be this browser's, not the door's: {e}")
 
+    # The door's own data: its SPA states what it will offer in the payloads it fetches, and a
+    # control the door disables is explained by that payload or not at all.
+    seen = []
+
+    def note_response(resp):
+        try:
+            if resp.request.resource_type in ("xhr", "fetch") and len(seen) < 60:
+                seen.append(resp)
+        except PWError:
+            pass
+
+    page.on("response", note_response)
+
+    def press(c):
+        # Scroll the chosen control into view and press it at the box it then occupies, in the
+        # frame it belongs to; answer where it was pressed, or None if it could not be reached.
+        for fr in page.frames:
+            if c.get("frame") and fr.url[:80] != c["frame"]:
+                continue
+            try:
+                p2 = fr.evaluate(SCROLL_JS, int(c.get("idx", -1)))
+            except (PWError, ValueError, TypeError):
+                p2 = None
+            if p2:
+                page.mouse.click(int(p2["x"]), int(p2["y"]))
+                return p2
+        return None
+
     # 1. the door must hand an anonymous visitor to the identity domain, not serve the catalogue
     try:
         page.goto(HOME, wait_until="domcontentloaded")
@@ -542,16 +570,7 @@ with sync_playwright() as p:
                 clicked.add((str(pick.get("name")), pick.get("x"), pick.get("y")))
                 # Press it where it is, with a real mouse: a trusted input at the control's own box,
                 # scrolled into view first, so it lands on the control that was chosen.
-                pt = None
-                for fr in page.frames:
-                    if pick.get("frame") and fr.url[:80] != pick["frame"]:
-                        continue
-                    try:
-                        pt = fr.evaluate(SCROLL_JS, int(pick.get("idx", -1)))
-                    except (PWError, ValueError, TypeError):
-                        pt = None
-                    if pt:
-                        break
+                pt = press(pick)
                 if not pt:
                     trace.append(f"{len(presses) + 1}. could not reach {str(pick.get('name'))[:40]!r} "
                                  f"to press it (idx={pick.get('idx')}, frame={pick.get('frame')})")
@@ -583,6 +602,19 @@ with sync_playwright() as p:
                 if shot != "?" and shot == prev_shot:
                     stale.add(str(pick.get("name")))
                 prev_shot = shot
+            # Which factors the door itself will start. A control that is live for the Mobile App
+            # card and dead for the FIDO card is the door's own decision about this factor, and a
+            # control dead for both is not about WebAuthn at all -- so measure both, and never press
+            # a control the door has disabled.
+            for card_name in ("Mobile App", "FIDO Authenticator"):
+                card = [c for c in controls(page) if str(c.get("name")) == card_name and not c.get("off")]
+                if not card:
+                    continue
+                if press(card[0]):
+                    page.wait_for_timeout(1500)
+                    setup = [c for c in controls(page) if str(c.get("name")) == "Setup"]
+                    trace.append("panel after selecting {!r}: {}".format(card_name, "; ".join(
+                        "Setup disabled={}".format(bool(c.get("off"))) for c in setup) or "no Setup control"))
         except PWError:
             pass
         webauthn = webauthn_requests(page)
@@ -600,6 +632,9 @@ with sync_playwright() as p:
                              + "\n".join('{}:"{}" at {},{} disabled={} card="{}"\n    html={}\n    parent={}'.format(
                                  c.get("tag"), c.get("name"), c.get("x"), c.get("y"), bool(c.get("off")),
                                  c.get("card"), c.get("html"), c.get("parent")) for c in now)
+                             + "\n\napi:\n" + "\n".join(
+                                 "{} {}\n    {}".format(r.status, r.url, safe(r.text())[:600])
+                                 for r in seen if safe(r.headers.get("content-type", "")).find("json") >= 0)
                              + "\n")
             except (OSError, TypeError):
                 pass
