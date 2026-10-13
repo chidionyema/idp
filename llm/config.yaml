@@ -381,7 +381,7 @@ model_list:
   # --- voice: the Fleet page's ears and mouth, behind the router so no service holds a vendor key.
   # Measured 2026-09-26 with this key: whisper-large-v3-turbo transcribed a 3s question in 0.19-0.24s,
   # where the laptop's local whisper took 5-20s. Orpheus needs the org admin to accept its terms once
-  # (console.groq.com playground); until then voice-tts answers 400 and the backend speaks locally.
+  # (console.groq.com playground); until then voice-tts answers 400 and falls back to voice-tts-backup.
   # voice: the brain the founder's spoken turn thinks with (fleetview VOICE_ROUTER_MODEL=voice). Measured
   # 2026-09-30 over 331 turns: first token p50 7.6s -- this single Groq deployment also carried the film
   # director and the newsroom anchor (~800 calls/hour at 01:00 with nobody watching), 78% of voice calls
@@ -475,6 +475,19 @@ model_list:
       model: openai/canopylabs/orpheus-v1-english
       api_base: https://api.groq.com/openai/v1
       api_key: os.environ/GROQ_API_KEY_3
+      timeout: 20
+    model_info:
+      mode: audio_speech
+  # voice-tts-backup: the mouth when Groq will not speak. On 2026-10-14 Groq answered every Orpheus
+  # call 400 `model_terms_required`, voice-tts had no fallback, and the face was silent (502 on every
+  # /voice/say). MiniMax T2A v2 is a different vendor on a key the router already holds; measured
+  # 2026-10-14 from this pod, a clause came back as RIFF WAV in 1.2-2.3s. MiniMax does not know
+  # Groq's voice names ("hannah" -> 2054 voice id not exist), so voice_remap.py (callbacks below)
+  # gives it a MiniMax voice of the same register after the router picks this deployment.
+  - model_name: voice-tts-backup
+    litellm_params:
+      model: minimax/speech-02-turbo
+      api_key: os.environ/MINIMAX_API_KEY
       timeout: 20
     model_info:
       mode: audio_speech
@@ -739,6 +752,7 @@ router_settings:
     # died with "no healthy deployments for model_group=voice" and /readyz sat at 503. A
     # role, not a vendor: it rides the `fast` pool and then the floor above.
     - voice: [narrate, fast, groq]
+    - voice-tts: [voice-tts-backup]
     # narrate has its own templates in voice-router; a hop to the floor is all it gets, never a paid lane.
     - narrate: [groq]
 
@@ -783,7 +797,7 @@ litellm_settings:
   # efficiency_gateway runs first so the ceiling measures the request it actually sends. On the
   # claude-* lane it is append-stable (prompt cache intact) and records per call what each step
   # did and what Anthropic billed: `bin/estate-efficiency-report --follow`.
-  callbacks: ["otel", "efficiency_gateway.proxy_handler_instance", "request_ceiling.proxy_handler_instance", "anthropic_beta_passthrough.proxy_handler_instance", "lane_registry.proxy_handler_instance", "route_table.proxy_handler_instance"]
+  callbacks: ["otel", "efficiency_gateway.proxy_handler_instance", "request_ceiling.proxy_handler_instance", "anthropic_beta_passthrough.proxy_handler_instance", "lane_registry.proxy_handler_instance", "route_table.proxy_handler_instance", "voice_remap.proxy_handler_instance"]
   drop_params: true
   # Never log the prompt or the completion body. Spans carry model, latency, tokens and
   # cost — which is what an audit trail needs — and not the content of a customer's
