@@ -296,6 +296,18 @@ def _last_line(s: str) -> str:
     return ""
 
 
+def _spoken_result(s: str) -> str:
+    # An intent that answers in JSON (ci-status) ends on "}", which is not an answer: say its
+    # "summary" sentence instead (2026-10-13).
+    try:
+        body = json.loads(s)
+    except ValueError:
+        return _last_line(s)
+    if isinstance(body, dict) and isinstance(body.get("summary"), str):
+        return body["summary"][:160]
+    return _last_line(s)
+
+
 def executor() -> str | None:
     exe = os.path.expanduser(
         os.environ.get("ESTATE_EXECUTE") or "~/.estate/bin/estate-execute"
@@ -379,7 +391,7 @@ def execute(intent: str) -> tuple[str, str, int | None, int]:
         return ("error", f"{_spoken(intent)} could not start.", None, dur)
     dur = int((time.monotonic() - t0) * 1000)
     if proc.returncode == 0:
-        return ("ok", _last_line(proc.stdout) or f"{_spoken(intent)} done.", 0, dur)
+        return ("ok", _spoken_result(proc.stdout) or f"{_spoken(intent)} done.", 0, dur)
     last = _last_line(proc.stderr) or _last_line(proc.stdout)
     text = (
         f"{_spoken(intent)} failed. {last}" if last else f"{_spoken(intent)} failed."
