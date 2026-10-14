@@ -58,8 +58,10 @@ class InMemoryApprovalStore:
         ]
         if not matches:
             return None
+
         def _is_live(t: ApprovalTicket) -> bool:
             return t.expires_at > now_ms
+
         best = (
             next((t for t in matches if t.status == "approved" and _is_live(t)), None)
             or next((t for t in matches if t.status == "pending" and _is_live(t)), None)
