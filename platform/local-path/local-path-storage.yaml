@@ -86,10 +86,21 @@ spec:
         app: local-path-provisioner
     spec:
       serviceAccountName: local-path-provisioner-service-account
+      # Added to upstream v0.0.31 (security-scan, KSV-0014/KSV-0118): the provisioner only talks to
+      # the API server and reads its ConfigMap; the node-disk work is done by the helper pod below.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: local-path-provisioner
           image: rancher/local-path-provisioner:v0.0.31
           imagePullPolicy: IfNotPresent
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
           command:
             - local-path-provisioner
             - --debug
