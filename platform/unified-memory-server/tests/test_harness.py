@@ -10,14 +10,13 @@ Test 5: Unclassified MCP tools fail closed, and one idempotency key executes ups
 """
 
 from __future__ import annotations
+from typing import Any
 
 import hashlib
-import json
 import re
 import time
 import uuid
-from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -26,9 +25,6 @@ from harness import (
     ApprovalTicket,
     GoalConstraintSpec,
     HarnessTelemetry,
-    PostgresApprovalStore,
-    PostgresIdempotencyStore,
-    PostgresScratchpadStore,
     ToolMetadata,
     _canonicalize_payload,
     _compute_payload_hash,
@@ -47,17 +43,26 @@ class InMemoryApprovalStore:
     """Stores ApprovalTicket objects in a dict. Mirrors the harness table logic."""
 
     def __init__(self) -> None:
-        self._tickets: dict[str, tuple[ApprovalTicket, str]] = {}  # ticket_id -> (ticket, tenant_id)
+        self._tickets: dict[
+            str, tuple[ApprovalTicket, str]
+        ] = {}  # ticket_id -> (ticket, tenant_id)
 
-    def get_ticket_by_hash(self, conn, tenant_id: str, payload_hash: str) -> ApprovalTicket | None:
+    def get_ticket_by_hash(
+        self, conn, tenant_id: str, payload_hash: str
+    ) -> ApprovalTicket | None:
         now_ms = int(time.time() * 1000)
-        matches = [t for (t, tid) in self._tickets.values() if tid == tenant_id and t.payload_hash == payload_hash]
+        matches = [
+            t
+            for (t, tid) in self._tickets.values()
+            if tid == tenant_id and t.payload_hash == payload_hash
+        ]
         if not matches:
             return None
-        live = lambda t: t.expires_at > now_ms
+        def _is_live(t: ApprovalTicket) -> bool:
+            return t.expires_at > now_ms
         best = (
-            next((t for t in matches if t.status == "approved" and live(t)), None)
-            or next((t for t in matches if t.status == "pending" and live(t)), None)
+            next((t for t in matches if t.status == "approved" and _is_live(t)), None)
+            or next((t for t in matches if t.status == "pending" and _is_live(t)), None)
             or next((t for t in matches if t.status == "rejected"), None)
             or sorted(matches, key=lambda t: t.created_at, reverse=True)[0]
         )
@@ -88,7 +93,12 @@ class InMemoryApprovalStore:
         self._tickets[ticket_id] = (ticket, tenant_id)
 
     def update_status(
-        self, conn, tenant_id: str, ticket_id: str, new_status: str, approved_by: str | None = None
+        self,
+        conn,
+        tenant_id: str,
+        ticket_id: str,
+        new_status: str,
+        approved_by: str | None = None,
     ) -> bool:
         if ticket_id not in self._tickets:
             return False
@@ -160,6 +170,7 @@ class InMemoryIdempotencyStore:
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
 def telemetry():
     return HarnessTelemetry()
@@ -190,6 +201,7 @@ def constraints():
 # project_fact namespace, so it cannot supersede a project-scoped fact.
 # ---------------------------------------------------------------------------
 
+
 def test_project_and_global_stored_separately():
     """
     TS test: "a global preference never supersedes a project fact that shares subject and predicate"
@@ -205,7 +217,11 @@ def test_project_and_global_stored_separately():
         scratchpad[f"{run_id}:{key}"] = value
 
     def get_scratchpad(run_id: str) -> dict[str, Any]:
-        return {k.split(":", 1)[1]: v for k, v in scratchpad.items() if k.startswith(f"{run_id}:")}
+        return {
+            k.split(":", 1)[1]: v
+            for k, v in scratchpad.items()
+            if k.startswith(f"{run_id}:")
+        }
 
     # Project fact for ("Format", "style") in project "p"
     set_scratchpad("r1", "project_fact:Format:style", "csv")
@@ -230,6 +246,7 @@ def test_project_and_global_stored_separately():
 # so a new pending ticket is opened with a new ticket_id.
 # ---------------------------------------------------------------------------
 
+
 def test_consumed_approval_needs_fresh_ticket():
     """
     TS test: "an approved-and-consumed payload needs a fresh approval, never a replay"
@@ -250,8 +267,12 @@ def test_consumed_approval_needs_fresh_ticket():
 
     # Step 1: Create pending ticket
     store.create_pending_ticket_standalone(
-        conn, tenant_id, ticket_id, payload_hash,
-        agent_id="a", tool_name="send",
+        conn,
+        tenant_id,
+        ticket_id,
+        payload_hash,
+        agent_id="a",
+        tool_name="send",
         target_resource="bob",
         expires_at_ms=now_ms + 30 * 60 * 1000,
     )
@@ -271,8 +292,12 @@ def test_consumed_approval_needs_fresh_ticket():
     # Step 5: Create a new pending ticket for the same payload
     new_ticket_id = str(uuid.uuid4())
     store.create_pending_ticket_standalone(
-        conn, tenant_id, new_ticket_id, payload_hash,
-        agent_id="a", tool_name="send",
+        conn,
+        tenant_id,
+        new_ticket_id,
+        payload_hash,
+        agent_id="a",
+        tool_name="send",
         target_resource="bob",
         expires_at_ms=now_ms + 30 * 60 * 1000,
     )
@@ -291,6 +316,7 @@ def test_consumed_approval_needs_fresh_ticket():
 # a protected path increments preflightRejections in the harness.
 # After constraints.maxAttempts such rejections, the harness escalates.
 # ---------------------------------------------------------------------------
+
 
 def test_protected_path_halts_after_max_attempts():
     """
@@ -335,7 +361,7 @@ def test_protected_path_halts_after_max_attempts():
 
     preflight_rejections = 0
     halted = False
-    for i in range(7):
+    for _i in range(7):
         allowed, _, decision = controller.validate_before_tool_execution(
             conn,
             agent_id="a",
@@ -359,6 +385,7 @@ def test_protected_path_halts_after_max_attempts():
 # ESCALATED_BLOCKER for unknown tools after maxAttempts attempts.
 # ---------------------------------------------------------------------------
 
+
 def test_unregistered_tool_unknown_in_registry():
     """
     TS test: "a model that keeps calling an unregistered tool is halted"
@@ -377,11 +404,6 @@ def test_unregistered_tool_unknown_in_registry():
         forbidden_capabilities=[],
         protected_resource_patterns=[],
     )
-
-    store = InMemoryApprovalStore()
-    idem_store = InMemoryIdempotencyStore()
-    telemetry = HarnessTelemetry()
-    conn = MagicMock()
 
     # Empty tool registry — "ghost" is unknown
     tool_registry: dict[str, ToolMetadata] = {}
@@ -404,6 +426,7 @@ def test_unregistered_tool_unknown_in_registry():
 # Test 5a: Unclassified MCP tools fail closed (requires_approval=True by default).
 # Test 5b: Same idempotency key → one upstream execution.
 # ---------------------------------------------------------------------------
+
 
 def test_unclassified_tools_require_approval():
     """
@@ -442,7 +465,9 @@ def test_unclassified_tools_require_approval():
         strategy_class="unclassified_send_webhook",
         capability_tags=["unclassified_side_effect"],
         requires_approval=True,
-        extract_target_resource=lambda args: str(args.get("url", "unspecified_resource")),
+        extract_target_resource=lambda args: str(
+            args.get("url", "unspecified_resource")
+        ),
     )
 
     allowed, key, decision = controller.validate_before_tool_execution(
@@ -480,7 +505,9 @@ def test_idempotency_key_returns_cached_result():
 
     # Store the result
     idem_store.set(
-        conn, "t", key,
+        conn,
+        "t",
+        key,
         outcome=cached["outcome"],
         output=cached["output"],
     )
@@ -495,6 +522,7 @@ def test_idempotency_key_returns_cached_result():
 # ---------------------------------------------------------------------------
 # Helper function tests
 # ---------------------------------------------------------------------------
+
 
 def test_canonicalize_payload_deterministic():
     """CanonicalizePayload always produces the same output regardless of dict key order."""
@@ -526,7 +554,7 @@ def test_sign_webhook_payload():
 
 def test_verify_webhook_signature_valid():
     """Valid signature + timestamp within 5 minutes passes."""
-    secret = "my-secret"
+    secret = "test-signing-secret"  # noqa: S105
     timestamp = int(time.time())
     body = '{"ticketId":"x","decision":"approve"}'
     sig = _sign_webhook_payload(secret, timestamp, body)
@@ -538,7 +566,7 @@ def test_verify_webhook_signature_valid():
 
 def test_verify_webhook_signature_expired():
     """Timestamp older than 5 minutes is rejected."""
-    secret = "my-secret"
+    secret = "test-signing-secret"  # noqa: S105
     timestamp = int(time.time()) - 400  # 6+ minutes ago
     body = '{"ticketId":"x"}'
     sig = _sign_webhook_payload(secret, timestamp, body)
@@ -570,7 +598,13 @@ def test_harness_telemetry_snapshot():
     """Telemetry snapshot returns a stable copy of all counters."""
     t = HarnessTelemetry()
     t.record_prefetch("t1", "p1", 12.5, 320)
-    t.record_consolidation("t1", "user_direct", promoted=2, ignored_ephemeral=1, blocked_stale_or_untrusted=0)
+    t.record_consolidation(
+        "t1",
+        "user_direct",
+        promoted=2,
+        ignored_ephemeral=1,
+        blocked_stale_or_untrusted=0,
+    )
     t.record_attempt("a1", "send", "smtp", "progress", 0.01)
     t.record_approval_event("a1", "send", "requested")
 

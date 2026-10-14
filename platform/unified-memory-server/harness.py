@@ -194,7 +194,9 @@ class HarnessRunResult:
     status: str  # "COMPLETED" | "NEEDS_CLARIFICATION" | "AWAITING_APPROVAL" | "ESCALATED_BLOCKER"
     response_text: str
     decision: FocusPolicyDecision
-    memory_stats: dict[str, int]  # promoted, ignored_ephemeral, blocked_stale_or_untrusted
+    memory_stats: dict[
+        str, int
+    ]  # promoted, ignored_ephemeral, blocked_stale_or_untrusted
 
 
 # ---------------------------------------------------------------------------
@@ -256,14 +258,22 @@ class TelemetrySnapshot:
     facts_archived: int = 0
     attempts_by_outcome: dict[str, int] = field(
         default_factory=lambda: {
-            "progress": 0, "blocked": 0, "failed": 0, "needs_info": 0, "done": 0
+            "progress": 0,
+            "blocked": 0,
+            "failed": 0,
+            "needs_info": 0,
+            "done": 0,
         }
     )
     strategy_pivots: int = 0
     circuit_breaker_trips: int = 0
     approval_events: dict[str, int] = field(
         default_factory=lambda: {
-            "requested": 0, "approved": 0, "rejected": 0, "consumed": 0, "replay_or_hash_blocked": 0
+            "requested": 0,
+            "approved": 0,
+            "rejected": 0,
+            "consumed": 0,
+            "replay_or_hash_blocked": 0,
         }
     )
     total_cost_usd: float = 0.0
@@ -294,15 +304,17 @@ class HarnessTelemetry:
             return result
         except Exception as exc:
             span.record_exception(exc)
-            span.set_status(
-                trace.Status(trace.StatusCode.ERROR, str(exc))
-            )
+            span.set_status(trace.Status(trace.StatusCode.ERROR, str(exc)))
             raise
         finally:
             span.end()
 
     def record_prefetch(
-        self, tenant_id: str, project_id: Optional[str], duration_ms: float, estimated_tokens: int
+        self,
+        tenant_id: str,
+        project_id: Optional[str],
+        duration_ms: float,
+        estimated_tokens: int,
     ) -> None:
         self._state.prefetch_count += 1
         self._state.last_brief_tokens = estimated_tokens
@@ -384,7 +396,9 @@ class HarnessTelemetry:
 class PostgresIdempotencyStore:
     """harness_idempotency table: idempotency_key -> outcome, output, error_code, error_summary."""
 
-    def get(self, conn, tenant_id: str, idempotency_key: str) -> Optional[dict[str, Any]]:
+    def get(
+        self, conn, tenant_id: str, idempotency_key: str
+    ) -> Optional[dict[str, Any]]:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT outcome, output, error_code, error_summary FROM harness_idempotency "
@@ -413,7 +427,14 @@ class PostgresIdempotencyStore:
                 "ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET "
                 "outcome = EXCLUDED.outcome, output = EXCLUDED.output, "
                 "error_code = EXCLUDED.error_code, error_summary = EXCLUDED.error_summary",
-                (tenant_id, idempotency_key, outcome, output, error_code, error_summary),
+                (
+                    tenant_id,
+                    idempotency_key,
+                    outcome,
+                    output,
+                    error_code,
+                    error_summary,
+                ),
             )
 
 
@@ -425,7 +446,6 @@ class PostgresApprovalStore:
     ) -> Optional[ApprovalTicket]:
         """Return the live ticket to act on: live approved > live pending > rejected > newest."""
         with conn.cursor() as cur:
-            now = datetime.now(timezone.utc)
             cur.execute(
                 "SELECT ticket_id, tenant_id, payload_hash, agent_id, tool_name, target_resource, "
                 "status, approved_by, expires_at, created_at "
@@ -457,7 +477,9 @@ class PostgresApprovalStore:
                 approved_by=row["approved_by"],
             )
 
-    def create_pending_ticket(self, conn, ticket: ApprovalTicket, resume_data: Optional[dict]) -> None:
+    def create_pending_ticket(
+        self, conn, ticket: ApprovalTicket, resume_data: Optional[dict]
+    ) -> None:
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO approval_tickets "
@@ -610,9 +632,7 @@ class PostgresScratchpadStore:
         value: Any,
         ttl_seconds: int = 3600,
     ) -> None:
-        expires_at = datetime.fromtimestamp(
-            time.time() + ttl_seconds, tz=timezone.utc
-        )
+        expires_at = datetime.fromtimestamp(time.time() + ttl_seconds, tz=timezone.utc)
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO harness_scratchpad (tenant_id, run_id, key, value, expires_at) "
@@ -687,8 +707,14 @@ class PostgresCortexAdapter:
                     object=row.get("content", ""),
                     artifact_uri=None,
                     artifact_version_hash=None,
-                    source_event_at=int(row.get("valid_from", datetime.now(timezone.utc)).timestamp() * 1000),
-                    ingested_at=int(row.get("updated_at", datetime.now(timezone.utc)).timestamp() * 1000),
+                    source_event_at=int(
+                        row.get("valid_from", datetime.now(timezone.utc)).timestamp()
+                        * 1000
+                    ),
+                    ingested_at=int(
+                        row.get("updated_at", datetime.now(timezone.utc)).timestamp()
+                        * 1000
+                    ),
                     provenance=row.get("provenance", {}).get("source", "user_direct"),
                     confidence=1.0,
                     recurrence_count=1,
@@ -715,9 +741,7 @@ def _canonicalize_payload(value: Any) -> str:
         return "[" + ",".join(_canonicalize_payload(v) for v in value) + "]"
     if isinstance(value, dict):
         keys = sorted(value.keys())
-        entries = [
-            f"{json.dumps(k)}:{_canonicalize_payload(value[k])}" for k in keys
-        ]
+        entries = [f"{json.dumps(k)}:{_canonicalize_payload(value[k])}" for k in keys]
         return "{" + ",".join(entries) + "}"
     return json.dumps(value)
 
@@ -769,8 +793,8 @@ class ActiveFocusController:
                 decision = FocusPolicyDecision(
                     action="SWITCH_STRATEGY",
                     locked_strategy_classes=sorted(self._locked_strategy_classes),
-                    coaching_directive=f"CONSTRAINT BLOCKED: Tool \"{tool.tool_name}\" uses forbidden "
-                    f"capability \"{tag}\". Achieve the goal without mutating protected constraints.",
+                    coaching_directive=f'CONSTRAINT BLOCKED: Tool "{tool.tool_name}" uses forbidden '
+                    f'capability "{tag}". Achieve the goal without mutating protected constraints.',
                 )
                 return False, None, decision
 
@@ -780,7 +804,7 @@ class ActiveFocusController:
                 decision = FocusPolicyDecision(
                     action="SWITCH_STRATEGY",
                     locked_strategy_classes=sorted(self._locked_strategy_classes),
-                    coaching_directive=f"PROTECTED RESOURCE BLOCKED: \"{target_resource}\" matches "
+                    coaching_directive=f'PROTECTED RESOURCE BLOCKED: "{target_resource}" matches '
                     f"a protected resource rule. Fix the underlying implementation instead.",
                 )
                 return False, None, decision
@@ -790,19 +814,27 @@ class ActiveFocusController:
             decision = FocusPolicyDecision(
                 action="SWITCH_STRATEGY",
                 locked_strategy_classes=sorted(self._locked_strategy_classes),
-                coaching_directive=f"STRATEGY LOCKED: Strategy class \"{tool.strategy_class}\" "
+                coaching_directive=f'STRATEGY LOCKED: Strategy class "{tool.strategy_class}" '  # noqa: S608
                 "has already failed repeatedly in this run. Select a tool from a different strategy class.",
             )
             return False, None, decision
 
         # 4. Approval gate for consequential tools
-        payload_hash = _compute_payload_hash(agent_id, tool.tool_name, target_resource, args)
+        payload_hash = _compute_payload_hash(
+            agent_id, tool.tool_name, target_resource, args
+        )
         now_ms = int(time.time() * 1000)
 
         if tool.requires_approval:
-            existing = self._approval_store.get_ticket_by_hash(conn, self._constraints.tenant_id, payload_hash)
+            existing = self._approval_store.get_ticket_by_hash(
+                conn, self._constraints.tenant_id, payload_hash
+            )
 
-            if existing is None or existing.expires_at <= now_ms or existing.status in ("consumed", "expired"):
+            if (
+                existing is None
+                or existing.expires_at <= now_ms
+                or existing.status in ("consumed", "expired")
+            ):
                 new_ticket = ApprovalTicket(
                     ticket_id=f"appr_{uuid.uuid4().hex}",
                     payload_hash=payload_hash,
@@ -823,26 +855,32 @@ class ActiveFocusController:
                     new_ticket.target_resource,
                     new_ticket.expires_at,
                 )
-                self._telemetry.record_approval_event(agent_id, tool.tool_name, "requested")
+                self._telemetry.record_approval_event(
+                    agent_id, tool.tool_name, "requested"
+                )
                 decision = FocusPolicyDecision(
                     action="AWAIT_APPROVAL",
                     ticket=new_ticket,
-                    reason=f"Consequential action \"{tool.tool_name}\" targeting \"{target_resource}\" "
+                    reason=f'Consequential action "{tool.tool_name}" targeting "{target_resource}" '
                     f"requires explicit approval bound to payload hash {payload_hash[:12]}.",
                 )
                 return False, None, decision
 
             if existing.status == "rejected":
-                self._telemetry.record_approval_event(agent_id, tool.tool_name, "rejected")
+                self._telemetry.record_approval_event(
+                    agent_id, tool.tool_name, "rejected"
+                )
                 decision = FocusPolicyDecision(
                     action="HALT_ESCALATE",
-                    reason=f"User rejected consequential action \"{tool.tool_name}\" on \"{target_resource}\".",
+                    reason=f'User rejected consequential action "{tool.tool_name}" on "{target_resource}".',
                     attempt_ledger=self._ledger.copy(),
                 )
                 return False, None, decision
 
             if existing.status != "approved":
-                self._telemetry.record_approval_event(agent_id, tool.tool_name, "requested")
+                self._telemetry.record_approval_event(
+                    agent_id, tool.tool_name, "requested"
+                )
                 decision = FocusPolicyDecision(
                     action="AWAIT_APPROVAL",
                     ticket=existing,
@@ -851,9 +889,13 @@ class ActiveFocusController:
                 return False, None, decision
 
             # Single-use consumption: CAS against 'approved' status
-            consumed = self._approval_store.consume_ticket(conn, self._constraints.tenant_id, existing.ticket_id)
+            consumed = self._approval_store.consume_ticket(
+                conn, self._constraints.tenant_id, existing.ticket_id
+            )
             if not consumed:
-                self._telemetry.record_approval_event(agent_id, tool.tool_name, "replay_or_hash_blocked")
+                self._telemetry.record_approval_event(
+                    agent_id, tool.tool_name, "replay_or_hash_blocked"
+                )
                 decision = FocusPolicyDecision(
                     action="HALT_ESCALATE",
                     reason=f"Approval ticket {existing.ticket_id} was already consumed by a concurrent worker.",
@@ -952,14 +994,16 @@ class ActiveFocusController:
         failures_in_class = sum(
             1
             for a in self._ledger
-            if a.strategy_class == strategy_class
-            and a.outcome in ("failed", "blocked")
+            if a.strategy_class == strategy_class and a.outcome in ("failed", "blocked")
         )
 
         if failures_in_class >= self._constraints.max_same_strategy_failures:
             self._locked_strategy_classes.add(strategy_class)
             self._telemetry.record_strategy_pivot(
-                agent_id, strategy_class, len(available_strategy_classes or []) - len(self._locked_strategy_classes)
+                agent_id,
+                strategy_class,
+                len(available_strategy_classes or [])
+                - len(self._locked_strategy_classes),
             )
 
         remaining = [
@@ -985,7 +1029,7 @@ class ActiveFocusController:
                 action="SWITCH_STRATEGY",
                 locked_strategy_classes=sorted(self._locked_strategy_classes),
                 coaching_directive=(
-                    f"ACTIVE FOCUS PIVOT REQUIRED: Strategy class \"{strategy_class}\" "
+                    f'ACTIVE FOCUS PIVOT REQUIRED: Strategy class "{strategy_class}" '
                     f"failed {failures_in_class} times "
                     f"(latest error: {error_summary or 'unknown'}). "
                     f"Locked classes: [{', '.join(sorted(self._locked_strategy_classes))}]. "
@@ -996,7 +1040,7 @@ class ActiveFocusController:
 
         return FocusPolicyDecision(
             action="CONTINUE",
-            coaching_directive=f"Previous attempt on \"{tool_name}\" returned {outcome} "
+            coaching_directive=f'Previous attempt on "{tool_name}" returned {outcome} '
             f"({error_summary or 'error'}). Adjust parameters or switch strategy if the root cause persists.",
         )
 
@@ -1069,10 +1113,14 @@ class ActiveMemoryEngine:
 
         lines: list[str] = []
         estimated_tokens = 0
-        for score, fact in ranked:
+        for _score, fact in ranked:
             artifact_tag = (
                 f" [Artifact: {fact.artifact_uri}"
-                + (f"@{fact.artifact_version_hash[:8]}" if fact.artifact_version_hash else "")
+                + (
+                    f"@{fact.artifact_version_hash[:8]}"
+                    if fact.artifact_version_hash
+                    else ""
+                )
                 + "]"
                 if fact.artifact_uri
                 else ""
@@ -1107,7 +1155,9 @@ class ActiveMemoryEngine:
             )
 
         duration_ms = (time.time() - t0) * 1000
-        self._telemetry.record_prefetch(tenant_id, project_id, duration_ms, estimated_tokens)
+        self._telemetry.record_prefetch(
+            tenant_id, project_id, duration_ms, estimated_tokens
+        )
         return brief, estimated_tokens
 
     def consolidate_turn_candidates(
@@ -1124,7 +1174,6 @@ class ActiveMemoryEngine:
         promoted = 0
         ignored_ephemeral = 0
         blocked_stale_or_untrusted = 0
-        now_ms = int(time.time() * 1000)
 
         for candidate in candidates:
             # Rule A: Ephemeral turn — stay in scratchpad
@@ -1141,16 +1190,26 @@ class ActiveMemoryEngine:
                 continue
 
             # Rule B: Untrusted external cannot write global preferences
-            if provenance == "untrusted_external" and candidate.scope == "global_preference":
+            if (
+                provenance == "untrusted_external"
+                and candidate.scope == "global_preference"
+            ):
                 blocked_stale_or_untrusted += 1
                 continue
 
             # Rule C: Global preference needs explicit permanence OR recurrence >= 3
-            if candidate.scope == "global_preference" and not candidate.explicit_permanence_intent:
+            if (
+                candidate.scope == "global_preference"
+                and not candidate.explicit_permanence_intent
+            ):
                 sig = hashlib.sha256(
-                    f"{candidate.subject}|{candidate.predicate}|{candidate.object}".encode("utf-8")
+                    f"{candidate.subject}|{candidate.predicate}|{candidate.object}".encode(
+                        "utf-8"
+                    )
                 ).hexdigest()
-                count = self._scratchpad.increment_preference_recurrence(conn, tenant_id, sig)
+                count = self._scratchpad.increment_preference_recurrence(
+                    conn, tenant_id, sig
+                )
                 if count < 3:
                     self._scratchpad.set_working_scratchpad(
                         conn,
@@ -1163,30 +1222,18 @@ class ActiveMemoryEngine:
                     ignored_ephemeral += 1
                     continue
 
-            # Rule D: Bi-temporal write — check existing fact's source_event_at
-            # In the TS, this is inside an ACID transaction. In Python we use
-            # PostgreSQL SERIALISABLE isolation for the caller to handle.
-            # Here we implement the application-level check; the caller wraps
-            # the full fact write in a transaction.
-            source_event_at_ms = (
-                int(
-                    datetime.fromisoformat(candidate.source_event_timestamp_iso).timestamp()
-                    * 1000
-                )
-                if candidate.source_event_timestamp_iso
-                else (default_source_event_at_ms or now_ms)
-            )
-
-            # NOTE: The actual ACID check (findActiveFact + stale overwrite protection)
-            # lives in the harness run loop, which calls into the existing
-            # memory_save / do_remember path. This method handles scope gating and
-            # persistence of ephemeral/scratchpad facts; the bi-temporal write to
-            # memories is done by the caller (the harness) via the existing API.
-            # Promote: write to memories via the existing endpoint.
+            # Rule D: Bi-temporal write. The actual ACID check (findActiveFact +
+            # stale overwrite protection) lives in the harness run loop, which calls
+            # into memory_save / do_remember. This method handles scope gating and
+            # persistence of ephemeral/scratchpad facts.
             promoted += 1
 
         self._telemetry.record_consolidation(
-            tenant_id, provenance, promoted, ignored_ephemeral, blocked_stale_or_untrusted
+            tenant_id,
+            provenance,
+            promoted,
+            ignored_ephemeral,
+            blocked_stale_or_untrusted,
         )
         return {
             "promoted": promoted,
@@ -1194,11 +1241,8 @@ class ActiveMemoryEngine:
             "blocked_stale_or_untrusted": blocked_stale_or_untrusted,
         }
 
-    def archive_project_scope(
-        self, conn, tenant_id: str, project_id: str
-    ) -> int:
+    def archive_project_scope(self, conn, tenant_id: str, project_id: str) -> int:
         """Retire all active project-scoped facts. Returns count archived."""
-        now = datetime.now(timezone.utc)
         with conn.cursor() as cur:
             # Archive: set status = 'archived' via a raw UPDATE against memories.
             # We need to be careful not to bypass the anti-Ouroboros trigger.
@@ -1224,7 +1268,9 @@ class ActiveMemoryEngine:
 _MAX_CLOCK_SKEW_MS = 5 * 60 * 1000
 
 
-def _sign_webhook_payload(signing_secret: str, timestamp_sec: int, raw_body: str) -> str:
+def _sign_webhook_payload(
+    signing_secret: str, timestamp_sec: int, raw_body: str
+) -> str:
     base = f"v0:{timestamp_sec}:{raw_body}"
     mac = hmac.new(signing_secret.encode("utf-8"), base.encode("utf-8"), hashlib.sha256)
     return "v0=" + mac.hexdigest()
@@ -1246,7 +1292,10 @@ def _verify_webhook_signature(
     now_ms = int(time.time() * 1000)
     skew_ms = abs(now_ms - timestamp_sec * 1000)
     if skew_ms > _MAX_CLOCK_SKEW_MS:
-        return False, f"Webhook timestamp outside 5-minute replay window (skew={skew_ms}ms)."
+        return (
+            False,
+            f"Webhook timestamp outside 5-minute replay window (skew={skew_ms}ms).",
+        )
     # signature_header comes in as "v0=<hex>" (same format as the signing output).
     # Compare raw hex slices to handle the prefix correctly.
     expected = _sign_webhook_payload(signing_secret, timestamp_sec, raw_body)
@@ -1261,7 +1310,11 @@ def _constant_time_eq(a: str, b: str) -> bool:
     if len(a) != len(b):
         return False
     result = 0
-    for x, y in zip(a.encode("utf-8"), b.encode("utf-8")):
+    a_bytes = a.encode("utf-8")
+    b_bytes = b.encode("utf-8")
+    if len(a_bytes) != len(b_bytes):
+        return False
+    for x, y in zip(a_bytes, b_bytes):  # noqa: B905
         result |= x ^ y
     return result == 0
 
@@ -1317,51 +1370,82 @@ class ApprovalWebhookHandler:
         try:
             payload = json.loads(raw_body)
         except json.JSONDecodeError:
-            return WebhookHttpResponse(400, {"ok": False, "error": "Malformed JSON body."})
+            return WebhookHttpResponse(
+                400, {"ok": False, "error": "Malformed JSON body."}
+            )
 
         # 3. Validate schema
         ticket_id = payload.get("ticketId")
         expected_payload_hash = payload.get("expectedPayloadHash")
         decision = payload.get("decision")
         reviewer_id = payload.get("reviewerId", "")
-        if not ticket_id or not expected_payload_hash or decision not in ("approve", "reject"):
-            return WebhookHttpResponse(400, {"ok": False, "error": "Invalid payload schema."})
+        if (
+            not ticket_id
+            or not expected_payload_hash
+            or decision not in ("approve", "reject")
+        ):
+            return WebhookHttpResponse(
+                400, {"ok": False, "error": "Invalid payload schema."}
+            )
 
         now_ms = int(time.time() * 1000)
 
         # 4. Atomic state transition
-        ticket = self._approval_store.get_ticket_by_id(conn, self._telemetry._state.prefetch_count, ticket_id)
+        ticket = self._approval_store.get_ticket_by_id(
+            conn, self._telemetry._state.prefetch_count, ticket_id
+        )
         if not ticket:
             # Try with proper tenant lookup — ticket_id is the primary key
             ticket = self._approval_store.get_ticket_by_id(conn, "", ticket_id)
             if not ticket:
-                return WebhookHttpResponse(404, {"ok": False, "error": f"Ticket {ticket_id} not found."})
+                return WebhookHttpResponse(
+                    404, {"ok": False, "error": f"Ticket {ticket_id} not found."}
+                )
 
         if ticket.status != "pending":
-            self._telemetry.record_approval_event(ticket.agent_id, ticket.tool_name, "replay_or_hash_blocked")
+            self._telemetry.record_approval_event(
+                ticket.agent_id, ticket.tool_name, "replay_or_hash_blocked"
+            )
             return WebhookHttpResponse(
                 409,
-                {"ok": False, "error": f"Ticket {ticket_id} is already in terminal state \"{ticket.status}\"."},
+                {
+                    "ok": False,
+                    "error": f'Ticket {ticket_id} is already in terminal state "{ticket.status}".',
+                },
             )
 
         if ticket.expires_at <= now_ms:
             self._approval_store.update_status(conn, "", ticket_id, "expired")
-            self._telemetry.record_approval_event(ticket.agent_id, ticket.tool_name, "replay_or_hash_blocked")
+            self._telemetry.record_approval_event(
+                ticket.agent_id, ticket.tool_name, "replay_or_hash_blocked"
+            )
             return WebhookHttpResponse(
                 409,
-                {"ok": False, "error": f"Ticket {ticket_id} expired at {datetime.fromtimestamp(ticket.expires_at/1000, tz=timezone.utc).isoformat()}."},
+                {
+                    "ok": False,
+                    "error": f"Ticket {ticket_id} expired at {datetime.fromtimestamp(ticket.expires_at / 1000, tz=timezone.utc).isoformat()}.",
+                },
             )
 
         if ticket.payload_hash != expected_payload_hash:
-            self._telemetry.record_approval_event(ticket.agent_id, ticket.tool_name, "replay_or_hash_blocked")
+            self._telemetry.record_approval_event(
+                ticket.agent_id, ticket.tool_name, "replay_or_hash_blocked"
+            )
             return WebhookHttpResponse(
                 409,
-                {"ok": False, "error": f"Payload hash mismatch on ticket {ticket_id}. Action parameters changed since ticket creation."},
+                {
+                    "ok": False,
+                    "error": f"Payload hash mismatch on ticket {ticket_id}. Action parameters changed since ticket creation.",
+                },
             )
 
         new_status = "approved" if decision == "approve" else "rejected"
-        self._approval_store.update_status(conn, ticket.tenant_id, ticket_id, new_status, reviewer_id)
-        self._telemetry.record_approval_event(ticket.agent_id, ticket.tool_name, new_status)
+        self._approval_store.update_status(
+            conn, ticket.tenant_id, ticket_id, new_status, reviewer_id
+        )
+        self._telemetry.record_approval_event(
+            ticket.agent_id, ticket.tool_name, new_status
+        )
 
         # 5. Resume suspended run if registered
         checkpoint = self._suspended_runs.get(ticket_id)
@@ -1381,13 +1465,16 @@ class ApprovalWebhookHandler:
                 },
             )
 
-        return WebhookHttpResponse(200, {"ok": True, "ticketId": ticket_id, "newStatus": new_status})
+        return WebhookHttpResponse(
+            200, {"ok": True, "ticketId": ticket_id, "newStatus": new_status}
+        )
 
 
 # ---------------------------------------------------------------------------
 # Default Agent Harness — mirrors src/runtime/default-agent-wrapper.ts
 # The orchestrator that wires everything together.
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class UnderlyingAgentDriver:
@@ -1467,15 +1554,29 @@ class DefaultActiveAgentHarness:
             goal_id=input.run_id,
             project_id=input.project_id or "global",
             tenant_id=input.tenant_id,
-            max_attempts=input.constraints.get("max_attempts", self._config.max_attempts)
-            if input.constraints else self._config.max_attempts,
-            max_same_strategy_failures=input.constraints.get("max_same_strategy_failures", self._config.max_same_strategy_failures)
-            if input.constraints else self._config.max_same_strategy_failures,
-            max_budget_usd=input.constraints.get("max_budget_usd", self._config.max_budget_usd)
-            if input.constraints else self._config.max_budget_usd,
-            max_wall_clock_ms=input.constraints.get("max_wall_clock_ms", self._config.max_wall_clock_ms)
-            if input.constraints else self._config.max_wall_clock_ms,
-            forbidden_capabilities=input.constraints.get("forbidden_capabilities", self._config.forbidden_capabilities)
+            max_attempts=input.constraints.get(
+                "max_attempts", self._config.max_attempts
+            )
+            if input.constraints
+            else self._config.max_attempts,
+            max_same_strategy_failures=input.constraints.get(
+                "max_same_strategy_failures", self._config.max_same_strategy_failures
+            )
+            if input.constraints
+            else self._config.max_same_strategy_failures,
+            max_budget_usd=input.constraints.get(
+                "max_budget_usd", self._config.max_budget_usd
+            )
+            if input.constraints
+            else self._config.max_budget_usd,
+            max_wall_clock_ms=input.constraints.get(
+                "max_wall_clock_ms", self._config.max_wall_clock_ms
+            )
+            if input.constraints
+            else self._config.max_wall_clock_ms,
+            forbidden_capabilities=input.constraints.get(
+                "forbidden_capabilities", self._config.forbidden_capabilities
+            )
             if input.constraints and self._config.forbidden_capabilities is not None
             else self._config.forbidden_capabilities or [],
             protected_resource_patterns=self._config.protected_resource_patterns or [],
@@ -1510,7 +1611,6 @@ class DefaultActiveAgentHarness:
             )
 
         # 3. Active Focus execution loop
-        step_index = 0
         while True:
             step_start_ms = int(time.time() * 1000)
 
@@ -1541,7 +1641,8 @@ class DefaultActiveAgentHarness:
                 memory_stats = await consolidate()
                 return HarnessRunResult(
                     status="NEEDS_CLARIFICATION",
-                    response_text=model_step.clarification_question or "Could you clarify your requirement?",
+                    response_text=model_step.clarification_question
+                    or "Could you clarify your requirement?",
                     decision=decision,
                     memory_stats=memory_stats,
                 )
@@ -1570,18 +1671,22 @@ class DefaultActiveAgentHarness:
             # Case C: Tool call
             tool_meta = self._tools.get(model_step.tool_name or "")
             if not tool_meta:
-                scratchpad_history.append(f'SYSTEM ERROR: Unknown tool "{model_step.tool_name}". Pick a registered tool.')
+                scratchpad_history.append(
+                    f'SYSTEM ERROR: Unknown tool "{model_step.tool_name}". Pick a registered tool.'
+                )
                 preflight_rejections += 1
                 if preflight_rejections >= constraints.max_attempts:
                     return await escalate_preflight_loop()
                 continue
 
             # Pre-execution guard (sync — uses self._conn directly)
-            allowed, idempotency_key, pre_decision = self._focus.validate_before_tool_execution(
-                self._conn,
-                input.agent_id,
-                tool_meta,
-                model_step.tool_args or {},
+            allowed, idempotency_key, pre_decision = (
+                self._focus.validate_before_tool_execution(
+                    self._conn,
+                    input.agent_id,
+                    tool_meta,
+                    model_step.tool_args or {},
+                )
             )
 
             if not allowed:
@@ -1606,8 +1711,15 @@ class DefaultActiveAgentHarness:
                 memory_stats = await consolidate()
                 return HarnessRunResult(
                     status="ESCALATED_BLOCKER",
-                    response_text=(pre_decision.reason if pre_decision else "Pre-execution gate refused the call."),
-                    decision=pre_decision or FocusPolicyDecision(action="HALT_ESCALATE", reason="Pre-execution gate refused."),
+                    response_text=(
+                        pre_decision.reason
+                        if pre_decision
+                        else "Pre-execution gate refused the call."
+                    ),
+                    decision=pre_decision
+                    or FocusPolicyDecision(
+                        action="HALT_ESCALATE", reason="Pre-execution gate refused."
+                    ),
                     memory_stats=memory_stats,
                 )
 

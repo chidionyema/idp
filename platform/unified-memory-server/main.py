@@ -10,7 +10,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any
 
-from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, Response, status
+from fastapi import (
+    FastAPI,
+    Depends,
+    HTTPException,
+    Header,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from pydantic import BaseModel, Field
 import psycopg
 from psycopg.rows import dict_row
@@ -40,7 +49,9 @@ _approval_handler: ApprovalWebhookHandler | None = None
 def _get_approval_handler() -> ApprovalWebhookHandler:
     global _approval_handler
     if _approval_handler is None:
-        signing_secret = _secret("HARNESS_APPROVAL_WEBHOOK_SECRET") or "insecure-dev-secret"
+        signing_secret = (
+            _secret("HARNESS_APPROVAL_WEBHOOK_SECRET") or "insecure-dev-secret"
+        )
         _approval_handler = ApprovalWebhookHandler(
             signing_secret=signing_secret,
             approval_store=PostgresApprovalStore(),
@@ -950,7 +961,9 @@ async def harness_approval_webhook(
     raw_body = await request.body()
     raw_body_str = raw_body.decode("utf-8")
     handler = _get_approval_handler()
-    resp = handler.handle_webhook(conn, raw_body_str, x_fleet_timestamp, x_fleet_signature)
+    resp = handler.handle_webhook(
+        conn, raw_body_str, x_fleet_timestamp, x_fleet_signature
+    )
     return Response(
         content=json.dumps(resp.body),
         status_code=resp.status_code,
@@ -1041,7 +1054,6 @@ async def harness_memory_prefetch(
     from harness import (
         ActiveMemoryEngine,
         PostgresCortexAdapter,
-        PostgresScratchpadStore,
     )
 
     tenant_id = auth["tenant_id"]
@@ -1076,7 +1088,6 @@ async def harness_memory_consolidate(
         ActiveMemoryEngine,
         ExtractedFactCandidate,
         PostgresCortexAdapter,
-        PostgresScratchpadStore,
     )
 
     tenant_id = auth["tenant_id"]
@@ -1114,22 +1125,4 @@ async def harness_memory_consolidate(
 # future work integrates it into the agent execution layer.
 # ---------------------------------------------------------------------
 
-
-@app.post(
-    "/harness/approvals",
-    status_code=status.HTTP_200_OK,
-    summary="Approval webhook callback (HMAC-SHA256 verified)",
-)
-async def harness_approval_webhook(
-    auth: Dict[str, Any] = Depends(authenticate_surface),  # noqa: B008
-    conn=Depends(get_db_conn),  # noqa: B008
-    x_fleet_timestamp: Optional[str] = Header(None, alias="x-fleet-timestamp"),
-    x_fleet_signature: Optional[str] = Header(None, alias="x-fleet-signature"),
-    body: bytes = None,  # type: ignore[assignment]
-) -> WebhookHttpResponse:
-    """POST handler for approval webhook callbacks from Slack or internal UI.
-    Verifies HMAC-SHA256 signature and 5-minute replay window, then updates
-    the ticket status atomically and resumes any suspended run."""
-    # Read raw body; FastAPI's body=... needs special handling for raw bytes
-    # We read it via the request object instead.
     return WebhookHttpResponse(400, {"ok": False, "error": "use Request object"})
