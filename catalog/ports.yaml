@@ -39,12 +39,17 @@ ports:
   - {port: 7107, service: backstage-backend,    compose: none, bind: 127.0.0.1}
   - {port: 8000, service: healthchecks,         compose: none, bind: 127.0.0.1}
   - {port: 8080, service: prospector-edge,      compose: prospector, bind: 127.0.0.1}
+  # The voice-router (launchd/ai.estate.voice-router.plist.tmpl VOICE_ADDR) and the voice loop
+  # (bin/voice-loop PORT). Both bind loopback; bin/voice-watch, voice-latency-gate,
+  # estate-runtime-sync, voice-converse and start probe them. Undeclared since 2026-09-27.
+  - {port: 8091, service: voice-router,         compose: none, bind: 127.0.0.1}
   - {port: 8421, service: edge-runtime-expert,  compose: none, bind: 127.0.0.1}
   - {port: 8443, service: prospector-edge-tls,  compose: prospector, bind: 127.0.0.1}
   - {port: 8611, service: prospector-engine,    compose: prospector}
   - {port: 8765, service: consultd,             compose: none}
   - {port: 8766, service: kimi_bridge,          compose: none}
   - {port: 8767, service: kimi_bridge,          compose: none}
+  - {port: 8770, service: voice-loop,           compose: none, bind: 127.0.0.1}
   - {port: 8787, service: board_serve,          compose: none}
   - {port: 8788, service: sovereign-cockpit,    compose: none, bind: 127.0.0.1}
   - {port: 9093, service: alertmanager,          compose: none, bind: 127.0.0.1}
