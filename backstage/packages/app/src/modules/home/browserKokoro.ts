@@ -131,6 +131,39 @@ export function pcmFromKokoro(audio: Float32Array | number[]): ArrayBuffer {
  */
 export const KOKORO_RETRY_MS = 10 * 60 * 1000;
 
+/**
+ * Make a `ReadableStream` iterable with `for await` where the browser does not, BEFORE kokoro-js
+ * is imported. Call it from every place that imports kokoro-js.
+ *
+ * WHY (2026-10-14, measured in real Safari 16.6). kokoro-js's phonemizer (1.2.1) unpacks its
+ * dictionary at module load with `for await (const chunk of blob.stream().pipeThrough(...))`.
+ * Safari's ReadableStream has no async iterator, so importing kokoro-js threw "undefined is not a
+ * function near '...r of ...a'" as an unhandled page error -- outside any try/catch of ours -- and
+ * the model then failed with "TypeError: Internal error". With this in place the import is clean.
+ * (On Safari 16.6 the model load then stalls rather than fails; `loadKokoro` below never makes a
+ * clause wait on it, so the pod speaks instead.)
+ */
+export function letStreamsIterate(): void {
+  const proto = typeof ReadableStream === 'undefined' ? undefined : ReadableStream.prototype;
+  if (!proto || Symbol.asyncIterator in proto) return;
+  Object.defineProperty(proto, Symbol.asyncIterator, {
+    configurable: true,
+    writable: true,
+    value: async function* iterate(this: ReadableStream) {
+      const reader = this.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          yield value;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    },
+  });
+}
+
 let _loading: Promise<import('kokoro-js').KokoroTTS> | null = null;
 let _ready: import('kokoro-js').KokoroTTS | null = null;
 let _failedAt = -Infinity;
@@ -153,6 +186,7 @@ let _failedAt = -Infinity;
 function loadKokoro(): Promise<import('kokoro-js').KokoroTTS> | null {
   if (!_loading) {
     if (Date.now() - _failedAt < KOKORO_RETRY_MS) return null;
+    letStreamsIterate();
     _loading = import('kokoro-js')
       .then(({ KokoroTTS }) => KokoroTTS.from_pretrained(KOKORO_WEB_MODEL, { dtype: 'q8' }))
       .then(tts => {

@@ -17,6 +17,7 @@ import {
   BROWSER_KOKORO_VOICES,
   KOKORO_WEB_MODEL,
   kokoroSpeaksInTheBrowser,
+  letStreamsIterate,
   pcmFromKokoro,
   rememberBrowserKokoroVoice,
   storedBrowserKokoroVoice,
@@ -160,5 +161,57 @@ describe('a clause never waits for the model', () => {
     await synth('Five.', 'af_heart');
     await settle();
     expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('a stream kokoro-js can read on Safari', () => {
+  // Measured in real Safari 16.6, 2026-10-14: kokoro-js's phonemizer reads its dictionary with
+  // `for await (const chunk of stream)`, Safari's ReadableStream cannot be iterated that way, and
+  // importing kokoro-js threw "undefined is not a function near '...r of ...a'".
+  const real = (globalThis as { ReadableStream?: unknown }).ReadableStream;
+
+  // Safari's shape: a reader, and no async iterator.
+  class SafariStream {
+    released = false;
+    constructor(private chunks: string[]) {}
+    getReader() {
+      return {
+        read: async () =>
+          this.chunks.length
+            ? { done: false, value: this.chunks.shift() }
+            : { done: true, value: undefined },
+        releaseLock: () => {
+          this.released = true;
+        },
+      };
+    }
+  }
+
+  afterEach(() => {
+    (globalThis as { ReadableStream?: unknown }).ReadableStream = real;
+  });
+
+  it('is iterable with for-await once the gap is filled, and lets go of its reader', async () => {
+    (globalThis as { ReadableStream?: unknown }).ReadableStream = SafariStream;
+    letStreamsIterate();
+    const stream = new SafariStream(['a', 'b', 'c']);
+    const seen: string[] = [];
+    for await (const chunk of stream as unknown as AsyncIterable<string>) seen.push(chunk);
+    expect(seen).toEqual(['a', 'b', 'c']);
+    expect(stream.released).toBe(true);
+  });
+
+  it("leaves a browser's own iterator alone", () => {
+    const own = async function* own() {};
+    class ModernStream {}
+    Object.defineProperty(ModernStream.prototype, Symbol.asyncIterator, { value: own });
+    (globalThis as { ReadableStream?: unknown }).ReadableStream = ModernStream;
+    letStreamsIterate();
+    expect(ModernStream.prototype[Symbol.asyncIterator as keyof ModernStream]).toBe(own);
+  });
+
+  it('does nothing where there is no ReadableStream at all', () => {
+    (globalThis as { ReadableStream?: unknown }).ReadableStream = undefined;
+    expect(() => letStreamsIterate()).not.toThrow();
   });
 });
