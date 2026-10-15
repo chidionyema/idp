@@ -1,4 +1,4 @@
-"""A lane held longer than a day without moving is retired (idp#5953).
+"""A lane held longer than a day without moving is retired (idp#5953, defect 5, 6, 11).
 
 The engine held 30 lanes on 2026-10-12: 12 RED, 7 CONFLICT, 10 PENDING, 1 TESTING. Five of the
 PENDING lanes were 13-14 days old, and 19 RED/CONFLICT lanes were final and would never move.
