@@ -453,35 +453,6 @@ class Engine:
             else:
                 return
         if verdict == "green":
-            # Update the greenlane check to success BEFORE merging. GitHub requires all required
-            # checks to be green before merging. If we call land() before updating the check,
-            # GitHub refuses the merge with "Required status check 'greenlane' is pending".
-            # Reported 2026-10-16: batch b2924 passed ci-success but land() was refused.
-            #
-            # The greenlane.yml workflow fires on a push to lane/<name>. That push updates the
-            # lane branch to the batch tip (b.tip). The workflow checks out main and pushes b.tip.
-            # The push to the lane branch creates a check run on the lane head (b.members[i].head
-            # -- the lane's HEAD at the time of the push, which is the batch tip). We update the
-            # check run on each member's original HEAD (b.members[i].head), which equals the lane
-            # branch SHA at the time of the push, matching where the check run was created.
-            for name, head, _ in b.members:
-                self.b.report_check_run_completed(
-                    head, LANDED, f"pre-land check update for {b.id}"
-                )
-                self.b.report(name, head, LANDED, f"pre-land check update for {b.id}")
-            # 2026-10-16: mark lanes LANDED in state BEFORE land(), so a concurrent lane
-            # that lands and pushes main forward cannot rejudge these as CONFLICT. The land()
-            # call moves main forward -- if Otto's lane lands between the land() call and the
-            # state save, a subsequent tick calls main() and finds main has moved. Without
-            # pre-marking, the lane is still PENDING in state and is rejudged as CONFLICT.
-            # With pre-marking, the lane is already LANDED and is skipped.
-            for name, _head, _ in b.members:
-                self.s.lanes[name].status = LANDED
-                self.s.lanes[name].reason = f"landed in {b.id}"
-                self.s.landed += 1
-            self.log.append(
-                f"batch {b.id}: landed {len(b.members)} lane(s) -> main {b.tip}"
-            )
             try:
                 self.b.land(b.members, b.tip)
             except RuntimeError as e:
@@ -489,62 +460,44 @@ class Engine:
                 # the tick, and the next tick saw the lane head moved (land had pushed the squash
                 # over it) and requeued it as new work, uncounted, squashing the squash. A
                 # refused land is a red verdict on this batch: it counts against the retries.
-                # NOTE: the lane is already LANDED in state. Undo the pre-mark since land refused.
                 verdict, reason = "red", f"land refused: {e}"
-                for name, _head, _ in b.members:
-                    self.s.lanes[name].status = PENDING
-                    self.s.lanes[
-                        name
-                    ].attempts = 0  # reset: land refusals are not test failures
-                    self.s.lanes[name].reason = f"retry after: {reason}"
-                    self.s.landed -= 1
-                self.log.append(
-                    f"batch {b.id}: {name} land refused (not a test failure); "
-                    f"attempts reset, re-queued"
-                )
         if verdict == "green":
             for name, head, _ in b.members:
+                self.s.lanes[name].status = LANDED
+                self.s.lanes[name].reason = f"landed in {b.id}"
                 self.b.report(name, head, LANDED, f"landed in {b.id}")
+                self.s.landed += 1
+            self.log.append(
+                f"batch {b.id}: landed {len(b.members)} lane(s) -> main {b.tip}"
+            )
             self.s.batch = None
             return
         # red
         if len(b.members) == 1:
             name, head, _ = b.members[0]
             lane = self.s.lanes[name]
-            # A land refusal is not a test failure. It does not count against the retry budget.
-            # The lane passed all tests; the refusal is a race with GitHub's required-check
-            # propagation. Re-queue without incrementing attempts.
-            # Measured 2026-10-16: batches b2924/b2925 passed ci-success but land() was refused.
-            if reason.startswith("land refused:"):
+            lane.attempts += 1
+            if lane.attempts <= self.retries:
+                # A retry is not a priority. This used to be `self.s.queued.insert(0, [name])`,
+                # and `_start_batch` serves `queued` before the pending list -- so a lane that
+                # had already spent a full check suite ran as a ONE-lane batch in front of lanes
+                # that had never been tested at all. Measured 2026-10-11: refs/greenlane/state
+                # held 12 red lanes against 11 pending, and a lane pushed 14:29:58 waited 46 min
+                # for its first batch while successful ticks ran every ~80s. The lane is set
+                # PENDING either way, and its `seq` is unchanged, so plain `seq` order already
+                # puts it near the front: the group bought it a place ahead of newer work and a
+                # suite of its own, and nothing else.
                 lane.status = PENDING
-                lane.attempts = 0  # reset: land refusals are not test failures
                 lane.reason = f"retry after: {reason}"
-                self.log.append(
-                    f"batch {b.id}: {name} land refused (not a test failure); attempts reset, re-queued"
-                )
             else:
-                lane.attempts += 1
-                if lane.attempts <= self.retries:
-                    # A retry is not a priority. This used to be `self.s.queued.insert(0, [name])`,
-                    # and `_start_batch` serves `queued` before the pending list -- so a lane that
-                    # had already spent a full check suite ran as a ONE-lane batch in front of lanes
-                    # that had never been tested at all. Measured 2026-10-11: refs/greenlane/state
-                    # held 12 red lanes against 11 pending, and a lane pushed 14:29:58 waited 46 min
-                    # for its first batch while successful ticks ran every ~80s. The lane is set
-                    # PENDING either way, and its `seq` is unchanged, so plain `seq` order already
-                    # puts it near the front: the group bought it a place ahead of newer work and a
-                    # suite of its own, and nothing else.
-                    lane.status = PENDING
-                    lane.reason = f"retry after: {reason}"
-                else:
-                    lane.status, lane.reason = RED, reason
-                    # main red under it: the verdict says nothing about the lane (2026-09-30)
-                    if self.b.main_red(b.base):
-                        lane.judged_on = b.base
-                    self.b.report(name, head, RED, reason)
-                self.log.append(
-                    f"batch {b.id}: {name} red ({reason}); attempts={lane.attempts}"
-                )
+                lane.status, lane.reason = RED, reason
+                # main red under it: the verdict says nothing about the lane (2026-09-30)
+                if self.b.main_red(b.base):
+                    lane.judged_on = b.base
+                self.b.report(name, head, RED, reason)
+            self.log.append(
+                f"batch {b.id}: {name} red ({reason}); attempts={lane.attempts}"
+            )
         else:
             half = len(b.members) // 2
             first, second = (
@@ -570,10 +523,6 @@ class Engine:
         if names:
             self.s.queued.insert(0, names)
 
-    def _held_reason(self, lane: Lane, base: str) -> str:
-        """Returns the reason a lane is held (claim-gate failure), or "" if not held."""
-        return self.b.unclaimed(lane.head, base)
-
     def _held(self, lane: Lane, base: str) -> bool:
         """A lane that does not land on a live claim waits outside the batch (idp#5612).
 
@@ -582,7 +531,7 @@ class Engine:
         the CLAIM comment that fixes it is enough -- the next tick admits it, no re-push. The
         reason is reported once, not every tick.
         """
-        why = self._held_reason(lane, base)
+        why = self.b.unclaimed(lane.head, base)
         if not why:
             return False
         if lane.reason != why:
@@ -613,10 +562,8 @@ class Engine:
         for lane in list(self.s.lanes.values()):
             # Only refresh lanes that have been judged at least once (judged_on is a real sha).
             # A lane with no judged_on has never been through a batch and has no "old main"
-            # to be stale against. Also refresh CONFLICT lanes so they can be retried.
-            if not lane.judged_on or (
-                lane.judged_on == base and lane.status != CONFLICT
-            ):
+            # to be stale against.
+            if not lane.judged_on or lane.judged_on == base:
                 continue
             # Stale: was judged against a different main tip. Try to rebase onto current main.
             # If that succeeds, the lane now tests cleanly against main.
@@ -630,8 +577,7 @@ class Engine:
             old = lane.head
             lane.head = effective
             lane.judged_on = base
-            if hasattr(self.b, "push_head"):
-                self.b.push_head(lane.name, effective)  # type: ignore[attr-defined]
+            self.b.push_head(lane.name, effective)  # type: ignore[attr-defined]
             self.log.append(
                 f"lane/{lane.name}: refreshed stale head {old[:7]} -> "
                 f"{effective[:7]} (main moved; was {base[:7]}, now {base[:7]})"
@@ -656,40 +602,12 @@ class Engine:
             for l in pend:
                 if len(names) == self.batch_size:
                     break
-                held_reason = self._held_reason(l, base)
-                is_held = bool(
-                    held_reason
-                )  # "" from unclaimed() means a live claim, not held
-                self.log.append(
-                    f"DEBUG pend: {l.name} seq={l.seq} held={is_held} "
-                    f"reason={held_reason[:40] if held_reason else ''}"
-                )
-                if not is_held:
+                if not self._held(l, base):
                     names.append(l.name)
-        # 2026-10-16: also include CONFLICT lanes that can rebase cleanly.
-        # A lane goes CONFLICT when a concurrent lane lands and moves main forward while
-        # this lane was trying to land (pre-mark fix prevents this). Without this, a CONFLICT
-        # lane is stuck forever -- only PENDING lanes are admitted to a batch. A CONFLICT lane
-        # that can rebase cleanly should be retried. Exclude held lanes (no live claim).
-        extra: list[str] = []
-        for n, lane in self.s.lanes.items():
-            if lane.status != CONFLICT:
-                continue
-            rb = self.b.rebase(lane.head, base)
-            held = self._held(lane, base)
-            if rb is not None and not held:
-                extra.append(n)
-                self.log.append(f"DEBUG extra ok: {n} seq={lane.seq}")
-            else:
-                self.log.append(
-                    f"DEBUG extra: {n} rebase={'ok' if rb else 'None'} held={held}"
-                )
         names = [
             n for n in names if n in self.s.lanes and self.s.lanes[n].status == PENDING
-        ] + extra
-        self.log.append(f"DEBUG batch: base={base[:8]} names={names} extra={extra}")
+        ]
         if not names:
-            self.log.append(f"DEBUG _start_batch: no batch, extra={extra}")
             return
         tip, members = base, []
         for n in names:
@@ -716,15 +634,6 @@ class Engine:
             #                                 already ahead of it. That is a batch-order collision,
             #                                 not a conflict with main: leave it PENDING so it gets
             #                                 its own batch, and it lands on the next tick.
-            # If the lane's HEAD is already at main, there is nothing to land.
-            # This can happen when a lane was force-pushed to a commit that is already main,
-            # or when a merge commit's ancestors are all already on main (no net new changes).
-            # Treated as LANDED rather than CONFLICT so the lane does not accumulate retry counts.
-            if lane.head == base:
-                lane.status = LANDED
-                lane.reason = "nothing to land: lane head equals main"
-                self.b.report(n, lane.head, LANDED, lane.reason)
-                continue
             if self.b.rebase(lane.head, base) is None:
                 # Genuine conflict with main. Charge the retry HERE, where the grade actually
                 # failed, so the count is consecutive failures against successive mains and not
