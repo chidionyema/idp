@@ -3,10 +3,13 @@ import Link from "next/link";
 import { Reveal } from "@/components/Reveal";
 import type { Metadata } from "next";
 
-interface Props { params: { slug: string } }
+// Next.js 15 hands `params` to a page as a Promise, and the generated route types enforce it
+// (`Type 'Props' does not satisfy the constraint 'PageProps'`). Await it; do not read it synchronously.
+interface Props { params: Promise<{ slug: string }> }
 export async function generateStaticParams() { return posts.map((p) => ({ slug: p.slug })); }
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const post = posts.find((p) => p.slug === params.slug);
+  const { slug } = await params;
+  const post = posts.find((p) => p.slug === slug);
   if (!post) return {};
   return { title: post.title, description: post.excerpt, openGraph: { type: "article", publishedTime: post.date, authors: ["Meridian Intelligence"] } };
 }
@@ -27,8 +30,9 @@ function renderBody(body: string) {
   });
 }
 
-export default function PostPage({ params }: Props) {
-  const post = posts.find((p) => p.slug === params.slug);
+export default async function PostPage({ params }: Props) {
+  const { slug } = await params;
+  const post = posts.find((p) => p.slug === slug);
   if (!post) return null;
   return (
     <div className="container section">
