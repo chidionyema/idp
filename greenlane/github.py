@@ -584,6 +584,20 @@ class GitHubBackend:
                 )
             raise
 
+    def _await_green(self, sha: str, deadline: float) -> None:
+        """Block until every required check on sha is green; raise red or slow on anything else."""
+        while True:
+            verdict, why = self.checks(sha)
+            if verdict == "green":
+                return
+            if verdict == "red":
+                raise RuntimeError(f"land: {sha[:12]} went red after the push: {why}")
+            if time.time() > deadline:
+                raise RuntimeError(
+                    f"land: {sha[:12]} still {why} {self.LAND_WAIT_S}s after the push"
+                )
+            time.sleep(self.LAND_POLL_S)
+
     def _land(self, members: list[tuple[str, str, str]], tip: str) -> None:
         adopted = {pr["lane"]: pr for pr in self.adopted_prs()}
         resolved: list[tuple[str, str, str, dict]] = []
@@ -665,19 +679,7 @@ class GitHubBackend:
         time.sleep(self.LAND_SETTLE_S)
         deadline = time.time() + self.LAND_WAIT_S
         for _lane, _head, rebased, _pr in resolved:
-            while True:
-                verdict, why = self.checks(rebased)
-                if verdict == "green":
-                    break
-                if verdict == "red":
-                    raise RuntimeError(
-                        f"land: {rebased[:12]} went red after the push: {why}"
-                    )
-                if time.time() > deadline:
-                    raise RuntimeError(
-                        f"land: {rebased[:12]} still {why} {self.LAND_WAIT_S}s after the push"
-                    )
-                time.sleep(self.LAND_POLL_S)
+            self._await_green(rebased, deadline)
         for lane, _head, rebased, pr in resolved:
             if not pr:
                 pr = self._pr_for(lane)
@@ -692,6 +694,14 @@ class GitHubBackend:
             current_pr = self.gh(f"pulls/{pr['number']}") or {}
             current_head = current_pr.get("head", {}).get("sha", "")
             merge_sha = current_head if current_head else rebased
+            # THE HEAD WE MERGE IS THE HEAD WE PROVE (2026-10-17). current_head can differ
+            # from rebased (the batch or a refresh moved the lane branch after the wait
+            # above), and the ruleset evaluates the PR head: a merge that pins a sha whose
+            # checks were never awaited answers 405 "greenlane is pending" no matter how
+            # long we retry. Measured on b2961..b2964: two lands of PR #6375 refused this
+            # way, both after checks(rebased) had gone green.
+            if merge_sha != rebased:
+                self._await_green(merge_sha, time.time() + self.LAND_WAIT_S)
             # THE GREENLANE VOUCHES FOR THE SHA IT MERGES (2026-10-10). `greenlane` is a required
             # check on main (ruleset.idp.required-checks.json), pinned to the Actions app, and
             # this is the only place it is ever written as success -- so a pull request raised
@@ -733,12 +743,22 @@ class GitHubBackend:
                         if fresh_head and fresh_head != merge_sha:
                             merge_sha = fresh_head
                             subject = self.git("log", "-1", "--format=%s", merge_sha)
-                            continue  # retry with the new merge_sha
-                    # HTTP 405 "PR not mergeable": retry with backoff
+                            self._await_green(merge_sha, time.time() + self.LAND_WAIT_S)
+                            continue  # retry with the new, proven merge_sha
+                    # HTTP 405 "PR not mergeable": retry with backoff, but re-prove the
+                    # head first -- a 405 naming a pending check on a head we have not
+                    # awaited only clears once that head's checks do.
                     if "HTTP 405" not in merge_error or (
                         attempt == self.LAND_MERGE_TRIES - 1
                     ):
                         raise RuntimeError(merge_error)
+                    fresh_pr = self.gh(f"pulls/{pr['number']}") or {}
+                    fresh_head = fresh_pr.get("head", {}).get("sha", "")
+                    if fresh_head and fresh_head != merge_sha:
+                        merge_sha = fresh_head
+                        subject = self.git("log", "-1", "--format=%s", merge_sha)
+                        self._await_green(merge_sha, time.time() + self.LAND_WAIT_S)
+                        continue
                     time.sleep(self.LAND_RETRY_S)
                 except RuntimeError as e:
                     if "HTTP 405" not in str(e) or attempt == self.LAND_MERGE_TRIES - 1:
