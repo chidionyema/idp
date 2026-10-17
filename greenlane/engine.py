@@ -681,7 +681,17 @@ class Engine:
                     "deferring to its own batch"
                 )
                 continue
-            members.append((n, lane.head, new))
+            # The lease anchors to the TIP, not the pre-batch head (2026-10-17, b2961..b2980).
+            # _start_batch pushes the tip onto the lane branch below; the next tick's ingest
+            # then reads that branch and re-records the lane head. Anchored to the old head,
+            # that ingest always broke the member lease (lanes[lane].head != member head) and
+            # requeued the batch ONE TICK after it formed -- the queue CI (5-10 min) can never
+            # finish inside a 2-minute tick, so no batch survived to green and landed_total
+            # froze at 451 for four hours. Anchored to the tip, the formation's own push is a
+            # no-op on ingest and the batch lives until its CI completes. An author push still
+            # breaks the lease (branch != tip), so the mid-test protection is unchanged -- and
+            # _land's force-with-lease leases exactly the branch state formation created.
+            members.append((n, new, new))
             tip = new
         if not members:
             return
