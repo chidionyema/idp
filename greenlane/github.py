@@ -754,7 +754,13 @@ class GitHubBackend:
                             continue  # retry with the new, proven merge_sha
                     # HTTP 405 "PR not mergeable": retry with backoff, but re-prove the
                     # head first -- a 405 naming a pending check on a head we have not
-                    # awaited only clears once that head's checks do.
+                    # awaited only clears once that head's checks do. And the re-prove is a
+                    # FULL await (2026-10-17, PR #6402 b2987): right after the lane push the
+                    # synchronize's new runs have not registered yet, so checks() still sees
+                    # the PREVIOUS push's completed runs and answers green instantly; the
+                    # merge then races the fresh runs with 4 x 20s of retries against their
+                    # ~3-4 min runtime and loses. Measured: refused at 16:43, all required
+                    # checks success on the same sha by 16:47. Await again, budget and all.
                     if "HTTP 405" not in merge_error or (
                         attempt == self.LAND_MERGE_TRIES - 1
                     ):
@@ -764,9 +770,8 @@ class GitHubBackend:
                     if fresh_head and fresh_head != merge_sha:
                         merge_sha = fresh_head
                         subject = self.git("log", "-1", "--format=%s", merge_sha)
-                        self._await_green(merge_sha, time.time() + self.LAND_WAIT_S)
-                        continue
-                    time.sleep(self.LAND_RETRY_S)
+                    self._await_green(merge_sha, time.time() + self.LAND_WAIT_S)
+                    continue
                 except RuntimeError as e:
                     if "HTTP 405" not in str(e) or attempt == self.LAND_MERGE_TRIES - 1:
                         raise
