@@ -158,6 +158,12 @@ class Moving:
     def __init__(self):
         self.main_sha = "m2"
 
+    def rebase(self, head, base):
+        # The stale-refresh and the batch builder ask whether a conflict lane still applies
+        # to main (idp#5618 retries conflicts when main moves); this fake answers
+        # "applies unchanged".
+        return head
+
     def main(self):
         return self.main_sha
 
