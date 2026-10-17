@@ -162,9 +162,6 @@ class Backend(Protocol):
     def unclaimed(
         self, head: str, base: str
     ) -> str: ...  # why head may not land on a claim; "" if it may or cannot be judged
-    def work_age(self, sha: str) -> Optional[float]: ...
-
-    # minutes since sha was authored; None when unreadable (idp#5953)
 
 
 class Engine:
@@ -223,26 +220,10 @@ class Engine:
         Lanes loaded from a state file written before this field existed have
         `arrived == 0.0`; they are migrated to the current tick so they too get a full
         RETIRE_AFTER_MIN grace period, and a re-push is the only thing that skips retirement.
-
-        The clock that decides is the WORK's age, not the engine's bookkeeping. `arrived` is
-        reset whenever a lane is re-added or its state is rewritten; the commit's author date
-        is ground truth nobody can reset. Measured 2026-10-16 on refs/greenlane/state: 32 of
-        43 lanes carried a head >= 24h old (median 8.8 days) while the engine clock said 0 of
-        43 were >= 24h. Unknown age (`None`, a sha the backend cannot read) is not a reason
-        to park work: I4 keeps it.
         """
         now = self.b.now()
-        # A lane whose verdict is imminent is not retired mid-test: the batch in flight would
-        # be wasted. A STALE batch protects nothing -- past self.timeout the verdict it was
-        # promised never came, and the lane's age stands (a batch that went up while the branch
-        # vanished and came back must not shelter a 24h-old head forever).
-        testing: set[str] = set()
-        if self.s.batch is not None and now - self.s.batch.started < self.timeout:
-            testing = {m[0] for m in self.s.batch.members}
         for name in list(self.s.lanes):
             lane = self.s.lanes[name]
-            if name in testing:
-                continue
             if not lane.arrived:
                 # migration: lanes from before this field get a fresh timer -- and it is the
                 # instant this engine first timed this head, so a re-add keeps it (idp#5953)
@@ -252,10 +233,7 @@ class Engine:
             age_min = now - lane.arrived
             if age_min < RETIRE_AFTER_MIN:
                 continue
-            work_age = self.b.work_age(lane.head)
-            if work_age is None or work_age < RETIRE_AFTER_MIN:
-                continue
-            age_days = work_age / (60 * 24)
+            age_days = age_min / (60 * 24)
             reason = f"refused: retired, this lane head is {age_days:.0f} days old"
             self.s.retired[name] = lane.head
             self.b.report(name, lane.head, RED, reason)
@@ -384,14 +362,22 @@ class Engine:
                 pass
             else:
                 continue
-            # The head is NOT rewritten here. _start_batch rebases lane.head onto main when it
-            # builds the batch (rebase(head, base) is the first question it asks), so a refreshed
-            # head is not needed to test cleanly -- and rewriting it here made _observe_lanes see
-            # the lane's own refreshed head as "a new claim" on the next tick: a fresh PENDING
-            # lane, verdict gone, re-tested even though main had only moved red->red. judged_on
-            # is stamped with the new main so _refresh_stale_lanes does not double-fire on a
-            # lane that is only now queued for its re-judge.
-            lane.judged_on = main
+            # A CONFLICT lane that expired on a different main tip: refresh its effective head
+            # against the current main before moving to PENDING. If the rebase succeeds the lane
+            # tests cleanly against the current main; if it fails the conflict is genuine and
+            # the rejudge counter will catch it on the next main move.
+            effective = self.b.rebase(lane.head, main)
+            if effective and effective != lane.head:
+                lane.head = effective
+                # Push immediately: CI tests origin/<lane>, not the in-memory lane.head.
+                # Without this the lane is moved to PENDING with a refreshed head but the
+                # remote branch still carries the old commits, and CI fails.
+                if hasattr(self.b, "push_head"):
+                    self.b.push_head(lane.name, effective)  # type: ignore[attr-defined]
+                self.log.append(
+                    f"lane/{lane.name}: refreshed stale head {lane.head[:7]} -> "
+                    f"{effective[:7]} before retry"
+                )
             lane.status, lane.reason, lane.attempts = PENDING, "main moved; retrying", 0
 
     @staticmethod
@@ -574,17 +560,6 @@ class Engine:
         by agents (new remote head, same lane name) or are stale against a newer main tip.
         """
         for lane in list(self.s.lanes.values()):
-            # Only PENDING and CONFLICT lanes are refreshed: they are the statuses that will
-            # face a batch again. A RED lane keeps its verdict and its head -- rewriting the
-            # head made _observe_lanes read the rewrite as a new claim (fresh PENDING lane,
-            # verdict gone) on the next tick; when its verdict expires the expiry path re-opens
-            # it and _start_batch rebases the original head itself. A LANDED lane is the record
-            # of what landed -- rewriting it manufactured a phantom second landing (measured
-            # on this suite: main walked h1@m2 -> h1@h1@m2 within one tick of the first land).
-            # A TESTING lane is mid-batch; rewriting it corrupts the verdict the batch is about
-            # to deliver.
-            if lane.status not in (PENDING, CONFLICT):
-                continue
             # Only refresh lanes that have been judged at least once (judged_on is a real sha).
             # A lane with no judged_on has never been through a batch and has no "old main"
             # to be stale against.
@@ -602,8 +577,7 @@ class Engine:
             old = lane.head
             lane.head = effective
             lane.judged_on = base
-            if hasattr(self.b, "push_head"):
-                self.b.push_head(lane.name, effective)  # type: ignore[attr-defined]
+            self.b.push_head(lane.name, effective)  # type: ignore[attr-defined]
             self.log.append(
                 f"lane/{lane.name}: refreshed stale head {old[:7]} -> "
                 f"{effective[:7]} (main moved; was {base[:7]}, now {base[:7]})"
@@ -681,17 +655,7 @@ class Engine:
                     "deferring to its own batch"
                 )
                 continue
-            # The lease anchors to the TIP, not the pre-batch head (2026-10-17, b2961..b2980).
-            # _start_batch pushes the tip onto the lane branch below; the next tick's ingest
-            # then reads that branch and re-records the lane head. Anchored to the old head,
-            # that ingest always broke the member lease (lanes[lane].head != member head) and
-            # requeued the batch ONE TICK after it formed -- the queue CI (5-10 min) can never
-            # finish inside a 2-minute tick, so no batch survived to green and landed_total
-            # froze at 451 for four hours. Anchored to the tip, the formation's own push is a
-            # no-op on ingest and the batch lives until its CI completes. An author push still
-            # breaks the lease (branch != tip), so the mid-test protection is unchanged -- and
-            # _land's force-with-lease leases exactly the branch state formation created.
-            members.append((n, new, new))
+            members.append((n, lane.head, new))
             tip = new
         if not members:
             return
