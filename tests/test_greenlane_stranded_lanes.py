@@ -158,14 +158,14 @@ class Moving:
     def __init__(self):
         self.main_sha = "m2"
 
-    def rebase(self, head, base):
-        # The stale-refresh and the batch builder ask whether a conflict lane still applies
-        # to main (idp#5618 retries conflicts when main moves); this fake answers
-        # "applies unchanged".
-        return head
-
     def main(self):
         return self.main_sha
+
+    def rebase(self, head, base):
+        # engine.py:369 re-judges a lane whose conflict record went missing by
+        # rebasing it onto current main (added with #6337); the fake must accept
+        # that call or the retry strand is untestable.
+        return head
 
     def lanes(self):
         return {"lane/old": "h1"}

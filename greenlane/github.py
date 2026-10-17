@@ -458,7 +458,32 @@ class GitHubBackend:
     QUEUE_DELETE_CHUNK = 200
 
     def push_candidate(self, batch_id: str, tip: str) -> None:
-        self.git("push", "-q", "-f", "origin", f"{tip}:refs/heads/queue/{batch_id}")
+        # A force-push that leaves the ref at the sha it already had still emits a push
+        # event, with before == after -- and a content-identical rebase (main moved, the
+        # candidate rebased to the same tree under a new sha) is the same zero-delta
+        # push under a new sha. The verifier grades the push as `git diff <before>...HEAD`,
+        # sees an empty diff and refuses ("BLIND verifier: empty diff"), reding the
+        # required portal-app and ci contexts -- the green batch requeues, the next
+        # formation re-pushes the same content, forever. Measured 2026-10-17:
+        # queue/b2991 16:55Z before == HEAD == 08455b9b7; queue/b2993 17:11Z
+        # before=4e24a6cfd, tip moved to cd172ce55, portal-app+ci red on the empty-diff
+        # guard while every required check on the content was green. Skip when origin
+        # already sits at the tip, or at a different sha with the same tree: the runs
+        # already on that content stay the ones that judge it.
+        want = f"refs/heads/queue/{batch_id}"
+        out = self.git("ls-remote", "-q", "origin", want)
+        at = out.split()[0] if out.strip() else ""
+        if at == tip:
+            return
+        if at:
+            try:
+                old_tree = self.git("rev-parse", f"{at}^{{tree}}").strip()
+                new_tree = self.git("rev-parse", f"{tip}^{{tree}}").strip()
+                if old_tree == new_tree:
+                    return
+            except Exception:
+                pass  # old sha not resolvable locally -- fall through and push
+        self.git("push", "-q", "-f", "origin", f"{tip}:{want}")
         # Nothing deleted a finished candidate (2026-10-09, #5603): 1,680 queue/* refs, all under
         # the branch archive's 14 days. The engine holds one batch at a time, so once this one is
         # pushed every other queue ref is finished -- a landed batch is on main, a red one's work
