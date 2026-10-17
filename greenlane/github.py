@@ -424,7 +424,22 @@ class GitHubBackend:
     QUEUE_DELETE_CHUNK = 200
 
     def push_candidate(self, batch_id: str, tip: str) -> None:
-        self.git("push", "-q", "-f", "origin", f"{tip}:refs/heads/queue/{batch_id}")
+        # A force-push that leaves the ref at the sha it already had still emits a push
+        # event, with before == after. The verifier grades that push as
+        # `git diff <before>...HEAD`, gets an empty diff and refuses: "BLIND verifier:
+        # empty diff" -- a required context gone red, so the batch requeues and the
+        # next formation re-pushes the same sha, forever. Measured on queue/b2991
+        # (2026-10-17 16:55Z: before == HEAD == 08455b9b7, portal-app + ci red on the
+        # empty-diff guard, b2991 requeued while green). Skip when origin already sits
+        # at the tip; the runs already on that sha stay the ones that judge it.
+        want = f"refs/heads/queue/{batch_id}"
+        at = ""
+        out = self.git("ls-remote", "-q", "origin", want)
+        if out.strip():
+            at = out.split()[0]
+        if at == tip:
+            return
+        self.git("push", "-q", "-f", "origin", f"{tip}:{want}")
         # Nothing deleted a finished candidate (2026-10-09, #5603): 1,680 queue/* refs, all under
         # the branch archive's 14 days. The engine holds one batch at a time, so once this one is
         # pushed every other queue ref is finished -- a landed batch is on main, a red one's work
