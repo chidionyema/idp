@@ -39,7 +39,16 @@ concurrency:
   # Separate groups for schedule vs push vs workflow_dispatch so they don't cancel each other.
   # Schedule runs (cron) use old main code and must not cancel lane push runs (which use lane code).
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  # NEVER cancel in progress (2026-10-17). Measured that day: the engine pushes the batch
+  # tip onto the lane branch, the push run starts testing it (the `greenlane` required
+  # check), and the engine's next push -- ~2 min later, on the same branch, same group --
+  # cancels that run mid-CI. The judge then reads `pending` until the 90-minute timeout,
+  # requeues, re-forms, and the next candidate is cancelled the same way: landed_total
+  # froze at 451 from 11:12 to 14:45 while batches b2961..b2968 churned. Same for main
+  # dispatches (14:44:50 cancelled by 14:45:31). Queued, not cancelled: concurrency keeps
+  # at most one pending run per group, so the pile-up is bounded, and the state's CAS +
+  # member leases already make overlapping ticks safe.
+  cancel-in-progress: false
 jobs:
   greenlane:
     runs-on: ubuntu-24.04
