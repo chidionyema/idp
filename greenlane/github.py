@@ -708,14 +708,21 @@ class GitHubBackend:
             # and merged by hand, which on 2026-10-10 was #5695, #5680, #5672, #5663 and #5646,
             # can no longer reach main without the engine having proven it. Not swallowed like
             # report(): without the vouch the merge below is refused, so say why here instead.
-            self._status(
-                rebased,
-                {
-                    "state": "success",
-                    "context": "greenlane",
-                    "description": f"proven on candidate {tip[:12]}",
-                    **({"target_url": self.run_url} if self.run_url else {}),
-                },
+            # THE VOUCH MUST BE A CHECK-RUN ON THE SHA THE MERGE EVALUATES (2026-10-17).
+            # The ruleset's required `greenlane` is a check-run (integration 15368): a commit
+            # status is invisible to it, and the ruleset evaluates the PR HEAD -- which is
+            # merge_sha, not rebased. Measured on PR #6402 (b2977): vouch posted as a status
+            # on rebased, merge pinned at merge_sha, refused with "Repository rule
+            # violations found: Required status check greenlane is ...". PATCH the check-run
+            # the lane push itself created (the workflow fires on the lane-branch push of
+            # merge_sha, so the run exists and is in_progress) to completed/success on the
+            # sha actually merged. The check-run creation fallback in _update_check_run
+            # covers a head the workflow has not reached yet.
+            self._update_check_run(
+                merge_sha,
+                "success",
+                "success",
+                f"proven on candidate {tip[:12]}",
             )
             subject = self.git("log", "-1", "--format=%s", merge_sha)
             for attempt in range(self.LAND_MERGE_TRIES):
