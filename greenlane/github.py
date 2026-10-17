@@ -483,6 +483,16 @@ class GitHubBackend:
                     return
             except Exception:
                 pass  # old sha not resolvable locally -- fall through and push
+            # New content on a ref that already exists: the push event carries
+            # before=<old candidate>, and the verifier grades
+            # `git diff <before>...HEAD` -- the delta between two queue
+            # candidates, which is not the change main would take. Measured on
+            # queue/b2999 (2026-10-17 17:47Z: before=61929e54, tip e825e4ab, the
+            # gauntlet graded old-candidate...new-candidate and refused a diff
+            # that VERIFIES clean against main locally). Delete the ref first:
+            # the create-push then has before=zeros and the verifier grades
+            # origin/main...HEAD, the same grade a fresh branch would get.
+            self.git("push", "-q", "origin", f":{want}", check=False)
         self.git("push", "-q", "-f", "origin", f"{tip}:{want}")
         # Nothing deleted a finished candidate (2026-10-09, #5603): 1,680 queue/* refs, all under
         # the branch archive's 14 days. The engine holds one batch at a time, so once this one is
