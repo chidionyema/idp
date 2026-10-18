@@ -497,7 +497,7 @@ class GitHubBackend:
                 if old_tree == new_tree:
                     return
             except Exception:
-                pass  # old sha not resolvable locally -- fall through and push
+                pass  # noqa: S110 -- old sha not resolvable locally; fall through and push
             # New content on a ref that already exists: the push event carries
             # before=<old candidate>, and the verifier grades
             # `git diff <before>...HEAD` -- the delta between two queue
@@ -743,7 +743,7 @@ class GitHubBackend:
         deadline = time.time() + self.LAND_WAIT_S
         for _lane, _head, rebased, _pr, _ in resolved:
             self._await_green(rebased, deadline)
-        for lane, _head, rebased, pr, orphan in resolved:
+        for lane, _head, rebased, pr, _orphan in resolved:
             if not pr:
                 pr = self._pr_for(lane)
             if not pr:
