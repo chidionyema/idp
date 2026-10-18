@@ -59,7 +59,13 @@ def resolve_provider(config: Optional[Dict[str, Any]] = None) -> Tuple[str, str,
     return name, base.rstrip("/"), key, extract, reason
 
 
-def _post(url: str, headers: Dict[str, str], body: Dict[str, Any], timeout: int = 180) -> Dict[str, Any]:
+def _post(url: str, headers: Dict[str, str], body: Dict[str, Any],
+          timeout: Optional[int] = None) -> Dict[str, Any]:
+    if timeout is None:
+        try:
+            timeout = max(1, int(os.environ.get("GROWMOS_CALL_TIMEOUT", "") or 180))
+        except ValueError:
+            timeout = 180
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"content-type": "application/json", **headers})
@@ -75,7 +81,11 @@ def _post(url: str, headers: Dict[str, str], body: Dict[str, Any], timeout: int 
                 last_err = ProviderError(f"HTTP {e.code}: {txt[:300]}")
                 continue
             raise ProviderError(f"HTTP {e.code}: {txt[:600]}")
-        except (urllib.error.URLError, TimeoutError) as e:
+        except OSError as e:
+            # Transport-level faults retry like 5xx. Must be OSError, not just
+            # (URLError, TimeoutError): on py<3.10 socket.timeout is neither, so a
+            # read timeout mid-response escaped the retry loop entirely and surfaced
+            # as a raw traceback (estate bug chidionyema/idp#6408).
             last_err = e
             time.sleep(2 ** attempt)
     raise ProviderError(f"request failed after retries: {last_err}")
@@ -97,6 +107,11 @@ def call_structured(prompt: str, schema: Dict[str, Any], stage: str = "reason",
             "output_config": {"format": {"type": "json_schema", "schema": schema}},
         }
         resp = _post(f"{base}/v1/messages", {"x-api-key": key, "anthropic-version": "2023-06-01"}, body)
+        if resp.get("stop_reason") == "max_tokens":
+            # JSON cut off mid-generation is unparseable (_parse_json raises
+            # "model did not return JSON"); one retry with headroom instead.
+            body["max_tokens"] = max_tokens * 4
+            resp = _post(f"{base}/v1/messages", {"x-api-key": key, "anthropic-version": "2023-06-01"}, body)
         if resp.get("stop_reason") == "refusal":
             raise ProviderError("model refused the request")
         text = next((b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text"), "")
@@ -111,9 +126,17 @@ def call_structured(prompt: str, schema: Dict[str, Any], stage: str = "reason",
         "response_format": {"type": "json_schema",
                             "json_schema": {"name": "growmos_" + stage, "schema": schema, "strict": True}},
     }
-    resp = _post(f"{base}/chat/completions", {"authorization": f"Bearer {key}"}, body)
+    url = f"{base}/chat/completions"
+    hdrs = {"authorization": f"Bearer {key}"}
+    resp = _post(url, hdrs, body)
+    choice = (resp.get("choices") or [{}])[0]
+    if choice.get("finish_reason") == "length":
+        # Truncated JSON cannot satisfy strict json_schema; one retry with headroom.
+        body["max_tokens"] = max_tokens * 4
+        resp = _post(url, hdrs, body)
+        choice = (resp.get("choices") or [{}])[0]
     try:
-        text = resp["choices"][0]["message"]["content"]
+        text = choice["message"]["content"]
     except (KeyError, IndexError, TypeError):
         raise ProviderError(f"unexpected response shape: {json.dumps(resp)[:300]}")
     return _parse_json(text)
