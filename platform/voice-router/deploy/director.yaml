@@ -98,13 +98,10 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
-<<<<<<< HEAD
         - name: newsroom-llm
           secret:
             secretName: newsroom-llm
             optional: true
-=======
         # Optional: the director starts before ESO has written it, and runs without memory.
         - name: mcp-key
           secret: { secretName: voice-router-mcp, optional: true }
->>>>>>> b782a1da1 (Wire unified estate memory into Otto numun, fleetview voice and agent-workforce)
