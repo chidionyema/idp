@@ -451,17 +451,21 @@ fi
 # is BLIND, never a pass.
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 checks="secrets deps npm policy images manifests"
+declare -A pid
 for c in $checks; do
   ( fail=0; blind=0; "check_$c"; printf '%s %s\n' "$fail" "$blind" > "$work/$c.verdict" ) \
     > "$work/$c.out" 2> "$work/$c.err" &
+  pid[$c]=$!
 done
-wait
 for c in $checks; do
+  wait "${pid[$c]}"; rc=$?
   cat "$work/$c.out"; cat "$work/$c.err" >&2
-  if read -r f b < "$work/$c.verdict" 2>/dev/null; then
+  if [ "$rc" -gt 128 ]; then
+    say "BLIND $c the check died on signal $(( rc - 128 )) before it gave a verdict (SIGKILL here is the OOM killer; split the heavy checks apart)"; blind=1
+  elif read -r f b < "$work/$c.verdict" 2>/dev/null; then
     [ "$f" = 1 ] && fail=1; [ "$b" = 1 ] && blind=1
   else
-    say "BLIND $c the check exited before it gave a verdict"; blind=1
+    say "BLIND $c the check exited before it gave a verdict (rc=$rc)"; blind=1
   fi
 done
 
