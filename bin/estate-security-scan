@@ -449,21 +449,32 @@ fi
 # lines to a file of its own and its verdict to another, and the receipt replays them in the order
 # above, so it reads exactly as it did run serially. A check that dies without writing a verdict
 # is BLIND, never a pass.
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d); vwork=$(mktemp -d /tmp/scan-XXXXXXXX); trap 'rm -rf "$work" "$vwork"' EXIT
 checks="secrets deps npm policy images manifests"
 declare -A pid
 for c in $checks; do
-  ( fail=0; blind=0; "check_$c"; printf '%s %s\n' "$fail" "$blind" > "$work/$c.verdict" ) \
+  # the verdict is tee'd: its last stdout line AND a file in a /tmp/scan-* dir.
+  # The /tmp/tmp.* verdict file vanished twice under a clean subshell exit
+  # (runs 39090910860, 39095002769: deps ok line printed, rc=0, file gone at
+  # read time) while .out/.err -- opened at launch -- always survived. The
+  # stdout line rides the channel that provably survives; the scan-* file
+  # rules out a /tmp/tmp.* sweeper; the read side reports which it saw.
+  ( fail=0; blind=0; "check_$c"; printf '%s %s\n' "$fail" "$blind" | tee "$vwork/$c.verdict" ) \
     > "$work/$c.out" 2> "$work/$c.err" &
   pid[$c]=$!
 done
 for c in $checks; do
   wait "${pid[$c]}"; rc=$?
   cat "$work/$c.out"; cat "$work/$c.err" >&2
-  if [ "$rc" -gt 128 ]; then
-    say "BLIND $c the check died on signal $(( rc - 128 )) before it gave a verdict (SIGKILL here is the OOM killer; split the heavy checks apart)"; blind=1
-  elif read -r f b < "$work/$c.verdict" 2>/dev/null; then
+  v=$(tail -n 1 "$work/$c.out" 2>/dev/null)
+  if printf '%s' "$v" | grep -qE '^[01] [01]$'; then
+    [ "${v% *}" = 1 ] && fail=1; [ "${v#* }" = 1 ] && blind=1
+  elif [ -s "$vwork/$c.verdict" ]; then
+    read -r f b < "$vwork/$c.verdict"
     [ "$f" = 1 ] && fail=1; [ "$b" = 1 ] && blind=1
+    say "note  scan      $c verdict came from the scan-* file; its stdout line was missing"
+  elif [ "$rc" -gt 128 ]; then
+    say "BLIND $c the check died on signal $(( rc - 128 )) before it gave a verdict"; blind=1
   else
     say "BLIND $c the check exited before it gave a verdict (rc=$rc)"; blind=1
   fi
