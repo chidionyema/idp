@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -69,25 +71,53 @@ def _post(url: str, headers: Dict[str, str], body: Dict[str, Any],
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"content-type": "application/json", **headers})
+    # urlopen(timeout=N) bounds each socket read, not the call: a response that
+    # trickles bytes (proxy keepalives) resets the timer on every chunk and the
+    # read can outlive any deadline (estate bug chidionyema/idp#6408, measured:
+    # a growmos ingest call parked in poll() for 60+ minutes against a healthy
+    # LiteLLM proxy). So the whole attempt also runs under a wall-clock cap in
+    # a worker thread; expiry abandons the thread (its socket dies with the
+    # process — this is a CLI) and feeds the retry loop below.
+    try:
+        total = max(timeout, int(os.environ.get("GROWMOS_CALL_TIMEOUT_TOTAL", "") or 0) or 2 * timeout)
+    except ValueError:
+        total = 2 * timeout
+
+    def _attempt():
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
     last_err: Optional[Exception] = None
     for attempt in range(4):
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            txt = e.read().decode("utf-8", "replace")
-            if e.code in (408, 409, 429, 500, 502, 503, 529) and attempt < 3:
+        box: Dict[str, Any] = {}
+        th = threading.Thread(target=lambda: box.update(_attempt()), daemon=True)
+        th.start()
+        th.join(total)
+        if not box:
+            if th.is_alive():
+                last_err = socket.timeout(f"no response within total cap ({total}s)")
                 time.sleep(2 ** attempt)
-                last_err = ProviderError(f"HTTP {e.code}: {txt[:300]}")
                 continue
-            raise ProviderError(f"HTTP {e.code}: {txt[:600]}")
-        except OSError as e:
+            last_err = box.get("error", ProviderError("empty response"))
+            time.sleep(2 ** attempt)
+            continue
+        if "error" in box:
+            e = box["error"]
+            if isinstance(e, urllib.error.HTTPError):
+                txt = e.read().decode("utf-8", "replace")
+                if e.code in (408, 409, 429, 500, 502, 503, 529) and attempt < 3:
+                    time.sleep(2 ** attempt)
+                    last_err = ProviderError(f"HTTP {e.code}: {txt[:300]}")
+                    continue
+                raise ProviderError(f"HTTP {e.code}: {txt[:600]}")
             # Transport-level faults retry like 5xx. Must be OSError, not just
             # (URLError, TimeoutError): on py<3.10 socket.timeout is neither, so a
             # read timeout mid-response escaped the retry loop entirely and surfaced
             # as a raw traceback (estate bug chidionyema/idp#6408).
             last_err = e
             time.sleep(2 ** attempt)
+            continue
+        return box["result"]
     raise ProviderError(f"request failed after retries: {last_err}")
 
 
