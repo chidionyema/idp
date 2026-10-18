@@ -23,6 +23,14 @@ say() { echo "$(date -u +%FT%TZ) $*" >>"$LOG"; }
 [ -d "$ROOT/.growmos" ] || { say "BLIND no graph at $ROOT"; exit 1; }
 mkdir -p "$SPOOL" "$ROOT/sessions"
 
+# Single instance: launchd fires every 600s and a 420s call ceiling (GROWMOS_CALL_TIMEOUT)
+# makes runs routinely outlive that. shlock rejects a lock whose pid is dead, so a killed
+# run never wedges the next one.
+if ! shlock -p $$ -f "$HOME/.estate/graph-drain.lock" 2>/dev/null; then
+	say "skipped: another drain holds the lock"
+	exit 0
+fi
+
 moved=0
 agents=""
 while IFS= read -r f; do
