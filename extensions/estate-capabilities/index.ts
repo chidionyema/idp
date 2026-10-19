@@ -410,7 +410,7 @@ export default function estateCapabilities(pi: ExtensionAPI) {
     name: "estate_execute",
     label: "Estate Execute",
     description:
-      "Run a command through the estate executor daemon. The daemon applies the 60s ceiling and records the job.",
+      "Run a command through the estate executor daemon. The daemon applies the 100s ceiling and records the job.",
     promptSnippet: "Run a command through the estate executor",
     promptGuidelines: [
       "Use estate_execute to run any command through the governed door. The ceiling is 60s; the daemon enforces it.",
