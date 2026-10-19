@@ -157,6 +157,91 @@ def test_render_lists_live_claims_counts_lapsed_ones_and_unknown_renders_nothing
     assert "no live claim" in focus.render_register([])
 
 
+# --- stuck detection: alive is not the same as moving ----------------------------------------------
+
+
+def opened_claim(agent, paths, opened_age_s, heartbeat_age_s):
+    return {
+        "body": claim(agent, paths, heartbeat_age_s),
+        "createdAt": iso(opened_age_s),
+    }
+
+
+def stuck_rows(issues, progress):
+    rows = focus.register_from_issues(
+        [{"number": n, "title": t, "comments": cs} for n, t, cs in issues],
+        NOW,
+    )
+    return {r["claim"]: r for r in focus.mark_stuck(rows, progress, NOW)}
+
+
+def test_a_live_old_claim_with_no_commit_since_it_opened_is_stuck():
+    rows = stuck_rows(
+        [(1, "t", [opened_claim("a", "bin/x", 6 * 3600, 60)])],
+        lambda paths: NOW - 7 * 3600,  # the last commit predates the claim
+    )
+    assert rows["idp#1"]["stuck"] is True and rows["idp#1"]["idle_s"] == 6 * 3600
+
+
+def test_a_commit_after_the_claim_opened_clears_it():
+    rows = stuck_rows(
+        [(1, "t", [opened_claim("a", "bin/x", 6 * 3600, 60)])],
+        lambda paths: NOW - 600,
+    )
+    assert rows["idp#1"]["stuck"] is False
+
+
+def test_a_young_lapsed_or_unknowable_claim_is_never_called_stuck():
+    never = lambda paths: 0  # noqa: E731 - would flag anything it was asked about
+    rows = stuck_rows(
+        [
+            (1, "young", [opened_claim("a", "bin/x", 600, 60)]),
+            (2, "lapsed", [opened_claim("b", "bin/y", 9 * 3600, 5 * 3600)]),
+            (3, "no timestamp", [{"body": claim("c", "bin/z", 60)}]),
+        ],
+        never,
+    )
+    assert not any(r["stuck"] for r in rows.values())
+    unknown = stuck_rows(
+        [(4, "t", [opened_claim("a", "bin/x", 6 * 3600, 60)])], lambda paths: None
+    )
+    assert unknown["idp#4"]["stuck"] is False
+
+
+def test_git_is_asked_about_the_claims_paths_and_a_missing_repo_is_unknown(
+    monkeypatch, tmp_path
+):
+    seen = {}
+
+    class R:
+        returncode, stdout = 0, "1799990000\n"
+
+    def run(argv, **k):
+        seen["argv"] = argv
+        return R()
+
+    monkeypatch.setattr(focus.subprocess, "run", run)
+    assert focus.last_commit_touching("bin/a,docs/*") == 1799990000
+    assert seen["argv"][-3:] == [
+        "--",
+        "bin/a",
+        "docs/*",
+    ]  # paths after `--`: never flags
+    R.returncode = 128
+    assert focus.last_commit_touching("bin/a") is None
+    assert focus.last_commit_touching("") is None
+
+
+def test_the_register_shows_stuck_claims_with_the_caveat():
+    rows = stuck_rows(
+        [(1, "slow", [opened_claim("a", "bin/x", 6 * 3600, 60)])], lambda p: 0
+    )
+    text = focus.render_register(list(rows.values()))
+    assert "STUCK 6h" in text and "as of the last fetch" in text
+    fine = stuck_rows([(2, "ok", [opened_claim("a", "bin/x", 60, 60)])], lambda p: 0)
+    assert "STUCK" not in focus.render_register(list(fine.values()))
+
+
 # --- enforcement ------------------------------------------------------------------------------------
 
 
@@ -298,7 +383,7 @@ def test_files_outside_idp_and_scratch_space_are_never_gated(
     assert pre_call(enforce, capsys, t, "/Users/x/other-repo/a.py") is None
     assert pre_call(enforce, capsys, t, "/private/tmp/scratch.py") is None
     # scratch space needs not even a brief
-    assert pre_call(enforce, capsys, transcript(tmp_path), "/tmp/x") is None
+    assert pre_call(enforce, capsys, transcript(tmp_path), "/tmp/x") is None  # noqa: S108 - scratch space
 
 
 def test_reads_and_other_tools_are_never_gated(enforce, capsys, tmp_path):
@@ -328,7 +413,7 @@ def test_stop_passes_after_a_write_back_or_with_no_durable_edits(
 ):
     enforce.stop({"transcript_path": transcript(tmp_path, edit("/repo/a"), REMEMBER)})
     assert capsys.readouterr().out == ""
-    enforce.stop({"transcript_path": transcript(tmp_path, edit("/tmp/a"))})
+    enforce.stop({"transcript_path": transcript(tmp_path, edit("/tmp/a"))})  # noqa: S108 - scratch space
     assert capsys.readouterr().out == ""
     enforce.stop({"transcript_path": transcript(tmp_path, BRIEF_CALL)})
     assert capsys.readouterr().out == ""

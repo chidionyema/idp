@@ -12,7 +12,6 @@ line on stderr saying why. The key is read by name (MCP_GATEWAY_KEY, then the va
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 

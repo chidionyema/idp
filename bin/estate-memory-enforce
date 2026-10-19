@@ -51,7 +51,7 @@ import focus  # noqa: E402
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 # Scratch space is not durable work: nothing a later session reads lives there.
-SCRATCH_PREFIXES = ("/tmp/", "/private/tmp/", "/var/folders/")
+SCRATCH_PREFIXES = ("/tmp/", "/private/tmp/", "/var/folders/")  # noqa: S108 - matched, never written
 BRIEFED = re.compile(
     r'"name"\s*:\s*"(?:mcp__estate-memory__)?brief"'
     r"|<estate-memory>\\?n?Context the estate's agents wrote"
@@ -83,8 +83,8 @@ def record(event: str, decision: str, reason: str, **extra) -> None:
                 )
                 + "\n"
             )
-    except Exception:
-        pass  # the ledger is evidence, never a dependency
+    except Exception:  # noqa: S110 - the ledger is evidence, never a dependency
+        pass
 
 
 def transcript_text(data: dict):
@@ -126,14 +126,14 @@ def git_root_if_idp(path: str):
     while d and not os.path.isdir(d):
         d = os.path.dirname(d)
     try:
-        top = subprocess.run(  # noqa: S603,S607 - fixed argv
-            ["git", "-C", d, "rev-parse", "--show-toplevel"],
+        top = subprocess.run(  # noqa: S603 - fixed argv
+            [focus.GIT, "-C", d, "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
             timeout=3,
         ).stdout.strip()
-        url = subprocess.run(  # noqa: S603,S607 - fixed argv
-            ["git", "-C", top, "remote", "get-url", "origin"],
+        url = subprocess.run(  # noqa: S603 - fixed argv
+            [focus.GIT, "-C", top, "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
             timeout=3,

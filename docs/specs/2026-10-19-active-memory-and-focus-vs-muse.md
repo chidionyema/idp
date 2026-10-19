@@ -35,33 +35,40 @@ session down.
 | Capability | Muse Wonder (per the #6543 sources) | Estate | Verdict |
 |---|---|---|---|
 | Budgeted retrieval | top-k plus token budget | `limit` plus a per-item character cap on brief; top-k on recall | even |
-| Retrieval score | relevance, recency, importance, frequency | cosine times MAPLE-Guard (relevance rho, truthfulness tau, harm, taint, scope risk), gate 0.35, in `_ranked` | **different**: ours scores trust and safety, Muse scores usefulness; ours has no recency, importance or frequency |
-| Retrieval reinforcement | `access_count += 1` | none | **behind** |
-| Consolidation | episodic buffer distilled to semantic facts | `/harness/memory/consolidate` exists, nothing schedules it; `bin/memory-dream` has no engine | **behind** |
+| Retrieval score | relevance, recency, importance, frequency | cosine plus MAPLE-Guard (trust, harm, taint, scope), gate 0.35; then `ranking.py` adds recency (30-day half-life, decisions and incidents exempt) and frequency (log, capped), at most +0.08, applied after the gate so they order and never admit | **even on terms, ours gated**: weights are uncalibrated starting values; no importance term |
+| Retrieval reinforcement | `access_count += 1` | `memory_access` table, bumped on recall and brief hits, in a savepoint that cannot fail the recall; its own table because updating `memories` fires the version-bump trigger and would reset the recency it is ranked with | **even** |
+| Consolidation | episodic buffer distilled to semantic facts | per turn: every `remember` already posts to `/harness/memory/consolidate` (gate, promote a recurring preference, bi-temporal write). Between turns: an hourly CronJob expires scratchpad rows and ages preference counters. No distillation of episodic into semantic facts | **behind on distillation**, even on the rest |
 | Stale-fact retirement | recency decay | a focus fact is retired the moment its claim closes; other facts are not decayed | ahead for focus, behind for the rest |
 | Focus signal | scalar from progress, persistence, adaptivity | the claim ledger: owner, paths, heartbeat age, open or closed | different: ours is observed from outside the agent, Muse's is computed from its own attempt log |
 | Overlap protection | not in the sources | a live claim covers the file or the edit is refused, at edit time and again in claim-gate at merge | **ahead** |
-| Stuck detection | consecutive no-progress ticks | `ActiveFocusController` (strategy lock, circuit breaker) is code with no process; nothing watches claims | **behind** |
+| Stuck detection | consecutive no-progress ticks | a live claim open 3h+ with no commit on its paths since is flagged STUCK in the register every agent reads. Observed from outside the agent; reads this checkout's refs, so it under-reports until fetched. `ActiveFocusController` is still code with no process | **even for claims**, behind for in-run loops |
 | Agents are made to use it | a library you call | hooks refuse the edit and the stop | **ahead** |
 | Trust boundary on recalled text | not in the sources | recalled text is data, never instruction (memory-gate checks it) | **ahead** |
 
-Reading: ahead on enforcement, on a focus signal an agent cannot misreport, and on trust. Behind on
-scoring and consolidation, which is most of what makes Muse's memory "active". The estate is not
-superior overall until the three follow-ons below land; saying otherwise would be a claim with no
-check behind it.
+Reading: ahead on enforcement, on a focus signal an agent cannot misreport, and on trust. Even on
+ranking and stuck detection, with weights nobody has calibrated. Behind on one thing that matters:
+Muse distils episodic memory into semantic facts and the estate does not. Calling the estate
+superior overall would be a claim with no check behind it.
 
 ## Not yet operating
 
-Built is not operating (AGENTS.md section 3). This lane is built and tested. It is operating when
-the installed bridge and hooks are the new ones and `enforce-ledger.jsonl` shows real refusals and
-passes; it is visible to the founder when /fleet shows them. Neither is true at the time of
-writing.
+Built is not operating (AGENTS.md section 3). All of this is built and tested; none of it runs yet.
+
+- Ranking, the access table and the CronJob run when the lane lands and Flux rolls the new image.
+  `schema.sql` creates `memory_access` at server start. Until then the live server ranks on MAPLE alone.
+- The bridge, hooks and stuck flag run when `bin/estate-memory-install` is run on each machine.
+  `--check` reports DRIFT on this one. Once installed, `~/.estate/memory/enforce-ledger.jsonl`
+  shows real passes and refusals.
+- The CronJob's pod fence is the namespace-level `unified-memory` egress to estate-db; it was not
+  exercised against the cluster, and Kyverno judged it BLIND (estate-only policies absent), the
+  same verdict as the unchanged manifest.
 
 ## Follow-ons
 
-1. Server-side scoring: add recency (exp decay on `updated_at`) and frequency (an `access_count`
-   column bumped on retrieval) to `_ranked`, behind the existing MAPLE gate.
-2. Schedule consolidation: GitHub Actions or a laptop job calling `/harness/memory/consolidate`
-   (the section 8 ladder), or write the engine `bin/memory-dream` promises.
-3. Stuck detection from the ledger: a claim whose heartbeat is fresh but whose branch has had no
-   new commit for N hours is flagged on /fleet, using the claims the register already reads.
+1. Calibrate: replay recorded recall queries with the boost on and off and set
+   `MEMORY_RECENCY_WEIGHT` / `MEMORY_FREQUENCY_WEIGHT` from the result, as RECALL_MIN_COSINE needs.
+2. Distil episodic into semantic facts through the `chat` lane, as llm_derived facts that cannot
+   supersede one another (anti-Ouroboros), only if step 1's replay shows recall improving.
+3. Decide promotion: `curation_worker.py` was never deployed and its UPDATE resets `updated_at`;
+   delete it or rewrite it against `memory_access`-style side tables.
+4. Show STUCK on /fleet; today it reaches agents through the register, not the founder.

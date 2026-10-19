@@ -22,12 +22,17 @@ Python 3.9 is the system python3 on macOS and runs this file, so no `X | None` a
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import time
+
+# S607: an absolute path, never a partial one (bin/treewalk.py). Without git on PATH every caller
+# answers "unknown", which never flags a claim stuck.
+GIT = shutil.which("git")
 
 # A fact that starts like this is an agent's hand-written focus marker.
 FOCUS_CLAIM_RE = re.compile(
@@ -47,6 +52,9 @@ STATE_TTL_S = 300.0
 FOCUS_TTL_S = 300.0
 STATE_TIMEOUT_S = 2.0  # gh stalls are a known flaky path; the brief never waits on one
 FOCUS_TIMEOUT_S = 8.0
+# A claim whose heartbeat is fresh is only evidence the agent is ALIVE. If it was opened this long
+# ago and not one commit has touched its paths since, it is alive and not getting anywhere.
+STUCK_AFTER_S = 3 * 3600
 
 
 def _home() -> str:
@@ -73,12 +81,11 @@ def load_json(path: str) -> dict:
 
 
 def save_json(path: str, data: dict) -> None:
-    try:
+    # a cache is an optimisation, never a dependency
+    with contextlib.suppress(Exception):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             json.dump(data, f)
-    except Exception:
-        pass  # a cache is an optimisation, never a dependency
 
 
 def _gh(args: list, timeout: float):
@@ -173,10 +180,13 @@ def register_from_issues(issues: list, now: float) -> list:
     rows = []
     for issue in issues:
         newest = None
+        opened = None
         for c in issue.get("comments") or []:
             m = CLAIM_COMMENT_RE.search(c.get("body", "") or "")
             if m:
                 newest = m  # comments arrive oldest first
+                if opened is None:
+                    opened = _parse_ts(c.get("createdAt") or "")
         if not newest:
             continue
         hb = _parse_ts(newest.group(3))
@@ -189,9 +199,55 @@ def register_from_issues(issues: list, now: float) -> list:
                 "paths": newest.group(2),
                 "heartbeat_age_s": age,
                 "live": age is not None and age < LAPSE_S,
+                "opened_at": opened,
             }
         )
     rows.sort(key=lambda r: (not r["live"], r["heartbeat_age_s"] or 10**9))
+    return rows
+
+
+def last_commit_touching(paths: str):
+    """Epoch of the newest commit on any known ref touching `paths` (a CLAIM paths= value).
+
+    0 when none has; None when it cannot be told (no git, not in a repo, a git that stalls). Reads
+    the refs this checkout already has -- no fetch -- so a stale checkout under-reports progress;
+    the register says "as of the last fetch" rather than pretending otherwise.
+    """
+    specs = [p for p in paths.split(",") if p]
+    if not specs or not GIT:
+        return None
+    try:
+        r = subprocess.run(  # noqa: S603 - fixed argv; paths follow `--`, never parsed as flags
+            [GIT, "log", "-1", "--all", "--format=%ct", "--", *specs],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    out = r.stdout.strip()
+    return int(out) if out.isdigit() else 0
+
+
+def mark_stuck(rows: list, progress_fn=None, now: float = 0.0) -> list:
+    """Flag live claims that are alive but not moving: opened STUCK_AFTER_S ago, no commit on their
+    paths since. Sets `stuck` and `idle_s` on every row; only a LIVE claim can be stuck (a lapsed
+    one is already free to take). Unknown progress is never called stuck."""
+    progress_fn = progress_fn or last_commit_touching
+    now = now or time.time()
+    for r in rows:
+        r["stuck"] = False
+        r["idle_s"] = 0
+        opened = r.get("opened_at")
+        if not r["live"] or opened is None or now - opened < STUCK_AFTER_S:
+            continue
+        last = progress_fn(r["paths"])
+        if last is None or last >= opened:
+            continue
+        r["stuck"] = True
+        r["idle_s"] = int(now - opened)
     return rows
 
 
@@ -222,7 +278,7 @@ def live_focus(path: str = "", now: float = 0.0):
     if out is None:
         return None
     try:
-        rows = register_from_issues(json.loads(out), now)
+        rows = mark_stuck(register_from_issues(json.loads(out), now), now=now)
     except Exception:
         return None
     save_json(path, {"at": now, "rows": rows})
@@ -250,12 +306,22 @@ def render_register(rows) -> str:
         shown = ",".join(paths[:2]) + (
             f" +{len(paths) - 2} more" if len(paths) > 2 else ""
         )
+        flag = (
+            f" STUCK {r['idle_s'] // 3600}h: alive, but no commit on its paths since it opened"
+            if r.get("stuck")
+            else ""
+        )
         out.append(
             f"- {r['claim']} {r['agent']}: {r['title'][:90]} "
-            f"(paths {shown}; heartbeat {age // 60}m ago)"
+            f"(paths {shown}; heartbeat {age // 60}m ago){flag}"
         )
     if len(live) > MAX_RENDERED:
         out.append(f"- ... and {len(live) - MAX_RENDERED} more live claims")
+    if any(r.get("stuck") for r in live):
+        out.append(
+            "(STUCK is read from this checkout's refs as of the last fetch: ask the holder or "
+            "fetch before taking the work over.)"
+        )
     if lapsed:
         out.append(
             f"({lapsed} open claims have lapsed heartbeats and are free to take.)"
