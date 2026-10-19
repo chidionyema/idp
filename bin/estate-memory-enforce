@@ -50,8 +50,6 @@ sys.path.insert(
 import focus  # noqa: E402
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
-# Scratch space is not durable work: nothing a later session reads lives there.
-SCRATCH_PREFIXES = ("/tmp/", "/private/tmp/", "/var/folders/")  # noqa: S108 - matched, never written
 BRIEFED = re.compile(
     r'"name"\s*:\s*"(?:mcp__estate-memory__)?brief"'
     r"|<estate-memory>\\?n?Context the estate's agents wrote"
@@ -97,7 +95,13 @@ def transcript_text(data: dict):
 
 
 def durable(path: str) -> bool:
-    return bool(path) and not path.startswith(SCRATCH_PREFIXES)
+    """Estate work is whatever lands in an idp checkout, wherever it sits.
+
+    Not by location: agents build lanes in /tmp worktrees, so a scratch-prefix rule let them
+    pass ungated. And never outside idp: these hooks live in the machine-wide Claude Code
+    settings, and a brief about the estate is no precondition for editing another project.
+    """
+    return bool(path) and git_root_if_idp(path) is not None
 
 
 def edited_paths(text: str) -> list:

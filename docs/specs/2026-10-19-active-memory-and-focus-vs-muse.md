@@ -50,15 +50,21 @@ ranking and stuck detection, with weights nobody has calibrated. Behind on one t
 Muse distils episodic memory into semantic facts and the estate does not. Calling the estate
 superior overall would be a claim with no check behind it.
 
-## Not yet operating
+## Operating, and not yet
 
-Built is not operating (AGENTS.md section 3). All of this is built and tested; none of it runs yet.
+Built is not operating (AGENTS.md section 3).
 
-- Ranking, the access table and the CronJob run when the lane lands and Flux rolls the new image.
-  `schema.sql` creates `memory_access` at server start. Until then the live server ranks on MAPLE alone.
-- The bridge, hooks and stuck flag run when `bin/estate-memory-install` is run on each machine.
-  `--check` reports DRIFT on this one. Once installed, `~/.estate/memory/enforce-ledger.jsonl`
-  shows real passes and refusals.
+- Operating on the founder's laptop since 2026-10-19: the bridge, the hooks and the stuck flag,
+  installed by `bin/estate-memory-install` (`--check` all ok). Other machines get them on their
+  next install run. `~/.estate/memory/enforce-ledger.jsonl` records every pass and refusal.
+- Measured on install, against the live ledger: unbriefed edit refused; briefed edit under the
+  agent's own live claim allowed, in the main checkout and in a /tmp worktree; unclaimed file
+  refused with the claim-open command; another agent's file refused as overlap; files outside
+  idp untouched. Two defects were found this way and fixed before the lane landed: the ledger
+  query missed fresh claims past the 50-row cap, and /tmp worktrees passed ungated.
+- Not yet operating: ranking, the access table and the CronJob, until the lane lands and Flux
+  rolls the new image. `schema.sql` creates `memory_access` at server start. Until then the live
+  server ranks on MAPLE alone.
 - The CronJob's pod fence is the namespace-level `unified-memory` egress to estate-db; it was not
   exercised against the cluster, and Kyverno judged it BLIND (estate-only policies absent), the
   same verdict as the unchanged manifest.

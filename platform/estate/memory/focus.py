@@ -258,6 +258,11 @@ def live_focus(path: str = "", now: float = 0.0):
     hit = load_json(path)
     if now - hit.get("at", 0) < FOCUS_TTL_S and isinstance(hit.get("rows"), list):
         return hit["rows"]
+    # A heartbeat is a comment, and a comment updates its issue: every live claim is on an issue
+    # touched inside the lapse window. Asking only for those, newest first, keeps the answer
+    # complete under the cap. Unfiltered, 130+ claimed issues came back in best-match order and
+    # a claim refreshed minutes earlier fell past the 50th row.
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - LAPSE_S))
     out = _gh(
         [
             "issue",
@@ -267,7 +272,7 @@ def live_focus(path: str = "", now: float = 0.0):
             "--state",
             "open",
             "--search",
-            "CLAIM agent= in:comments",
+            f"CLAIM agent= in:comments updated:>={since} sort:updated-desc",
             "--limit",
             "50",
             "--json",
@@ -324,7 +329,7 @@ def render_register(rows) -> str:
         )
     if lapsed:
         out.append(
-            f"({lapsed} open claims have lapsed heartbeats and are free to take.)"
+            f"({lapsed} recently touched claims have lapsed heartbeats and are free to take.)"
         )
     return "\n".join(out)
 

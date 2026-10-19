@@ -9,6 +9,7 @@ because a test must not depend on the network the estate itself calls flaky.
 import importlib.machinery
 import importlib.util
 import json
+import time
 import os
 import subprocess
 import sys
@@ -152,9 +153,29 @@ def test_render_lists_live_claims_counts_lapsed_ones_and_unknown_renders_nothing
     )
     text = focus.render_register(rows)
     assert "idp#1 a: live work" in text and "+1 more" in text
-    assert "idp#2" not in text and "1 open claims have lapsed" in text
+    assert "idp#2" not in text and "1 recently touched claims have lapsed" in text
     assert focus.render_register(None) == ""
     assert "no live claim" in focus.render_register([])
+
+
+def test_the_ledger_is_asked_only_for_issues_a_heartbeat_could_have_touched(
+    tmp_path, monkeypatch
+):
+    seen = {}
+
+    def gh(args, timeout):
+        seen["args"] = args
+        return json.dumps([issue(6597, "new", claim("claude", "bin/x", 60))])
+
+    monkeypatch.setattr(focus, "_gh", gh)
+    monkeypatch.setattr(focus, "mark_stuck", lambda rows, now=0.0: rows)
+    rows = focus.live_focus(str(tmp_path / "c.json"), NOW)
+    query = seen["args"][seen["args"].index("--search") + 1]
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - focus.LAPSE_S))
+    # 2026-10-19: unfiltered, 130+ claimed issues came back in best-match order and a claim
+    # refreshed minutes earlier was past the 50th row, so its own agent was refused its files.
+    assert f"updated:>={since}" in query and "sort:updated-desc" in query
+    assert [r["claim"] for r in rows] == ["idp#6597"]
 
 
 # --- stuck detection: alive is not the same as moving ----------------------------------------------
@@ -251,6 +272,10 @@ def enforce(monkeypatch, tmp_path):
     monkeypatch.setenv("ESTATE_MEMORY_HOME", str(tmp_path))
     monkeypatch.delenv("ESTATE_AGENT", raising=False)
     monkeypatch.delenv("ESTATE_MEMORY_ENFORCE", raising=False)
+    # /repo/... stands for an idp checkout; anything else is not one
+    monkeypatch.setattr(
+        mod, "git_root_if_idp", lambda p: "/repo" if p.startswith("/repo/") else None
+    )
     return mod
 
 
@@ -374,16 +399,35 @@ def test_an_unreadable_ledger_fails_open(enforce, capsys, tmp_path, monkeypatch)
     assert json.loads(last)["decision"] == "unknown"
 
 
-def test_files_outside_idp_and_scratch_space_are_never_gated(
+def test_files_outside_idp_are_never_gated_not_even_for_a_brief(
     enforce, capsys, tmp_path, monkeypatch
 ):
+    # The hooks are machine-wide: another project, the harness's own settings, scratch notes.
     monkeypatch.setattr(enforce.focus, "live_focus", lambda: [])
-    monkeypatch.setattr(enforce, "git_root_if_idp", lambda p: None)
-    t = transcript(tmp_path, BRIEF_CALL)
-    assert pre_call(enforce, capsys, t, "/Users/x/other-repo/a.py") is None
-    assert pre_call(enforce, capsys, t, "/private/tmp/scratch.py") is None
-    # scratch space needs not even a brief
-    assert pre_call(enforce, capsys, transcript(tmp_path), "/tmp/x") is None  # noqa: S108 - scratch space
+    unbriefed = transcript(tmp_path)
+    for path in (
+        "/Users/x/other-repo/a.py",
+        "/Users/x/.estate/harness/cc/settings.json",
+    ):
+        assert pre_call(enforce, capsys, unbriefed, path) is None
+    assert pre_call(enforce, capsys, unbriefed, "/private/tmp/notes.txt") is None  # noqa: S108
+
+
+WORKTREE = "/tmp/wt"  # noqa: S108 - a path matched, never written
+
+
+def test_a_worktree_in_scratch_space_is_still_gated(
+    enforce, capsys, tmp_path, monkeypatch
+):
+    # Agents build lanes in /tmp checkouts: location says scratch, content says durable.
+    monkeypatch.setattr(enforce.focus, "live_focus", lambda: [])
+    monkeypatch.setattr(enforce, "git_root_if_idp", lambda p: WORKTREE)
+    path = WORKTREE + "/bin/x"
+    denied = pre_call(enforce, capsys, transcript(tmp_path), path)
+    assert denied["permissionDecision"] == "deny"
+    assert "brief" in denied["permissionDecisionReason"]
+    denied = pre_call(enforce, capsys, transcript(tmp_path, BRIEF_CALL), path)
+    assert "no live claim" in denied["permissionDecisionReason"]
 
 
 def test_reads_and_other_tools_are_never_gated(enforce, capsys, tmp_path):
@@ -413,7 +457,7 @@ def test_stop_passes_after_a_write_back_or_with_no_durable_edits(
 ):
     enforce.stop({"transcript_path": transcript(tmp_path, edit("/repo/a"), REMEMBER)})
     assert capsys.readouterr().out == ""
-    enforce.stop({"transcript_path": transcript(tmp_path, edit("/tmp/a"))})  # noqa: S108 - scratch space
+    enforce.stop({"transcript_path": transcript(tmp_path, edit("/Users/x/other/a"))})
     assert capsys.readouterr().out == ""
     enforce.stop({"transcript_path": transcript(tmp_path, BRIEF_CALL)})
     assert capsys.readouterr().out == ""
