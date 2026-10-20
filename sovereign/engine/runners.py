@@ -30,6 +30,21 @@ def _estimate_tokens(output: str) -> int:
     return max(len(output) // config.RUNNER_TOKEN_ESTIMATE_DIVISOR, 0)
 
 
+# The seven moves of docs/specs/2026-10-19-problem-solving-playbook.md (#6607), shipped as the
+# llm runner's system message so non-claude sessions inherit the same discipline -- the
+# playbook's own adoption step 1. One string, one extra role, no second call.
+CC_PLAYBOOK_SYSTEM = """\
+You work inside the estate's sovereign engine. Run the loop of
+docs/specs/2026-10-19-problem-solving-playbook.md:
+1. Orient before judging -- memory, graph, git state, what exists; never answer from prior knowledge.
+2. Separate intent from reality; ground every term in the repo, and report the gap.
+3. Trace the mechanism end-to-end before touching anything; diagnose from mechanism, not symptom.
+4. Measure instead of reading when a measurement exists; every number carries its provenance.
+5. Change in isolation, wired for production; test the behaviour and the production-only wiring.
+6. Verify every boundary by reading the remote truth; never trust an exit code across a boundary.
+7. Report the epistemic ledger -- proven / read-but-not-reproduced / not done -- not a narrative."""
+
+
 async def _echo(
     task: str,
     repo: str | None,
@@ -138,7 +153,13 @@ async def _llm(
         if config.LITELLM_API_KEY
         else {}
     )
-    body = {"model": config.SB_MODEL, "messages": [{"role": "user", "content": task}]}
+    body = {
+        "model": config.SB_MODEL,
+        "messages": [
+            {"role": "system", "content": CC_PLAYBOOK_SYSTEM},
+            {"role": "user", "content": task},
+        ],
+    }
     if session_id:
         # Tags the spend row LiteLLM logs for this call so FleetView's spend reader
         # (backstage/plugins/fleetview-backend/src/spend.py) can attribute it back to
