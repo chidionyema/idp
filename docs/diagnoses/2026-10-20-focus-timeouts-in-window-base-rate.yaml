@@ -32,8 +32,8 @@ evidence:
       coincide: 0.7
       apart: 0.3
     G:
-      coincide: G_C
-      apart: G_A
+      coincide: 0.01
+      apart: 0.99
     M:
-      coincide: M_C
-      apart: M_A
+      coincide: 0.355
+      apart: 0.645
