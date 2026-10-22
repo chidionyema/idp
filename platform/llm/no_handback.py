@@ -45,10 +45,37 @@ DIRECTIVE = (
 BLOCK = f"{MARKER} {DIRECTIVE}"
 
 SYSTEM_ROLES = {"system", "developer"}
+# Only prompts a model answers: an embedding call has `input` too, and an `instructions` field
+# there is a parameter the provider rejects.
+PROMPT_CALLS = {
+    "completion",
+    "acompletion",
+    "anthropic_messages",
+    "text_completion",
+    "atext_completion",
+    "responses",
+    "aresponses",
+}
+INTERNAL = (
+    "estate-shadow-state"  # efficiency_gateway.INTERNAL: the router's own fold calls
+)
 
 
 def enabled() -> bool:
     return os.environ.get("ESTATE_NO_HANDBACK") != "0"
+
+
+def skip(data: dict, call_type: Any) -> bool:
+    ct = str(getattr(call_type, "value", call_type) or "")
+    if ct and ct not in PROMPT_CALLS:
+        return True
+    meta = data.get("metadata") or {}
+    req = data.get("proxy_server_request") or {}
+    hdrs = req.get("headers") if isinstance(req, dict) else None
+    hdrs = {str(k).lower(): v for k, v in (hdrs or {}).items()}
+    return (
+        isinstance(meta, dict) and meta.get("estate_internal") == INTERNAL
+    ) or hdrs.get("x-estate-internal") == INTERNAL
 
 
 def _text(content: Any) -> str:
@@ -117,7 +144,7 @@ class NoHandback(CustomLogger):
         self, user_api_key_dict: Any, cache: Any, data: dict, call_type: Any
     ):
         try:
-            if enabled() and isinstance(data, dict):
+            if enabled() and isinstance(data, dict) and not skip(data, call_type):
                 field = inject(data)
                 if field:
                     meta = data.setdefault("metadata", {})

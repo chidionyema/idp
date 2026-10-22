@@ -16,13 +16,17 @@
 // refusal as the next prompt. One retry per closing: a refusal is not judged again. Fails open;
 // ESTATE_MEMORY_ENFORCE=0 opts out.
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 const REPO = process.env.IDP ?? path.join(homedir(), "Documents", "code", "idp");
 const BRIEF = path.join(REPO, "bin", "estate-brief");
 const PLAN = path.join(REPO, "platform", "estate", "memory", "plan.py");
-const HANDBACK = path.join(REPO, "platform", "estate", "memory", "handback.py");
+// The installed copy first: the shared checkout may be on any branch, and one without this file
+// would leave the plugin silently doing nothing (it fails open).
+const HOME_COPY = path.join(process.env.ESTATE_MEMORY_HOME ?? path.join(homedir(), ".estate", "memory"), "platform", "estate", "memory", "handback.py");
+const HANDBACK = existsSync(HOME_COPY) ? HOME_COPY : path.join(REPO, "platform", "estate", "memory", "handback.py");
 const REFUSAL_MARK = "Do not stop here"; // in handback.REMEDY: how a refusal is told from a person
 const TIMEOUT_MS = 8000;
 const PLAN_TOOL = /(?:^|_)(declare_plan|revise_plan|add_bdd|address_edgecases|address_2nd_order_effects|complete_goal)$/;

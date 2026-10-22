@@ -112,6 +112,29 @@ def test_calls_with_no_prompt_are_left_alone():
         assert repr(call(data)) == before
 
 
+def test_embeddings_and_other_non_chat_calls_are_left_alone():
+    # an embedding request has `input` too; an `instructions` field there is a parameter the
+    # provider rejects
+    for ct in ("aembedding", "embedding", "image_generation", "moderation"):
+        data = {"model": "text-embedding-3-small", "input": ["hello"]}
+        assert call(data, ct) == {"model": "text-embedding-3-small", "input": ["hello"]}
+
+
+def test_the_routers_own_internal_calls_are_left_alone():
+    by_meta = {
+        "messages": [{"role": "user", "content": "fold"}],
+        "metadata": {"estate_internal": "estate-shadow-state"},
+    }
+    assert call(by_meta)["messages"] == [{"role": "user", "content": "fold"}]
+    by_header = {
+        "messages": [{"role": "user", "content": "fold"}],
+        "proxy_server_request": {
+            "headers": {"x-estate-internal": "estate-shadow-state"}
+        },
+    }
+    assert call(by_header)["messages"] == [{"role": "user", "content": "fold"}]
+
+
 def test_opt_out_and_fail_open(monkeypatch):
     monkeypatch.setenv("ESTATE_NO_HANDBACK", "0")
     data = {"messages": [{"role": "user", "content": "go"}]}
