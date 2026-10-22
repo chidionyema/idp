@@ -34,6 +34,7 @@ import os
 import pathlib
 import ssl
 import sys
+import time
 from urllib.parse import urlsplit
 
 LISTEN = ("127.0.0.1", int(os.environ.get("ESTATE_ROUTER_FRONT_PORT", "4000")))
@@ -105,7 +106,13 @@ async def watch() -> None:
         now_up = any(p not in DOWN for p in SLOTS)
         if now_up != laptop_up:
             where = f"slots {[p for p in SLOTS if p not in DOWN]}" if now_up else CLOUD
-            print(f"front: new connections -> {where}", file=sys.stderr, flush=True)
+            # Timestamped so a failed model call can be matched to the leg that carried it.
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            print(
+                f"front: {stamp} new connections -> {where}",
+                file=sys.stderr,
+                flush=True,
+            )
             laptop_up = now_up
         await asyncio.sleep(PROBE_EVERY)
 

@@ -1,0 +1,91 @@
+description: 'From 2026-10-21 21:13Z, requests for claude-opus-5-5 from Claude Code
+  sessions on the founder''s laptop (ANTHROPIC_BASE_URL=http://127.0.0.1:4000, the
+  front) come back as "Claude Opus is not available with the Claude Pro plan" (27
+  transcript hits, 21 of them in the 15Z and 16Z hours of 2026-10-22, with no successful
+  Opus reply in those hours). Question: does the cause sit in the router path (the
+  front''s failover to llm.mumchimp.com, #6815, 20:30Z on 10-21; the inline-tools
+  rewrite, #6851, 12:12Z on 10-22; the laptop slot restart at 15:19Z), in the shape
+  of the requests, or at the account? HONEST CAVEAT: the priors and likelihoods below
+  were written after the evidence was gathered in this session, not before; they are
+  the author''s judgement, uniform priors, and should be read as a structured summary
+  of what was ruled out, not as an independent test. The change this record accompanies
+  only timestamps the front''s failover log, to produce the evidence that would decide
+  between H1 and H2.
+
+  '
+hypotheses:
+- name: H1
+  description: a router leg changes the request on the way (failover to the cloud
+    router, the inline-tools rewrite, or a restarted slot), so Anthropic sees something
+    it refuses for a Pro login
+  prior: 0.25
+- name: H2
+  description: the refusal depends on the shape of a real session request (long history,
+    thinking, cache TTL, a beta combination) that a minimal request does not reproduce
+  prior: 0.25
+- name: H3
+  description: an account or entitlement state at Anthropic, intermittent or time-bound,
+    unrelated to the router
+  prior: 0.25
+- name: H4
+  description: the Pro login cannot use Opus at all
+  prior: 0.25
+evidence:
+- name: minimal Opus request via the laptop front, via the cloud router and direct
+    to Anthropic, same login, 2026-10-22 ~16:30Z
+  observed:
+    opus_answered: 3
+  likelihoods:
+    H1:
+      opus_answered: 0.5
+      other: 0.5
+    H2:
+      opus_answered: 0.9
+      other: 0.1
+    H3:
+      opus_answered: 0.5
+      other: 0.5
+    H4:
+      opus_answered: 0.01
+      other: 0.99
+- name: Opus replies that succeeded on this login before 14:xx on 2026-10-22 (transcripts)
+  observed:
+    opus_answered_long_session: 1
+  likelihoods:
+    H1:
+      opus_answered_long_session: 0.6
+      other: 0.4
+    H2:
+      opus_answered_long_session: 0.6
+      other: 0.4
+    H3:
+      opus_answered_long_session: 0.6
+      other: 0.4
+    H4:
+      opus_answered_long_session: 0.01
+      other: 0.99
+- name: context size of the turn before two measurable failures (~79k) against the
+    median of working Opus turns (~84k)
+  observed:
+    size_does_not_separate: 1
+  likelihoods:
+    H1:
+      size_does_not_separate: 0.7
+      other: 0.3
+    H2:
+      size_does_not_separate: 0.3
+      other: 0.7
+    H3:
+      size_does_not_separate: 0.7
+      other: 0.3
+    H4:
+      size_does_not_separate: 0.5
+      other: 0.5
+n_eff_divisor: 1
+posteriors:
+  H1: 0.2222504398
+  H2: 0.5554990992
+  H3: 0.2222504398
+  H4: 2.12e-08
+winner: H2
+computed_at: '2026-10-22T17:38:19Z'
