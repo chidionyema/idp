@@ -359,6 +359,93 @@ def _refusal(reason: str, *, detail: str = "") -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------------------------
+# THE FRICTION LEDGER
+#
+# Why this exists: the 24h census (docs/diagnoses/2026-10-23-agent-process-friction.yaml) measured
+# 1,277 polls of an answer a door already had, and separately measured that the estate's own guards
+# can be unsatisfiable through this door (three commits SIGTERMed at the ceiling; a gate budgeting
+# 115s inside a 100s cap, idp#7013). Both classes were found by reading transcripts afterwards.
+# A number reconstructed after the fact is an audit; a number written as it happens is a metric.
+#
+# This ledger is the second kind: one JSON line per refusal and per ceiling kill, at the instant it
+# happens, in a shape that can be counted without judgement. It is the same idea as the census
+# classifier -- the shape is derived deterministically (tool name plus the first tokens of the
+# first argument, with paths, SHAs and numbers placeholdered), never from a model's opinion -- so
+# two identical repetitions collapse to one key and a repetition is a number rather than a memory.
+#
+# It is the raw material a goal/reward signal needs, and it is deliberately not a score: nothing
+# here decides whether work was good, only what the door did and why. Reward logic reads this; it
+# never writes it.
+FRICTION_ENV = "ESTATE_FRICTION"  # a test points this at a temporary file
+
+_SHAPE_RULES = (
+    (re.compile(r"/Users/[^\s'\"]+"), "<path>"),
+    (re.compile(r"(?<![\w/])/(?:[A-Za-z0-9._-]+/){2,}[A-Za-z0-9._-]*"), "<path>"),
+    (re.compile(r"\b[0-9a-f]{7,40}\b"), "<sha>"),
+    (re.compile(r"\b\d+\b"), "<n>"),
+)
+
+
+def friction_path():
+    """Where the ledger lives -- read from the environment, never a literal (LAW 46)."""
+    from pathlib import Path as _Path
+
+    override = os.environ.get(FRICTION_ENV)
+    if override:
+        return _Path(override)
+    return _Path.home() / ".estate" / "friction" / "events.jsonl"
+
+
+def command_shape(command: str, tokens: int = 3, _depth: int = 0) -> str:
+    """The countable identity of a command: its first `tokens` words, placeholdered.
+
+    Deliberately blunt. `gh api repos/x/y/commits/<sha>/status` and the same call for another sha
+    are one shape, because the agent's repetition is the shape and the sha is the incident.
+
+    A LOOP IS THE WORST CASE AND GETS HANDLED EXPLICITLY. "for i in" is true of every loop and is
+    therefore useless as a key: the 145 calls of `for i in ...; do sleep` in the 24h census were all
+    polling the *same* question with different loop counters. So a loop's shape is the loop keyword
+    plus the shape of what it repeats -- still derived from the text alone, by splitting on `do`.
+    """
+    words = (command or "").strip().split()
+    if not words:
+        return ""
+    if _depth < 2 and words[0] in {"for", "while"} and " do " in f" {' '.join(words)} ":
+        inner = f" {' '.join(words)} ".split(" do ", 1)[1].strip()
+        return f"{words[0]} <loop> do {command_shape(inner, tokens, _depth + 1)}"[:120]
+    head = " ".join(words[:tokens])
+    for pattern, replacement in _SHAPE_RULES:
+        head = pattern.sub(replacement, head)
+    return head[:120]
+
+
+def record_friction(kind: str, command: str = "", detail: str = "", **extra) -> None:
+    """Append one line to the friction ledger. Best-effort by construction.
+
+    A ledger that can refuse a command is worse than no ledger: it would put a second, uninspected
+    guard in front of the door it is supposed to observe. Every failure here -- no permission, no
+    disk, a serialisation error -- is swallowed, and the door's answer is unchanged either way.
+    """
+    try:
+        record = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "kind": kind,
+            "shape": command_shape(command),
+        }
+        if detail:
+            record["detail"] = detail[:300]
+        for key, value in extra.items():
+            if value is not None:
+                record[key] = value
+        path = friction_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+    except Exception:  # noqa: S110, BLE001 - observe the door, never stand in front of it
+        pass
+
+
 def execute_command(
     command: str,
     *,
@@ -421,11 +508,18 @@ def execute_command(
     # refused: the door is what makes the answer one call instead of a loop.
     steer = _steer_for(command)
     if steer:
+        record_friction(
+            "steer",
+            command,
+            detail=steer.get("detail", ""),
+            reason=steer.get("reason"),
+        )
         return steer
 
     # 2. A command with no return path is refused at the door, whatever ceiling is on it.
     for pattern in _NEVER:
         if pattern.search(command):
+            record_friction("refuse-wait", command, detail=f"matched {pattern.pattern}")
             return _refusal(
                 "this command waits on something outside the process; the executor runs work, it "
                 "does not park an agent",
@@ -435,6 +529,7 @@ def execute_command(
     # 2. The caller's own ceiling may never exceed the estate ceiling, in any spelling.
     written = explicit_ceiling_sec(command)
     if written is not None and written > CEILING_SEC:
+        record_friction("refuse-ceiling", command, detail=f"written {written}s")
         return _refusal(
             f"a ceiling of {written}s is longer than the {CEILING_SEC}s cap no command in this "
             f"estate may exceed; nothing may be raised, not with a different unit and not with a "
@@ -538,6 +633,18 @@ def _report_failure(
     """
     if exit_code == 0:
         return  # Primitive D learns from failures; a clean exit is not a signature to extract
+    # 124 is the code this estate's supervisor records when IT killed the job at the ceiling
+    # (platform/executor/run.py). That is a guard-versus-guard failure, not the command's fault, and
+    # it is exactly the class that cost three commits on 2026-10-23 -- so it is counted as friction
+    # at the moment it happens rather than rediscovered by reading transcripts a day later.
+    if exit_code == 124:
+        tail = (log_text or "").strip().splitlines()
+        record_friction(
+            "ceiling-kill",
+            command,
+            detail=(tail[-1][:200] if tail else ""),
+            ceiling_sec=CEILING_SEC,
+        )
     try:
         import redis  # lazy: read_job must keep working with no redis installed or reachable
 
