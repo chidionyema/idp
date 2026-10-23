@@ -97,6 +97,23 @@ def _stub_gh(tmp_path: Path, body: str) -> Path:
     return bin_dir
 
 
+def test_lane_answers_from_any_working_directory(tmp_path):
+    """`gh repo view` with no `--repo` only answers inside a checkout.
+
+    2026-10-23: asked from the home directory -- where the executor runs and where the Face's call
+    lands -- the `lane` step halted with `JSONDecodeError: Expecting value: line 1 column 1`, because
+    gh wrote its refusal to stderr and the step piped the empty stdout into json.load. The step must
+    name the repo it is asking about; GH_REPO is how idp-greenlane takes that name.
+    """
+    intent = yaml.safe_load(
+        (REPO_ROOT / "platform/estate/intents/lane.yaml").read_text()
+    )
+    cmd = _step_cmd(intent)
+    assert re.search(r"GH_REPO=(?:\$\{GH_REPO:-)?chidionyema/idp", cmd), (
+        f"lane does not name the repo it asks gh about, so it fails outside a checkout: {cmd}"
+    )
+
+
 def _run_pr_list(tmp_path: Path, gh_body: str) -> subprocess.CompletedProcess:
     intent = yaml.safe_load(
         (REPO_ROOT / "platform/estate/intents/pr-list.yaml").read_text()
