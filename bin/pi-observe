@@ -68,7 +68,7 @@ USAGE
   bin/pi-observe --json            # one receipt, for a panel or a bus
   bin/pi-observe --live | --sessions | --repetition
   bin/pi-observe --window-hours 24 --reindex   # re-read the last day from the start
-  bin/pi-observe --install         # a 5-minute LaunchAgent, so this is always on, not a command
+  bin/pi-observe --install         # refuses, and names the scheduler job that runs it instead
   bin/pi-observe --reap            # SIGTERM headless-leaked processes (default: name them only)
 """
 from __future__ import annotations
@@ -538,51 +538,29 @@ def one_pass(args: argparse.Namespace, state: dict[str, Any], do_live: bool, do_
     return rc, receipt
 
 
-LABEL = "com.estate.pi-observe"
-PLIST = HOME / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+def explain_install() -> int:
+    """There is no --install: this runs on the estate's one scheduler, not on launchd.
 
+    The first version of this monitor shipped a `--install` that wrote
+    ~/Library/LaunchAgents/com.estate.pi-observe.plist and bootstrapped it. That was a second
+    scheduling layer beside the estate's one scheduler (scheduler/schedule.yml -> Dagster, crew#989),
+    and it inherited none of what that layer already does: the load gate, skip_on_battery, the
+    circuit breaker after three failures, the concurrency queue and one log per run. A monitor that
+    patches launchd is the exact repetition the monitor exists to measure.
 
-def plist_xml(script: Path) -> str:
-    return f'''<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>{LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>{sys.executable}</string>
-    <string>{script}</string>
-    <string>--json</string>
-  </array>
-  <key>StartInterval</key><integer>300</integer>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>{STATE_DIR}/observe.log</string>
-  <key>StandardErrorPath</key><string>{STATE_DIR}/observe.log</string>
-</dict>
-</plist>
-'''
-
-
-def install() -> int:
-    """Write and load a LaunchAgent, so the observer runs whether or not anyone asks it to.
-
-    A monitor that must be invoked is a tool, and a tool is what the estate already has too many
-    of: the founder asked for monitoring "like we did with greenlane", which runs on its own. An
-    interval of 300s is chosen against the state file rather than against taste: every pass is
-    incremental, so the cost of a pass is the bytes appended since the last one.
+    The door stays here so that whoever reaches for it is told where the job actually lives, rather
+    than left to re-invent the plist from the docstring. The entry to add is printed below and is
+    also already in scheduler/schedule.yml, so in practice this should be a no-op path.
     """
-    script = Path(__file__).resolve()
-    PLIST.parent.mkdir(parents=True, exist_ok=True)
-    PLIST.write_text(plist_xml(script))
-    print(f"wrote {PLIST}")
-    uid = os.getuid()
-    rc, out = _run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"])
-    rc, out = _run(["launchctl", "bootstrap", f"gui/{uid}", str(PLIST)])
-    print(f"launchctl bootstrap: exit {rc} {out.strip()}")
-    rc2, out2 = _run(["launchctl", "print", f"gui/{uid}/{LABEL}"])
-    state = next((ln.strip() for ln in out2.splitlines() if "state =" in ln), "state = ?")
-    print(f"launchctl print: exit {rc2} {state}")
-    return 0 if rc2 == 0 else 1
+    print(
+        "pi-observe is scheduled by the estate's one scheduler, not by launchd.\n"
+        "Its job is ai.estate.pi-observe in scheduler/schedule.yml: a Dagster job + cron, with the\n"
+        "load gate, the circuit breaker and one log per run. Nothing to install. To see the job:\n"
+        "  dagster job list  # or the Dagster UI\n"
+        "To run one pass by hand exactly as the schedule does:\n"
+        "  /usr/bin/python3 $CODE/idp/bin/pi-observe --json"
+    )
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -601,10 +579,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--receipt", default=RECEIPT_DEFAULT, help="JSON receipt path")
     ap.add_argument("--state", default=STATE_DEFAULT, help="offsets and totals path")
     ap.add_argument("--reap", action="store_true", help="SIGTERM headless-leaked processes")
-    ap.add_argument("--install", action="store_true", help="write and load a 5-minute LaunchAgent")
+    ap.add_argument("--install", action="store_true", help="refused: the job lives in scheduler/schedule.yml, not launchd")
     args = ap.parse_args(argv)
     if args.install:
-        return install()
+        return explain_install()
     if args.live or args.sessions or args.repetition:
         do_live, do_sess, do_rep = args.live, args.sessions, args.repetition
     else:
