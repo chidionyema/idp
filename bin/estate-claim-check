@@ -53,7 +53,13 @@ def _run(cmd: str) -> tuple[bool, str]:
         return False, f"instrument exceeded {TIMEOUT_S}s"
     if p.returncode != 0:
         return False, f"instrument exited {p.returncode}: {p.stderr.strip()[:200]}"
-    return True, p.stdout.strip()
+    out = p.stdout.strip()
+    if not out:
+        # An instrument that prints nothing has measured nothing. Without this, a silent
+        # command stored an empty value and then reproduced it forever: a fact nothing can
+        # contradict is exactly the defect this tool exists to refuse.
+        return False, "instrument printed nothing: nothing was measured, so nothing is witnessed"
+    return True, out
 
 
 def _same(a: str, b: str, tol: float) -> bool:

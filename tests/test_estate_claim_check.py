@@ -218,3 +218,16 @@ def test_an_empty_store_passes_but_says_it_is_not_a_proof(tmp_path):
     p = run("verify", store=tmp_path / "missing.jsonl")
     assert p.returncode == 0
     assert "not a proof" in p.stdout
+
+
+def test_an_instrument_that_measures_nothing_is_refused(tmp_path):
+    """`true` exits 0 and prints nothing. Nothing was measured, so nothing is witnessed.
+
+    Without this, an empty value reproduces itself forever and no second run can ever
+    contradict it: the precise shape of a gate that cannot fail.
+    """
+    store = tmp_path / "facts.jsonl"
+    p = run("add", "--subject", "nothing", "--instrument", "true", store=store)
+    assert p.returncode == 2, p.stdout
+    assert "printed nothing" in p.stderr
+    assert not store.exists()
