@@ -35,6 +35,11 @@ def _door():
     spec = importlib.util.spec_from_file_location("estate_executor_friction", PLUGIN)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # The door now refuses work below a free-space floor (added 2026-10-23, when the laptop reached
+    # 197 MB free and kept accepting jobs). These tests are about the friction ledger, so they
+    # declare a volume with room and the floor is out of the way; the floor has its own suite in
+    # tests/test_door_refuses_a_full_volume.py.
+    module._free_mb = lambda path="/": 500_000
     return module
 
 

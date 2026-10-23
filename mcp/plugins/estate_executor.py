@@ -61,6 +61,28 @@ except ImportError:  # pragma: no cover - datasette-less CI venv
 # caller sends can exceed the door.
 CEILING_SEC = 100
 
+# The free-space floor below which this door refuses to start work. 1500 MB is ~1.3% of the 113 GB
+# volume: below it macOS cannot grow a swapfile, the compile/bundler caches of a single job are enough
+# to fill it, and every other agent's job slows down. Env-overridable for a test and for a machine
+# with a different volume.
+MIN_FREE_MB = int(os.environ.get("ESTATE_MIN_FREE_MB", "1500"))
+
+
+def _free_mb(path: str = "/") -> Optional[int]:
+    """Free space on the volume that holds `path`, in MB, or None if it cannot be read.
+
+    None is not zero: a door that cannot measure must not invent a floor breach and refuse a job
+    that would have run (the estate's rule that an unmeasurable grader is UNKNOWN, never a pass or
+    a fail). The measured case above is a real number, and it is only ever used as a real number.
+    """
+    try:
+        import shutil
+
+        return int(shutil.disk_usage(path).free / (1024 * 1024))
+    except Exception:
+        return None
+
+
 # A floor under the ceiling for the one case where a caller asks for less: a command bounded to
 # zero seconds never runs, which would be a guard that refuses correct work (R38).
 MIN_CEILING_SEC = 1
@@ -352,10 +374,11 @@ class LocalExecutor(Executor):
         return job
 
 
-def _refusal(reason: str, *, detail: str = "") -> dict:
+def _refusal(reason: str, *, detail: str = "", **extra) -> dict:
     out = {"accepted": False, "error": reason}
     if detail:
         out["detail"] = detail
+    out.update(extra)
     return out
 
 
@@ -503,6 +526,32 @@ def execute_command(
 
     if not isinstance(command, str) or not command.strip():
         return _refusal("empty command")
+
+    # 0b. A MACHINE WITH NO FREE SPACE CANNOT RUN A JOB, SO THE DOOR REFUSES INSTEAD OF ADDING TO IT.
+    #
+    #     Measured 2026-10-23 on this laptop: 197 MB free of 113 GB, 8 GB of swap exhausted, load
+    #     average 476 -- and 17 pi sessions plus the executor kept accepting work, each one writing
+    #     logs and state into a volume with no room, so every job was slower than the one before it.
+    #     Nothing in the estate refused for lack of space. The reaper (bin/idp-disk-guard, 10 GB
+    #     floor) only ever advised; scheduler/schedule.yml's ai.estate.disk-cleanup was not installed
+    #     on this machine at all, so the advice was never acted on.
+    #
+    #     The refusal is stated in the units the caller can act on (MB free, the floor, and the one
+    #     command that frees space), and the cleanup itself is let through, or the door would refuse
+    #     the only call that fixes the condition it is complaining about (R38).
+    free_mb = _free_mb()
+    if free_mb is not None and free_mb < MIN_FREE_MB and "disk-cleanup" not in command:
+        record_friction(
+            "refuse-disk", command, detail=f"{free_mb} MB free, floor {MIN_FREE_MB} MB"
+        )
+        return _refusal(
+            f"the volume has {free_mb} MB free, under this door's {MIN_FREE_MB} MB floor; a job "
+            "started now makes the machine slower for every other agent running on it. Free space "
+            "first -- the estate's own cleaner is the door that does it",
+            detail="run: estate-execute disk-cleanup apply=true only_below_mb=10240 worktrees=true",
+            free_mb=free_mb,
+            floor_mb=MIN_FREE_MB,
+        )
 
     # 1. A command whose question a door already answers is steered to that door, not merely
     # refused: the door is what makes the answer one call instead of a loop.
