@@ -107,6 +107,8 @@ def test_the_steer_is_reported_by_the_refusal_preview_first(door):
     If the preview named the ceiling while the door was really going to name the door, the
     preview would be lying about the door it describes.
     """
-    reasons = door._refusals_for(OBSERVED_LOOP, "/tmp", door.CEILING_SEC)
+    reasons = door._refusals_for(
+        OBSERVED_LOOP, str(pathlib.Path.cwd()), door.CEILING_SEC
+    )
     assert reasons, "the preview found no reason for a payload the door refuses"
     assert "lane-where" in reasons[0].get("detail", "")
