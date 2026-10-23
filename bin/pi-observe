@@ -91,6 +91,10 @@ SESSIONS = HOME / ".pi" / "agent" / "sessions"
 STATE_DIR = HOME / ".estate" / "pi-observe"
 RECEIPT_DEFAULT = str(STATE_DIR / "latest.json")
 STATE_DEFAULT = str(STATE_DIR / "state.json")
+# The other half of the monitor: the door's own ledger (mcp/plugins/estate_executor.py writes it as
+# refusals and ceiling kills happen). Transcripts say what an agent asked for; the ledger says what
+# the estate's guards did about it, which is the half a reward signal has to be able to trust.
+FRICTION_DEFAULT = str(HOME / ".estate" / "friction" / "events.jsonl")
 
 _PATH_RE = re.compile(r"(/Users/[^/\s\"']+|/home/[^/\s\"']+)")
 _NUM_RE = re.compile(r"\b\d{2,}\b")
@@ -487,7 +491,81 @@ def print_repetition(agg: dict[str, Any], top: int = 15) -> None:
 # ----------------------------------------------------------------- main
 
 
-def one_pass(args: argparse.Namespace, state: dict[str, Any], do_live: bool, do_sess: bool, do_rep: bool) -> tuple[int, dict[str, Any]]:
+def read_friction(path: str, window_hours: float) -> list[dict[str, Any]] | None:
+    """Every ledger line inside the window, newest last. None when the file cannot be read at all.
+
+    A missing file is not blindness: it means the door has refused nothing since the ledger was
+    introduced. An unreadable file IS blindness, because the difference between "no friction" and
+    "no measurement" decides whether an eval may trust a zero.
+    """
+    cutoff = time.time() - window_hours * 3600
+    try:
+        text = Path(path).read_text(errors="replace")
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    rows: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        try:
+            stamped = dt.datetime.strptime(str(rec.get("ts", "")), "%Y-%m-%dT%H:%M:%SZ")
+            when = stamped.replace(tzinfo=dt.timezone.utc).timestamp()
+        except (TypeError, ValueError):
+            when = None
+        if when is not None and when < cutoff:
+            continue
+        rows.append(rec)
+    return rows
+
+
+def aggregate_friction(rows: list[dict[str, Any]], window_hours: float) -> dict[str, Any]:
+    """Collapse the ledger into counted shapes. Deterministic: the key is (kind, shape)."""
+    by_shape: dict[tuple[str, str], dict[str, Any]] = {}
+    by_kind: dict[str, int] = {}
+    for rec in rows:
+        kind = str(rec.get("kind", "unknown"))
+        shape = str(rec.get("shape", ""))
+        entry = by_shape.setdefault(
+            (kind, shape),
+            {"kind": kind, "shape": shape, "count": 0, "first": rec.get("ts"), "last": None, "detail": ""},
+        )
+        entry["count"] += 1
+        entry["last"] = rec.get("ts") or entry["last"]
+        if rec.get("detail"):
+            entry["detail"] = str(rec["detail"])[:160]
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+    ranked = sorted(by_shape.values(), key=lambda e: (-e["count"], e["kind"], e["shape"]))
+    return {"window_hours": window_hours, "events": len(rows), "by_kind": by_kind, "shapes": ranked}
+
+
+def print_friction(agg: dict[str, Any], path: str, top: int = 15) -> None:
+    print(f"\nfriction at the door over the last {agg['window_hours']:g}h: {agg['events']} event(s) from {path}")
+    if not agg["events"]:
+        print("  none recorded. A zero here is a measurement only if the door was actually used.")
+        return
+    by_kind = ", ".join(f"{k}={v}" for k, v in sorted(agg["by_kind"].items(), key=lambda kv: -kv[1]))
+    print(f"  by kind: {by_kind}")
+    print(f"{'count':>6}  {'kind': <13}  shape")
+    for r in agg["shapes"][:top]:
+        print(f"{r['count']:>6}  {r['kind']: <13}  {r['shape'] or '(unshaped)'}")
+        if r["detail"]:
+            print(f"        {r['detail']}")
+
+
+def one_pass(
+    args: argparse.Namespace,
+    state: dict[str, Any],
+    do_live: bool,
+    do_sess: bool,
+    do_rep: bool,
+    do_fric: bool = False,
+) -> tuple[int, dict[str, Any]]:
     receipt: dict[str, Any] = {"observed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "host": os.uname().nodename}
     rc = 0
     if do_live:
@@ -512,6 +590,13 @@ def one_pass(args: argparse.Namespace, state: dict[str, Any], do_live: bool, do_
                 "in_window": moved.get("in_window", 0),
                 "totals": agg,
             }
+    if do_fric:
+        rows = read_friction(args.friction_path, args.window_hours)
+        if rows is None:
+            receipt["friction"], receipt["blind"] = None, f"cannot read {args.friction_path}"
+            rc = 2
+        else:
+            receipt["friction"] = aggregate_friction(rows, args.window_hours)
     receipt["verdict"] = {0: "ok", 1: "defect", 2: "BLIND"}[rc]
     save_state(args.state, state)
     try:
@@ -535,6 +620,11 @@ def one_pass(args: argparse.Namespace, state: dict[str, Any], do_live: bool, do_
                 print_repetition(receipt["sessions"]["totals"])
         elif do_sess or do_rep:
             print(f"BLIND  {receipt.get('blind')}")
+        if do_fric:
+            if receipt.get("friction") is not None:
+                print_friction(receipt["friction"], args.friction_path)
+            else:
+                print(f"BLIND  {receipt.get('blind')}")
     return rc, receipt
 
 
@@ -568,6 +658,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--live", action="store_true", help="processes only")
     ap.add_argument("--sessions", action="store_true", help="transcripts only")
     ap.add_argument("--repetition", action="store_true", help="repeated shapes only")
+    ap.add_argument("--friction", action="store_true", help="the door's own ledger: refusals and ceiling kills only")
+    ap.add_argument("--friction-path", default=FRICTION_DEFAULT, help="ledger written by estate_executor (default ~/.estate/friction/events.jsonl)")
     ap.add_argument("--json", action="store_true", help="emit one JSON receipt instead of tables")
     ap.add_argument("--watch", type=float, default=0.0, metavar="SECONDS", help="repeat every N seconds")
     ap.add_argument("--sample", type=float, default=2.0, help="CPU delta window in seconds (default 2)")
@@ -583,10 +675,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.install:
         return explain_install()
-    if args.live or args.sessions or args.repetition:
-        do_live, do_sess, do_rep = args.live, args.sessions, args.repetition
+    if args.live or args.sessions or args.repetition or args.friction:
+        do_live, do_sess, do_rep, do_fric = args.live, args.sessions, args.repetition, args.friction
     else:
         do_live = do_sess = do_rep = True
+        do_fric = False
     if args.reindex:
         try:
             os.unlink(args.state)
@@ -594,11 +687,11 @@ def main(argv: list[str] | None = None) -> int:
             pass
     state = load_state(args.state)
     if not args.watch:
-        return one_pass(args, state, do_live, do_sess, do_rep)[0]
+        return one_pass(args, state, do_live, do_sess, do_rep, do_fric)[0]
     rc = 0
     try:
         while True:
-            rc, receipt = one_pass(args, state, do_live, do_sess, do_rep)
+            rc, receipt = one_pass(args, state, do_live, do_sess, do_rep, do_fric)
             sys.stdout.flush()
             time.sleep(max(1.0, args.watch))
     except KeyboardInterrupt:
