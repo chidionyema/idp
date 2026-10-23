@@ -20,7 +20,7 @@ documents it points to.
 
 | document | what it is | how long it is |
 |---|---|---|
-| `docs/specs/2026-10-23-estate-as-movie-director-engine.md` | the master spec: vision, laws, 40 requirements, architecture, the two surface integrations, five slices, the delivery contract, the kill criterion | the main read |
+| `docs/specs/2026-10-23-estate-as-movie-director-engine.md` | the master spec: vision, laws, 42 requirements (RN/RD/RT/RP/RI/RG/RB, six each), architecture, the two surface integrations, five slices, the delivery contract, the kill criterion | the main read |
 | `docs/research/2026-10-23-cinematic-agent-interface-research.md` | the research digest: 41 arXiv records, what each one changes, and where the literature has nothing to say | supporting |
 | `docs/reviews/2026-10-23-consultant-review-packet.md` | this file | now |
 | `docs/decisions/0037-…0040-*.md` | four decision records: the four forks that were taken, and what would reverse each | supporting |
