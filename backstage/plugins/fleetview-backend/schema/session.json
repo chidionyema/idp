@@ -62,6 +62,19 @@
       "type": ["array", "null"],
       "description": "The exact ops capability_class allows, read from the policy table verbatim -- never a second, hand-kept copy of it. Null means not tracked for this runtime, never an empty allow-list.",
       "items": { "type": "string" }
+    },
+    "plan": {
+      "type": ["object", "null"],
+      "description": "The session's live plan and the time it has left at its own pace: (time since declared / sub-goals done) x sub-goals left. `line` is the one-line reading (\"3/5 · ~60 min left\"); remaining_min is null until the first sub-goal is done. Null or absent means no plan was found for this row.",
+      "properties": {
+        "goal": { "type": "string" },
+        "done": { "type": "integer" },
+        "total": { "type": "integer" },
+        "started_at": { "type": "string" },
+        "elapsed_min": { "type": "number" },
+        "remaining_min": { "type": ["number", "null"] },
+        "line": { "type": "string" }
+      }
     }
   },
   "additionalProperties": true

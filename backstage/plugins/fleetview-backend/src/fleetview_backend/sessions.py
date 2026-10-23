@@ -64,6 +64,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from fleetview_backend import plan_pace
+
 # The route CP1's done-command names.
 SESSIONS_ROUTE = "/api/fleetview/sessions"
 STREAM_ROUTE = "/api/fleetview/stream"
@@ -727,7 +729,7 @@ def list_all_sessions(
         unreachable.append(f"estate-db: {exc.__class__.__name__}: {exc}")
 
     if db_rows:
-        return db_rows, unreachable
+        return _with_plan(db_rows), unreachable
 
     sessions: list[dict[str, Any]] = []
     for name, fn in (
@@ -739,4 +741,17 @@ def list_all_sessions(
             sessions.extend(fn())
         except Exception as exc:  # noqa: BLE001
             unreachable.append(f"{name}: {exc.__class__.__name__}: {exc}")
-    return sessions, unreachable
+    return _with_plan(sessions), unreachable
+
+
+def _with_plan(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each live claude-code row's plan and the time it has left at its own pace (plan_pace.py).
+    A stopped row is left alone: its plan is history, and reading a week of transcripts on every
+    poll would make the board slow for rows nobody is waiting on."""
+    for row in rows:
+        if row.get("runtime") == "claude-code" and row.get("state") in (
+            "running",
+            "paused",
+        ):
+            row["plan"] = plan_pace.pace_for_session(str(row.get("session_id") or ""))
+    return rows

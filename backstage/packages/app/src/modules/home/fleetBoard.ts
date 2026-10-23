@@ -42,6 +42,20 @@ export type Session = {
   ticket?: string | null;
   capability_class?: string | null;
   capabilities?: string[] | null;
+  /**
+   * The session's live plan and the time it has left at its own pace (plan_pace.py): time since
+   * declared / sub-goals done x sub-goals left. `line` is the reading ("3/5 · ~60 min left");
+   * remaining_min is null until a sub-goal is done, because there is no pace yet to estimate from.
+   */
+  plan?: {
+    goal: string;
+    done: number;
+    total: number;
+    started_at: string;
+    elapsed_min: number;
+    remaining_min: number | null;
+    line: string;
+  } | null;
 };
 
 export type SessionsEnvelope = {

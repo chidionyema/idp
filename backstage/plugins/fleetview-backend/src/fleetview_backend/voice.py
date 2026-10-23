@@ -339,6 +339,11 @@ def fleet_summary(sessions: list[dict[str, Any]], limit: int = 24) -> str:
             bits.append(f"${s['spend_usd']:.2f}")
         if s.get("repo"):
             bits.append(f"repo {s['repo']}")
+        # The plan's own pace (plan_pace.py), so "how long has it got left" has an answer that is
+        # arithmetic on the plan, not a guess the model makes up.
+        plan = s.get("plan")
+        if isinstance(plan, dict) and plan.get("line"):
+            bits.append(f"plan {plan['line']}")
         line = " ".join(bits)
         if task:
             line += f" — {task}"

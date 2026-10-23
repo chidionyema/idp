@@ -561,7 +561,14 @@ export function Fleet() {
                   <tr key={`${s.runtime}:${s.session_id}`}>
                     <td>{s.session_id}</td>
                     <td>{s.runtime}</td>
-                    <td>{s.task}</td>
+                    <td>
+                      {s.task}
+                      {s.plan && (
+                        <div data-testid="plan-pace" title={s.plan.goal}>
+                          <Chip>{s.plan.line}</Chip>
+                        </div>
+                      )}
+                    </td>
                     <td>{stateLabel(s.state)}</td>
                     <td>{s.repo ?? '—'}</td>
                     <td>{spendLabel(s.spend_usd)}</td>
