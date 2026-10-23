@@ -1,5 +1,3 @@
-from datetime import datetime
-from zoneinfo import ZoneInfo
 from gate_schema import verdict
 import gate_verify_lib as L
 

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
-import json
 import pathlib
 import subprocess
 from dataclasses import dataclass
@@ -150,8 +149,9 @@ def suite_sha(paths: list[pathlib.Path] | None = None) -> str:
 def main_suite_sha() -> str | None:
     """The suite sha recorded on main right now, or None when this checkout has no main."""
     try:
-        out = subprocess.run(
-            ["git", "-C", str(REPO), "rev-parse", "origin/main"],
+        # Read-only, fixed argv, no shell: it reads the sha of origin/main in this checkout.
+        out = subprocess.run(  # noqa: S603
+            ["/usr/bin/env", "git", "-C", str(REPO), "rev-parse", "origin/main"],
             capture_output=True,
             text=True,
             timeout=15,

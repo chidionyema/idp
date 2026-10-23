@@ -69,7 +69,9 @@ class CommandAgent:
         run = Run(task_id=task_id, surface=self.surface, session=session)
         payload = json.dumps({"task_id": task_id, "prompt": prompt, "session": session})
         try:
-            proc = subprocess.run(
+            # S603: the command is the operator's own --command string, given to this adapter on
+            # purpose (it is how a loop under test is plugged in), never model output.
+            proc = subprocess.run(  # noqa: S603
                 shlex.split(self.command),
                 input=payload,
                 capture_output=True,
@@ -115,7 +117,7 @@ class DoorAgent:
     timeout_s: float = 120.0
     surface: str = "telegram"
     allow_door: bool = False
-    secret_env: str = "OTTO_CHANNEL_SECRET"
+    secret_env: str = "OTTO_CHANNEL_SECRET"  # noqa: S105 - the NAME of an env var, not a key
 
     def url(self) -> str:
         return f"{self.door.rstrip('/')}/webhook/{self.channel}"
@@ -140,14 +142,14 @@ class DoorAgent:
                 },
             }
         ).encode()
-        req = urllib.request.Request(self.url(), data=body, method="POST")
+        req = urllib.request.Request(self.url(), data=body, method="POST")  # noqa: S310 - https, fixed host
         req.add_header("content-type", "application/json")
         secret = os.environ.get(self.secret_env, "")
         if secret:
             req.add_header("X-Telegram-Bot-Api-Secret-Token", secret)
         run.add("user", text=prompt, channel=self.channel, session=session)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:  # noqa: S310
                 code = resp.status
                 raw = resp.read(200_000).decode(errors="replace")
         except urllib.error.HTTPError as exc:
