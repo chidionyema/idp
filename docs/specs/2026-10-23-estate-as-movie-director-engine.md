@@ -502,6 +502,7 @@ The room already renders cues, stories, refusals and sessions. The film is what 
 | F6 | `room/ui/newsRundown.ts` | `shouldInterrupt` | the story interrupt rule; the scene frame's `interrupted` carries the reason |
 | F7 | `room/ui/NewsDesk.tsx` | the news surface inside the room | unchanged; it is a surface of the same stream |
 | F8 | `room/ui/RadialMenu.tsx` | the radial verbs (nudge / steer / stop / approve / deny) | the steer verb's typed text becomes the same door the voice directive uses (one path, L5) |
+| F9 | the artifact pane (new, in the room's UI) | **no iframe in the room today** (`rg -n "iframe" backstage/packages/app/src/modules/room/ui/` → no hits) `[M]`; the room already renders live estate state in panels (`Delivery.tsx`, `GreenlaneHud.tsx`, `ClaimsPanel.tsx`) `[M]` | the artifact plane's surface: a live pane in the room that resolves the frame's `artifact` reference. It shows the **real** surface — never a picture of it (L11) |
 
 Backend:
 
@@ -530,6 +531,24 @@ The founder's real needs, from the 1,473-message analysis `[R]`, mapped to the f
 Every one of those is a **steer or a question**, not a page of controls. That is why the film is
 the right vehicle: the founder's own words are the interface.
 
+### 6.2 The artifact pane — "in real life", in the same room
+
+The founder's demo has two halves: the agent builds it **in the movie**, and the founder then sees
+**the same thing, in real life, realtime**. The artifact plane (§5.8) is where the second half
+lives, and it has three candidate mechanisms, in rising order of honesty and falling order of
+cheapness:
+
+| mechanism | what the founder sees | cost | verdict |
+|---|---|---|---|
+| a drawn mock of the UI in the room | a picture of a UI, made by us | cheap | **refused** — it is the thing law L11 exists to refuse (decision 0041). It is also the thing the founder's sentence rules out. |
+| a **live embedded url** in the room (an iframe or a live-mounted surface) | the real surface, in the room, updating as the agent writes | needs the founder's browser to reach the artifact, and the room's own auth/CSP to allow it | the proposed default; the pane is switchable off, and a frame whose artifact reference no longer resolves is dropped rather than shown stale |
+| the **url, opened in any browser** — the "in real life" half | the real surface, in the founder's own browser or on the phone | nothing to build; the founder taps or says the url | the floor the demo must clear at minimum: DS2 is satisfied by the sha being on `main` and the url answering 200 |
+
+The demo therefore needs **both**: the pane in the room, and the same url in a plain browser. The
+consultant is asked (review packet Q12) for the fastest **real** path to the second half, with a
+number and a mechanism, because the deploy path is minutes (K10) and the build-in-progress
+surface is seconds (DS4).
+
 ---
 
 ## 7. Integration — the Face
@@ -546,6 +565,12 @@ director's console and the narrator's mouth when the founder is away from the de
    on the desk, which means the phone shows the stage geometry too, or the phone only offers
    *named* targets `[A]` (the phone is too small to resolve "left"; the console shows names, the
    desk shows positions).
+4. **The artifact, "in real life"** — the phone is where the founder's demo lands hardest: the
+   agent built a surface, and the phone can hand it over as a **url** the founder opens in any
+   browser, or show it in the console strip if the surface is phone-shaped. The same
+   `artifact` reference the room resolves; no second mechanism, no picture of it (L11, decision
+   0041). The Face's own catalogue 404 (§7.3) is a reason to keep this to a url and a tap, not a
+   reason to mock.
 
 ### 7.2 One mouth: the sink problem
 
