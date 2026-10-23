@@ -23,6 +23,7 @@ Exit codes: 0 all PASS, 1 any failure, 2 usage/store error.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -31,8 +32,15 @@ import sys
 import time
 from datetime import datetime, timezone
 
-PASS, STALE, CONTRADICTED, UNWITNESSED = "PASS", "STALE", "CONTRADICTED", "UNWITNESSED"
-FAILURES = (STALE, CONTRADICTED, UNWITNESSED)
+PASS, STALE, CONTRADICTED, UNWITNESSED, TAMPERED, RETIRED = (
+    "PASS",
+    "STALE",
+    "CONTRADICTED",
+    "UNWITNESSED",
+    "TAMPERED",
+    "RETIRED",
+)
+FAILURES = (STALE, CONTRADICTED, UNWITNESSED, TAMPERED)
 DEFAULT_STORE = "~/.estate/facts.jsonl"
 TIMEOUT_S = 20
 
@@ -89,6 +97,46 @@ def load(store: str) -> list[dict]:
             except json.JSONDecodeError as exc:
                 raise SystemExit(f"store corrupt at line {n}: {exc}")
     return rows
+
+
+def _chain_hash(row: dict) -> str:
+    """The fingerprint of a row as it was written, excluding its own hash."""
+    body = {k: v for k, v in row.items() if k != "hash"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def chain_state(rows: list[dict]) -> tuple[str, str]:
+    """Walk the hash chain. Returns (verdict, detail). Empty means intact.
+
+    Re-execution answers "is this still true?". The chain answers a different question,
+    "is this still the record?" -- an edited or deleted fact re-executes its instrument
+    happily against someone else's number, so without this the store could be made to
+    agree with any claim simply by rewriting its history.
+    """
+    prev = ""
+    for i, row in enumerate(rows, 1):
+        if row.get("prev") != prev:
+            return "TAMPERED", f"line {i} ({row.get('id')}) follows {prev[:12] or 'nothing'!r} but records {str(row.get('prev'))[:12]!r}"
+        if row.get("hash") != _chain_hash(row):
+            return "TAMPERED", f"line {i} ({row.get('id')}) does not hash to what it records: the row was edited"
+        prev = row["hash"]
+    return PASS, ""
+
+
+def _append(store: str, row: dict) -> dict:
+    """Append with the chain extended, under a lock so two agents cannot fork the history."""
+    path = os.path.expanduser(store)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path + ".lock", "w", encoding="utf-8") as lockfh:
+        fcntl.flock(lockfh, fcntl.LOCK_EX)
+        rows = load(path)
+        row["prev"] = rows[-1]["hash"] if rows else ""
+        row["hash"] = _chain_hash(row)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    return row
 
 
 def verify_row(row: dict, tol: float) -> tuple[str, str]:
@@ -148,10 +196,35 @@ def cmd_add(a) -> int:
         "store_version": 1,
     }
     store = os.path.expanduser(a.store)
-    os.makedirs(os.path.dirname(store) or ".", exist_ok=True)
-    with open(store, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row, sort_keys=True) + "\n")
-    print(f"STORED {row['id']}  {a.subject} = {out} {a.unit}  ({a.instrument})")
+    stored = _append(store, row)
+    print(f"STORED {stored['id']}  {a.subject} = {out} {a.unit}  ({a.instrument})")
+    return 0
+
+
+def cmd_retire(a) -> int:
+    """Retire a fact without deleting it.
+
+    The store is append-only because the history is the evidence, so a fact that is no longer
+    the right question (a row count of a ledger that appends continuously) is retired with its
+    reason rather than removed. verify then stops grading it and still proves nobody edited the
+    past. Retiring a fact that is not there is refused: a typo must not silently ungrade a live
+    fact.
+    """
+    store = os.path.expanduser(a.store)
+    rows = load(store)
+    live = {r["id"] for r in rows if r.get("kind") != "retire"}
+    retired = {r["target"] for r in rows if r.get("kind") == "retire"}
+    if a.id not in live:
+        print(f"REFUSED: no fact {a.id!r} in {a.store}", file=sys.stderr)
+        return 2
+    if a.id in retired:
+        print(f"REFUSED: {a.id} is already retired", file=sys.stderr)
+        return 2
+    _append(store, {
+        "kind": "retire", "target": a.id, "reason": a.reason,
+        "retired_at": _now(), "store_version": 1,
+    })
+    print(f"RETIRED {a.id}: {a.reason}")
     return 0
 
 
@@ -160,9 +233,22 @@ def cmd_verify(a) -> int:
     if not rows:
         print(f"no facts in {a.store}; nothing to verify (this is a pass, not a proof)")
         return 0
-    worst = 0
+    chain, why = chain_state(rows)
+    worst = 1 if chain != PASS else 0
+    retired = {r["target"]: f"retired {r.get('retired_at')}: {r.get('reason')}"
+               for r in rows if r.get("kind") == "retire"}
     results = []
+    if chain != PASS:
+        results.append({"id": "-", "subject": "the store itself", "verdict": chain, "detail": why})
     for row in rows:
+        if row.get("kind") == "retire":
+            continue
+        if row.get("id") in retired:
+            results.append({
+                "id": row.get("id"), "subject": row.get("subject"),
+                "verdict": RETIRED, "detail": retired[row.get("id")],
+            })
+            continue
         verdict, detail = verify_row(row, a.tolerance)
         results.append({"id": row.get("id"), "subject": row.get("subject"), "verdict": verdict, "detail": detail})
         if verdict in FAILURES:
@@ -173,7 +259,11 @@ def cmd_verify(a) -> int:
         for r in results:
             print(f"{r['verdict']:13} {r['id']:<14} {r['subject']}: {r['detail']}")
         n_pass = sum(1 for r in results if r["verdict"] == PASS)
-        print(f"\n{n_pass}/{len(results)} facts re-executed. verdict: {'PASS' if worst == 0 else 'FAIL'}")
+        n_ret = sum(1 for r in results if r["verdict"] == RETIRED)
+        print(
+            f"\n{n_pass}/{len(results) - n_ret} active facts re-executed"
+            f" ({n_ret} retired). verdict: {'PASS' if worst == 0 else 'FAIL'}"
+        )
     return worst
 
 
@@ -196,6 +286,11 @@ def main(argv=None) -> int:
 
     ve = sub.add_parser("verify", help="re-execute every stored instrument and fail closed")
     ve.set_defaults(func=cmd_verify)
+
+    re_ = sub.add_parser("retire", help="stop grading a fact, keeping it and its reason on record")
+    re_.add_argument("--id", required=True)
+    re_.add_argument("--reason", required=True)
+    re_.set_defaults(func=cmd_retire)
 
     a = ap.parse_args(argv)
     return a.func(a)
