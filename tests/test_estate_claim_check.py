@@ -326,3 +326,37 @@ def test_an_instrument_that_measures_nothing_is_refused(tmp_path):
     assert p.returncode == 2, p.stdout
     assert "printed nothing" in p.stderr
     assert not store.exists()
+
+
+def test_appending_leaves_no_lockfile_behind(tmp_path):
+    """A crashed or unlucky append used to leave facts/estate.jsonl.lock on disk; git committed it
+    and the claim gate refused the whole change. The lock exists only while it is held."""
+    store = tmp_path / "facts.jsonl"
+    assert (
+        run(
+            "add", "--subject", "rows", "--instrument", "echo 5", store=store
+        ).returncode
+        == 0
+    )
+    assert not (tmp_path / "facts.jsonl.lock").exists()
+
+
+def test_re_measuring_after_a_retirement_is_live_not_retired(tmp_path):
+    """The id is a hash of subject+instrument, so a re-measurement reuses it. Retirement is
+    therefore ordered: a retire row only silences the rows before it. As a set it silenced the
+    re-measurement too and verify reported 0/0 active -- a live fact hidden, on 2026-10-23."""
+    store = tmp_path / "facts.jsonl"
+    inst = "echo 13"
+    assert (
+        run("add", "--subject", "tests", "--instrument", inst, store=store).returncode
+        == 0
+    )
+    rid = [json.loads(x) for x in store.read_text().splitlines()][0]["id"]
+    assert run("retire", "--id", rid, "--reason", "grew", store=store).returncode == 0
+    assert (
+        run("add", "--subject", "tests", "--instrument", inst, store=store).returncode
+        == 0
+    )
+    p = run("verify", store=store)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "1/1 active facts" in p.stdout

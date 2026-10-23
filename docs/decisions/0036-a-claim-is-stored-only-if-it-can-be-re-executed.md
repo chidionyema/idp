@@ -62,7 +62,7 @@ all of them reproduce now:
 | CONTRADICTED | the instrument prints something else now, or an independent instrument disagrees |
 | UNWITNESSED | the fact names no instrument, or no validity window: it cannot be checked at all |
 | TAMPERED | the chain does not walk: a row was edited, reordered or removed |
-| RETIRED | a fact explicitly retired with its reason; not graded, still on record |
+| RETIRED | a fact explicitly retired with its reason, or superseded by a later measurement; not graded, still on record |
 
 ## The guarantee, stated honestly
 
@@ -112,6 +112,18 @@ Lesson kept from the first: a row count of a ledger that appends continuously ca
 any validity window worth declaring, so that fact was **retired**, not deleted -- the reason is on
 record, the chain still proves nobody edited the past, and `verify` stops grading a dead question.
 Retirement is append-only: editing a retired row still reports TAMPERED.
+
+Lesson kept from the second: a fact about the size of its own suite changes on every commit that
+adds a test, so it would fail innocent pushes. That too was retired, and the repo store now holds
+only retired rows -- the gate prints how many are retired rather than claiming coverage it does not
+have. The live demonstration lives in the operator store, where the instruments read this machine.
+
+Two defects the day surfaced, both now pinned by a test: an append left `facts/estate.jsonl.lock`
+behind, git committed it, and the claim gate refused the change (the lock is now removed when
+released); and because a fact's id is a hash of its subject and instrument, a re-measurement reuses
+the id of the row it replaces -- so retirement had to become *ordered* (a retire row silences only
+the rows before it, and a later measurement of the same fact is live) instead of a set of ids,
+which briefly hid a live fact behind 0/0 active.
 - **The verdict plane.** Unchanged and complementary: `probes/verdict.py` grades a *probe run* and
   `bin/idp-verdict-fresh` requires it to be young; rung 1h grades a *number*. One layer, two
   subjects, no second signing mechanism.
