@@ -70,18 +70,12 @@ export function FrictionPanel({ refreshMs = 5000 }: { refreshMs?: number }) {
     };
   }, [fetchApi, refreshMs]);
 
-  if (err) return <Summary label="Doors" value="unreachable" hint={err} />;
-  if (!frame) return <Summary label="Doors" value="…" hint="reading the ledger" />;
+  if (err) return <Summary>Doors unreachable: {err}</Summary>;
+  if (!frame) return <Summary>Doors: reading the ledger…</Summary>;
 
   // BLIND is its own state. It is never rendered as zero.
   if (!frame.available) {
-    return (
-      <Summary
-        label="Doors"
-        value="BLIND"
-        hint={frame.error ?? 'the friction ledger could not be read'}
-      />
-    );
+    return <Summary>Doors BLIND: {frame.error ?? 'the friction ledger could not be read'}</Summary>;
   }
 
   const kinds = frame.kinds ?? {};
