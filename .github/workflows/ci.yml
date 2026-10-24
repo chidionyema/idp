@@ -443,6 +443,10 @@ jobs:
         if: steps.touched.outputs.yes == 'true'
         working-directory: packages/estate-ui-kit
         run: node guards/purity.mjs --budget guards/budget.json
+      - name: the ratchet's rules are pinned (a gate that cannot fail is not a gate)
+        if: steps.touched.outputs.yes == 'true'
+        working-directory: packages/estate-ui-kit
+        run: node --test guards/purity.test.mjs
       - name: type-check
         if: steps.touched.outputs.yes == 'true'
         working-directory: packages/estate-ui-kit
