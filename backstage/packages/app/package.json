@@ -45,6 +45,7 @@
     "@backstage/plugin-user-settings": "^0.9.6",
     "@backstage/theme": "^0.7.3",
     "@backstage/ui": "^0.17.1",
+    "@estate/ui-kit": "github:chidionyema/idp#ui-kit",
     "@huggingface/transformers": "patch:@huggingface/transformers@npm%3A3.8.1#~/.yarn/patches/@huggingface-transformers-npm-3.8.1-6020b4ef11.patch",
     "@material-ui/core": "^4.12.2",
     "@material-ui/icons": "^4.9.1",
