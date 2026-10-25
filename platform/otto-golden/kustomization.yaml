@@ -20,4 +20,4 @@ resources:
   - availability.yaml
 images:
   - name: ghcr.io/chidionyema/hermes-agent
-    newTag: main-101-deb02bfa4ab800acb204bbc2a6d6f1ab8cb46c45 # {"$imagepolicy": "flux-system:hermes-agent:tag"}
+    newTag: main-111-d1fb6f455a5947c96c9adaaa32889c91541ddcec # {"$imagepolicy": "flux-system:hermes-agent:tag"}

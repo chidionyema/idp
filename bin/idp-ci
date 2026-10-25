@@ -141,7 +141,15 @@ with open('$f','rb') as fh:
   # yamllint on YAML files, against the shared .yamllint. Missing is a FAIL, not a skip.
   command -v yamllint >/dev/null 2>&1 || { echo "  FAIL yamllint is not installed -- run bin/idp-install-deps"; fail=1; }
   if command -v yamllint >/dev/null 2>&1; then
-    for f in $(git ls-files | grep -v '^\.git/'); do
+    # Diff-scoped when a base exists (2026-10-25 audit: whole-repo here failed every lane
+    # on pre-existing drift, same class as the ruff-fmt defect #7086 fixed). Whole-repo
+    # belongs on the weekly sweep workflow, not in every lane's way.
+    if [ -n "${IDP_CI_BASE:-}" ]; then
+      YML_FILES=$(git diff --name-only "$IDP_CI_BASE" HEAD -- '*.yaml' '*.yml' | grep -v '^\.git/' || true)
+    else
+      YML_FILES=$(git ls-files | grep -v '^\.git/')
+    fi
+    for f in $YML_FILES; do
       case "$f" in
       *.yaml|*.yml)
         [ -f "$f" ] || continue
@@ -299,10 +307,17 @@ for _fs in "$IDP"/facts/*.jsonl "$HOME/.estate/facts.jsonl"; do
   facts_n=$((facts_n + 1))
   if out=$("$IDP/bin/estate-claim-check" --store "$_fs" verify 2>&1); then
     say "ok    facts    $(basename "$_fs"): $(printf '%s' "$out" | tail -1)"
-  else
+  elif printf '%s\n' "$out" | grep -qE '^(CONTRADICTED|STALE|TAMPERED)'; then
     say "FAIL  facts    $(basename "$_fs"): a stored fact no longer holds"
     printf '%s\n' "$out" | grep -vE '^(PASS|[0-9]+/[0-9]+ facts)' | head -8 | sed 's/^/      /'
     fail=1
+  else
+    # UNWITNESSED only: this tree cannot re-measure the instrument (its input lives in
+    # another checkout). No lane broke it, so it reports without reding the lane --
+    # 2026-10-25 audit: operator-store instruments with checkout-relative paths redded
+    # every lane from every foreign tree. The owning tree still sees the defect.
+    say "warn  facts    $(basename "$_fs"): unwitnessed here, nothing contradicted"
+    printf '%s\n' "$out" | grep '^UNWITNESSED' | head -4 | sed 's/^/      /'
   fi
 done
 [ "$facts_n" -gt 0 ] || say "skip  facts    no witness store here or in the repo: nothing to re-execute"
@@ -381,6 +396,42 @@ else say "FAIL  yamllint is not installed -- run bin/idp-install-deps"; fail=1; 
 # request and returns a real verdict, so the line is no longer blind -- it is simply aimed at the
 # wrong pull request, which no change to this file can fix.
 python3 "$IDP/bin/idp-bdd-proof-gate" --live || true
+
+# 1c.3 schema, every intent's args block against the door that runs it (bin/schema-conformance).
+#      The estate's agent door (platform/estate/bin/estate-execute, resolve_args) accepts any
+#      `k=v` a caller passes, coerces `int` and nothing else, never reads `required`, and hands
+#      `""` for an omission; measured 2026-10-25 over the 96 committed intents that is 42 args of
+#      a type the door cannot coerce and 3 intents that are not even parseable YAML. A lane cannot
+#      fix 74 violations in its own change, and a rung that is red on main is a rung every lane
+#      must bypass -- which is how a gate stops being a gate. So CI runs the ratchet: fail on a
+#      violation the committed baseline does not carry, and print `fixed` lines when a lane pays
+#      one down. rc 2 is BLIND (baseline missing or unreadable) and is a FAIL, never a pass. The
+#      suite that proves both directions -- strict fails on main, the ratchet refuses a new
+#      violation -- runs with it, because a gate whose own proof nothing runs is the "a gate that
+#      cannot fail" defect one level up (the same reason rung 8e exists).
+if ! touched platform/estate/intents/ \
+      bin/schema-conformance \
+      docs/research/2026-10-25-constrained-formats.baseline.json \
+      tests/test_schema_conformance.py \
+      bin/idp-ci; then
+  say "ok    schema   no intent, gate or baseline change against ${IDP_CI_BASE:-main}"
+else
+  sc=$("$IDP/bin/schema-conformance" intents --root "$IDP/platform/estate/intents" \
+         --baseline "$IDP/docs/research/2026-10-25-constrained-formats.baseline.json" 2>&1); sc_rc=$?
+  # No $XD here: this rung sits before xdist's arguments are defined, and `XD` under `set -u`
+  # refused the run on 2026-10-25 (line 406: XD: unbound variable) instead of running the proof.
+  sp=$("$MPY" -m pytest -q -p no:cacheprovider "$IDP/tests/test_schema_conformance.py" 2>&1); sp_rc=$?
+  if [ "$sc_rc" -eq 0 ] && [ "$sp_rc" -eq 0 ]; then
+    say "ok    schema   $(printf '%s' "$sc" | grep -E '^ratchet' | sed 's/^ratchet *//') -- $(printf '%s' "$sp" | grep -oE '[0-9]+ passed' | head -1) on the gate's own proof"
+  else
+    [ "$sc_rc" -eq 2 ] && say "FAIL  schema   BLIND: the ratchet baseline could not be read" \
+      || say "FAIL  schema   a lane added a violation (rc=$sc_rc) or the gate's proof broke (rc=$sp_rc)"
+    printf '%s\n' "$sc" | grep -vE '^(ok|intents|[a-z ])' | head -12 | sed 's/^/      /'
+    printf '%s\n' "$sc" | tail -3 | sed 's/^/      /'
+    [ "$sp_rc" -eq 0 ] || printf '%s\n' "$sp" | tail -15 | sed 's/^/      /'
+    fail=1
+  fi
+fi
 
 # 1d. ruff, the same rule set (pyproject [tool.ruff.lint]) the bdd job runs after the suites.
 #     In the fast gate it runs first, so an undefined name is red in under a minute.
@@ -1059,6 +1110,42 @@ elif command -v mkdocs >/dev/null; then
     say "FAIL  docs     mkdocs --strict (rc=$mkd_rc)"; printf '%s\n' "$mkd" | tail -20 | sed 's/^/      /'; fail=1
   fi
 else say "BLIND docs     mkdocs not installed; the docs site was not built"; fail=1; fi
+
+# 8e. The founder-agent eval harness, run by the estate's own gate (2026-10-24). The harness
+#     landed on main with its proof (`tests/test_founder_agent_gate.py`, 44 tests) and NOTHING ran
+#     it: bin/idp-tests-for collects only `tests/test_*.py` and `sovereign/tests/*/*.py`, both
+#     pytest rungs here named their files one by one, and so a suite whose whole purpose is to
+#     refuse a fake green was itself unenforced -- the "a gate that cannot fail" defect one level
+#     up. It runs the harness's own proof plus the two endpoint suites the founder's live eval
+#     panel reads (503-not-empty, the real ledger's `g1`/`perf` shape, the feed tail). Scoped on a
+#     pull request to the paths that can change the verdict.
+if ! touched eval/founder-agent/ \
+      tests/test_founder_agent_gate.py \
+      backstage/plugins/fleetview-backend/src/fleetview_backend/founder_agent_evals.py \
+      backstage/plugins/fleetview-backend/tests/test_founder_agent_evals_feed.py \
+      backstage/plugins/fleetview-backend/tests/test_founder_agent_evals_http.py \
+      backstage/packages/app/src/modules/home/FounderEvalsPanel.tsx \
+      bin/idp-ci; then
+  say "ok    founder-evals  no eval harness, panel or gate change against $IDP_CI_BASE"
+elif ! "$MPY" -c 'import fastapi, httpx' >/dev/null 2>&1; then
+  say "BLIND founder-evals  fastapi/httpx not installed: pip install -r backstage/plugins/fleetview-backend/requirements.txt"
+else
+  # Two invocations, not one: pytest takes rootdir and its config from the arguments, and
+  # `backstage/plugins/fleetview-backend/pyproject.toml` is where `pythonpath = ["src"]` lives.
+  # Handed the repo-root test file as well, pytest chose the repo root and the endpoint suites
+  # failed to import `fleetview_backend` -- measured, rc=2 on collection. Each root runs itself.
+  fe=$("$MPY" -m pytest -q -p no:cacheprovider $XD "$IDP/tests/test_founder_agent_gate.py" 2>&1); fe_rc=$?
+  fv=$( cd "$IDP/backstage/plugins/fleetview-backend" && "$MPY" -m pytest -q -p no:cacheprovider $XD \
+          tests/test_founder_agent_evals_feed.py tests/test_founder_agent_evals_http.py 2>&1 ); fv_rc=$?
+  if [ "$fe_rc" -eq 0 ] && [ "$fv_rc" -eq 0 ]; then
+    say "ok    founder-evals $(printf '%s' "$fe" | grep -oE '[0-9]+ passed' | head -1) harness proof, $(printf '%s' "$fv" | grep -oE '[0-9]+ passed' | head -1) on the founder's evals endpoints"
+  else
+    say "FAIL  founder-evals harness proof (rc=$fe_rc) / eval endpoints (rc=$fv_rc)"
+    [ "$fe_rc" -eq 0 ] || printf '%s\n' "$fe" | tail -15 | sed 's/^/      /'
+    [ "$fv_rc" -eq 0 ] || printf '%s\n' "$fv" | tail -15 | sed 's/^/      /'
+    fail=1
+  fi
+fi
 
 # 9. Every Flux HelmRelease under platform/ renders clean against the cluster's Kyverno
 #    ClusterPolicies (helm template + the release's own postRenderers), both ways: the
