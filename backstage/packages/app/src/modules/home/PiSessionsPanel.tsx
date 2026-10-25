@@ -48,12 +48,23 @@ type Frame = {
   processes?: Proc[];
 };
 
-const VERDICT_COLOUR: Record<string, string> = {
-  interactive: '#6ea8fe', // a session with a human at it
-  'interactive-long-lived': '#ffb454', // busy past long_lived_after: a cost, not a defect
-  'headless-leaked': '#ff5f6d', // no tty, no sockets, parked: the class the reaper kills
-  'headless-reaped': '#8a8f98', // it was leaked and this pass killed it
-  'headless-unknown': '#8a8f98', // headless but young: not graded yet
+// Colour comes from the estate's own theme variables (modules/theme/buiVars.ts), never a
+// literal: the kit's purity guard (packages/estate-ui-kit/guards/purity.mjs) refuses a hex
+// outside tokens.ts, and a panel that paints its own colours is a second palette.
+const VERDICT_INK: Record<string, string> = {
+  interactive: 'var(--bui-fg-info)', // a session with a human at it
+  'interactive-long-lived': 'var(--bui-fg-warning)', // busy past long_lived_after: a cost, not a defect
+  'headless-leaked': 'var(--bui-fg-danger)', // no tty, no sockets, parked: the class the reaper kills
+  'headless-reaped': 'var(--bui-fg-secondary)', // it was leaked and this pass killed it
+  'headless-unknown': 'var(--bui-fg-secondary)', // headless but young: not graded yet
+};
+
+const VERDICT_EDGE: Record<string, string> = {
+  interactive: 'var(--bui-border-info)',
+  'interactive-long-lived': 'var(--bui-border-warning)',
+  'headless-leaked': 'var(--bui-border-danger)',
+  'headless-reaped': 'var(--bui-border-1)',
+  'headless-unknown': 'var(--bui-border-1)',
 };
 
 function age(seconds?: number | null): string {
@@ -119,8 +130,8 @@ export function PiSessionsPanel({ refreshMs = 5000 }: { refreshMs?: number }) {
                 fontSize: 11,
                 padding: '1px 6px',
                 borderRadius: 9,
-                color: VERDICT_COLOUR[verdict] ?? '#8a8f98',
-                border: `1px solid ${VERDICT_COLOUR[verdict] ?? '#8a8f98'}`,
+                color: VERDICT_INK[verdict] ?? 'var(--bui-fg-secondary)',
+                border: `1px solid ${VERDICT_EDGE[verdict] ?? 'var(--bui-border-1)'}`,
               }}
             >
               {verdict} {n}
@@ -135,13 +146,21 @@ export function PiSessionsPanel({ refreshMs = 5000 }: { refreshMs?: number }) {
       <div style={{ fontSize: 11, opacity: 0.75 }}>
         last pass {age(frame.age_s)} ago — {writer}
         {frame.stale ? (
-          <span style={{ color: '#ffb454' }}>
+          <span
+            style={{
+              color: 'var(--bui-fg-warning)',
+            }}
+          >
             {' '}
             · STALE: older than {frame.stale_after_s}s, so these numbers are history, not state
           </span>
         ) : null}
         {frame.verdict && frame.verdict !== 'ok' ? (
-          <span style={{ color: frame.verdict === 'BLIND' ? '#ff5f6d' : '#ffb454' }}>
+          <span
+            style={{
+              color: frame.verdict === 'BLIND' ? 'var(--bui-fg-danger)' : 'var(--bui-fg-warning)',
+            }}
+          >
             {' '}
             · pass verdict {frame.verdict}
             {frame.blind ? `: ${frame.blind}` : ''}
@@ -149,12 +168,22 @@ export function PiSessionsPanel({ refreshMs = 5000 }: { refreshMs?: number }) {
         ) : null}
       </div>
       {(live.leaked_rss_mb ?? 0) > 0 && (
-        <div style={{ fontSize: 11, color: '#ff5f6d' }}>
+        <div
+          style={{
+            fontSize: 11,
+            color: 'var(--bui-fg-danger)',
+          }}
+        >
           {live.leaked_rss_mb} MB held by leaked headless sessions — the reaper's next pass kills them
         </div>
       )}
       {reaped.length > 0 && (
-        <div style={{ fontSize: 11, color: '#8a8f98' }}>
+        <div
+          style={{
+            fontSize: 11,
+            color: 'var(--bui-fg-secondary)',
+          }}
+        >
           reaped pid(s) {reaped.join(', ')} on that pass
         </div>
       )}
@@ -163,7 +192,14 @@ export function PiSessionsPanel({ refreshMs = 5000 }: { refreshMs?: number }) {
           {rows.map(p => (
             <tr key={p.pid}>
               <td style={{ paddingRight: 8, opacity: 0.7 }}>{p.pid}</td>
-              <td style={{ paddingRight: 8, color: VERDICT_COLOUR[p.verdict] ?? '#8a8f98' }}>{p.verdict}</td>
+              <td
+                style={{
+                  paddingRight: 8,
+                  color: VERDICT_INK[p.verdict] ?? 'var(--bui-fg-secondary)',
+                }}
+              >
+                {p.verdict}
+              </td>
               <td style={{ paddingRight: 8 }}>{age(p.age_s)}</td>
               <td style={{ paddingRight: 8 }}>{p.cpu_s}s cpu</td>
               <td style={{ paddingRight: 8 }}>{p.rss_mb ?? '?'} MB</td>
