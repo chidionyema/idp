@@ -1059,7 +1059,73 @@ def test_the_deploy_lane_is_graded_on_the_commit_that_would_land(tmp_path, repo)
     (repo / "other.txt").write_text("content\n")
     _git(repo, "add", "other.txt")
     _git(repo, "commit", "-q", "-m", "not a tag")
-    assert not b._image_only(_git(repo, "rev-parse", "HEAD"), main)
+    # idp#7140, 2026-10-25: a lane that carries something else used to be refused outright, and
+    # that refusal froze every image bump in the estate for days. What is not an image bump is
+    # now left OUT of what lands instead of refusing the whole lane: the tag lands, main keeps
+    # its own file, and nothing else rides along.
+    contaminated = _git(repo, "rev-parse", "HEAD")
+    assert b._image_only(contaminated, main)
+    candidate = b.rebase(contaminated, main, BOT_LANE)
+    assert candidate
+    assert "other.txt" not in _git(repo, "ls-tree", "--name-only", candidate)
+    assert "newTag: v2" in _git(repo, "show", f"{candidate}:k.yaml")
+
+
+def test_the_image_lane_lands_its_tags_even_when_its_history_carries_something_else(
+    repo,
+):
+    """idp#7140, 2026-10-25: the image lane carried a stray commit that deleted a doc, so the
+    lane's diff from its merge-base read a doc deletion beside the tag lines, the image gate
+    refused the lane, and every image bump was frozen -- including the tags the controller had
+    already built and pushed. The candidate is built from the TAGS: the tag lands, the stray
+    deletion does not, and the lane is no longer refused."""
+    k = repo / "k.yaml"
+    k.write_text(
+        "images:\n  newName: ghcr.io/x/y\n"
+        '  newTag: v1 # {"$imagepolicy": "flux-system:y:tag"}\n'
+    )
+    (repo / "doc.md").write_text("a doc\n")
+    _git(repo, "add", "k.yaml", "doc.md")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "checkout", "-q", "-b", BOT_LANE)
+    k.write_text(
+        "images:\n  newName: ghcr.io/x/y\n"
+        '  newTag: v2 # {"$imagepolicy": "flux-system:y:tag"}\n'
+    )
+    _git(repo, "commit", "-q", "-am", "platform: image update -> main-14927")
+    # the stray commit: a doc deletion that has nothing to do with images
+    _git(repo, "rm", "-q", "doc.md")
+    _git(repo, "commit", "-q", "-m", "Face: an expired yes says so")
+    lane = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "main moves on")
+    main = _git(repo, "rev-parse", "HEAD")
+    b = Recorded({}, image_only_diff=ROOT / "bin/idp-image-only-diff")
+    # the lane is graded on what would land, and what would land is the tag
+    assert b._image_only(lane, main), (
+        "the image lane must not be refused for a stray commit"
+    )
+    candidate = b.rebase(lane, main, BOT_LANE)
+    assert candidate, "the image lane must produce a candidate"
+    assert _git(repo, "rev-parse", f"{candidate}^") == main
+    assert 'newTag: v2 # {"$imagepolicy": "flux-system:y:tag"}' in _git(
+        repo, "show", f"{candidate}:k.yaml"
+    )
+    # the stray deletion is not in the candidate: main's doc is still there
+    assert "doc.md" in _git(repo, "ls-tree", "--name-only", candidate)
+    diff = _git(repo, "diff", f"{main}..{candidate}")
+    assert "newTag: v2" in diff and "doc.md" not in diff
+    # a human lane is never projected: the strict refusal still holds for every other lane
+    _git(repo, "checkout", "-q", "-b", "work", "main")
+    (repo / "doc.md").unlink()
+    _git(repo, "commit", "-q", "-am", "a human lane deletes the doc")
+    work = _git(repo, "rev-parse", "HEAD")
+    assert (
+        b.rebase(work, main, "work") is not None
+    )  # it applies: the doc is only deleted
+    assert (
+        b._image_only(work, main) is False
+    )  # but it is not an image bump, and never was
 
 
 def test_a_dependabot_pull_request_is_foreign_not_founder_work():

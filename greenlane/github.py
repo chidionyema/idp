@@ -63,6 +63,36 @@ RED_CONCLUSIONS = {
 }
 
 
+def _git_text(*args: str) -> Optional[str]:
+    """git's stdout, UNSTRIPPED -- file contents keep their exact bytes (a trailing newline is
+    part of the file, and a merge that invents one is a change the image gate never asked for)."""
+    p = subprocess.run(["git", *args], capture_output=True, text=True)  # noqa: S603, S607 -- git with fixed argv, no shell
+    return p.stdout if p.returncode == 0 else None
+
+
+def _merge3(main_text: str, base_text: str, lane_text: str) -> Optional[str]:
+    """main + the lane's change, the lane's side winning a conflict. None when git cannot merge.
+
+    `git merge-file --theirs` is the same rule the lane rebase already uses for a generated
+    flux/* lane (`-X theirs`): the lane's side is the newest truth, so a tag line the lane
+    moved and main also moved resolves to the lane's tag. git merge-file exits with the NUMBER
+    of conflicts it had to resolve, so a non-zero exit is still a merged result -- the
+    conflicts are resolved in the lane's favour -- and only a failure to run returns None."""
+    with tempfile.TemporaryDirectory() as d:
+        cur, base, other = Path(d) / "cur", Path(d) / "base", Path(d) / "other"
+        cur.write_text(main_text)
+        base.write_text(base_text)
+        other.write_text(lane_text)
+        p = subprocess.run(  # noqa: S603, S607 -- git with fixed argv, no shell
+            ["git", "merge-file", "-p", "--theirs", str(cur), str(base), str(other)],
+            capture_output=True,
+            text=True,
+        )
+    if p.returncode < 0 or p.returncode > 127:
+        return None  # git could not run the merge at all
+    return p.stdout
+
+
 def _run(
     *args: str,
     check: bool = True,
@@ -311,7 +341,12 @@ class GitHubBackend:
         # tests and lands, so `main..candidate` is exactly the change main would take. When it
         # builds nothing (a conflict, or nothing left to land) the three-dot diff is graded as
         # before, and the engine reports that case as it always has.
-        candidate = self.rebase(sha, main)
+        #
+        # For the image lane the candidate is the PROJECTION of the lane onto main from its
+        # tags (see _image_candidate): the lane's history carries commits that are not image
+        # bumps, and grading those froze every deploy in 2026-10 (idp#7140). The lane NAME
+        # goes with the head, because the name carries the class.
+        candidate = self.rebase(sha, main, BOT_LANE)
         rng = f"{main}..{candidate}" if candidate else f"{main}...{sha}"
         with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False) as f:
             f.write(self.git("diff", rng))
@@ -322,6 +357,134 @@ class GitHubBackend:
             )
         finally:
             os.unlink(f.name)
+
+    def _image_candidate(self, head: str, onto: str) -> Optional[str]:
+        """A commit on `onto` that carries the image lane's IMAGE TAGS and nothing else.
+
+        WHY (measured 2026-10-25, idp#7140). The image lane is a normal branch: anything that
+        ever landed on it rides along with the next tag bump. It carried a stray commit that
+        deleted docs/specs/2026-10-22-face-superpowers-audit.md (1dfc369da), so the lane's diff
+        from its merge-base read a doc deletion beside the tag lines, bin/idp-image-only-diff
+        refused it ("not a plain image bump"), and every image bump was frozen -- including
+        the tags the controller had already built and pushed. The refusal was correct about
+        that diff and useless about the estate: the tags were the work, and they could not
+        land because something else was on the branch.
+
+        SO THE CANDIDATE IS BUILT FROM THE TAGS. Every file the lane touched is three-way
+        merged onto `onto` -- main's content wins everywhere else, the lane's side wins the
+        tag line, which is the newest truth -- and the file's own change against main is then
+        graded. A file whose merged change is nothing but a policy-marked image tag is kept; a
+        file whose merged change is anything else is left out and named. The candidate's diff
+        against main is then image-only by construction, which is what the pull request's gate
+        grades.
+        A human lane is never projected: the strict refusal still holds for every other lane.
+
+        The lane's own commits are NOT the candidate. A tag bump is a value in a file, not a
+        history: the controller rewrites the same `newTag:` lines on every build, so the lane's
+        commits are a stack of edits to one value, and squashing them onto main is what the
+        projection replaces.
+        """
+        mb = self.git("merge-base", onto, head)
+        kept: list[str] = []
+        dropped: list[str] = []
+        wt = tempfile.mkdtemp(prefix="greenlane-")
+        try:
+            self.git("worktree", "add", "-q", "--detach", wt, onto)
+            for path in self.git("diff", "--name-only", mb, head).splitlines():
+                path = path.strip()
+                if not path:
+                    continue
+                lane_text = _git_text("show", f"{head}:{path}")
+                base_text = _git_text("show", f"{mb}:{path}")
+                target = Path(wt) / path
+                if lane_text is None:
+                    dropped.append(
+                        path
+                    )  # the lane DELETED it: a deletion is never a tag bump
+                    continue
+                if base_text is None or not target.exists():
+                    dropped.append(
+                        path
+                    )  # a file the lane adds: it lands whole or not at all
+                    continue
+                main_text = target.read_text()
+                merged = _merge3(main_text, base_text, lane_text)
+                if merged is None:
+                    dropped.append(path)  # git could not merge it at all
+                    continue
+                target.write_text(merged)
+                if not self._image_only_text(_run("git", "-C", wt, "diff", "--", path)):
+                    target.write_text(
+                        main_text
+                    )  # put main's content back: this file is not ours
+                    dropped.append(path)
+                    continue
+                kept.append(path)
+            if dropped:
+                print(
+                    f"DEBUG image lane {head[:8]}: left out {len(dropped)} non-image file(s): "
+                    f"{dropped[:6]}",
+                    flush=True,
+                )
+            if not kept:
+                return None  # nothing on this lane is an image tag
+            # the whole candidate, graded as one diff, exactly as the pull request's gate grades it
+            _run("git", "-C", wt, "add", "-A")
+            whole = _run("git", "-C", wt, "diff", "--cached", onto)
+            if not self._image_only_text(whole):
+                print(
+                    f"DEBUG image lane {head[:8]}: the candidate as a whole is not image-only; "
+                    f"nothing lands from this lane",
+                    flush=True,
+                )
+                return None
+            subject = self.git("log", "-1", "--format=%s", head)
+            author = self.git("log", "-1", "--format=%an <%ae>", head)
+            seen = self.git(
+                "log", "--no-walk=unsorted", "--format=%(trailers:only,unfold)", head
+            ).splitlines()
+            trailers = "\n".join(dict.fromkeys(t for t in seen if t.strip()))
+            msg = f"{subject}\n\nGreenlane-Head: {head}\n"
+            if trailers:
+                msg = f"{msg}\n{trailers}\n"
+            _run(  # noqa: S603, S607 -- git/gh with fixed argv, no shell
+                "git",
+                "-C",
+                wt,
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-q",
+                "--no-verify",
+                "--author",
+                author,
+                "-F",
+                "-",
+                input=msg,
+            )
+            return _run("git", "-C", wt, "rev-parse", "HEAD")
+        finally:
+            subprocess.run(  # noqa: S603, S607 -- git with fixed argv, no shell
+                ["git", "worktree", "remove", "--force", wt],
+                capture_output=True,
+            )
+            shutil.rmtree(wt, ignore_errors=True)
+
+    def _image_only_text(self, diff: str) -> bool:
+        """Does this diff change nothing but automation-owned image tag lines?"""
+        with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False) as fh:
+            fh.write(diff)
+            name = fh.name
+        try:
+            return (
+                subprocess.run(  # noqa: S603, S607 -- the estate's own grader, fixed argv
+                    [str(self.image_only_diff), "--diff", name],
+                    capture_output=True,
+                ).returncode
+                == 0
+            )
+        finally:
+            os.unlink(name)
 
     def push_head(self, lane: str, sha: str) -> None:
         """Force-push the given sha as the lane's HEAD on origin."""
@@ -335,6 +498,11 @@ class GitHubBackend:
 
     def rebase(self, head: str, onto: str, lane: str = "") -> Optional[str]:
         """One squashed commit of the lane's work on top of `onto`, or None when it does not apply."""
+        if lane.startswith("flux/") and self.image_only_diff is not None:
+            # The image lane is projected onto main from its TAGS (see _image_candidate). Its
+            # history carries commits that are not image bumps, and squashing them in is what
+            # froze every deploy in 2026-10 (idp#7140).
+            return self._image_candidate(head, onto)
         mb = self.git("merge-base", onto, head)
         new = [
             line.split()[1]
