@@ -14,6 +14,8 @@ second fast-forward of main to the same sha is a no-op.
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -70,27 +72,46 @@ def _git_text(*args: str) -> Optional[str]:
     return p.stdout if p.returncode == 0 else None
 
 
-def _merge3(main_text: str, base_text: str, lane_text: str) -> Optional[str]:
-    """main + the lane's change, the lane's side winning a conflict. None when git cannot merge.
+def _apply_lane_tags(main_text: str, lane_text: str, tag_line) -> Optional[str]:
+    """main's content with the lane's image tag lines applied. None when the lane carries a
+    policy main does not have.
 
-    `git merge-file --theirs` is the same rule the lane rebase already uses for a generated
-    flux/* lane (`-X theirs`): the lane's side is the newest truth, so a tag line the lane
-    moved and main also moved resolves to the lane's tag. git merge-file exits with the NUMBER
-    of conflicts it had to resolve, so a non-zero exit is still a merged result -- the
-    conflicts are resolved in the lane's favour -- and only a failure to run returns None."""
-    with tempfile.TemporaryDirectory() as d:
-        cur, base, other = Path(d) / "cur", Path(d) / "base", Path(d) / "other"
-        cur.write_text(main_text)
-        base.write_text(base_text)
-        other.write_text(lane_text)
-        p = subprocess.run(  # noqa: S603, S607 -- git with fixed argv, no shell
-            ["git", "merge-file", "-p", "--theirs", str(cur), str(base), str(other)],
-            capture_output=True,
-            text=True,
-        )
-    if p.returncode < 0 or p.returncode > 127:
-        return None  # git could not run the merge at all
-    return p.stdout
+    main's bytes are kept everywhere except the tag lines the lane moved. So the lane's other
+    changes -- a comment re-indented, a line added, a doc deleted -- do not ride along with the
+    bump: they stay on the lane, where a human pull request can carry them. And a policy main
+    does not have is a NEW image, which is content and waits for the founder, so the file is
+    left out rather than landed.
+
+    The rule is per policy, because the policy is what a tag line binds (bin/idp-image-only-diff
+    grades a bump by the policy on either side of the line, and for the `image:` form by the
+    repository it names too)."""
+    lane_tags: dict[str, str] = {}
+    for line in lane_text.split("\n"):
+        m = tag_line.match(line)
+        if m:
+            policy = m.group("policy")
+            if policy in lane_tags:
+                return None  # the same policy twice on the lane: ambiguous, so no
+            lane_tags[policy] = line
+    if not lane_tags:
+        return main_text  # the lane moved no tag line: nothing to land from this file
+    main_counts: dict[str, int] = {}
+    for line in main_text.split("\n"):
+        m = tag_line.match(line)
+        if m:
+            main_counts[m.group("policy")] = main_counts.get(m.group("policy"), 0) + 1
+    out: list[str] = []
+    for line in main_text.split("\n"):
+        m = tag_line.match(line)
+        if m and m.group("policy") in lane_tags:
+            if main_counts.get(m.group("policy"), 0) > 1:
+                return None  # main carries that policy twice: ambiguous, so no
+            out.append(lane_tags.pop(m.group("policy")))
+        else:
+            out.append(line)
+    if lane_tags:
+        return None  # the lane carries a policy main does not have: a new image, not a bump
+    return "\n".join(out)
 
 
 def _run(
@@ -142,6 +163,7 @@ class GitHubBackend:
         # `statuses: write` (greenlane.yml), and a status starts no workflow, so the reason the
         # App token exists does not apply here. Empty means "use gh's own token", as before.
         self.status_token = status_token
+        self._image_grammar_cache = None
         self.owner = repo.split("/")[0]
         self.refused: dict[str, str] = {}  # lane -> why it is not a lane this tick
         self._work_age_cache: Optional[dict[str, float]] = None
@@ -370,14 +392,20 @@ class GitHubBackend:
         that diff and useless about the estate: the tags were the work, and they could not
         land because something else was on the branch.
 
-        SO THE CANDIDATE IS BUILT FROM THE TAGS. Every file the lane touched is three-way
-        merged onto `onto` -- main's content wins everywhere else, the lane's side wins the
-        tag line, which is the newest truth -- and the file's own change against main is then
-        graded. A file whose merged change is nothing but a policy-marked image tag is kept; a
-        file whose merged change is anything else is left out and named. The candidate's diff
-        against main is then image-only by construction, which is what the pull request's gate
-        grades.
+        SO THE CANDIDATE IS BUILT FROM THE TAGS. Every file the lane touched is rebuilt on
+        `onto`: main's bytes are kept everywhere except the tag lines the lane moved, which take
+        the lane's value, because the newest build is the newest truth. The file's own change
+        against main is then graded with the estate's own grader: a file whose change is nothing
+        but a policy-marked image tag is kept; a file whose change is anything else is left out
+        and named. The candidate's diff against main is then image-only by construction, which is
+        what the pull request's gate grades.
         A human lane is never projected: the strict refusal still holds for every other lane.
+
+        A lane file can carry something else beside its tag -- measured 2026-10-25, a human
+        pull request (#7054) re-indented a comment in platform/hermes-agent/kustomization.yaml
+        on the image lane, and the lane has carried that one line ever since. The tag beside it
+        is the controller's and must land; the comment is content and must not. So the two are
+        separated by policy, not by file: the tag line moves, the comment stays on the lane.
 
         The lane's own commits are NOT the candidate. A tag bump is a value in a file, not a
         history: the controller rewrites the same `newTag:` lines on every build, so the lane's
@@ -407,11 +435,17 @@ class GitHubBackend:
                         path
                     )  # a file the lane adds: it lands whole or not at all
                     continue
-                main_text = target.read_text()
-                merged = _merge3(main_text, base_text, lane_text)
-                if merged is None:
-                    dropped.append(path)  # git could not merge it at all
+                grammar = self._image_grammar()
+                if not grammar:
+                    dropped.append(path)  # no grammar, no tag line, no candidate
                     continue
+                main_text = target.read_text()
+                merged = _apply_lane_tags(main_text, lane_text, grammar.TAG_LINE)
+                if merged is None:
+                    dropped.append(path)  # a policy main does not have: a new image
+                    continue
+                if merged == main_text:
+                    continue  # this file's tag is already on main: nothing to land
                 target.write_text(merged)
                 if not self._image_only_text(_run("git", "-C", wt, "diff", "--", path)):
                     target.write_text(
@@ -469,6 +503,34 @@ class GitHubBackend:
                 capture_output=True,
             )
             shutil.rmtree(wt, ignore_errors=True)
+
+    def _image_grammar(self):
+        """bin/idp-image-only-diff, loaded as a module: ONE grammar for what a tag line is.
+
+        The projection has to know which lines are the controller's, and the estate's grader
+        already knows. Loading the grader's own module means the projection and the gate can
+        never disagree about the grammar -- a second regex here would be a second truth, and
+        the two would drift. False means the grammar would not load, and the projection then
+        lands nothing rather than lands something it cannot grade.
+        """
+        if self._image_grammar_cache is not None:
+            return self._image_grammar_cache
+        self._image_grammar_cache = False
+        path = self.image_only_diff
+        if path and Path(path).exists():
+            loader = importlib.machinery.SourceFileLoader(
+                "idp_image_only_diff", str(path)
+            )
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            if spec and spec.loader:
+                try:
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                except Exception:  # noqa: BLE001 -- a grammar that will not load is no grammar
+                    module = None
+                if module is not None and hasattr(module, "TAG_LINE"):
+                    self._image_grammar_cache = module
+        return self._image_grammar_cache
 
     def _image_only_text(self, diff: str) -> bool:
         """Does this diff change nothing but automation-owned image tag lines?"""
