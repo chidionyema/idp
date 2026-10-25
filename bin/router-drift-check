@@ -34,7 +34,11 @@ DEFAULT_CONTEXT = "context-estate-crq7jwxsjxq"
 CLUSTER_CM = "litellm-config-ddgh6tmckk"
 
 # Documented exceptions (plan §1.4, P1.T2): never count these as drift.
-ALLOWED_LAPTOP_ONLY = {"ollama-local"}       # laptop fallback lanes, never on cluster
+# Founder, 2026-10-25: cluster names win. Laptop-local lanes keep the ollama- prefix;
+# sphere-bound wiring (ollama via host.docker.internal vs in-cluster svc) is fulfillment
+# detail, not drift -- only the NAME inventory must converge.
+ALLOWED_LAPTOP_ONLY = {"ollama-"}             # laptop fallback lanes (prefix), never on cluster
+SPHERE_LOCAL_MARKERS = ("host.docker.internal", "localhost", "127.0.0.1", ".svc.cluster.local", "ollama")
 ALLOWED_CLUSTER_ONLY = {"embed", "embed-cohere", "embed-query", "rerank"}
 
 # Fields that define a lane's caller-visible behavior.
@@ -93,8 +97,10 @@ def main():
     lap, clu = lane_map(laptop_cfg), lane_map(cluster_cfg)
     only_lap, only_clu, changed = show_diff(lap, clu)
 
-    unexpected_lap = [n for n in only_lap if n not in ALLOWED_LAPTOP_ONLY
-                      and not any(n.startswith(p) for p in ALLOWED_LAPTOP_ONLY)]
+    unexpected_lap = [n for n in only_lap if not any(n.startswith(p) for p in ALLOWED_LAPTOP_ONLY)]
+
+    def sphere_bound(recs):
+        return any(any(m in str(r.get("api_base", "")) for m in SPHERE_LOCAL_MARKERS) for r in recs)
     unexpected_clu = [n for n in only_clu if n not in ALLOWED_CLUSTER_ONLY
                       and not any(n.startswith(p) for p in ALLOWED_CLUSTER_ONLY)]
     # Wildcard lanes (claude-*) compare by exact name; prefix rules cover families.
@@ -104,14 +110,18 @@ def main():
     for n in unexpected_clu:
         print(f"DRIFT cluster-only lane: {n}")
     for n in changed:
-        print(f"DRIFT wiring differs on {n}:\n  laptop : {json.dumps(lap[n])}\n  cluster: {json.dumps(clu[n])}")
+        if sphere_bound(lap[n]) and sphere_bound(clu[n]):
+            print(f"note wiring sphere-bound on {n} (allowed): laptop={json.dumps(lap[n])} cluster={json.dumps(clu[n])}")
+        else:
+            print(f"DRIFT wiring differs on {n}:\n  laptop : {json.dumps(lap[n])}\n  cluster: {json.dumps(clu[n])}")
     for n in sorted(n for n in only_lap if n not in unexpected_lap):
         print(f"note laptop-only (allowed): {n}")
     for n in sorted(n for n in only_clu if n not in unexpected_clu):
         print(f"note cluster-only (allowed): {n}")
 
-    if unexpected_lap or unexpected_clu or changed:
-        print(f"FAIL router drift: {len(unexpected_lap)} laptop-only, {len(unexpected_clu)} cluster-only, {len(changed)} rewired")
+    hard_changed = [n for n in changed if not (sphere_bound(lap[n]) and sphere_bound(clu[n]))]
+    if unexpected_lap or unexpected_clu or hard_changed:
+        print(f"FAIL router drift: {len(unexpected_lap)} laptop-only, {len(unexpected_clu)} cluster-only, {len(hard_changed)} rewired")
         return 1
     print(f"OK lanes within policy: {len(lap)} laptop / {len(clu)} cluster, no caller-visible drift")
     return 0
