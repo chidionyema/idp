@@ -141,6 +141,16 @@ metadata:
   labels:
     app.kubernetes.io/name: voice-router
     app.kubernetes.io/part-of: idp
+    # Kyverno require-catalogue-entity (platform/edge/require-catalogue-entity.yaml), Enforce: a
+    # Service that serves a port names the catalogue entity it belongs to. This socket is reached
+    # on the catalogue's own hostname (the /voice/ws rule in platform/backstage/overlays/oke/
+    # httproute.yaml), so it is the same entity the anonymous voice door beside it names
+    # (platform/backstage/overlays/oke/fleetview-voice-service.yaml). Without the label Flux's own
+    # dry-run refuses the object -- "Mutation has been applied successfully.policy
+    # require-catalogue-entity -> resource voice-router/Service/voice-router failed" -- so the
+    # socket stays unwired and the Face keeps falling back to the legacy lane. Measured on
+    # greenlane b4276, ci run 40253855435.
+    backstage.io/kubernetes-id: founder-catalogue
 spec:
   type: ClusterIP
   selector:
