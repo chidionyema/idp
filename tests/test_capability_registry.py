@@ -366,6 +366,11 @@ def test_the_witness_is_regenerated_by_the_pipeline_not_by_an_agent():
     assert "pull_request" in text, "it must run on the change it exists for"
     assert "git push" in text, "the regenerated witness must reach the branch"
     assert "catalog/estate-capability-registry.json" in text
+    # the bot's commit goes through the estate's own commit-msg hook, so it carries the
+    # X-Idp-Signed stamp that guarded-paths refuses a commit without.
+    assert "core.hooksPath .githooks" in text, (
+        "the bot's commit must be stamped by the estate's hook, or guarded-paths refuses it"
+    )
 
 
 def test_the_reconcile_cycle_is_a_scheduled_job():
