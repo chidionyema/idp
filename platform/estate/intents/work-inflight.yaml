@@ -1,0 +1,21 @@
+name: work-inflight
+description: >-
+  The board of work in flight that is not operational yet, joined from the estate's own three
+  sources: the claim register (who holds what, and how fresh their heartbeat is), the work audit
+  (what never reached main), and the git facts (branches, worktrees, stashes, and what is still
+  unlanded). Every item in the window is classified LIVE (a claim with a heartbeat inside 2h),
+  RECOVERABLE (not on main but the content still exists and can be finished), LANDED (on main) or
+  DEAD (gone), and every unlanded item carries the smallest honest list of what is still missing
+  before it can operate. Written to ~/.estate/results/work-inflight/latest.json and latest.md so
+  a later session can pick the work up after a mid-session failure. Read-only apart from
+  `git fetch` and those result files.
+class: read
+args:
+  days: {type: int, default: 2}
+  github: {type: string, default: "chidionyema/idp"}
+  repos: {type: string, default: "idp"}
+steps:
+  - name: work-inflight
+    timeout: 300
+    cmd: >
+      python3 ~/.estate/libexec/work-inflight.py {{days}} {{github}} {{repos}}
