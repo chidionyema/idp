@@ -92,7 +92,6 @@ def test_a_broken_source_is_reported_not_hidden():
         ],
     }
     printed = []
-    mod.print_human  # the printer is the contract
     import io
     import contextlib
 

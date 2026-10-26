@@ -88,7 +88,6 @@ STOP = {
     "then",
     "there",
     "their",
-    "them",
     "about",
     "over",
     "under",
@@ -123,7 +122,6 @@ STOP = {
     "could",
     "will",
     "shall",
-    "does",
     "doing",
     "done",
 }
@@ -140,7 +138,7 @@ def iso(dt: datetime) -> str:
 def run(args, cwd=None, timeout=25, env=None):
     """(rc, out). Never raises: a missing tool is a fact, not a crash."""
     try:
-        p = subprocess.run(
+        p = subprocess.run(  # noqa: S603 -- fixed argv built in this file, no shell
             args,
             cwd=str(cwd) if cwd else None,
             capture_output=True,
@@ -209,7 +207,7 @@ def source_tickets(days, terms, limit):
     if not items and errors:
         return [], f"github search unavailable: {errors[0]}"
     hits = []
-    for (repo, number), item in items.items():
+    for (repo, _number), item in items.items():
         body = " ".join(
             str(item.get(k) or "") for k in ("title", "body", "number", "state")
         )
