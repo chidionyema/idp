@@ -14,6 +14,8 @@ import re
 
 import yaml
 
+from efda.cli import READY_FILE
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLATFORM = os.path.join(REPO, "platform", "efda")
 
@@ -296,7 +298,7 @@ def test_every_container_carries_a_probe_the_kubelet_can_run():
 
 def test_the_readiness_probe_reads_the_file_the_controller_writes():
     """The probe and the program must agree on one path, or readiness is a fiction."""
-    ready = "/tmp/efda.ready"
+    ready = READY_FILE
     for name in ("controller.yaml", "namespace.yaml"):
         for document in load_yaml(os.path.join(PLATFORM, name)):
             if document.get("kind") not in ("Deployment", "StatefulSet"):
