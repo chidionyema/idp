@@ -1,0 +1,44 @@
+#!/bin/bash
+# Keep a laptop-local road to the cluster's Temporal frontend open.
+#
+# WHY. The estate's session work plane is the sovereign engine's SessionWorkflow,
+# and its master is the CLUSTER temporal (the laptop's dev server is retired --
+# docs/specs/2026-10-24-estate-cloud-migration-plan.md, phase 3). The cluster's
+# in-cluster address (temporal-frontend.temporal.svc) never resolves from the
+# laptop, and the mesh Service is a LoadBalancer whose EXTERNAL-IP is still
+# pending, so the only road from the laptop is a port-forward -- the same shape as
+# bin/memory-forward-launchd (unified-memory) and the NATS/Postgres forwards.
+#
+# The engine reads the address from the operator's env file
+# (~/.config/estate/estate.env -> TEMPORAL_ADDRESS), so this job and that file are
+# the two halves of one road. Nothing here is a credential and nothing is printed
+# except the forward's own state.
+#
+# Deployed to ~/.estate/bin: launchd cannot run /bin/sh under ~/Documents (TCC),
+# the same reason bin/memory-forward-launchd lives there. Paired template:
+# launchd/ai.estate.temporal-forward.plist.tmpl.
+set -u
+# launchd's PATH is /usr/bin:/bin:/usr/sbin:/sbin only; kubectl lives in ~/.rd/bin (Rancher
+# Desktop) and the OKE kubeconfig execs ~/.local/bin/oci as its credential plugin.
+export PATH="$HOME/.rd/bin:$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
+PORT="${ESTATE_TEMPORAL_FORWARD_PORT:-16223}"
+NAMESPACE="${ESTATE_TEMPORAL_FORWARD_NAMESPACE:-temporal}"
+SERVICE="${ESTATE_TEMPORAL_FORWARD_SERVICE:-temporal-frontend}"
+REMOTE_PORT="${ESTATE_TEMPORAL_FORWARD_REMOTE_PORT:-7233}"
+LOG="${HOME}/.estate/temporal-forward.log"
+say() { echo "$(date -u +%FT%TZ) $*" >>"$LOG"; }
+
+# launchd's PATH has no kubectl (Rancher Desktop keeps it in ~/.rd/bin), so resolve it once.
+KUBECTL="$(command -v kubectl 2>/dev/null || true)"
+[ -n "$KUBECTL" ] || for c in "$HOME/.rd/bin/kubectl" /usr/local/bin/kubectl /opt/homebrew/bin/kubectl; do
+	[ -x "$c" ] && KUBECTL="$c" && break
+done
+[ -n "$KUBECTL" ] || { say "fatal: kubectl not found (looked in PATH, ~/.rd/bin, /usr/local/bin, /opt/homebrew/bin)"; exit 1; }
+
+say "forward: starting on 127.0.0.1:${PORT} -> ${NAMESPACE}/${SERVICE}:${REMOTE_PORT}"
+while :; do
+	"$KUBECTL" -n "$NAMESPACE" port-forward --address 127.0.0.1 \
+		"svc/${SERVICE}" "${PORT}:${REMOTE_PORT}" >>"$LOG" 2>&1
+	say "forward exited; retrying in 5s"
+	sleep 5
+done

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Laptop road to the cluster's Temporal frontend: the sovereign engine's SessionWorkflow
+     master is the cluster temporal (docs/specs/2026-10-24-estate-cloud-migration-plan.md,
+     phase 3), and the cluster's in-cluster DNS never resolves from the laptop, so the only
+     road is a port-forward. bin/temporal-forward-launchd is copied to ~/.estate/bin, because
+     launchd cannot run /bin/sh under ~/Documents (TCC), the same reason
+     bin/memory-forward-launchd lives there. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>ai.estate.temporal-forward</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/bash</string>
+    <string>${HOME}/.estate/bin/temporal-forward-launchd</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>${HOME}/.estate/temporal-forward.out.log</string>
+  <key>StandardErrorPath</key><string>${HOME}/.estate/temporal-forward.err.log</string>
+</dict></plist>
