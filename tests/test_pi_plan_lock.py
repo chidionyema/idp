@@ -35,6 +35,7 @@ def test_plan_rules_hold():
             "--no-warnings",
             "--test",
             str(EXT / "plan.test.ts"),
+            str(ROOT / "packages/estate-context/bounded-summary.test.ts"),
         ],
         capture_output=True,
         text=True,
@@ -54,6 +55,7 @@ def test_the_extension_wires_every_rule_it_tests():
         "capText(",
         "apply(",
         "registerTool",
+        "registerCompaction(",
     ):
         assert needle in src, (
             f"index.ts never uses {needle}: the rule exists and nothing enforces it"
@@ -90,10 +92,22 @@ def test_installer_copies_checks_and_detects_drift(tmp_path):
         "a missing install must read as drift"
     )
     assert _install(ext).returncode == 0
-    for name in ("index.ts", "plan.ts"):
+    for name in ("index.ts", "plan.ts", "compaction.ts"):
         assert (ext / "pi-plan-lock" / name).read_bytes() == (EXT / name).read_bytes()
+    shared = ext.parent / "packages/estate-context/bounded-summary.ts"
+    assert (
+        shared.read_bytes()
+        == (ROOT / "packages/estate-context/bounded-summary.ts").read_bytes()
+    )
+    policy = ext.parent / "platform/llm/context-policy.json"
+    assert (
+        policy.read_bytes() == (ROOT / "platform/llm/context-policy.json").read_bytes()
+    )
     assert _install(ext, "--check").returncode == 0
     (ext / "pi-plan-lock" / "plan.ts").write_text("// stale\n")
+    assert _install(ext, "--check").returncode == 1
+    assert _install(ext).returncode == 0 and _install(ext, "--check").returncode == 0
+    shared.write_text("// stale shared reducer\n")
     assert _install(ext, "--check").returncode == 1
     assert _install(ext).returncode == 0 and _install(ext, "--check").returncode == 0
 

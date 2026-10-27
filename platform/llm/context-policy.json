@@ -1,0 +1,8 @@
+{
+  "summary_lane": "minimax_m27",
+  "max_request_bytes": 100000,
+  "max_summary_bytes": 16000,
+  "max_output_tokens": 8192,
+  "max_requests": 64,
+  "timeout_ms": 180000
+}

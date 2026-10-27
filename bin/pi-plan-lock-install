@@ -7,8 +7,9 @@
 pi loads ~/.pi/agent/extensions/<name>/index.ts. The extension is copied there, not linked: a
 checkout is somebody's working tree and a branch switch would take the plan lock out of every pi
 session at once (the same reason estate-memory-install runs a copy). plan.ts travels with
-index.ts because index.ts imports it. If pi has no extensions directory the tool is not installed
-here and nothing is created. Only the pi-plan-lock directory is touched.
+index.ts because index.ts imports it. The compaction adapter and its shared reducer travel with
+it. The shared reducer keeps the same relative packages/estate-context path under the agent
+directory. If pi has no extensions directory nothing is created.
 """
 
 import argparse
@@ -19,7 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 SOURCE = HERE / "extensions" / "pi-plan-lock"
-FILES = ["index.ts", "plan.ts"]
+FILES = ["index.ts", "plan.ts", "compaction.ts"]
 
 
 def copy(source: Path, dest: Path) -> None:
@@ -44,8 +45,21 @@ def main(argv: list[str]) -> int:
         print(f"absent   pi has no extensions directory at {ext}; nothing installed")
         return 0
     drift = 0
-    for name in FILES:
-        source, dest = SOURCE / name, ext / "pi-plan-lock" / name
+    copies = [(SOURCE / name, ext / "pi-plan-lock" / name) for name in FILES]
+    # Preserve the source import path: extensions/pi-plan-lock -> ../../packages/estate-context.
+    copies.append(
+        (
+            HERE / "packages/estate-context/bounded-summary.ts",
+            ext.parent / "packages/estate-context/bounded-summary.ts",
+        )
+    )
+    copies.append(
+        (
+            HERE / "platform/llm/context-policy.json",
+            ext.parent / "platform/llm/context-policy.json",
+        )
+    )
+    for source, dest in copies:
         if dest.exists() and dest.read_bytes() == source.read_bytes():
             print(f"ok       {dest}")
         elif args.check:

@@ -15,11 +15,13 @@
 // session: ESTATE_PLAN_LOCK=off. Fail-open on its own errors (R38: a fence a correct machine
 // cannot satisfy is an outage), loudly.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { MAX_RESULT_CHARS, apply, authorize, capText, type Plan } from "./plan.ts";
+import { registerCompaction } from "./compaction.ts";
 
 const SPILL_DIR = path.join(homedir(), ".pi", "agent", "state", "overflow");
 const off = () => process.env.ESTATE_PLAN_LOCK === "off";
@@ -99,6 +101,7 @@ const TOOLS = [
 ];
 
 export default function (pi: ExtensionAPI) {
+  registerCompaction(pi, (messages) => serializeConversation(convertToLlm(messages)));
   let plan: Plan | undefined;
 
   // A new or resumed session starts unplanned: the plan lives in this process, and a resumed agent
