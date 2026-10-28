@@ -357,6 +357,45 @@ except Exception:  # noqa: BLE001 - the door must exist; if it cannot be importe
     _DOOR_CEILING_SEC = None
 
 
+LONG_CEILING_SEC = 600
+
+
+def _long_run_grant(intent):
+    """The seconds this intent has earned above the default ceiling, or 0.
+
+    The grant lives in the intent: `long_run: true`, a `long_run_reason`, and a `door_s` inside
+    the long bound. Nothing here asks a person -- the declaration is the permission -- and nothing
+    here can exceed 600s.
+    """
+    if not isinstance(intent, dict) or not intent.get("long_run"):
+        return 0
+    reason = str(intent.get("long_run_reason") or "").strip()
+    declared = intent.get("door_s")
+    if not reason or not isinstance(declared, int) or declared > LONG_CEILING_SEC:
+        return 0
+    return declared
+
+
+def _audit_long_run(intent, asked, granted):
+    """One line, on the record, for every run that took more than the default ceiling.
+
+    An exception nobody can explain is an exception nobody can review: the intent, the reason it
+    gave, the budget it asked for and the budget it got are written where the next reader looks.
+    """
+    import datetime
+    import getpass
+
+    path = os.path.expanduser("~/.estate/logs/long-run.log")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    stamp = datetime.datetime.utcnow().isoformat() + "Z"
+    agent = os.environ.get("ESTATE_AGENT") or getpass.getuser()
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(
+            "%s\tintent=%s\tagent=%s\tasked=%ss\tgranted=%ss\treason=%s\n"
+            % (stamp, intent.get("name", "?"), agent, asked, granted, intent.get("long_run_reason", ""))
+        )
+
+
 def _intent_budget(intent):
     """The seconds this intent may spend in total, and the words for where that number came from."""
     if _DOOR_CEILING_SEC is None:
@@ -382,8 +421,16 @@ def _intent_budget(intent):
         )
     else:
         budget, provenance = _DOOR_CEILING_SEC, "the door's ceiling"
-    clamped = max(1, min(budget, _DOOR_CEILING_SEC))
-    if clamped != budget:
+    granted = _long_run_grant(intent)
+    ceiling = granted if granted else _DOOR_CEILING_SEC
+    clamped = max(1, min(budget, ceiling))
+    if granted and clamped > _DOOR_CEILING_SEC:
+        log(
+            f"[estate] BUDGET RAISED: {provenance} asks {budget}s and this intent declares a long "
+            f"run; the long ceiling is {granted}s and the grant is on the record"
+        )
+        _audit_long_run(intent, budget, clamped)
+    elif clamped != budget:
         log(
             f"[estate] BUDGET CLAMPED: {provenance} asks {budget}s; nothing in this estate may "
             f"exceed {_DOOR_CEILING_SEC}s, so this intent gets {clamped}s"

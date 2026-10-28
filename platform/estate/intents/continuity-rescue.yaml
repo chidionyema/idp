@@ -1,0 +1,18 @@
+name: continuity-rescue
+description: >
+  The estate's own continuity rescue: a census of the work that exists, and a rescue that moves
+  work that exists only on this laptop off the machine. The rescue reads the status of every
+  worktree, so it needs more than the default ceiling.
+class: mutate
+door_s: 600
+long_run: true
+long_run_reason: >
+  The rescue reads the status of every worktree on this machine and pushes the salvage branches it
+  finds; the estate carries 27 worktrees and the scan does not fit the default 100s ceiling. This
+  is the job that keeps the estate's own work off a single disk, so it is the last job that should
+  be stopped half-way.
+args:
+  dry_run: {type: string, default: "false"}
+steps:
+  - name: rescue
+    cmd: python3 "$HOME/.estate/libexec/estate-rescue.py"

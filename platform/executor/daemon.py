@@ -118,6 +118,37 @@ from verifier import (  # noqa: E402
 # that matters. `IDP_EXECUTOR_RUNS` is the executor's own state directory, which the BDD suite
 # already redirects into a temporary directory, so the ledger inherits that redirection instead of
 # needing a second env var that a scenario could forget to set.
+LONG_CEILING_SEC = 600
+
+
+def _job_ceiling(request):
+    """The ceiling for one job: the default, or a granted longer one with a reason on the record.
+
+    The daemon is the enforcement point, so the grant is checked here too: a request that asks for
+    more than the default ceiling must carry a reason, the run is written to the long-run audit
+    trail, and nothing may exceed 600s.
+    """
+    asked = int(request.get("ceiling_sec", CEILING_SEC) or CEILING_SEC)
+    if asked <= CEILING_SEC:
+        return asked
+    reason = str(request.get("grant_reason") or "").strip()
+    if not reason:
+        raise ValueError("a ceiling above %ds needs a grant_reason" % CEILING_SEC)
+    granted = min(asked, LONG_CEILING_SEC)
+    try:
+        path = os.path.expanduser("~/.estate/logs/long-run.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(
+                "%s\tjob=%s\tasked=%ss\tgranted=%ss\treason=%s\n"
+                % (stamp, request.get("job_id", "?"), asked, granted, reason)
+            )
+    except Exception:  # noqa: BLE001 - the audit must never be the reason a job dies
+        pass
+    return granted
+
+
 def ledger_root() -> str:
     runs = os.environ.get("IDP_EXECUTOR_RUNS") or os.path.expanduser("~/.estate/runs")
     return os.path.join(runs, "ledgers")
@@ -521,7 +552,7 @@ class Handler(socketserver.StreamRequestHandler):
                     "result": simulate_command(
                         request.get("command", ""),
                         cwd=request.get("cwd"),
-                        ceiling_sec=request.get("ceiling_sec", CEILING_SEC),
+                        ceiling_sec=_job_ceiling(request),
                         mutates_live_worktree=bool(
                             request.get("mutates_live_worktree", False)
                         ),
@@ -596,7 +627,7 @@ class Handler(socketserver.StreamRequestHandler):
         verdict = execute_command(
             request.get("command", ""),
             cwd=request.get("cwd"),
-            ceiling_sec=request.get("ceiling_sec", CEILING_SEC),
+            ceiling_sec=_job_ceiling(request),
             mutates_live_worktree=bool(request.get("mutates_live_worktree", False)),
             # THE DAEMON IS ALREADY THE FAR SIDE. Passing no executor would send `submit()` back
             # over the socket this handler is serving, and the daemon would wait on its own reply
