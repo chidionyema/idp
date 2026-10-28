@@ -36,9 +36,21 @@ hold:
 The rules are a filter, not a heuristic, and they are applied to the OCI answer alone: this
 script never talks to OCI, so the selection can be proved offline against a fixture.
 
+THE NODE MODE, and why it exists. The volumes above were the first half of the capacity the
+estate was missing. The second half was a node that never came up: the worker pool "a1" held
+two nodes, one RUNNING and one STOPPED since 2026-08-27, and OKE refused every operation on
+that pool with "LimitExceeded: nodes-per-node-pool limit has been exceeded" -- including
+`oci ce node-pool delete-node` itself, which is the operation that would have removed it
+(oke-check run 40650458830, 2026-10-28). The catch is closed the only way OCI lets it be
+closed: the compute API is not subject to the container-engine pool limit, so a node that is
+STOPPED is terminated through the compute API, and the boot volume it was holding is released
+with it. A node that is RUNNING is never a candidate: this door prunes a machine that serves
+nothing, and it never touches a machine that does.
+
 USAGE
   oci-reclaim.py --volumes volumes.json [--keep-oldest 3] [--older-than-hours 24]
                  [--ids-out ids.txt] [--now 2026-10-28T00:00:00Z]
+  oci-reclaim.py --node-instance instance.json
 
 Prints one line per volume with the reason it was kept or chosen, and the totals. With
 --ids-out it writes the OCIDs that may be deleted, one per line, and nothing else ever deletes
@@ -105,13 +117,68 @@ def _age_of(volume: dict, now: datetime) -> float:
     return (now - created).total_seconds()
 
 
+def node_may_be_terminated(instance: dict) -> tuple[bool, str]:
+    """True when this instance may be terminated, and the one-line reason either way.
+
+    Only a STOPPED instance is a candidate. A running instance is never terminated by this
+    door, and a state the door does not recognise is refused rather than guessed at: the door
+    only acts on a state it has read.
+    """
+    state = (instance.get("lifecycle-state") or "").upper()
+    if state == "STOPPED":
+        return (
+            True,
+            "stopped: it serves nothing and holds a boot volume and a node slot",
+        )
+    if state in ("RUNNING", "ACTIVE"):
+        return False, f"state {state}: a running node is never terminated by this door"
+    if state in ("TERMINATING", "TERMINATED"):
+        return False, f"state {state}: it is already going or gone"
+    return False, f"state {state or 'unknown'}: not a state this door acts on"
+
+
+def node_boot_volume(instance: dict) -> str:
+    """The OCID of the instance's boot volume, or "" when there is none."""
+    for key in ("boot-volume-id", "boot_volume_id"):
+        value = instance.get(key)
+        if value:
+            return str(value)
+    return ""
+
+
 def main(argv: list[str]) -> int:
+    if "--node-instance" in argv:
+        return _node_main(argv)
+    return _volumes_main(argv)
+
+
+def _node_main(argv: list[str]) -> int:
+    path = argv[argv.index("--node-instance") + 1]
+    try:
+        with open(path) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError, IndexError) as exc:
+        print(f"FAIL  oci-reclaim  cannot read the instance file: {exc}")
+        return 2
+    instance = doc.get("data", doc) if isinstance(doc, dict) else {}
+    if not isinstance(instance, dict):
+        print("FAIL  oci-reclaim  the instance file is not an instance")
+        return 2
+    ok, reason = node_may_be_terminated(instance)
+    if ok:
+        print(f"TERMINE {instance.get('id') or ''} -- {reason}")
+        return 0
+    print(f"REFUSE {reason}")
+    return 0
+
+
+def _volumes_main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         description="choose the reclaimable block volumes in a compartment"
     )
     ap.add_argument(
         "--volumes",
-        required=True,
+        default="",
         help="the OCI `oci bv volume list --output json` file",
     )
     ap.add_argument(
@@ -133,6 +200,10 @@ def main(argv: list[str]) -> int:
         "--now", default="", help="the clock to age against (ISO 8601); default: now"
     )
     args = ap.parse_args(argv)
+
+    if not args.volumes:
+        print("FAIL  oci-reclaim  --volumes is required")
+        return 2
 
     try:
         with open(args.volumes) as fh:

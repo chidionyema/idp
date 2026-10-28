@@ -8,12 +8,14 @@
 # A dry run is the default. The apply deletes one volume at a time, prints a receipt line per
 # volume, and re-lists afterwards so the answer is measured, not asserted.
 #
-# Usage: oci-reclaim.sh <apply|plan> [keep_oldest] [older_than_hours] [compartment_id]
+# Usage: oci-reclaim.sh <apply|plan> [keep_oldest] [older_than_hours] [compartment_id] [what] [node_id]
 #   apply|plan            apply deletes, plan only reports
 #   keep_oldest           how many of the oldest volumes to keep (default 3)
 #   older_than_hours      minimum age of a reclaimable volume (default 24)
 #   compartment_id        the compartment to look at (default: $OCI_COMPARTMENT_OCID, else the
 #                         one in platform/oci/terraform.tfvars)
+#   what                 "volumes" (default) or "node"
+#   node_id              for what=node: the instance OCID whose capacity is being reclaimed
 #
 # Exit: 0 ok, 2 BLIND (no identity or no compartment), 3 a delete did not happen.
 set -uo pipefail
@@ -26,6 +28,8 @@ esac
 KEEP_OLDEST="${2:-3}"
 OLDER_THAN_HOURS="${3:-24}"
 COMPARTMENT="${4:-${OCI_COMPARTMENT_OCID:-}}"
+WHAT="${5:-volumes}"
+NODE_ID="${6:-}"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 IDP="$(cd "$HERE/../../.." && pwd)"
@@ -34,6 +38,10 @@ OCI_PROFILE="${OCI_PROFILE:-agent}"
 
 if [ "$MODE" != "apply" ] && [ "$MODE" != "plan" ]; then
   echo "FAIL  oci-reclaim  mode must be plan or apply, not '$MODE'"
+  exit 2
+fi
+if [ "$WHAT" != "volumes" ] && [ "$WHAT" != "node" ]; then
+  echo "FAIL  oci-reclaim  what must be volumes or node, not '$WHAT'"
   exit 2
 fi
 command -v oci >/dev/null || { echo "BLIND oci-reclaim  the oci CLI is not installed"; exit 2; }
@@ -79,7 +87,84 @@ fi
 
 LIST=$(mktemp -t oci-reclaim-volumes.XXXXXX)
 IDS=$(mktemp -t oci-reclaim-ids.XXXXXX)
-trap 'rm -f "$LIST" "$IDS"' EXIT
+INST=$(mktemp -t oci-reclaim-instance.XXXXXX)
+trap 'rm -f "$LIST" "$IDS" "$INST"' EXIT
+
+if [ "$WHAT" = "node" ]; then
+  # The node mode: reclaim the capacity a node that never came up is holding. OKE refuses to
+  # remove that node from its pool ("LimitExceeded: nodes-per-node-pool limit has been
+  # exceeded", oke-check run 40650458830) because the pool is already over the free tier's
+  # limit, so the compute API is the door that can close the catch: it does not count pool
+  # nodes. The rules are in oci-reclaim.py: only a STOPPED instance is ever a candidate.
+  [ -n "$NODE_ID" ] || { echo "FAIL  oci-reclaim  the node mode needs an instance id"; exit 2; }
+  if ! oci compute instance get --instance-id "$NODE_ID" --config-file "$OCI_CONFIG" \
+    --profile "$OCI_PROFILE" --output json >"$INST" 2>/tmp/oci-reclaim-inst.err; then
+    echo "BLIND oci-reclaim  oci compute instance get failed: $(tail -2 /tmp/oci-reclaim-inst.err | tr '\n' ' ' | cut -c1-200)"
+    exit 2
+  fi
+  VERDICT=$(python3 "$HERE/oci-reclaim.py" --node-instance "$INST")
+  case "$VERDICT" in
+    TERMINE*)
+      if [ "$MODE" = "plan" ]; then
+        echo "plan  oci-reclaim  $VERDICT"
+      else
+        if oci compute instance terminate --instance-id "$NODE_ID" --force \
+          --config-file "$OCI_CONFIG" --profile "$OCI_PROFILE" >/dev/null 2>/tmp/oci-reclaim-term.err; then
+          echo "ok    oci-reclaim  terminating $NODE_ID -- it was STOPPED: it served nothing"
+        else
+          echo "FAIL  oci-reclaim  could not terminate $NODE_ID: $(grep -o '"message": "[^"]*"' /tmp/oci-reclaim-term.err | head -1)"
+          exit 3
+        fi
+      fi
+      ;;
+    *)
+      echo "keep  oci-reclaim  $VERDICT"
+      ;;
+  esac
+  # The boot volume the node was holding: it is released when the termination settles, and it
+  # is deleted only when OCI says it is free (AVAILABLE, no attachment).
+  BOOT=$(python3 -c "
+import json
+d = json.load(open('$INST'))
+d = d.get('data', d)
+print(d.get('boot-volume-id') or '')
+" 2>/dev/null || echo "")
+  if [ -n "$BOOT" ]; then
+    VOLSTATE=$(oci bv volume get --volume-id "$BOOT" --config-file "$OCI_CONFIG" \
+      --profile "$OCI_PROFILE" --output json 2>/dev/null | python3 -c "
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    print('unknown'); raise SystemExit(0)
+d = d.get('data', d)
+print(d.get('lifecycle-state') or 'unknown')
+" 2>/dev/null || echo unknown)
+    ATTACHMENTS=$(oci compute volume-attachment list --compartment-id "$COMPARTMENT" --all \
+      --config-file "$OCI_CONFIG" --profile "$OCI_PROFILE" --output json 2>/dev/null | python3 -c "
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    print(0); raise SystemExit(0)
+items = d.get('data', d) if isinstance(d, dict) else d
+print(sum(1 for a in (items or []) if a.get('volume-id') == '$BOOT'))
+" 2>/dev/null || echo "?")
+    if [ "$VOLSTATE" = "AVAILABLE" ] && [ "$ATTACHMENTS" = "0" ]; then
+      if [ "$MODE" = "plan" ]; then
+        echo "plan  oci-reclaim  the boot volume $BOOT is free and would be deleted"
+      elif oci bv volume delete --volume-id "$BOOT" --force --config-file "$OCI_CONFIG" \
+        --profile "$OCI_PROFILE" >/dev/null 2>/tmp/oci-reclaim-boot.err; then
+        echo "ok    oci-reclaim  deleted the boot volume $BOOT (the node's)"
+      else
+        echo "keep  oci-reclaim  the boot volume $BOOT is free but OCI refused the delete: $(grep -o '"message": "[^"]*"' /tmp/oci-reclaim-boot.err | head -1)"
+      fi
+    else
+      echo "keep  oci-reclaim  the boot volume $BOOT is $VOLSTATE with $ATTACHMENTS attachment(s): it is released when the termination settles, then run the door again"
+    fi
+  fi
+  exit 0
+fi
 
 if ! oci bv volume list "${OCI_ARGS[@]}" --output json >"$LIST" 2>/tmp/oci-reclaim.err; then
   echo "BLIND oci-reclaim  oci bv volume list failed: $(tail -2 /tmp/oci-reclaim.err | tr '\n' ' ' | cut -c1-200)"

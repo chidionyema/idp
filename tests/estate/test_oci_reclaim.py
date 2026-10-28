@@ -179,3 +179,74 @@ def test_the_door_is_wired_an_intent_that_runs_this_script() -> None:
     # The argument is a string, not a bool: the executor's resolve_args coerces int and string
     # only, so a bool would arrive as the word "False" and the door would read that as a yes.
     assert 'apply: {type: string, default: "false"}' in body
+
+
+# The node mode. OKE will not remove a node from a pool that is already over the free tier's
+# node limit ("LimitExceeded: nodes-per-node-pool limit has been exceeded", oke-check run
+# 40650458830), so the compute API is the door that can. The rule that keeps it honest is that
+# only a node that is not running is ever a candidate.
+
+
+def _node_verdict(state: str, tmp_path) -> str:
+    fixture = tmp_path / f"node-fixture-{state}.json"
+    fixture.write_text(
+        json.dumps(
+            {
+                "data": {
+                    "id": "ocid1.instance.1",
+                    "lifecycle-state": state,
+                    "boot-volume-id": "ocid1.bootvolume.1",
+                }
+            }
+        )
+    )
+    proc = subprocess.run(
+        ["python3", str(HELPER), "--node-instance", str(fixture)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    fixture.unlink(missing_ok=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return proc.stdout.strip()
+
+
+def test_a_stopped_node_is_the_one_that_may_be_terminated(tmp_path) -> None:
+    out = _node_verdict("STOPPED", tmp_path)
+    assert out.startswith("TERMINE ocid1.instance.1"), out
+
+
+def test_a_running_node_is_never_terminated(tmp_path) -> None:
+    out = _node_verdict("RUNNING", tmp_path)
+    assert out.startswith("REFUSE"), out
+    assert "running node is never terminated" in out
+
+
+def test_a_node_in_an_unknown_state_is_refused_not_guessed(tmp_path) -> None:
+    out = _node_verdict("PROVISIONING", tmp_path)
+    assert out.startswith("REFUSE"), out
+    assert "not a state this door acts on" in out
+
+
+def test_a_node_that_is_already_going_is_refused(tmp_path) -> None:
+    out = _node_verdict("TERMINATED", tmp_path)
+    assert out.startswith("REFUSE"), out
+    assert "already going or gone" in out
+
+
+def test_the_door_refuses_a_what_it_does_not_know() -> None:
+    proc = subprocess.run(
+        ["bash", str(SCRIPT), "plan", "3", "24", "", "everything"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "what must be volumes or node" in proc.stdout
+
+
+def test_the_intent_carries_the_node_mode() -> None:
+    body = INTENT.read_text()
+    assert 'what: {type: string, default: "volumes"}' in body
+    assert 'node_id: {type: string, default: ""}' in body
+    assert "{{what}} {{node_id}}" in body
