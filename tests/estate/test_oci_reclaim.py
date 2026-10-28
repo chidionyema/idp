@@ -176,4 +176,6 @@ def test_the_door_is_wired_an_intent_that_runs_this_script() -> None:
     assert "name: oci-reclaim" in body
     assert "oci-reclaim.sh" in body
     # The dry run is the default: a door that deletes without being asked is not a door.
-    assert "apply: {type: bool, default: false}" in body
+    # The argument is a string, not a bool: the executor's resolve_args coerces int and string
+    # only, so a bool would arrive as the word "False" and the door would read that as a yes.
+    assert 'apply: {type: string, default: "false"}' in body

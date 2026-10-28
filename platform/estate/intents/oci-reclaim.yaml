@@ -18,7 +18,10 @@ description: >
   reproduced from the API. Nothing else in the estate can free OCI capacity: this is the door.
 class: mutate
 args:
-  apply: {type: bool, default: false}
+  # A string, not a bool: the executor's resolve_args coerces int and string only, so a bool
+  # arrives as the word "True"/"False" and the door would read "False" as a yes. "true" and
+  # "false" are what the door reads, and "false" is the default -- a plan, never a deletion.
+  apply: {type: string, default: "false"}
   keep_oldest: {type: int, default: 3}
   older_than_hours: {type: int, default: 24}
   compartment_id: {type: string, default: ""}
