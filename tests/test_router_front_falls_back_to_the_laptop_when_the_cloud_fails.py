@@ -340,6 +340,29 @@ def test_a_request_too_big_to_replay_is_not_replayed(front):
     asyncio.run(run())
 
 
+def test_a_cloud_that_fails_repeatedly_is_passed_over_for_longer_each_time(front):
+    """One outage must not cost every caller the cloud's failure latency: each failure in a
+    row doubles the pass-over, and a cloud that answers again is the default route at once."""
+
+    front.mark_cloud_down()
+    first = front.CLOUD_DOWN_UNTIL
+    assert front.CLOUD_FAILURES == 1
+    assert first > 0
+
+    front.mark_cloud_down()
+    assert front.CLOUD_FAILURES == 2
+    assert front.CLOUD_DOWN_UNTIL > first, (front.CLOUD_DOWN_UNTIL, first)
+
+    # the ceiling: the pass-over never grows past CLOUD_DOWN_MAX_S
+    for _ in range(20):
+        front.mark_cloud_down()
+    assert front.CLOUD_DOWN_UNTIL - front.time.monotonic() <= front.CLOUD_DOWN_MAX_S + 1
+
+    front.mark_cloud_up()
+    assert front.CLOUD_FAILURES == 0
+    assert front.CLOUD_DOWN_UNTIL == 0.0
+
+
 def test_the_laptop_leg_is_bytes_only(front):
     async def run():
         task, servers, cloud_seen, slot_seen = await serve(front, "status:503")

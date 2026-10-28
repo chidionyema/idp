@@ -71,13 +71,16 @@ MAX_BODY = 8 * 1024 * 1024
 MAX_ERROR = 65536
 # A target that has not answered in this long is treated as failed.
 ANSWER_TIMEOUT = 120.0
-# How long a target that just failed is passed over.
+# How long a target that just failed is passed over. Consecutive failures double it, so a
+# cloud that fails slowly (its 503 arrives after 30 s) is not paid for on every request.
 CLOUD_DOWN_S = 60.0
+CLOUD_DOWN_MAX_S = 600.0
 # How long the front waits for the rest of a caller's body before it gives up on a replay.
 DRAIN_TIMEOUT = 30.0
 
 DOWN: set = set()  # slots that missed DOWN_AFTER probes in a row
 CLOUD_DOWN_UNTIL = 0.0  # monotonic time until which the cloud is passed over
+CLOUD_FAILURES = 0  # how many times the cloud has failed in a row
 
 
 def backends() -> list:
@@ -106,14 +109,29 @@ def route() -> list:
 
 
 def mark_cloud_down() -> None:
-    """The cloud failed to answer. Pass over it for a while so the laptop answers instead."""
-    global CLOUD_DOWN_UNTIL
-    CLOUD_DOWN_UNTIL = time.monotonic() + CLOUD_DOWN_S
+    """The cloud failed to answer. Pass over it for a while so the laptop answers instead.
+
+    Each failure in a row doubles the pass-over, up to CLOUD_DOWN_MAX_S: a cloud that fails
+    slowly (the edge's 503 arrives after half a minute) would otherwise be paid for again on
+    every request, and one outage would cost every caller half a minute.
+    """
+    global CLOUD_DOWN_UNTIL, CLOUD_FAILURES
+    CLOUD_FAILURES += 1
+    cooldown = min(CLOUD_DOWN_S * 2 ** (CLOUD_FAILURES - 1), CLOUD_DOWN_MAX_S)
+    CLOUD_DOWN_UNTIL = time.monotonic() + cooldown
     print(
-        f"front: the cloud failed to answer; the laptop answers for {CLOUD_DOWN_S:.0f}s",
+        f"front: the cloud failed to answer ({CLOUD_FAILURES} in a row); "
+        f"the laptop answers for {cooldown:.0f}s",
         file=sys.stderr,
         flush=True,
     )
+
+
+def mark_cloud_up() -> None:
+    """The cloud answered. It is the default route again, and the backoff is forgotten."""
+    global CLOUD_DOWN_UNTIL, CLOUD_FAILURES
+    CLOUD_DOWN_UNTIL = 0.0
+    CLOUD_FAILURES = 0
 
 
 async def answers(port: int) -> bool:
@@ -424,6 +442,7 @@ async def ask_cloud(client_r, client_w, target: str, held: Held):
     if code == 403:
         # The cloud's key may not carry this model. Read the refusal and look.
         complaint = await read_some(back_r, MAX_ERROR)
+        mark_cloud_up()  # the cloud is answering; it is the refusal that is wrong, not the cloud
         if b"key_model_access_denied" in complaint:
             held.forward = None
             await drain(held, body)
@@ -435,6 +454,7 @@ async def ask_cloud(client_r, client_w, target: str, held: Held):
         body.cancel()
         back_w.close()
         return ("ok", None)
+    mark_cloud_up()  # the cloud answered: it is the default route again
     client_w.write(status)
     await client_w.drain()
     await pipe(back_r, client_w)
