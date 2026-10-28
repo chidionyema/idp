@@ -15,7 +15,6 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(result["github"]["status"], "not_requested")
 
     def test_http_200_only_marks_liveliness(self):
-        from io import BytesIO
 
         class Response:
             status = 200

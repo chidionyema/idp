@@ -1,7 +1,7 @@
 """Deterministic trace evaluation; no fabricated spans, causality, or zero-filled missing metrics."""
 
 from __future__ import annotations
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime
 
 VERSION = "aei-evaluator/1"

@@ -5,7 +5,6 @@ import argparse
 import datetime as dt
 import json
 import os
-import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
