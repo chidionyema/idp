@@ -1490,3 +1490,43 @@ def test_a_binary_file_in_main_does_not_kill_the_tick(repo):
     assert _git_bytes(repo, "show", f"{candidate}:asset.txt") == GIF, (
         "the lane's text rode into a file main holds as binary"
     )
+
+
+def test_a_git_command_that_prints_undecodable_bytes_does_not_kill_the_tick(repo):
+    """The same defect class as idp#7309, one layer down. The image lane's crash was fixed in
+    `_git_text`, but EVERY other git command the tick runs went through `_run`, which decoded
+    its output with the default strict UTF-8: one command printing a byte it cannot decode
+    raised UnicodeDecodeError and killed the whole tick, and with it every lane in the estate.
+    A tick that cannot read a byte must still be a tick: the undecodable byte is replaced, and
+    the tick carries on."""
+    import greenlane.github as gg
+
+    (repo / "blob.bin").write_bytes(GIF)
+    _git(repo, "add", "blob.bin")
+    _git(repo, "commit", "-q", "-m", "binary")
+    head = _git(repo, "rev-parse", "HEAD")
+    out = gg._run("git", "show", f"{head}:blob.bin")  # must not raise
+    assert isinstance(out, str)
+    assert "GIF89a" in out
+
+
+def test_a_blob_with_a_nul_byte_is_not_text_even_when_it_decodes(repo):
+    """git's own rule: a NUL byte in the first 8000 bytes means binary. A blob can be valid
+    UTF-8 and still be binary -- b"tag\\x00" decodes -- and reading it as text puts binary
+    content where the engine expects a file it may rewrite. `_git_text` refuses it, so the
+    file is left out of the candidate instead of riding into it."""
+    import greenlane.github as gg
+
+    (repo / "blob.txt").write_bytes(b"newTag: v2 # policy\n\x00tail")
+    _git(repo, "add", "blob.txt")
+    _git(repo, "commit", "-q", "-m", "nul")
+    head = _git(repo, "rev-parse", "HEAD")
+    assert gg._git_text("show", f"{head}:blob.txt") is None, (
+        "a NUL-bearing blob was read as text"
+    )
+    # and the ordinary text file is still read
+    (repo / "plain.txt").write_text("hello\n")
+    _git(repo, "add", "plain.txt")
+    _git(repo, "commit", "-q", "-m", "text")
+    head2 = _git(repo, "rev-parse", "HEAD")
+    assert gg._git_text("show", f"{head2}:plain.txt") == "hello\n"
