@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "scope": "static-source-only",
+  "repository": "/mnt/data/estate-atlas",
+  "nodes": [
+    {
+      "id": "component:artifact-tier",
+      "kind": "component",
+      "label": "artifact-tier",
+      "evidence": [
+        {
+          "type": "manifest",
+          "value": "atlas/build.py:COMPONENTS"
+        }
+      ]
+    },
+    {
+      "id": "component:efficiency",
+      "kind": "component",
+      "label": "efficiency",
+      "evidence": [
+        {
+          "type": "manifest",
+          "value": "atlas/build.py:COMPONENTS"
+        }
+      ]
+    },
+    {
+      "id": "component:router-deployment",
+      "kind": "component",
+      "label": "router-deployment",
+      "evidence": [
+        {
+          "type": "manifest",
+          "value": "atlas/build.py:COMPONENTS"
+        }
+      ]
+    },
+    {
+      "id": "component:router-front",
+      "kind": "component",
+      "label": "router-front",
+      "evidence": [
+        {
+          "type": "manifest",
+          "value": "atlas/build.py:COMPONENTS"
+        }
+      ]
+    },
+    {
+      "id": "component:router-operations",
+      "kind": "component",
+      "label": "router-operations",
+      "evidence": [
+        {
+          "type": "manifest",
+          "value": "atlas/build.py:COMPONENTS"
+        }
+      ]
+    },
+    {
+      "id": "component:router-policy",
+      "kind": "component",
+      "label": "router-policy",
+      "evidence": [
+        {
+          "type": "manifest",
+          "value": "atlas/build.py:COMPONENTS"
+        }
+      ]
+    }
+  ],
+  "edges": [],
+  "warnings": [
+    {
+      "path": "bin/estate-runtime-sync",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "bin/litellm-local",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "bin/router-drift-check",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/estate/libexec/router-doctor.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/active_memory.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/artifact-tier.yaml",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/artifact_tier.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/config.base.yaml",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/efficiency_gateway.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/front.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/httproute.yaml",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/lane_registry.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/litellm.yaml",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/ollama.yaml",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/request_ceiling.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/route_table.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/router_catalog.py",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/routing-matrix.yaml",
+      "reason": "missing or unsafe source"
+    },
+    {
+      "path": "platform/llm/watchdog.py",
+      "reason": "missing or unsafe source"
+    }
+  ],
+  "limitations": [
+    "No live health or deployed revision verification",
+    "Component ownership is an explicit seed manifest, not inferred truth",
+    "Import candidates are heuristic, not runtime call edges",
+    "No inferred execution order or unverified failover arrows"
+  ]
+}
