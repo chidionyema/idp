@@ -195,6 +195,68 @@ deleted it ([0034](../../docs/decisions/0034-workloads-are-placed-by-the-free-ti
 a precondition that blocks a merge is the wrong shape, and a scheduled drill that says "the
 estate is 250 GB over its allowance, here is the list" is the right one.
 
+## The storage waste: 1 GiB of data, 50 GB of volume
+
+The founder, on the same day: *"given we are on free tier and don't want to pay we can't afford
+to be lax about what's eating up resources"*. Measured, not assumed:
+
+- **Every CSI block volume in the compartment is 50 GB.** The estate's own manifests declare
+  `1Gi` (`platform/jit/deployment.yaml`, `platform/commerce/data/redis.yaml`), `2Gi`
+  (`platform/ns-fences/*.yaml`), `5Gi` (`platform/llm/ollama.yaml`,
+  `platform/agent-workforce/cronjob.yaml`, `platform/hermes-agent/gateway.yaml`,
+  `platform/monitoring/kube-prometheus-stack.yaml`) and `20Gi`
+  (`platform/cortex/statefulset.yaml`, `platform/ns-fences/commerce.yaml`). **OCI block
+  volumes have a 50 GB minimum**, so every one of those claims is provisioned as 50 GB. We are
+  not storing 250 GB of data; we are **buying** 250 GB of provisioned capacity to hold a few
+  gigabytes. The waste is the provisioning, not the data.
+- **The volume metadata is empty.** `oci bv volume get` on the five live volumes returns no
+  tags and no metadata, so OCI cannot name the workload that owns a volume. The cluster is the
+  only source of truth for that mapping, and the cluster is unreachable (below). The join key
+  is the `csi-…` name.
+- **The corpses.** A replaced PersistentVolume leaves its volume TERMINATED — not deleted — and
+  a TERMINATED volume still holds the allowance. Two reclaim runs on 2026-10-28 released
+  **700 GB** of them (`ok oci-reclaim deleted csi-a6d65057-…`, `… csi-50ed4842-…`, seven
+  lines each run), and seven more appeared between the two runs. That is the leak: **the
+  estate re-provisions 50 GB at a time and never gives the old one back.**
+- **Live now:** five attached volumes (250 GB) and two unattached ones the door keeps because
+  a long-lived PV may still point at them (100 GB) — the door's `keep_oldest` rule, because
+  that data cannot be reproduced from the API.
+
+### What data we do not need
+
+**No estate data needs 50 GB.** The largest real state is `cortex` at 20Gi. Everything else is
+either a cache (`redis` 1Gi, `jit` 1Gi — reproducible), an artefact stream (`cronjob` 5Gi,
+`hermes` 5Gi — R2 already holds the critical backups), a metrics window
+(`kube-prometheus-stack` 5Gi — shorter retention, then R2), or model weights
+(`ollama` 5Gi — the free floor lane, and the one that genuinely needs its bytes on disk).
+
+### The plan, so this never eats the tier again
+
+1. **One volume, not five.** Keep exactly one 50 GB block volume for the workload that
+   genuinely needs disk (`cortex`). Move `redis`, `jit`, `cronjob`, `hermes` and the
+   Prometheus window off block storage — in-memory or `emptyDir` where the data is
+   reproducible, R2 where it is not. One volume is 50 GB against a 200 GB allowance; five is
+   250 GB against it.
+2. **A replaced PV must not leave a corpse.** The CSI storage class must reclaim with
+   `Delete`; every retained 50 GB shell is an outage waiting for a vendor refusal.
+3. **Reclaim on the schedule, not on the day.** The reclaim door is proven
+   (`platform/estate/libexec/oci-reclaim.sh`, PR #7330). When the capacity guard reports
+   `OVER block storage`, the drill runs it — a corpse is collected the day it is made.
+4. **The capacity guard gates the apply.** Ask the free tier only for what it gives:
+   `--nodes=1:1`, one LiteLLM replica with a `ScheduleAnyway` spread, and a storage ask that
+   fits under 200 GB. The allowance is declared once, in `platform/ladder/capacity.json`, and
+   the guard compares the ask with it **before** the vendor refuses.
+5. **Never pay.** The refusal `You cannot create a volume because you have reached your
+   limit. Upgrade to a paid account.` is the estate's alarm, not a bill to accept.
+
+**The gap:** the five live volumes' owning workloads are still unnamed, because the cluster
+API is unreachable — the bridge instance is TERMINATED and the endpoint NSG (`cp-tiafzl`) has
+no ingress rule. The next measurement, the moment the cluster answers, is
+`kubectl get pv -o wide` and `kubectl get pvc -A -o wide`, joined on the `csi-…` name. Until
+then the door keeps the three oldest volumes and the capacity guard counts them as live: a
+guard that counts a corpse as live is a guard that under-reports, and that is why the
+allowance is checked against the vendor's own list, not against a manifest.
+
 ## Recognition
 
 The MiniMax lane — the lane that carried this recovery — is promoted by the founder to the
