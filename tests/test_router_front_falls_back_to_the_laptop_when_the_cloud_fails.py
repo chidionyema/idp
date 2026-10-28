@@ -187,25 +187,38 @@ def post(
 
 
 async def serve(front, cloud_mode: str):
-    """Start the cloud and the laptop slot, and the front in front of them."""
+    """Start the cloud and the laptop slot, and the front in front of them.
+
+    It also installs an exception handler on the running loop: an exception inside the front's
+    own request handling does not reach the caller (the caller may already have its answer),
+    it kills the process, and launchd restarts it. That is a crash the tests must see.
+    """
     cloud_seen: list = []
     slot_seen: list = []
+    crashes: list = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda loop, ctx: crashes.append(ctx.get("message", ""))
+    )
     servers = [
         await cloud_on(front.cloud_port, cloud_mode, cloud_seen),
         await slot_on(front.slot_port, slot_seen),
     ]
     task = asyncio.create_task(front.main())
     await asyncio.sleep(0.2)
-    return task, servers, cloud_seen, slot_seen
+    return task, servers, cloud_seen, slot_seen, crashes
 
 
 def test_a_cloud_503_is_answered_by_the_laptop(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "status:503")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "status:503")
         head, body = await ask(front, post())
         assert b"200 OK" in head, head
         assert body.startswith(b"slot:"), body
         assert len(cloud_seen) == 1 and len(slot_seen) == 1
+        # the failover must not take the front down with it
+        await asyncio.sleep(0.2)
+        assert crashes == [], crashes
+        assert not task.done(), "the front died"
         task.cancel()
         for s in servers:
             s.close()
@@ -215,7 +228,7 @@ def test_a_cloud_503_is_answered_by_the_laptop(front):
 
 def test_a_healthy_cloud_answers_and_the_laptop_is_left_alone(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "ok")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "ok")
         head, body = await ask(front, post())
         assert b"200 OK" in head, head
         assert body.startswith(b"cloud:"), body
@@ -229,7 +242,7 @@ def test_a_healthy_cloud_answers_and_the_laptop_is_left_alone(front):
 
 def test_a_400_is_the_callers_own_business_and_is_relayed(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "status:400")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "status:400")
         head, body = await ask(front, post())
         assert b"400" in head, head
         assert slot_seen == []
@@ -242,7 +255,7 @@ def test_a_400_is_the_callers_own_business_and_is_relayed(front):
 
 def test_a_cloud_that_stalls_is_answered_by_the_laptop(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "stall")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "stall")
         head, body = await ask(front, post())
         assert b"200 OK" in head, head
         assert body.startswith(b"slot:"), body
@@ -256,7 +269,7 @@ def test_a_cloud_that_stalls_is_answered_by_the_laptop(front):
 
 def test_a_403_on_the_lanes_scope_is_answered_by_the_laptop(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "403")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "403")
         head, body = await ask(front, post())
         assert b"200 OK" in head, head
         assert body.startswith(b"slot:"), body
@@ -270,7 +283,7 @@ def test_a_403_on_the_lanes_scope_is_answered_by_the_laptop(front):
 
 def test_a_cloud_that_failed_is_passed_over_for_the_next_callers(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "status:503")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "status:503")
         head, body = await ask(front, post())
         assert body.startswith(b"slot:"), body
         assert len(cloud_seen) == 1
@@ -290,7 +303,7 @@ def test_a_cloud_that_failed_is_passed_over_for_the_next_callers(front):
 
 def test_the_replayed_request_is_the_request_the_caller_wrote(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "status:503")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "status:503")
         body = b'{"model":"fast","messages":[{"role":"user","content":"hello"}]}'
         await ask(front, post(body=body))
         assert len(slot_seen) == 1
@@ -307,7 +320,7 @@ def test_the_replayed_request_is_the_request_the_caller_wrote(front):
 
 def test_a_chunked_request_is_replayed_byte_for_byte(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "status:503")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "status:503")
         raw = (
             b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:4000\r\n"
             b"Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
@@ -326,7 +339,7 @@ def test_a_chunked_request_is_replayed_byte_for_byte(front):
 
 def test_a_request_too_big_to_replay_is_not_replayed(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "status:503")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "status:503")
         body = (
             b"x" * 8192
         )  # over the front's MAX_BODY: it cannot be asked of another target
@@ -365,7 +378,7 @@ def test_a_cloud_that_fails_repeatedly_is_passed_over_for_longer_each_time(front
 
 def test_the_laptop_leg_is_bytes_only(front):
     async def run():
-        task, servers, cloud_seen, slot_seen = await serve(front, "status:503")
+        task, servers, cloud_seen, slot_seen, crashes = await serve(front, "status:503")
         await ask(front, post())
         # the cloud failed, so the laptop is first: the slot sees the caller's own head, with
         # the caller's own Host and no rewriting by the front

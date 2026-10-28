@@ -278,10 +278,11 @@ class Held:
 class Refusal:
     """A target's answer, kept so it can still be relayed if no other target can answer."""
 
-    def __init__(self, status: bytes, body: bytes, rest) -> None:
+    def __init__(self, status: bytes, body: bytes, rest, sock) -> None:
         self.status = status
         self.body = body
         self.rest = rest  # the reader for whatever is left of the answer
+        self.sock = sock  # the writer for that connection (a reader has no close())
 
 
 async def emit(held: Held, data: bytes) -> None:
@@ -400,7 +401,7 @@ async def ask_cloud(client_r, client_w, target: str, held: Held):
     except (OSError, asyncio.TimeoutError):
         mark_cloud_down()
         await read_body(held, client_r)  # nothing was forwarded; hold it for the replay
-        return ("retry", Refusal(b"", b"", None))
+        return ("retry", Refusal(b"", b"", None, None))
     held.forward = back_w
     try:
         back_w.write(for_cloud(held.head, urlsplit(target).netloc))
@@ -410,7 +411,7 @@ async def ask_cloud(client_r, client_w, target: str, held: Held):
         await read_body(held, client_r)
         back_w.close()
         mark_cloud_down()
-        return ("retry", Refusal(b"", b"", None))
+        return ("retry", Refusal(b"", b"", None, back_w))
     body = asyncio.create_task(read_body(held, client_r))
     try:
         status = await asyncio.wait_for(back_r.readline(), ANSWER_TIMEOUT)
@@ -419,7 +420,7 @@ async def ask_cloud(client_r, client_w, target: str, held: Held):
         await drain(held, body)
         back_w.close()
         mark_cloud_down()
-        return ("retry", Refusal(b"", b"", None))
+        return ("retry", Refusal(b"", b"", None, back_w))
     # A 1xx is not the answer; read on to the one that is.
     while status_code(status) // 100 == 1:
         try:
@@ -429,7 +430,7 @@ async def ask_cloud(client_r, client_w, target: str, held: Held):
             await drain(held, body)
             back_w.close()
             mark_cloud_down()
-            return ("retry", Refusal(b"", b"", None))
+            return ("retry", Refusal(b"", b"", None, back_w))
     code = status_code(status)
     if code >= 500:
         # The cloud is broken, not the request. Hold its complaint, and ask the next target.
@@ -438,7 +439,7 @@ async def ask_cloud(client_r, client_w, target: str, held: Held):
         await drain(held, body)
         back_w.close()
         mark_cloud_down()
-        return ("retry", Refusal(status, complaint, back_r))
+        return ("retry", Refusal(status, complaint, back_r, back_w))
     if code == 403:
         # The cloud's key may not carry this model. Read the refusal and look.
         complaint = await read_some(back_r, MAX_ERROR)
@@ -447,7 +448,7 @@ async def ask_cloud(client_r, client_w, target: str, held: Held):
             held.forward = None
             await drain(held, body)
             back_w.close()
-            return ("retry", Refusal(status, complaint, back_r))
+            return ("retry", Refusal(status, complaint, back_r, back_w))
         client_w.write(status + complaint)
         await client_w.drain()
         await pipe(back_r, client_w)
@@ -509,8 +510,8 @@ async def handle(client_r, client_w) -> None:
                 return
             for nxt in targets[index + 1 :]:
                 if await ask_again(client_r, client_w, nxt, held):
-                    if refusal is not None and refusal.rest is not None:
-                        refusal.rest.close()  # the cloud's half-answer is not needed now
+                    if refusal is not None and refusal.sock is not None:
+                        refusal.sock.close()  # the cloud's half-answer is not needed now
                     return
             # Nothing else could answer: the caller gets the cloud's own complaint.
             if refusal is not None and refusal.status:
