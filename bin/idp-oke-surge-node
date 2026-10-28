@@ -23,6 +23,48 @@ active() { oci ce node-pool get --node-pool-id "$POOL" --query 'data.nodes[?"lif
   | python3 -c 'import sys,json; print("\n".join(json.load(sys.stdin) or []))'; }
 BUCKET="${DRILL_RECEIPT_BUCKET:-estate-drill-receipts}"; ns=(); [ -n "${OCI_OS_NAMESPACE:-}" ] && ns=(--namespace-name "$OCI_OS_NAMESPACE")
 if [ "${1:-}" = --finish ]; then
+  # An interrupted surge leaves the pool at two nodes: the one that kept serving and the one that
+  # never came up (its instance is STOPPED). OKE cannot shrink a pool with an update, so the pool
+  # stays at two, the free tier's one-node allowance is spent, and every apply of the cluster is
+  # refused with "nodes-per-node-pool limit has been exceeded" (2026-10-28) -- the cluster could not
+  # create the bridge that is its only road in. The node that is not running serves nothing and is
+  # the one that goes; the running node is never touched. The rule lives in bin/lib/node_prune.py,
+  # where it is tested without a cloud.
+  node_rows=""
+  for id in $(oci ce node-pool get --node-pool-id "$POOL" --query 'data.nodes[].id' --raw-output 2>/dev/null | python3 -c '
+import json, sys
+try:
+    ids = json.load(sys.stdin) or []
+except ValueError:
+    ids = []
+print("\n".join(str(i) for i in ids))
+'); do
+    st=$(oci compute instance get --instance-id "$id" --query 'data."lifecycle-state"' --raw-output 2>/dev/null || true)
+    nm=$(oci compute instance get --instance-id "$id" --query 'data."display-name"' --raw-output 2>/dev/null || true)
+    [ -n "$st" ] || continue
+    node_rows="$node_rows$id	$nm	$st
+"
+  done
+  verdict=$(printf '%s' "$node_rows" | python3 -c '
+import json, sys
+rows = []
+for line in sys.stdin.read().splitlines():
+    parts = line.split("\t")
+    if len(parts) == 3:
+        rows.append({"id": parts[0], "name": parts[1], "state": parts[2]})
+print(json.dumps(rows))
+' | python3 "$IDP/bin/lib/node_prune.py" 2>/dev/null || echo "REFUSE the pool's nodes could not be read")
+  if printf '%s' "$verdict" | grep -q '^PRUNE '; then
+    printf '%s\n' "$verdict" | while read -r _ nid nname; do
+      [ -n "$nid" ] || continue
+      oci compute volume-attachment list --compartment-id "$COMP" --instance-id "$nid" --query 'data[].volume-id' --raw-output 2>/dev/null \
+        | sed "s|^|surge-finish: detaching volume |" || true
+      echo "surge-finish: node $nname ($nid) is not running; deleting it with the size decremented, the running node kept"
+      oci ce node-pool delete-node --node-pool-id "$POOL" --node-id "$nid" --is-decrement-size true --force >/dev/null
+      echo "surge-finish: node $nid deleted; the pool is back to one node"
+    done
+    exit 0
+  fi
   # Second half, from a fresh run with a fresh token (crew#516 run 33101801971 exit 4/5): the pool
   # holds the old and the new node; delete the OLDEST (by time-created) with the size decremented,
   # only once a receipt no older than SURGE_RECEIPT_MAX_AGE_SECONDS shows the NEWEST node Ready.
