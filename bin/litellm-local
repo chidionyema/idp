@@ -57,6 +57,24 @@ export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/prospector/age-key.
 PORT="${LITELLM_LOCAL_PORT:-4001}"   # a slot's agent sets 4001 or 4002; a canary sets its own
 MODULES="local_caller_auth.py efficiency_gateway.py request_ceiling.py anthropic_beta_passthrough.py graph_capture.py action_ledger.py router_catalog.py lane_registry.py route_table.py active_memory.py no_handback.py"
 
+# Vendor keys from the vault when the cluster cannot supply them (kubectl down: 19 lanes dropped
+# 2026-10-27). Every $ESTATE_SECRETS/secrets/dev/<NAME>_API_KEY*.yaml that sops can decrypt is
+# exported as <NAME>_API_KEY*, unless already set. Prints names and a count, never a value.
+vault_keys_fallback() {
+  local sops_bin f k v n=0 names=""
+  if [ -x "$HERE/sops" ]; then sops_bin="$HERE/sops"; else sops_bin="$(command -v sops || true)"; fi
+  [ -n "$sops_bin" ] || return 0
+  for f in "$ESTATE_SECRETS"/secrets/dev/*_API_KEY*.yaml; do
+    [ -e "$f" ] || continue
+    k="$(basename "$f" .yaml)"
+    [ -z "${!k:-}" ] || continue
+    if v="$("$sops_bin" -d --extract "[\"$k\"]" "$f" 2>/dev/null)" && [ -n "$v" ]; then
+      export "$k=$v"; n=$((n + 1)); names="$names${names:+,}$k"
+    fi
+  done
+  echo "keys   vault: $n $names"
+}
+
 live() { curl -sf -m 5 "http://127.0.0.1:${1:-$FRONT_PORT}/health/liveliness" >/dev/null; }
 slot_label() { echo "com.estate.litellm-local-$1"; }
 loaded() { launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1; }
@@ -170,6 +188,8 @@ print("echo " + shlex.quote("keys   bitwarden: %d %s" % (len(names), ",".join(so
     eval "$bw_env"
   fi
   unset bw_py bw_env
+  # Cluster down: kubectl gave no keys. Fall back to the sops vault (estate-secrets).
+  [ -n "${DEEPSEEK_API_KEY:-}" ] || vault_keys_fallback
   [ -n "${DEEPSEEK_API_KEY:-}" ] || echo "warn  bitwarden keys unreadable (kubectl -n llm get secrets): vendor lanes will be dropped"
   # The laptop router key, the one key the estate's local services present (voice-router already
   # does). local_caller_auth requires it on every lane that spends a key this process holds.
@@ -269,6 +289,8 @@ json.dump({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "served": s
            "bases": {p: b for p, b in bases.items() if p in providers},
            "fallbacks": chains, "otel": otel_up},
           open(os.path.join(os.path.dirname(sys.argv[2]), "lanes.json"), "w"), indent=1)
+if set(dropped) - served:
+    print("warn  vendor lanes dropped: " + ", ".join(sorted(set(dropped) - served)), flush=True)
 # Laptop only: who may call this router (platform/llm/local_caller_auth.py). It runs before every
 # other callback, so a refused request costs nothing.
 cfg.setdefault("general_settings", {})["custom_auth"] = "local_caller_auth.user_api_key_auth"
