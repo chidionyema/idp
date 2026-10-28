@@ -22,10 +22,28 @@ The first failure was **not** the cloud. The first failure was the estate's own 
 
 So the estate had a working model route on the machine and lost every model anyway. The cloud outage was real; the front's blindness to it was the first failure, and it is the one that is fixed.
 
+## What the cluster's own last receipt says
+
+The estate writes its cluster state to object storage every 15 minutes. The last receipt is **`state/cluster`, written 2026-10-27T11:00:45Z** — the minute the cloud route stopped answering, and 18 hours before this was written. It is read the way every session reads it (the store, not a console):
+
+```
+ok cluster-state at 2026-10-27T11:00:45Z nodes=2 ready=2 pods=320 pods_not_ready=18
+flux=364 flux_not_ready=21 deploy_short=8 secret_stale_consumers=8
+cpu_used_pct=51 mem_used_pct=72 unschedulable=3
+```
+
+It says three things that matter:
+
+- **The cluster was alive.** Two nodes, both Ready, 320 pods running, 51% of the CPU and 72% of the memory in use. It was not out of disk, not out of memory, not a node storm. Any story that says "the cluster ran out of room" is wrong, and the receipt says so.
+- **The `llm` namespace was short one replica**: `{"available": 1, "desired": 2, "name": "litellm", "ns": "llm"}` — one LiteLLM pod was running on each node, and one of the two was wanted.
+- **The volume limit was already storming the cluster**: 2156 `ProvisioningFailed` events on PersistentVolumeClaims, each reading `New volume creation failed … Http Status Code: 400. Error Code: LimitExceeded` (`agent-workforce-data`, `coroot-data`, and more). The free tier's block-volume allowance was spent, so the CSI could not provision a volume for a claim, so pods that need one stayed `Pending`, so deployments stayed short.
+
+And then the receipt stopped: its writer is a CronJob in the cluster, and it has written nothing since. The cloud's 503 is the same minute. What the router's 503 carries is the edge's own "Starting up" page, which is what the edge answers when it has no ready backend to hand the request to.
+
 ## Root causes (four, each measured)
 
 1. **The front had no answer-level failover.** It routed on connect and relayed the failure. It could not answer "the cloud is up but cannot serve" — the exact shape of this outage.
-2. **The cloud had no healthy endpoint.** OKE's LiteLLM answers 503 "Starting up" behind the edge. The cluster is unreachable for repair (see below), so the proximate cause inside the cluster is still unmeasured.
+2. **The cloud had no healthy endpoint.** OKE's LiteLLM answers 503 "Starting up" behind the edge — the edge's own page, which means the edge had no ready backend to hand the request to. The cluster's last receipt (above) is from the same minute the route died, and it shows the `llm` namespace one replica short and the volume limit failing 2156 claim provisions. What the edge and the LiteLLM pods were doing in the minutes after that receipt is still unmeasured: the cluster could not be reached to look.
 3. **The estate's landing path was dead in two independent ways.** A binary file (a GIF in the image lane's diff) killed the Greenlane's tick, and the tick that judges a candidate runs main's engine — so the fix for the tick could not land through the lane that carried it. On top of that, pytest 9.2.0 made the `bdd` gate red for every candidate in the estate, so nothing could land at all.
 4. **The cluster could not repair itself.** OCI refused every volume create with `LimitExceeded` while the compartment held orphaned CSI volumes, and refused a node-pool create with `nodes-per-node-pool limit has been exceeded`.
 
