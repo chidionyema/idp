@@ -24,19 +24,19 @@ laptop slot up, new connections go to CLOUD. With the cloud unreachable too, the
 still tried, so an OKE outage never costs the laptop anything. Connections already open stay
 where they started; a caller whose router starves mid-request gets its answer on its own retry.
 
-WHY (2026-10-27). The OKE router stopped answering authenticated requests: it took the
-connection, then stalled until the edge's 60 s proxy timeout answered 504, and on some requests
-answered 503 with the edge's own "Starting up" page. The front decided on the CONNECT, so a
-cloud that accepted and then failed was never passed over: every caller on the laptop was handed
-the cloud's 503/504 while a perfectly healthy local slot sat unused. That is the outage the
-2026-10-21 law forbids ("no OKE outage may take out every model"). So the front now decides on
-the ANSWER: it holds the request, asks the cloud, and if the answer is a server-side failure
-(5xx) or there is no answer at all (a stall past ANSWER_TIMEOUT), it asks the NEXT target the
-same question and the caller gets that answer instead of the cloud's failure. A caller-side
-failure (4xx) is the caller's own business and is relayed untouched; the cloud stays the first
-target (the founder's 2026-10-26 ruling: the cloud is the default route, the laptop is the
-fallback), and a cloud that just failed is passed over for CLOUD_DOWN_S seconds so one outage
-costs one request the wait and not every request.
+WHY (2026-10-28). The OKE router was not answering authenticated requests when this was measured
+on 2026-10-28: it took the connection, then stalled until the edge's 60 s proxy timeout answered
+504, and on some requests answered 503 with the edge's own "Starting up" page. The front decided
+on the CONNECT, so a cloud that accepted and then failed was never passed over: every caller on
+the laptop was handed the cloud's 503/504 while a perfectly healthy local slot sat unused. That
+is the outage the 2026-10-21 law forbids ("no OKE outage may take out every model"). So the front
+now decides on the ANSWER: it holds the request, asks the cloud, and if the answer is a
+server-side failure (5xx) or there is no answer at all (a stall past ANSWER_TIMEOUT), it asks
+the NEXT target the same question and the caller gets that answer instead of the cloud's
+failure. A caller-side failure (4xx) is the caller's own business and is relayed untouched; the
+cloud stays the first target (the founder's 2026-10-26 ruling: the cloud is the default route,
+the laptop is the fallback), and a cloud that just failed is passed over for CLOUD_DOWN_S seconds
+so one outage costs one request the wait and not every request.
 
 The cloud leg parses the request (head, then body) because a replay needs the request again.
 The laptop leg stays bytes only: no parsing, no buffering, exactly as before.
@@ -139,9 +139,11 @@ async def watch() -> None:
     laptop_up = True
     while True:
         results = await asyncio.gather(*(answers(p) for p in SLOTS))
-        # No strict= here: the router's venv is 3.12, but the estate's test python is 3.9,
-        # and a TypeError in this loop killed the watcher (and every slot's cover) silently.
-        for port, ok in zip(SLOTS, results):
+        # Indexed, not zip(): the router's venv is 3.12, but the estate's test python is 3.9,
+        # and zip(..., strict=) is a TypeError there -- which killed this watcher (and every
+        # slot's cover) silently, on the first loop, in every test run.
+        for i, port in enumerate(SLOTS):
+            ok = results[i]
             s = streak.get(port, 0)
             streak[port] = max(s, 0) + 1 if ok else min(s, 0) - 1
             if streak[port] <= -DOWN_AFTER:
