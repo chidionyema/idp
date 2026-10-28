@@ -162,7 +162,7 @@ class Store:
                     (event["event_id"],),
                 ).fetchone()
                 if row[1] != digest:
-                    raise ValueError("event_id reused with different payload")
+                    raise ValueError("event_id reused with different payload") from None
                 return {
                     "accepted": False,
                     "seq": row[0],

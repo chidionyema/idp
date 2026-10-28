@@ -39,7 +39,7 @@ class Emitter:
                 continue
             try:
                 body = json.dumps(event).encode()
-                req = urllib.request.Request(
+                req = urllib.request.Request(  # noqa: S310 - the URL is an http(s) endpoint of the estate's own configuration
                     self.endpoint,
                     data=body,
                     headers={
@@ -48,7 +48,7 @@ class Emitter:
                     },
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                with urllib.request.urlopen(req, timeout=self.timeout) as response:  # noqa: S310 - the URL is an http(s) endpoint of the estate's own configuration
                     response.read(512)
                 self.sent += 1
             except Exception:

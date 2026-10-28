@@ -33,7 +33,7 @@ def analyse(events):
     completed = []
     for e in es:
         eid = e["event_id"]
-        a = e.get("attributes") or {}
+        e.get("attributes") or {}
         nodes.append(
             {
                 "id": eid,
@@ -81,8 +81,8 @@ def analyse(events):
         if isinstance(a.get("input_tokens"), (int, float)) and a["input_tokens"] >= 0
     ]
     tool_counts = Counter(
-        (a.get("tool_name"), a.get("source_path"))
-        for e, a in zip(es, attrs)
+        (attrs[i].get("tool_name"), attrs[i].get("source_path"))
+        for i, e in enumerate(es[: len(attrs)])
         if e["type"] == "tool.started"
     )
     for (name, path), n in tool_counts.items():
@@ -166,7 +166,6 @@ def compare(left, right):
             "left": a,
             "right": b,
         }
-    keys = ("task_id", "revision")
     task_equal = left[0]["task_id"] == right[0]["task_id"]
     verified = all(
         x["coverage"]["verification_observed"] > 0 and x["coverage"]["task_terminal"]
