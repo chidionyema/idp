@@ -1,4 +1,4 @@
-"""ADR 0045, executable.
+"""ADR 0046, executable.
 
 Every assertion in this file can fail, and each one fails for a reason that matters:
 
@@ -28,7 +28,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 ADR = (
     REPO
-    / "docs/decisions/0045-nsvee-verification-is-enforced-at-the-commit-boundary.md"
+    / "docs/decisions/0046-nsvee-verification-is-enforced-at-the-commit-boundary.md"
 )
 ENGINE = REPO / "nsvee" / "engine.py"
 MODULE_PATH = REPO / "platform" / "estate" / "nsvee_enforcement.py"

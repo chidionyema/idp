@@ -1,4 +1,4 @@
-# 0045 — NSVEE verification is enforced at the commit boundary
+# 0046 — NSVEE verification is enforced at the commit boundary
 
 - **Date:** 2026-10-28 (decision taken 2026-10-27; landed 2026-10-28)
 - **Claim:** idp#7298 · agent `estate-agent`

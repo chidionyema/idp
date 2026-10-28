@@ -1,6 +1,6 @@
-"""The binding half of ADR 0045: a verified artifact is bound to a commit by a receipt.
+"""The binding half of ADR 0046: a verified artifact is bound to a commit by a receipt.
 
-WHAT THIS IS. The executable half of "0045 -- NSVEE verification is enforced at the commit
+WHAT THIS IS. The executable half of "0046 -- NSVEE verification is enforced at the commit
 boundary". NSVEE is the verifier (`nsvee/engine.py`); this module is the BINDING: what a
 receipt must contain, how a receipt is validated, and which surfaces of the estate must enforce
 it. It is deliberately deterministic -- no network, no model, no clock -- because a gate that
@@ -28,7 +28,7 @@ from the run.
 
 THE CHECKER. `python3 platform/estate/nsvee_enforcement.py --check` reports, per surface,
 whether the estate enforces the receipt, and exits 1 naming the surfaces that do not. It exits 1
-today: ADR 0045 is the contract, and the enforcement lands in phases (see the ADR). A checker
+today: ADR 0046 is the contract, and the enforcement lands in phases (see the ADR). A checker
 that cannot fail is not a checker.
 """
 
@@ -84,7 +84,7 @@ class Surface:
     why: str
 
 
-#: The surfaces ADR 0045 names. The ADR carries the same list in a machine-readable block, and
+#: The surfaces ADR 0046 names. The ADR carries the same list in a machine-readable block, and
 #: `tests/test_nsvee_estate_enforcement.py` proves the two never drift.
 SURFACES: tuple[Surface, ...] = (
     Surface(
