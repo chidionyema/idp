@@ -34,17 +34,17 @@ if [ "${1:-}" = --finish ]; then
   # and the order `oci ce node-pool list` returns them in is not a promise. The rule decides which
   # pool is the interrupted surge; a pool with no nodes, or with two running nodes, is left alone.
   pruned=0
-  for POOL in $(oci ce node-pool list --cluster-id "$CID" --compartment-id "$COMP" --query 'data[].id' --raw-output 2>/dev/null); do
+  # `--query 'data[].id' --raw-output` prints a JSON ARRAY, so it is read as JSON and printed one
+  # id per line. Word-splitting it (2026-10-28) made every "pool id" a fragment of the array,
+  # every pool read failed, the rule saw no nodes, and the door fell through and deleted nothing.
+  pools=$(oci ce node-pool list --cluster-id "$CID" --compartment-id "$COMP" --query 'data[].id' --raw-output 2>/dev/null \
+    | python3 "$IDP/bin/lib/node_prune.py" ids 2>/dev/null || true)
+  echo "surge-finish: pools to read: $(printf '%s' "$pools" | tr '\n' ' ')"
+  for POOL in $pools; do
     [ -n "$POOL" ] || continue
     node_rows=""
-    for id in $(oci ce node-pool get --node-pool-id "$POOL" --query 'data.nodes[].id' --raw-output 2>/dev/null | python3 -c '
-import json, sys
-try:
-    ids = json.load(sys.stdin) or []
-except ValueError:
-    ids = []
-print("\n".join(str(i) for i in ids))
-'); do
+    for id in $(oci ce node-pool get --node-pool-id "$POOL" --query 'data.nodes[].id' --raw-output 2>/dev/null \
+      | python3 "$IDP/bin/lib/node_prune.py" ids 2>/dev/null || true); do
       st=$(oci compute instance get --instance-id "$id" --query 'data."lifecycle-state"' --raw-output 2>/dev/null || true)
       nm=$(oci compute instance get --instance-id "$id" --query 'data."display-name"' --raw-output 2>/dev/null || true)
       [ -n "$st" ] || continue
@@ -60,6 +60,7 @@ for line in sys.stdin.read().splitlines():
         rows.append({"id": parts[0], "name": parts[1], "state": parts[2]})
 print(json.dumps(rows))
 ' | python3 "$IDP/bin/lib/node_prune.py" 2>/dev/null || echo "REFUSE the pool's nodes could not be read")
+    echo "surge-finish: pool $POOL reads: $(printf '%s' "$verdict" | tr '\n' ' ')"
     if printf '%s' "$verdict" | grep -q '^PRUNE '; then
       printf '%s\n' "$verdict" | while read -r _ nid nname; do
         [ -n "$nid" ] || continue
@@ -100,7 +101,7 @@ except ValueError: print("BLIND receipt state/cluster unreadable: %s" % (body.st
 try: head = json.loads(sys.argv[1])
 except ValueError: print("BLIND object head for state/cluster was not readable JSON: %s" % sys.argv[1].strip().splitlines()[:1]); sys.exit(0)
 if len(rows) != 2: print("REFUSE expected 2 ACTIVE nodes in the pool, found %d" % len(rows)); sys.exit(0)
-rows.sort(key=lambda r: r["t"]); old, new = rows
+rows.sort(key=lambda r: (r.get("t") or "")); old, new = rows
 age = receipt_age(head, 1.0, "surge-finish")                 # seconds, on the store clock alone  
 if age > int(sys.argv[2]): print("STALE receipt written %ds ago (%s)" % (age, r.get("at"))); sys.exit(0)
 ready = any(n.get("name") == new["ip"] and n.get("ready") is True for n in r.get("nodes", []))

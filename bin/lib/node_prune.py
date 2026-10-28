@@ -13,6 +13,11 @@ says why. A running node is never chosen.
 Reads a JSON array of rows on stdin: [{"id": "...", "name": "...", "state": "RUNNING"}, ...]
 Prints one line per node to delete ("PRUNE <id> <name>") or a single refusal ("REFUSE <why>").
 
+The second mode, "ids", reads what the OCI CLI prints for `--raw-output` and prints one id per
+line. That is the whole reason it exists: `--query 'data[].id' --raw-output` prints a JSON ARRAY,
+and word-splitting that array turns its brackets and quotes into "pool ids" (2026-10-28, the
+surge door read no pool at all, fell through to the legacy path and deleted nothing).
+
 Pure: no OCI calls, no clock, no environment. The caller does the reading and the deleting.
 """
 
@@ -45,7 +50,32 @@ def choose(rows: list[dict[str, Any]]) -> tuple[list[str], str]:
     return [str(r["id"]) for r in dead if r.get("id")], ""
 
 
+def parse_ids(text: str) -> list[str]:
+    """Read the ids out of what the OCI CLI prints for --raw-output.
+
+    A query that returns one value prints the bare string; a query that returns many prints a
+    JSON array. Both arrive here, so both are read the same way: JSON first, and a single line
+    of text only when it is not JSON at all.
+    """
+    try:
+        data = json.loads(text)
+    except ValueError:
+        stripped = text.strip()
+        if not stripped or "\n" in stripped or not stripped.startswith("ocid1."):
+            return []
+        return [stripped]
+    if isinstance(data, list):
+        return [str(x) for x in data if x]
+    if isinstance(data, str) and data.strip():
+        return [data.strip()]
+    return []
+
+
 def main(argv: list[str]) -> int:
+    if argv and argv[0] == "ids":
+        for i in parse_ids(sys.stdin.read()):
+            print(i)
+        return 0
     try:
         rows = json.load(sys.stdin)
     except ValueError:

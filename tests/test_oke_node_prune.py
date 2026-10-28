@@ -115,3 +115,44 @@ def test_unreadable_input_is_a_refusal_not_a_crash():
         timeout=30,
     )
     assert out.returncode == 0 and "REFUSE" in out.stdout
+
+
+def test_the_cli_prints_a_json_array_of_ids_as_ids():
+    # The OCI CLI prints `--query 'data[].id' --raw-output` as a JSON ARRAY. Word-splitting it
+    # turned its brackets and quotes into "pool ids" on 2026-10-28, every pool read failed, and
+    # the surge door deleted nothing.
+    mod = _load()
+    ids = mod.parse_ids('[\n  "ocid1.nodepool.a",\n  "ocid1.nodepool.b"\n]\n')
+    assert ids == ["ocid1.nodepool.a", "ocid1.nodepool.b"]
+
+
+def test_a_single_value_query_is_read_as_one_id():
+    mod = _load()
+    assert mod.parse_ids('"ocid1.nodepool.a"\n') == ["ocid1.nodepool.a"]
+    assert mod.parse_ids("ocid1.nodepool.a\n") == ["ocid1.nodepool.a"]
+
+
+def test_unreadable_cli_output_yields_no_ids():
+    mod = _load()
+    assert mod.parse_ids("") == []
+    assert mod.parse_ids("ServiceError: could not read the pools\n") == []
+
+
+def test_the_ids_command_prints_one_id_per_line():
+    out = subprocess.run(
+        [sys.executable, str(SCRIPT), "ids"],
+        input='["ocid1.a", "ocid1.b"]',
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert out.returncode == 0
+    assert out.stdout.split() == ["ocid1.a", "ocid1.b"]
+
+
+def test_the_surge_door_reads_the_pools_through_the_ids_parser():
+    # The door must not word-split a JSON array again: the regression is a shell bug, so the
+    # guard lives next to the door that had it.
+    door = SCRIPT.parent.parent / "idp-oke-surge-node"
+    text = door.read_text(encoding="utf-8")
+    assert text.count('node_prune.py" ids') >= 2
