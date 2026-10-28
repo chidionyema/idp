@@ -213,14 +213,21 @@ to be lax about what's eating up resources"*. Measured, not assumed:
   tags and no metadata, so OCI cannot name the workload that owns a volume. The cluster is the
   only source of truth for that mapping, and the cluster is unreachable (below). The join key
   is the `csi-…` name.
-- **The corpses.** A replaced PersistentVolume leaves its volume TERMINATED — not deleted — and
-  a TERMINATED volume still holds the allowance. Two reclaim runs on 2026-10-28 released
-  **700 GB** of them (`ok oci-reclaim deleted csi-a6d65057-…`, `… csi-50ed4842-…`, seven
-  lines each run), and seven more appeared between the two runs. That is the leak: **the
-  estate re-provisions 50 GB at a time and never gives the old one back.**
-- **Live now:** five attached volumes (250 GB) and two unattached ones the door keeps because
-  a long-lived PV may still point at them (100 GB) — the door's `keep_oldest` rule, because
-  that data cannot be reproduced from the API.
+- **The corpses are not the problem; deleting them is a no-op.** A replaced PersistentVolume
+  leaves its volume TERMINATED — not deleted — and OCI keeps TERMINATED volumes listed. The
+  reclaim door deleted seven of them on 2026-10-28 and printed
+  `ok oci-reclaim deleted csi-a6d65057-…` for each, and **the compartment did not change**:
+  the same fourteen names are listed with the same ages. Deleting a TERMINATED volume is a
+  no-op that prints a receipt. The door's rule was wrong, and it is corrected in
+  `platform/estate/libexec/oci-reclaim.py`: TERMINATED is *already dead*, not reclaimable.
+- **What is actually over the allowance, measured:**
+  `== live (AVAILABLE) total: 250 GB across 5 volume(s)` — five volumes, all `ATTACHED/iscsi`
+  to the running node, against a **200 GB** Always Free allowance. The nine TERMINATED volumes
+  (450 GB) are listed but dead. **We are 50 GB over on live storage, and a surge node needs a
+  50 GB boot volume, so the apply needs 50 GB of headroom: live must be at most 150 GB.**
+- **Live now:** five attached volumes (250 GB). OCI carries no tag or metadata on them
+  (`oci bv volume get` returns none), so the owning workload can only be named by the
+  cluster — and the join key is the `csi-…` name.
 
 ### What data we do not need
 
@@ -238,15 +245,26 @@ either a cache (`redis` 1Gi, `jit` 1Gi — reproducible), an artefact stream (`c
    reproducible, R2 where it is not. One volume is 50 GB against a 200 GB allowance; five is
    250 GB against it.
 2. **A replaced PV must not leave a corpse.** The CSI storage class must reclaim with
-   `Delete`; every retained 50 GB shell is an outage waiting for a vendor refusal.
-3. **Reclaim on the schedule, not on the day.** The reclaim door is proven
-   (`platform/estate/libexec/oci-reclaim.sh`, PR #7330). When the capacity guard reports
-   `OVER block storage`, the drill runs it — a corpse is collected the day it is made.
+   `Delete`; every lingering 50 GB shell is an outage waiting for a vendor refusal. And the
+   reclaim door's rule is corrected: a TERMINATED volume is already dead — deleting it prints
+   a receipt and changes nothing — so the door reports it as released, never as reclaimed.
+3. **Ask for nothing new.** The apply fails because a **surge node** needs a 50 GB boot volume
+   and there is no headroom. The surge is only needed because the pool's shape (4 OCPU /
+   24 GB) does not match the **running** node (2 OCPU / 12 GB). Declaring the pool to be what
+   the node already is removes the surge, removes the volume, and removes the refusal: the
+   free tier decides, and the running node is what the free tier already gives.
 4. **The capacity guard gates the apply.** Ask the free tier only for what it gives:
-   `--nodes=1:1`, one LiteLLM replica with a `ScheduleAnyway` spread, and a storage ask that
-   fits under 200 GB. The allowance is declared once, in `platform/ladder/capacity.json`, and
-   the guard compares the ask with it **before** the vendor refuses.
-5. **Never pay.** The refusal `You cannot create a volume because you have reached your
+   `--nodes=1:1`, one LiteLLM replica with a `ScheduleAnyway` spread, one node of 2 OCPU /
+   12 GB, and live block storage at or under **150 GB** so a 50 GB boot volume can be created
+   when it is genuinely needed. The allowance is declared once, in
+   `platform/ladder/capacity.json`, and the guard compares the ask with it **before** the
+   vendor refuses.
+5. **Two of the five attached volumes have to go, and they are the two smallest claims.**
+   `redis` (1Gi) and `jit` (1Gi) are caches and scratch — reproducible, and R2 already holds
+   the critical data. Releasing them takes live storage from 250 GB to 150 GB and buys the
+   headroom the apply needs. That release needs the cluster to name the two volumes, which
+   is the measurement below.
+6. **Never pay.** The refusal `You cannot create a volume because you have reached your
    limit. Upgrade to a paid account.` is the estate's alarm, not a bill to accept.
 
 **The gap:** the five live volumes' owning workloads are still unnamed, because the cluster
