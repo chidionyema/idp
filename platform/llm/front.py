@@ -104,7 +104,11 @@ def route() -> list:
     if not CLOUD:
         return healthy + sick
     if time.monotonic() < CLOUD_DOWN_UNTIL:
-        return healthy + [CLOUD] + sick
+        # A cloud that just failed is tried last, behind even the slots that missed probes: a
+        # slot that is slow under load still answers; a cloud in cooldown is known not to. Put
+        # ahead of the sick slots, it took every request when the fleet's load slowed the slot's
+        # 3 s probe (2026-10-29: 24 cloud failures in a row, each request stalled on the dead leg).
+        return healthy + sick + [CLOUD]
     return [CLOUD] + healthy + sick
 
 
