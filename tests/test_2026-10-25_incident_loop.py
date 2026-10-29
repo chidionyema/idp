@@ -205,6 +205,22 @@ def test_a_red_candidate_is_a_major_error_on_a_lane(monkeypatch, policy):
     assert push["severity"] == "minor", push
 
 
+def test_the_sensor_asks_the_api_for_the_window_it_reads(monkeypatch, policy):
+    """The window belongs to the query, not to the reader: the newest 50 runs ever is
+    minutes of history in a busy hour, and the failure that started the incident is in
+    the oldest part of it."""
+    seen = {}
+
+    def fake_run_gh(args):
+        seen["url"] = " ".join(args)
+        return (0, json.dumps([]), "")
+
+    monkeypatch.setattr(incident_loop, "run_gh", fake_run_gh)
+    incident_loop.sense_ci("chidionyema/idp", policy)
+    assert "created=>" in seen["url"], seen["url"]
+    assert "per_page=100" in seen["url"], seen["url"]
+
+
 def test_the_ledger_holds_exactly_one_record_type(tmp_path):
     conn = incident_loop.open_ledger(tmp_path / "incidents.db")
     tables = {

@@ -376,10 +376,15 @@ def sense_ci(repo: str, policy: dict) -> list[dict]:
     window = int(policy["sense"]["window_hours"])
     failures = set(policy["sense"]["failure_conclusions"])
     ignored = set(policy["sense"].get("ignore_workflows", []))
+    cutoff = _since(window)
     code, out, err = run_gh(
         [
             "api",
-            f"repos/{repo}/actions/runs?per_page=50",
+            # The window is asked of the API, not of the reader: `per_page=50` with no
+            # `created` filter means "the newest 50 runs ever", which in a busy hour is
+            # minutes of history and misses the failure that started the incident. The API
+            # answers newest first, so the newest failures in the window are always seen.
+            f"repos/{repo}/actions/runs?created=>{cutoff}&per_page=100",
             "--jq",
             "[.workflow_runs[] | {id, name, head_branch, conclusion, event, created_at, "
             "html_url, run_attempt}]",
@@ -391,7 +396,6 @@ def sense_ci(repo: str, policy: dict) -> list[dict]:
         runs = json.loads(out or "[]")
     except json.JSONDecodeError as exc:
         raise LoopError(f"gh api actions/runs returned unreadable JSON: {exc}") from exc
-    cutoff = _since(window)
     incidents = []
     for run in runs:
         if run.get("conclusion") not in failures:
