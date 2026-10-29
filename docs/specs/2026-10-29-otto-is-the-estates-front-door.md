@@ -47,12 +47,12 @@ document now completes.
 
 | # | The wish (founder's words) | Receipt | Where it lives today | Status |
 |---|---|---|---|---|
-| A1 | "otto must have 3 homes … has never been stable even once … we must have the alternative to litellm" | `platform/otto-gateway/three-homes.yaml:1-3` (founder order 2026-09-09) | three homes in one ConfigMap; a loopback litellm sidecar in Otto's pod (`deployment.yaml:398-405`) | **met**, with the cost in C2 |
+| A1 | "otto must have 3 homes … has never been stable even once … we must have the alternative to litellm" | `platform/otto-gateway/three-homes.yaml:1-3` (founder order 2026-09-09) | three homes in one ConfigMap; a loopback litellm sidecar in Otto's pod (`deployment.yaml:398-405`) | **met**, with the cost in §3.3 |
 | A2 | "it is not the estate router with a different address, it is not the estate router at all" | `three-homes.yaml:18-21` | home 2 — a direct vendor line with Otto's own key | **met** — this is the lifeboat, and it should stay |
-| A3 | "theesare fr lands, can we use or ont" (2026-09-08) — free lanes must not queue behind a dying cluster | `three-homes.yaml:66-72` | the free direct lanes head every chain; the cluster router is "a rung in the middle" | **met** — and superseded by C1 |
+| A3 | "theesare fr lands, can we use or ont" (2026-09-08) — free lanes must not queue behind a dying cluster | `three-homes.yaml:66-72` | the free direct lanes head every chain; the cluster router is "a rung in the middle" | **met** — and superseded by §3.6 (1) |
 | A4 | "no i killed ollama because machine is slow", "lets think of another cloud home", "dont rely on macbook" (2026-09-10) | `three-homes.yaml:34-38` | home 3 = Groq through the Tailscale sidecar; the laptop is gone | **met** |
-| A5 | "otto should never be out of options that the national/global is about" / "free with limits? what if limit is reached?" (2026-09-10) | quoted in the estate's survival-matrix work | the estate router already carries the vendor zoo (`platform/llm/config.yaml`: openrouter, deepseek, minimax, glm, gemini, groq, cerebras, nvidia, sambanova) | **met by the estate**, not by Otto |
-| A6 | "ptto nust nnever go sdoen" — availability outranks accounting (2026-09-10) | `three-homes.yaml:80-82` | a Groq answer is **not** counted in the estate's LiteLLM spend table | **met**, and it is the crack the 2026-10-26 ruling opens (C2) |
+| A5 | "otto should never be out of options that the national/global is about" / "free with limits? what if limit is reached?" (2026-09-10) | `docs/explanation/otto-survival-matrix.md` (the founder's 2026-09-10 quote on the matrix of combinations; sixteen lanes and three homes) | the estate router already carries the vendor zoo (`platform/llm/config.yaml`: openrouter, deepseek, minimax, glm, gemini, groq, cerebras, nvidia, sambanova) | **met by the estate**, not by Otto |
+| A6 | "ptto nust nnever go sdoen" — availability outranks accounting (2026-09-10) | `three-homes.yaml:80-82` | a Groq answer is **not** counted in the estate's LiteLLM spend table | **met**, and it is the crack the 2026-10-26 ruling opens (§3.3) |
 | A7 | a third home must not be able to take the door down with it | chidionyema/idp#5894 (2026-10-12, open) — the token roll and tailnet node leak crash-looped `otto-gateway` | the third home's egress path sits in the door's own pod | **defect, open** — the lifeboat's egress has taken the door down once |
 
 ### B. Everywhere, any interface
@@ -178,6 +178,12 @@ estate's own agent SDK already points there (`packages/aei/src/aei/estate.py:36`
 Otto's default route is a pod-local sidecar, which is neither the estate's default route nor
 the cloud router.
 
+Even the *concept* and the *implementation* of the homes disagree, which is the lane drift one
+layer up: the survival matrix makes home 2 a **Cloudflare edge Worker**
+(`docs/explanation/otto-survival-matrix.md`), while the deployed ConfigMap's home 2 is a
+**direct vendor line** out of the Tailscale sidecar (`three-homes.yaml:17-21`). One file per
+reader fixed this for the lanes; the homes need the same treatment.
+
 **The reconciliation is small and it preserves every availability wish:** point Otto at the
 estate's one router — the cloud one, which is outside the cluster failure domain — and keep the
 lifeboat exactly where the founder put it: **last**, with no policy and no ledger, for the case
@@ -223,7 +229,7 @@ hands.
 | 2 | Otto keeps its own memory planes | one memory plane; `otto_facts`/hindsight/store-Job deleted (2026-10-02) | `deployment.yaml:269,291`, `memory-store-job.yaml` vs ADR 0036 |
 | 3 | `terminal` runs beside the bot token, DB password and GitHub token | a model-driven shell never runs in that process | `deployment.yaml:356` vs `otto-door-hands-and-senses.md:200-203` |
 | 4 | a private verification plane (probe, reconciler, parity tick) | one verification layer; the estate has a doctor family | `answer-probe.yaml`, `otto-parity.yml` |
-| 5 | the answer path assumes the cluster's router and cluster services | no door assumes a laptop, and the cloud is the default route | `deployment.yaml:291`, ADR 0033's honesty rule |
+| 5 | the answer path assumes the cluster's router and cluster services | no door assumes a laptop, and the cloud is the default route | `deployment.yaml:291`, ADR 0033's honesty rule; and the estate's own Otto SLA proves the founder's **laptop** and **hindsight** (`docs/explanation/otto-on-the-mac.md`: the playbook is `gateway-ready`, `no-restart-loop`, `key-usable`, `key-direct`, `tailnet-up`, `mac-run-hostname`, `hindsight-answers`, `cron-lanes-installed`) |
 
 ### 3.7 The honest verdict
 
@@ -376,6 +382,12 @@ names `otto-gateway`, `otto-golden` and `jit-broker`, and the doctor already rea
 plane as context (`telegram-agent.doctor`, landed in #7361/#7380/#7386). The probe keeps asking
 the real lane — that is its job — but it stops being the thing that decides whether Otto is
 healthy. #7354 owns the tick's timeout.
+The estate already states the principle this follows: a work item cannot be called done without
+a fresh verdict "produced by a process the agent cannot run" —
+`docs/explanation/verification-plane.md` (crew#631), which removes self-certification. Otto's own
+probe cannot certify Otto; that is the definition of self-certification. (Two different planes,
+not to be confused: the verification plane grades *artifacts* with signed verdicts, the doctor
+grades *health* with a named first broken link.)
 
 **Identity, secrets, evidence.** Unchanged. They are already the estate's, and they are right.
 
@@ -529,3 +541,6 @@ Each of these is a measurement to take, not an argument to have.
 | Escalation and structured decisions from anywhere | chidionyema/idp#7388, #7384, #7340 |
 | The parity tick measuring nothing | chidionyema/idp#7354; `docs/epics/2026-10-28-otto-minimum-viable-programme.md` (RC3) |
 | The tickets: memory already ordered (#6162, #6163, #6165, #6229), the API surface (#6986), the eval harness (#6921), the laptop's bounded door (#5708), the tailnet crash-loop (#5894), escalation and decisions (#7388, #7384, #7340) | chidionyema/idp, all open unless stated |
+| The homes as a concept, and the founder's 2026-09-10 quote on the matrix of combinations | `docs/explanation/otto-survival-matrix.md` |
+| The laptop's honest role: a bounded command door the pod reaches over the tailnet; and the parity playbook that proves `mac-run-hostname` and `hindsight-answers` | `docs/explanation/otto-on-the-mac.md` (crew#561) |
+| Verification removes self-certification: a verdict "produced by a process the agent cannot run" | `docs/explanation/verification-plane.md` (crew#631) |

@@ -78,6 +78,9 @@ tool unattended and asks only for the unundoable.
 (`telegram-agent.doctor`, landed in #7361/#7380/#7386); the probe and the tick become inputs it
 reads. The probe keeps asking the real lane — that is its job — but a probe that grades a lane
 the door no longer uses is not an instrument.
+The estate's own principle is the reason: a verdict must be "produced by a process the agent
+cannot run" (`docs/explanation/verification-plane.md`, crew#631). Otto's own probe cannot certify
+Otto; that is what self-certification means.
 
 **D7 — The human-in-the-loop plane is Otto's, and it is new.** When an agent is blocked it
 reaches a human **through Otto**, by voice or Telegram, with the blocker, the claim and the
