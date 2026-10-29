@@ -527,3 +527,32 @@ def test_headroom_readmits(mod):
     reg.observe_success(dep, 120.0, mod._hdrs_of(_HiddenResp(800)))
     assert reg.state(dep) == "ready"
     assert reg._lanes[dep]["headroom_wait_s"] == 0
+
+
+def test_a_groq_reset_duration_is_read(mod):
+    """Measured 2026-10-29, a real Groq answer: `x-ratelimit-reset-requests: 24h0m0s`. float()
+    refused it, so the reset was dropped and the hold fell back to a guess."""
+    now = 1000.0
+    assert (
+        mod._reset_epoch({"x-ratelimit-reset-requests": "24h0m0s"}, now) == now + 86400
+    )
+    assert (
+        mod._reset_epoch({"x-ratelimit-reset-requests": "1m26.5s"}, now) == now + 86.5
+    )
+    assert mod._go_duration_s("547ms") == 0.547
+    assert mod._go_duration_s("soon") is None
+
+
+def test_a_200_that_says_zero_left_condemns_until_the_vendor_reset(mod):
+    """The exact answer Groq gave on 2026-10-29: HTTP 200, remaining-requests 0, reset 24h0m0s.
+    It is the request that 'squeezed through' -- it must hold the lane for the vendor's day."""
+    dep = "groq/llama-3.3-70b-versatile"
+    reg = _registry(mod)
+    hdrs = {
+        "x-ratelimit-remaining-requests": "0",
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-reset-requests": "24h0m0s",
+    }
+    reg.observe_success(dep, 120.0, hdrs)
+    assert reg.state(dep) == "exhausted"
+    assert reg._lanes[dep]["reset_at"] > __import__("time").time() + 86000

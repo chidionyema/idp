@@ -251,6 +251,19 @@ def _hdrs_of(obj: Any) -> dict[str, str]:
     return out
 
 
+_GO_DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+
+
+def _go_duration_s(v: str) -> Optional[float]:
+    """'24h0m0s' -> 86400.0; '547ms' -> 0.547; anything else -> None."""
+    v = str(v).strip()
+    parts = _GO_DURATION_RE.findall(v)
+    if not parts or "".join(n + u for n, u in parts) != v:
+        return None
+    scale = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+    return sum(float(n) * scale[u] for n, u in parts)
+
+
 def _reset_epoch(hdrs: dict[str, str], now: float) -> Optional[float]:
     """reset headers: epoch seconds, ISO 8601, or relative seconds (retry-after)."""
     ra = hdrs.get("retry-after")
@@ -266,7 +279,12 @@ def _reset_epoch(hdrs: dict[str, str], now: float) -> Optional[float]:
         try:
             fv = float(v)
         except ValueError:
-            continue
+            # Groq (and other Go-built APIs) send durations: "24h0m0s", "1m26.5s", "547ms".
+            # float() refused them, so every Groq reset was dropped (measured 2026-10-29).
+            d = _go_duration_s(v)
+            if d is None:
+                continue
+            return now + d
         # heuristics are not guesswork here: epoch values are ~1.7e9, ms ~1.7e12, s/duration small
         if fv > 1e12:
             return fv / 1000.0
