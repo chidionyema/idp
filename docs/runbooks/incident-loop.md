@@ -83,18 +83,32 @@ The epic's Phase 1 exit is a failure injected on purpose that closes itself. The
 exactly that:
 
 ```bash
-bin/estate-incident-loop drill seed --worktree <worktree> --lane lane/incident-drill
-#   -> writes tests/test_<today>_incident_drill_canary.py with a deliberately wrong
-#      assertion, commits it on the drill lane and lets CI go red for a real reason
+bin/estate-incident-loop drill seed --worktree <worktree> --lane lane/incident-drill-<stamp>
+#   -> writes tests/test_<today>_incident_drill_canary.py into the worktree with a
+#      deliberately wrong assertion. It writes; it does not commit. The commit is the
+#      estate's business: the claim gate wants the trailers, the Greenlane wants the lane.
+git commit -am "..." # Claim: #<issue>  /  Agent: <name>
+lane-submit <drill-lane>
+#   -> the Greenlane builds a candidate, CI goes red for a real reason
 bin/estate-incident-loop tick
 #   -> the loop senses the red run, raises one ticket with its priority, dispatches it
 bin/estate-incident-loop drill fix --worktree <worktree>
-#   -> the canary is rewritten to the true assertion, the lane goes green, the Greenlane
-#      merges it, and the loop verifies the incident, writes the lesson and measures the MTTR
+#   -> the canary is rewritten to the true assertion; commit and lane-submit it again
+#   -> the lane goes green, the Greenlane merges it, and the loop verifies the incident,
+#      writes the lesson and measures the MTTR
 ```
 
 Nothing in the loop is special-cased for the drill: the same sensors, the same ticket, the same
 dispatch, the same verdict.
+
+Two things the drill taught the runbook, both measured:
+
+- **The canary must live where CI collects it.** `bin/idp-tests-for`'s blanket runs every cheap
+  `tests/test_*.py`; nothing collects `platform/estate/tests/`. A canary in a directory no CI job
+  collects is a drill that cannot fail.
+- **The canary must carry the day it was injected.** The estate's own rule (`bin/test-executes-gate`)
+  refuses a test file named for a rule rather than for the day something broke: `test_incident_*`
+  is a note about one instance, and the next session reads the name and writes the next one.
 
 ## What it is not
 
