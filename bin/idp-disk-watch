@@ -80,6 +80,8 @@ CLEANER = os.environ.get(
 RAM_FLOOR_MB = int(os.environ.get("DISK_WATCH_RAM_FLOOR_MB", "200"))
 SWAP_MAX_PCT = int(os.environ.get("DISK_WATCH_SWAP_MAX_PCT", "70"))
 BRAKE_PROCS = os.environ.get("DISK_WATCH_BRAKE_PROCS", "ollama").split()
+# A brake that fires every cycle is a loop, not a brake.
+BRAKE_COOLDOWN_S = int(os.environ.get("DISK_WATCH_BRAKE_COOLDOWN_S", "300"))
 FAIL_ALERT_EVERY_S = int(os.environ.get("DISK_WATCH_FAIL_ALERT_EVERY_S", "3600"))
 
 _STOP = False
@@ -117,20 +119,27 @@ def memory_pressure() -> tuple[bool, str]:
     """(under pressure, measured) -- an unreadable measurement is UNKNOWN, never zero."""
     free_ram = None
     swap_pct = None
+    # vm_stat IS NOT UTF-8 (measured 2026-10-29: /usr/bin/vm_stat contains bytes that are not
+    # valid UTF-8, so opening it in text mode raised UnicodeDecodeError -- a ValueError, which
+    # the handler below swallowed. The RAM reading was therefore ALWAYS None, the guardian
+    # reported "free=?M" every cycle, and the brake fired on swap alone). The file is read as
+    # bytes and decoded with the bad bytes replaced: an unreadable page count is a number we do
+    # not have, never a zero we act on.
     try:
-        with open("/usr/bin/vm_stat") as fh:
-            page_size = 4096
-            for line in fh:
-                if line.startswith("Mach Virtual Memory Statistics"):
-                    continue
-                if "page size of" in line:
-                    page_size = int(line.split("page size of")[1].split()[0])
-                elif line.startswith("Pages free"):
-                    free_ram = int(line.split(":")[1].strip().rstrip(".")) * page_size // (1024 * 1024)
-                elif line.startswith("Pages speculative"):
-                    spec = int(line.split(":")[1].strip().rstrip(".")) * page_size // (1024 * 1024)
-                    if free_ram is not None:
-                        free_ram += spec
+        with open("/usr/bin/vm_stat", "rb") as fh:
+            text = fh.read().decode("utf-8", "replace")
+        page_size = 4096
+        for line in text.splitlines():
+            if line.startswith("Mach Virtual Memory Statistics"):
+                continue
+            if "page size of" in line:
+                page_size = int(line.split("page size of")[1].split()[0])
+            elif line.startswith("Pages free"):
+                free_ram = int(line.split(":")[1].strip().rstrip(".")) * page_size // (1024 * 1024)
+            elif line.startswith("Pages speculative"):
+                spec = int(line.split(":")[1].strip().rstrip(".")) * page_size // (1024 * 1024)
+                if free_ram is not None:
+                    free_ram += spec
     except (OSError, ValueError, IndexError):
         pass
     try:
@@ -154,8 +163,22 @@ def memory_pressure() -> tuple[bool, str]:
     return False, measured
 
 
+_LAST_BRAKE = 0.0
+
+
 def brake(measured: str) -> None:
-    """Stop the one process that grinds an 8GB laptop. Nothing else is touched."""
+    """Stop the one process that grinds an 8GB laptop. Nothing else is touched.
+
+    The brake is a brake, not a loop: measured 2026-10-29, ollama was stopped on EVERY cycle
+    (20s apart) while the swap stayed high, because nothing remembered that it had already
+    stopped it. Each stop is logged as if it were new, which made the log a lie about how often
+    the estate interfered with the founder's tooling. One stop per cooldown, and the log says
+    when the next one is allowed.
+    """
+    global _LAST_BRAKE
+    now = time.time()
+    if now - _LAST_BRAKE < BRAKE_COOLDOWN_S:
+        return
     for proc in BRAKE_PROCS:
         try:
             if subprocess.run(
@@ -164,7 +187,11 @@ def brake(measured: str) -> None:
                 subprocess.run(
                     ["/usr/bin/pkill", "-TERM", "-x", proc], capture_output=True, timeout=10
                 )
-                log(f"memory brake: stopped {proc} ({measured})")
+                _LAST_BRAKE = now
+                log(
+                    f"memory brake: stopped {proc} ({measured}); "
+                    f"the next stop is at most {BRAKE_COOLDOWN_S}s away"
+                )
         except (OSError, subprocess.SubprocessError):
             continue
 
@@ -181,29 +208,50 @@ def parse_result(stdout: str) -> dict:
     return out
 
 
-def step(free_before: int) -> tuple[int, dict, str]:
+def step(free_before: int, beat=None) -> tuple[int, dict, str]:
     """ONE bounded step of the estate's cleaner, in its incremental mode.
 
     Returns (exit code, the parsed RESULT line, the raw output). A step that is cut short is not
     a failure: the cleaner bounds its own deletes and resumes them on the next step.
+
+    `beat` is called while the step runs, so the guardian can keep its heartbeat fresh DURING a
+    long step. Measured 2026-10-29: the heartbeat was written only AFTER the step returned, so a
+    guardian working correctly for 90s looked dead to the spine (max_age 180s) and the spine
+    raised a false incident and woke an agent for a guardian that was doing its job.
     """
     env = dict(os.environ)
     env["DISK_CLEANUP_INCREMENTAL"] = "1"
     env["DISK_CLEANUP_TARGET_MB"] = str(TARGET_MB)
     env["DISK_CLEANUP_DELETE_S"] = str(max(10, STEP_BUDGET_S // 3))
+    argv = ["/bin/bash", CLEANER, "true", "false", "0", "false", str(STEP_BUDGET_S)]
     try:
-        proc = subprocess.run(
-            ["/bin/bash", CLEANER, "true", "false", "0", "false", str(STEP_BUDGET_S)],
+        proc = subprocess.Popen(
+            argv,
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
-            timeout=STEP_BUDGET_S + 30,
         )
-    except subprocess.TimeoutExpired:
-        return 4, {}, "the step ran past its bound and was cut short"
     except OSError as exc:
         return 1, {}, f"the cleaner could not be started: {exc}"
-    return proc.returncode, parse_result(proc.stdout), proc.stdout
+    deadline = time.time() + STEP_BUDGET_S + 30
+    out = ""
+    while True:
+        try:
+            out, _ = proc.communicate(timeout=15)
+            break
+        except subprocess.TimeoutExpired:
+            # Still working: say so, so the spine sees a live guardian.
+            if beat is not None:
+                beat()
+            if time.time() > deadline:
+                proc.kill()
+                try:
+                    out, _ = proc.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    out = ""
+                return 4, {}, "the step ran past its bound and was cut short"
+    return proc.returncode, parse_result(out), out
 
 
 def heartbeat(state: str, free: int | None, extra: dict) -> None:
@@ -269,8 +317,20 @@ def main() -> int:
             time.sleep(CYCLE_S)
             continue
 
-        # Under pressure: one bounded step.
-        rc, result, raw = step(free)
+        # Under pressure: one bounded step. The heartbeat goes out BEFORE the step, and is
+        # refreshed while it runs: a guardian that is working is alive, and the spine must never
+        # have to guess which of the two it is looking at.
+        step_started = now_iso()
+
+        def beat() -> None:
+            heartbeat(
+                "reclaiming",
+                free,
+                {"memory": measured, "steps": steps, "step_started_at": step_started},
+            )
+
+        beat()
+        rc, result, raw = step(free, beat)
         steps += 1
         after = result.get("free_after_mb")
         freed = result.get("freed_mb", "?")
@@ -281,6 +341,7 @@ def main() -> int:
             {
                 "memory": measured,
                 "steps": steps,
+                "step_started_at": step_started,
                 "last_rc": rc,
                 "last_freed_mb": freed,
                 "last_met": met,
