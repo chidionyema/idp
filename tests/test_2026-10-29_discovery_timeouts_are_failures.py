@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
+import tempfile
+import time
 from unittest.mock import patch
 from datetime import datetime, timezone
 
@@ -132,6 +134,42 @@ class ExecutorTimeoutRegression(unittest.TestCase):
         self.assertIn("measured stage", output.getvalue())
         self.assertIn("actual stalled stage", output.getvalue())
         self.assertIn("OPTIMISATION REQUIRED", output.getvalue())
+
+
+class RuntimeAlertRegression(unittest.TestCase):
+    def test_recording_an_alert_does_not_depend_on_the_macos_ui(self):
+        source = (ROOT / "bin/estate-runtime-sync").read_text()
+        node = next(
+            n
+            for n in ast.parse(source).body
+            if isinstance(n, ast.FunctionDef) and n.name == "alert"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            inbox = Path(directory) / "alerts" / "inbox.jsonl"
+            namespace = {
+                "INBOX": inbox,
+                "json": json,
+                "time": time,
+                "subprocess": subprocess,
+            }
+            exec(
+                compile(
+                    ast.Module(body=[node], type_ignores=[]),
+                    "estate-runtime-sync",
+                    "exec",
+                ),
+                namespace,
+            )
+            with patch.object(
+                subprocess,
+                "run",
+                side_effect=AssertionError("convergence must not call macOS UI"),
+            ):
+                namespace["alert"]("voice router rolled back")
+            rows = [json.loads(line) for line in inbox.read_text().splitlines()]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["source"], "estate-runtime-sync")
+            self.assertEqual(rows[0]["text"], "voice router rolled back")
 
 
 if __name__ == "__main__":

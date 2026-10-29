@@ -74,3 +74,16 @@ discovery load. Desktop's vault command was changed to avoid login-shell startup
 reconnecting session also has certificate/network failures, so Desktop recovery is not
 certified. The previous memory/identity/congruence objective has not yet been certified
 complete. No ticket should be closed from this document.
+
+## Exact recovered objective
+
+The prior founder history identifies agent DNA (not a separate dual-congruence component),
+unified and active memory, active focus, routing and Quad evidence as one operational
+foundation. Original history session: 01a17a10-80d6-7061-882a-7c5ef61b6d11. The handoff
+left automatic Codex memory injection, active-focus supervision, DNA delivery and end-to-end
+routing unproven. Treat that history as a recovery pointer, not current operational evidence.
+
+The runtime synchroniser previously wrote the existing alert inbox and then made an
+osascript notification call whose ten-second timeout escaped and crashed convergence.
+The repair retains that inbox write and removes the desktop dependency. Inbox persistence
+alone does not prove delivery to Fleet or Face. That delivery remains an acceptance gate.
