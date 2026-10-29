@@ -34,7 +34,8 @@
     "runner_timeout": 30,
     "runners": ["llm", "claude"],
     "queue_db": "~/.estate/state/queue.db",
-    "repo": "chidionyema/idp"
+    "repo": "chidionyema/idp",
+    "routers": ["https://llm.mumchimp.com", "http://127.0.0.1:4000"]
   },
   "graph": {
     "root": "~/Documents/code/estate-graph",

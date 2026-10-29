@@ -52,6 +52,8 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -641,6 +643,26 @@ def _sb_list(repo: str) -> tuple[int, list[dict]]:
     return 0, sessions
 
 
+def router_probe(policy: dict) -> tuple[bool, str]:
+    """Is there a model route that answers right now?
+
+    The session leg is only real when a router answers. A bus that accepts a session whose
+    runner cannot call a model is a dispatch that looks like it worked and did not, and the
+    incident goes nowhere while the ledger says it was dispatched. So the route is
+    measured: the estate's cloud router first (the default route), the laptop router
+    second (the fallback that exists so a cluster outage does not disable every agent).
+    """
+    for base in policy["dispatch"].get("routers", []):
+        url = base.rstrip("/") + "/health"
+        try:
+            with urllib.request.urlopen(url, timeout=5) as response:  # noqa: S310
+                if 200 <= int(response.status) < 300:
+                    return True, base
+        except (urllib.error.URLError, OSError, ValueError):
+            continue
+    return False, ""
+
+
 def dispatch_decision(policy: dict, score: float, bus: dict) -> str:
     """Which leg takes this incident. Capacity decides, and it is measured."""
     rules = policy["dispatch"]
@@ -648,17 +670,27 @@ def dispatch_decision(policy: dict, score: float, bus: dict) -> str:
         return "worker"
     if not bus.get("reachable"):
         return "worker"
+    if not bus.get("router"):
+        return "worker"
     if bus.get("running", 0) >= int(rules.get("max_sessions", 1)):
         return "worker"
     return "session"
 
 
-def start_session(policy: dict, repo: str, task: str) -> tuple[str, str]:
-    """One Temporal session through the estate's own bus. Cloud route first, laptop second."""
+def start_session(
+    policy: dict, repo: str, task: str, route: str = ""
+) -> tuple[str, str]:
+    """One Temporal session through the estate's own bus, on the route that answered."""
     sb = sb_path()
     if sb is None:
         return "", ""
     rules = policy["dispatch"]
+    env = dict(os.environ)
+    if route:
+        # The bus reads the router from its secret store, and the store lives in the
+        # cluster; when the cluster is down the session would start with no route at all.
+        # The route that answered the probe is passed by name.
+        env["LITELLM_BASE_URL"] = route
     for runner in rules.get("runners", ["llm"]):
         try:
             proc = subprocess.run(  # noqa: S603 -- fixed argv, no shell
@@ -679,6 +711,7 @@ def start_session(policy: dict, repo: str, task: str) -> tuple[str, str]:
                 text=True,
                 timeout=int(rules.get("runner_timeout", 30)),
                 cwd=str(sb.parent.parent),
+                env=env,
             )
         except subprocess.TimeoutExpired:
             continue
@@ -745,7 +778,8 @@ def dispatch_incident(
         for s in sessions
         if str(s.get("status", "")) in ("running", "planning", "waiting", "tool_use")
     )
-    bus = {"reachable": code == 0, "running": running}
+    router_ok, route = router_probe(policy)
+    bus = {"reachable": code == 0, "running": running, "router": router_ok}
     leg = dispatch_decision(policy, float(row["score"]), bus)
     task = (
         f"Incident {row['id']} ({row['label']}, score {row['score']:.0f}): {row['title']}\n"
@@ -756,7 +790,7 @@ def dispatch_incident(
         "issue. The loop closes the incident with the lesson and the MTTR."
     )
     if leg == "session":
-        kind, ref = start_session(policy, repo, task)
+        kind, ref = start_session(policy, repo, task, route)
         if kind:
             set_field(
                 conn,

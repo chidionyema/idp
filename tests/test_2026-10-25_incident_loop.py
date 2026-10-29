@@ -149,15 +149,64 @@ def test_an_incident_keeps_its_first_seen_and_gains_points_with_age(tmp_path, po
 
 def test_the_dispatch_leg_is_chosen_by_measured_capacity(policy):
     rules = policy["dispatch"]
-    free = {"reachable": True, "running": 0}
-    busy = {"reachable": True, "running": rules["max_sessions"]}
-    blind = {"reachable": False, "running": 0}
+    free = {"reachable": True, "running": 0, "router": True}
+    busy = {"reachable": True, "running": rules["max_sessions"], "router": True}
+    blind = {"reachable": False, "running": 0, "router": True}
     high = rules["session_min_score"] + 10
     low = rules["session_min_score"] - 10
     assert incident_loop.dispatch_decision(policy, high, free) == "session"
     assert incident_loop.dispatch_decision(policy, high, busy) == "worker"
     assert incident_loop.dispatch_decision(policy, high, blind) == "worker"
     assert incident_loop.dispatch_decision(policy, low, free) == "worker"
+
+
+def test_no_router_means_the_worker_queue_not_a_session_that_cannot_call_a_model(
+    policy,
+):
+    """A bus that accepts a session whose runner has no route is a dispatch that looks
+    like it worked and did not: the incident goes nowhere while the ledger says it was
+    dispatched. So the route is measured before the leg is chosen."""
+    rules = policy["dispatch"]
+    high = rules["session_min_score"] + 10
+    no_router = {"reachable": True, "running": 0, "router": False}
+    assert incident_loop.dispatch_decision(policy, high, no_router) == "worker"
+
+
+def test_the_router_probe_asks_the_route_that_can_answer(monkeypatch, policy):
+    asked = []
+
+    class _Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(url, timeout=None):
+        asked.append(url)
+        if "mumchimp" in url:
+            raise OSError("the cluster is down")
+        return _Response()
+
+    monkeypatch.setattr(incident_loop.urllib.request, "urlopen", fake_urlopen)
+    ok, base = incident_loop.router_probe(policy)
+    assert ok is True
+    assert base == "http://127.0.0.1:4000"
+    assert asked[0].endswith("/health")
+
+
+def test_the_router_probe_reports_no_route_when_every_route_is_silent(
+    monkeypatch, policy
+):
+    def fake_urlopen(url, timeout=None):
+        raise OSError("no answer")
+
+    monkeypatch.setattr(incident_loop.urllib.request, "urlopen", fake_urlopen)
+    ok, base = incident_loop.router_probe(policy)
+    assert ok is False
+    assert base == ""
 
 
 def test_mttr_is_measured_from_first_seen_to_verified():
