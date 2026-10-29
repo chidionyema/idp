@@ -38,6 +38,11 @@ Every row below is a founder wish found in the estate's own files, in the founde
 with the receipt it was recorded in. The status column is honest: it says whether the estate
 satisfies the wish **today**, measured against the tree, not against the intention.
 
+*On the record itself:* the founder's raw session notes (`~/.claude/docs/founder/`) hold no files
+on this machine, so the wishes below are reconstructed from what survived in the estate — the
+specs, the decisions, the manifests and the tickets that quote them. That is the record this
+document now completes.
+
 ### A. Never silent
 
 | # | The wish (founder's words) | Receipt | Where it lives today | Status |
@@ -229,6 +234,48 @@ applied to Otto as a set.
 The three months were not wasted: they are the measurement that produced this verdict. What
 they produced is a **front door with a second platform attached underneath it**. The front door
 is the asset. The second platform is the cost.
+
+### 3.8 The three loud demands, tested
+
+The founder's demands were not vague adjectives; each was a real, expensive wish. Three of them
+are worth testing on their own terms, because each contains one achievable thing and one thing
+that cannot be had.
+
+**"Available everywhere, all the time."**
+The achievable half: *reachable from anywhere, through one door*. The door is a stateless ingress
+in three failure domains, and with the cloud route it no longer waits on the cluster — the
+founder's "do not queue behind a dying cluster" is answered by the route, not by the ladder.
+The unachievable half: *always answering, with nothing else failing*. Measured, it never held:
+Otto's answer path reached into the cluster twice — the embedding URL at
+`deployment.yaml:291` and the hindsight URL at `deployment.yaml:269` — so a cluster outage took
+Otto's memory with it, and the estate's own Otto SLA has measured nothing for two days
+(idp#7354). The honest form of the wish is: **the door is always reachable; what it can answer
+degrades with the estate, and says so.** That is what `BLIND` means in the doctor.
+The price of the literal version is what Otto paid: a private ladder, seven vendor keys, and an
+estate router demoted to a rung.
+
+**"Future-proof for any interface."**
+The seam is the mechanism, and it works: a new surface is one binding and one registry row, and
+the gateway does not change (`otto-answering-floor.md:23`). What did not work was trying to
+future-proof the *layers under the seam* — each layer got its own copy "so it could be made
+future-proof later", and a copy is not a hedge, it is a migration waiting to happen. Measured:
+ADR 0036 (2026-10-02) decided Otto's memory planes were deleted; twenty-seven days later the
+manifests still point at hindsight. A surface costs one file. A layer costs a migration, and the
+migration is what did not happen.
+So the wish survives, with one amendment: **future-proofing belongs at the seam and nowhere
+else.**
+
+**"Superpowers — every iota."**
+The census is real and worth keeping (`otto-capability-inventory.md`, 91 KB): it is the estate's
+map of what a personal agent could do, and it is why the estate has skills, media pipelines and
+voice. But capability was never the bottleneck — the estate already owns execution, memory,
+identity, secrets, evidence and verification, and a second copy of each adds no iota. Two
+"superpowers" are genuinely missing, and neither is a new tool: **reaching a human when an
+agent is stuck** (D7, #7388) and **proving what happened** (the doctor family). The rest of the
+iota is the estate's, reached through doors.
+And the superpowers have a cost the founder set himself: hands that act unattended (ADR 0024) are
+safe only because the boundary is real — the claim gate, the executor, the sandbox. A superpower
+without a boundary is a liability with a nice name.
 
 ---
 
