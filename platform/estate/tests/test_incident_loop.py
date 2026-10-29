@@ -170,8 +170,103 @@ def test_the_ledger_holds_exactly_one_record_type(tmp_path):
     tables = {
         row[0]
         for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )
     }
     assert tables == {"incidents"}, tables
     conn.close()
+
+
+def _greenlane_state(outcome, later=None):
+    state = {
+        "batch": {"id": "b4507", "members": [["lane/incident-loop", "sha", "cand"]]},
+        "history": [
+            {
+                "id": "b4507",
+                "members": [["lane/incident-loop", "sha", "cand"]],
+                "outcome": outcome,
+            }
+        ],
+    }
+    if later:
+        state["history"].append(later)
+    return state
+
+
+def _candidate_row(branch="queue/b4507"):
+    return {
+        "detail": json.dumps(
+            {"run_id": 40795323129, "workflow": "ci", "branch": branch, "url": "u"}
+        )
+    }
+
+
+def test_a_candidate_is_resolved_when_the_greenlane_landed_its_lane(monkeypatch):
+    """The estate's own record of the lane is the verdict, not an unrelated green run."""
+    monkeypatch.setattr(
+        incident_loop, "greenlane_state", lambda repo: _greenlane_state("landed")
+    )
+    monkeypatch.setattr(
+        incident_loop,
+        "run_gh",
+        lambda args: (
+            0,
+            json.dumps(
+                [
+                    {
+                        "id": 40795323130,
+                        "name": "ci",
+                        "conclusion": "success",
+                        "head_branch": "some/other/branch",
+                    }
+                ]
+            ),
+            "",
+        ),
+    )
+    resolved, evidence = incident_loop.ci_resolved("chidionyema/idp", _candidate_row())
+    assert resolved, "the lane landed, so the red candidate is resolved"
+    assert "lane/incident-loop" in evidence
+
+
+def test_a_candidate_is_not_resolved_by_a_green_run_on_another_branch(monkeypatch):
+    """A red candidate stays open on an unrelated green run: the loop must not close early."""
+    monkeypatch.setattr(
+        incident_loop, "greenlane_state", lambda repo: _greenlane_state("red")
+    )
+    monkeypatch.setattr(
+        incident_loop,
+        "run_gh",
+        lambda args: (
+            0,
+            json.dumps(
+                [
+                    {
+                        "id": 40795323130,
+                        "name": "ci",
+                        "conclusion": "success",
+                        "head_branch": "some/other/branch",
+                    }
+                ]
+            ),
+            "",
+        ),
+    )
+    resolved, _ = incident_loop.ci_resolved("chidionyema/idp", _candidate_row())
+    assert not resolved, "an unrelated green run must not close a red candidate"
+
+
+def test_a_candidate_is_resolved_when_a_later_batch_landed_the_same_lane(monkeypatch):
+    later = {
+        "id": "b4508",
+        "members": [["lane/incident-loop", "sha2", "cand2"]],
+        "outcome": "landed",
+    }
+    monkeypatch.setattr(
+        incident_loop,
+        "greenlane_state",
+        lambda repo: _greenlane_state("red", later=later),
+    )
+    resolved, evidence = incident_loop.ci_resolved("chidionyema/idp", _candidate_row())
+    assert resolved, "the lane landed in a later batch"
+    assert "b4508" in evidence

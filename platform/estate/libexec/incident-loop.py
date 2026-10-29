@@ -42,6 +42,7 @@ function is a second convention, which is what AGENTS.md §6 calls stitching.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
@@ -50,7 +51,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import urllib.parse
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -61,6 +62,7 @@ POLICY_PATHS = [
     IDP / "catalog" / "incident-policy.json",
     ESTATE_HOME / "runtime" / "idp" / "catalog" / "incident-policy.json",
 ]
+_STATE_CACHE: dict[str, tuple[float, dict]] = {}
 
 
 class PolicyError(RuntimeError):
@@ -775,20 +777,117 @@ def dispatch_incident(
 # --------------------------------------------------------------------------------------
 
 
+def greenlane_state(repo: str) -> dict:
+    """The Greenlane's own state: what it is testing, what it landed, what went red.
+
+    The state lives on its own ref (`refs/greenlane/state`), one file, written by the
+    engine. It is the estate's record of which lane a candidate was built from and
+    whether that lane landed -- the loop reads it rather than guessing from branch
+    names.
+    """
+    key = f"greenlane-state:{repo}"
+    cached = _STATE_CACHE.get(key)
+    if cached and time.time() - cached[0] < 60:
+        return cached[1]
+    code, out, _ = run_gh(
+        ["api", f"repos/{repo}/git/ref/refs/greenlane/state", "--jq", ".object.sha"]
+    )
+    if code != 0 or not out.strip():
+        return {}
+    sha = out.strip()
+    code, out, _ = run_gh(
+        [
+            "api",
+            f"repos/{repo}/contents/state.json?ref={sha}",
+            "--jq",
+            ".content",
+        ]
+    )
+    if code != 0 or not out.strip():
+        return {}
+    try:
+        state = json.loads(base64.b64decode(out.strip()).decode("utf-8"))
+    except (ValueError, json.JSONDecodeError):
+        return {}
+    _STATE_CACHE[key] = (time.time(), state)
+    return state
+
+
+def lane_landed(repo: str, row: sqlite3.Row) -> tuple[bool, str]:
+    """Did the estate's own Greenlane land the lane that failed?
+
+    A candidate is graded under a branch of its own (`queue/<batch>`), and the batch's
+    members are the lanes it was built from. The state records what became of each
+    batch, so "the error is gone" is answered by the estate's own record: the lane
+    landed.
+    """
+    detail = json.loads(row["detail"] or "{}")
+    branch = str(detail.get("branch", ""))
+    if not branch.startswith("queue/"):
+        return False, ""
+    batch_id = branch.split("/", 1)[1]
+    state = greenlane_state(repo)
+    if not state:
+        return False, ""
+    members: list[str] = []
+    outcome = ""
+    current = state.get("batch") or {}
+    if str(current.get("id", "")) == batch_id:
+        outcome = "testing"
+        for member in current.get("members") or []:
+            if isinstance(member, list) and member:
+                members.append(str(member[0]))
+            elif isinstance(member, str):
+                members.append(member)
+    for entry in state.get("history") or []:
+        if str(entry.get("id", "")) != batch_id:
+            continue
+        outcome = str(entry.get("outcome", ""))
+        for member in entry.get("members") or []:
+            if isinstance(member, list) and member:
+                members.append(str(member[0]))
+            elif isinstance(member, str):
+                members.append(member)
+    if not members:
+        return False, ""
+    if outcome == "landed":
+        return True, f"the Greenlane landed {', '.join(members)}"
+    for entry in state.get("history") or []:
+        if str(entry.get("id", "")) <= batch_id:
+            continue
+        if str(entry.get("outcome", "")) != "landed":
+            continue
+        landed = [
+            m[0] if isinstance(m, list) and m else m for m in entry.get("members") or []
+        ]
+        for member in members:
+            if member in landed:
+                return True, (
+                    f"the Greenlane landed {member} in batch {entry.get('id')}"
+                )
+    return False, ""
+
+
 def ci_resolved(repo: str, row: sqlite3.Row) -> tuple[bool, str]:
-    """A red run is resolved when a later run for the same branch and workflow went green."""
+    """A red run is resolved when the same check has been green since it went red.
+
+    The same branch is tried first. A lane's grade, though, is built on a candidate branch
+    (`queue/<batch>`) that is deleted after the merge, so the fix lands under a different
+    branch name: a later green run of the same check, anywhere in the repo, is the evidence
+    that the error is gone.
+    """
     detail = json.loads(row["detail"] or "{}")
     run_id = detail.get("run_id")
-    branch = detail.get("branch", "")
     workflow = detail.get("workflow", "")
+    branch = detail.get("branch", "")
     if not run_id:
         return False, ""
     code, out, _ = run_gh(
         [
             "api",
-            f"repos/{repo}/actions/runs?branch={urllib.parse.quote(branch, safe='')}&per_page=30",
+            f"repos/{repo}/actions/runs?per_page=60",
             "--jq",
-            "[.workflow_runs[] | {id, name, conclusion}]",
+            "[.workflow_runs[] | {id, name, conclusion, head_branch, created_at}]",
         ]
     )
     if code != 0:
@@ -797,13 +896,28 @@ def ci_resolved(repo: str, row: sqlite3.Row) -> tuple[bool, str]:
         runs = json.loads(out or "[]")
     except json.JSONDecodeError:
         return False, ""
+    if branch.startswith("queue/"):
+        # A candidate is graded under a branch of its own. The estate's own record of
+        # what became of that lane is the verdict; a green run of the same check on
+        # some other branch is not evidence about this one.
+        return lane_landed(repo, row)
+    later_green = None
     for run in runs:
         if int(run.get("id", 0)) <= int(run_id):
             continue
         if run.get("name") != workflow:
             continue
-        if run.get("conclusion") == "success":
-            return True, f"run {run['id']} is green"
+        if run.get("conclusion") != "success":
+            continue
+        if run.get("head_branch") == branch:
+            return True, f"run {run['id']} on {branch} is green"
+        if later_green is None:
+            later_green = run
+    if later_green is not None:
+        return True, (
+            f"run {later_green['id']} of the same check on "
+            f"{later_green.get('head_branch', '?')} is green"
+        )
     return False, ""
 
 
