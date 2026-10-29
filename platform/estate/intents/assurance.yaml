@@ -43,14 +43,14 @@ steps:
         echo "BLIND assurance.py could not be found" >&2
         echo 2 > ~/.estate/assurance.rc
       else
-        CAND=""
-        [ -n {{candidate}} ] && CAND="--candidate {{candidate}}"
-        CHAIN=""
-        [ -n {{chain}} ] && CHAIN="--chain {{chain}}"
-        RECEIPT=""
-        [ -n {{receipt}} ] && RECEIPT="--receipt {{receipt}}"
-        INPUT=""
-        [ -n {{input}} ] && INPUT="--input {{input}}"
+        CAND=()
+        [ -n {{candidate}} ] && CAND+=(--candidate {{candidate}})
+        CHAIN=()
+        [ -n {{chain}} ] && CHAIN+=(--chain {{chain}})
+        RECEIPT=()
+        [ -n {{receipt}} ] && RECEIPT+=(--receipt {{receipt}})
+        INPUT=()
+        [ -n {{input}} ] && INPUT+=(--input {{input}})
         case "{{mode}}" in
           method)
             python3 "$LIB" method --class {{decision_class}}
@@ -58,19 +58,19 @@ steps:
             ;;
           simulate)
             python3 "$LIB" simulate --scenario {{scenario}} --seed {{seed}} \
-              --samples {{samples}} --decision-class {{decision_class}} $CHAIN $CAND
+              --samples {{samples}} --decision-class {{decision_class}} "${CHAIN[@]}" "${CAND[@]}"
             echo $? > ~/.estate/assurance.rc
             ;;
           verify)
-            python3 "$LIB" verify $RECEIPT $CAND
+            python3 "$LIB" verify "${RECEIPT[@]}" "${CAND[@]}"
             echo $? > ~/.estate/assurance.rc
             ;;
           gate)
-            python3 "$LIB" gate --class {{decision_class}} $RECEIPT $CAND
+            python3 "$LIB" gate --class {{decision_class}} "${RECEIPT[@]}" "${CAND[@]}"
             echo $? > ~/.estate/assurance.rc
             ;;
           packet)
-            python3 "$LIB" packet $INPUT
+            python3 "$LIB" packet "${INPUT[@]}"
             echo $? > ~/.estate/assurance.rc
             ;;
           *)

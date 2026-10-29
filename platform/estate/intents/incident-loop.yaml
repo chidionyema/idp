@@ -28,13 +28,13 @@ halt_on_failure: false
 steps:
   - name: loop
     cmd: |
-      python3 ~/.estate/libexec/incident-loop.py "{{action}}" \
-        --repo "{{repo}}" \
-        --incident "{{incident}}" \
-        --severity "{{severity}}" \
-        --blast "{{blast}}" \
-        --title "{{title}}" \
-        --url "{{url}}" \
-        --state "{{state}}" \
-        --lane "{{lane}}" \
-        --worktree "{{worktree}}"
+      python3 ~/.estate/libexec/incident-loop.py {{action}} \
+        --repo {{repo}} \
+        --incident {{incident}} \
+        --severity {{severity}} \
+        --blast {{blast}} \
+        --title {{title}} \
+        --url {{url}} \
+        --state {{state}} \
+        --lane {{lane}} \
+        --worktree {{worktree}}

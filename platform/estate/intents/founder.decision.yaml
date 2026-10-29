@@ -47,14 +47,14 @@ steps:
   - name: decision
     cmd: |
       set -euo pipefail
-      if [ -n "{{decision_id}}" ]; then
-        python3 {{repo}}/bin/founder-decision --repo {{repo}} show --decision-id "{{decision_id}}"
+      if [ -n {{decision_id}} ]; then
+        python3 {{repo}}/bin/founder-decision --repo {{repo}} show --decision-id {{decision_id}}
         exit 0
       fi
-      args=(ask --question "{{question}}" --options "{{options}}" --context "{{context}}")
-      args+=(--deadline-min "{{deadline_min}}" --requester "{{requester}}")
+      args=(ask --question {{question}} --options {{options}} --context {{context}})
+      args+=(--deadline-min "{{deadline_min}}" --requester {{requester}})
       if [ "{{wait}}" != "0" ] && [ -n "{{wait}}" ]; then args+=(--wait "{{wait}}"); fi
       if [ "{{take_webhook}}" = "true" ]; then args+=(--take-webhook); fi
       if [ "{{bus}}" = "true" ]; then args+=(--bus); fi
-      if [ -n "{{state}}" ]; then args+=(--state "{{state}}"); fi
+      if [ -n {{state}} ]; then args+=(--state {{state}}); fi
       python3 {{repo}}/bin/founder-decision --repo {{repo}} "${args[@]}"

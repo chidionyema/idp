@@ -49,10 +49,10 @@ steps:
             echo $? > ~/.estate/failure-class.rc
             ;;
           resolve)
-            RECEIPT=""
-            [ -n {{receipt_file}} ] && RECEIPT="--receipt-file {{receipt_file}}"
+            RECEIPT=()
+            [ -n {{receipt_file}} ] && RECEIPT+=(--receipt-file {{receipt_file}})
             python3 "$LIB" resolve --class {{class_id}} --owner {{owner}} --token {{token}} \
-              --correction {{correction}} $RECEIPT
+              --correction {{correction}} "${RECEIPT[@]}"
             echo $? > ~/.estate/failure-class.rc
             ;;
           observe)
