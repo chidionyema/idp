@@ -37,6 +37,20 @@ def run_cli(*argv: str, stdin: str = "") -> str:
     return buf.getvalue()
 
 
+class JsonlReadContract(unittest.TestCase):
+    def test_bulk_reader_preserves_unicode_blank_lines_and_corrupt_line_tolerance(self):
+        from growmos.util import read_jsonl
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "records.jsonl"
+            rows = [{"name": "café\u2028still one record"}, {"id": "second", "value": [1, 2]}]
+            valid = "\n \n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
+            path.write_text(valid, encoding="utf-8")
+            self.assertEqual(read_jsonl(path), rows)
+            path.write_text(valid + "not-json\n" + json.dumps({"id": "third"}) + "\n", encoding="utf-8")
+            self.assertEqual(read_jsonl(path), rows + [{"id": "third"}])
+            path.write_text("\n  \n", encoding="utf-8")
+            self.assertEqual(read_jsonl(path), [])
+
 class ApolloFixture(unittest.TestCase):
     """Builds the playbook's Apollo corpus graph in a temp repo, agent-natively."""
 
@@ -101,6 +115,13 @@ class ApolloFixture(unittest.TestCase):
         self.assertIn(ok["verdict"], ("absent", "contradicting_evidence"))
         sup = self.g.check_claim("Neil Armstrong", "walked on", "Moon")
         self.assertEqual(sup["verdict"], "supported")
+
+    def test_cli_query_does_not_write_the_graph(self):
+        before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.st.dir.rglob("*") if p.is_file()}
+        output = run_cli("--root", str(self.tmp), "query", "Apollo 11")
+        self.assertIn("[r_", output)
+        after = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.st.dir.rglob("*") if p.is_file()}
+        self.assertEqual(before, after, "a query must not rewrite graph or query counters")
 
     def test_query_packet_grounds_and_cites(self):
         text, meta = query_packet(self.st, "Which locations are connected to people who flew on Apollo 11?")

@@ -67,18 +67,22 @@ def short_hash(text: str, n: int = 10) -> str:
 def read_jsonl(path: Path) -> List[Dict[str, Any]]:
     if not path.exists():
         return []
-    rows: List[Dict[str, Any]] = []
-    with open(path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
+    text = path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    try:
+        # One C decoder pass avoids a Python decoder call for every graph row.
+        return json.loads("[" + ",".join(line for line in lines if line.strip()) + "]")
+    except json.JSONDecodeError:
+        # Preserve the existing tolerance of malformed individual records.
+        rows: List[Dict[str, Any]] = []
+        for line in lines:
+            if not line.strip():
                 continue
             try:
                 rows.append(json.loads(line))
             except json.JSONDecodeError:
-                # Tolerate a corrupt line (e.g. merge-conflict residue) rather than losing the graph.
                 continue
-    return rows
+        return rows
 
 
 def write_jsonl(path: Path, rows: Iterable[Dict[str, Any]]) -> None:

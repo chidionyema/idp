@@ -462,8 +462,7 @@ def cmd_query(args: argparse.Namespace) -> int:
     from .prompts import query_packet
     st = _store(args)
     text, meta = query_packet(st, args.question, seeds=args.seed, hops=args.hops, max_triples=args.max_triples)
-    st.state["counters"]["queries"] = st.state["counters"].get("queries", 0) + 1
-    st.save()
+    # Queries are reads: saving a loaded snapshot can overwrite concurrent writers.
     if args.auto:
         from .providers import call_text
         answer = call_text(text.split("--- prompt ---\n", 1)[-1], st.config)
