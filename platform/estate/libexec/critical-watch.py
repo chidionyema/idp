@@ -702,7 +702,10 @@ def main(argv: list[str] | None = None) -> int:
         write_heartbeat({"state": "blind", "error": msg})
         if not a.dry_run:
             _alert_missing_registry(msg)
-        return 2
+        # FAIL is rc 1 (measured 2026-10-29: this returned 2, which the intent maps to "at least
+        # one function is BLIND" -- so the detector printed FAIL and the door said BLIND, two
+        # verdicts for one fact). The heartbeat still says "blind": the spine cannot see.
+        return 1
     try:
         registry = json.loads(reg_path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
