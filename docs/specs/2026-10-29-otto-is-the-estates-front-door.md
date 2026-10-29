@@ -53,6 +53,7 @@ document now completes.
 | A4 | "no i killed ollama because machine is slow", "lets think of another cloud home", "dont rely on macbook" (2026-09-10) | `three-homes.yaml:34-38` | home 3 = Groq through the Tailscale sidecar; the laptop is gone | **met** |
 | A5 | "otto should never be out of options that the national/global is about" / "free with limits? what if limit is reached?" (2026-09-10) | quoted in the estate's survival-matrix work | the estate router already carries the vendor zoo (`platform/llm/config.yaml`: openrouter, deepseek, minimax, glm, gemini, groq, cerebras, nvidia, sambanova) | **met by the estate**, not by Otto |
 | A6 | "ptto nust nnever go sdoen" — availability outranks accounting (2026-09-10) | `three-homes.yaml:80-82` | a Groq answer is **not** counted in the estate's LiteLLM spend table | **met**, and it is the crack the 2026-10-26 ruling opens (C2) |
+| A7 | a third home must not be able to take the door down with it | chidionyema/idp#5894 (2026-10-12, open) — the token roll and tailnet node leak crash-looped `otto-gateway` | the third home's egress path sits in the door's own pod | **defect, open** — the lifeboat's egress has taken the door down once |
 
 ### B. Everywhere, any interface
 
@@ -64,6 +65,7 @@ document now completes.
 | B4 | voice first, "voice ON by default", local STT, router as fallback | `docs/decisions/0022-the-founder-override-is-voice-first-and-nothing-is-deleted.md` | `voice-asr`/`voice-tts` lanes on the estate router; one voice owner | **met** (ADR 0039) |
 | B5 | the edge voice loop (offline ASR/intent/TTS) is the *target*; today it is server-side and utterance-batched | `docs/decisions/0033-edge-compute-for-the-voice-loop-is-the-target-not-the-state.md` | not built | **open, correctly named** |
 | B6 | approvals and applies must be reachable from a runner, a voice, or Telegram — no door assumes the founder is at a laptop | chidionyema/idp#7388 (2026-10-29) | not built | **open** — this is Wave 5 below |
+| B7 | Otto answers on the API surface, and an accepted turn can no longer be dropped silently | chidionyema/idp#6986 (2026-10-23, open) | the seam has no API binding yet | **open** — and it is one more binding, not a new product |
 
 ### C. Superpowers — every iota, with hands
 
@@ -83,6 +85,7 @@ document now completes.
 | D2 | "the door stays probed"; a probe that grades a lane the door no longer uses is worse than no probe | `otto-answering-floor.md:104-105`, `platform/otto-gateway/router-lanes.yaml:1-30` | one `otto-router-lanes` ConfigMap consumed by door **and** probe | **met** — a model fix (lane drift happened twice before it) |
 | D3 | "an instrument nobody can trust is not an instrument (LAW 28)" | `router-lanes.yaml:22-24` | the same | **met** |
 | D4 | the founder must be able to *see* the work live, on the work surface | AGENTS.md §9 ("the Fleet page"), §3 ("done = operational") | `/fleet` shows claims and gates; Otto's own health is not on it | **partly** |
+| D5 | a spec, a BDD and an eval harness that proves Otto beats a baseline ("beat Muse") | chidionyema/idp#6921 (2026-10-23, open) | not built | **open** — and it is a *measurement* wish, not a capability wish: the door's answers are graded against a baseline by the estate's harness, not by a private grader inside Otto |
 
 ### E. The estate's human-in-the-loop (new, and the biggest)
 
@@ -350,6 +353,9 @@ still a loopback litellm, still last, still with no policy and no ledger — but
 the default, and a turn it answers is accounted to the estate's ledger by the `router.outcome`
 event Otto already emits. The founder loses nothing: A1–A4 are still met, because the cloud
 router plus the lifeboat is still two failure domains plus a floor.
+The laptop keeps one honest role, the one idp#5708 already describes: a **bounded command door**
+that Otto may reach over the tailnet — never a home, never a dependency, never a path the
+founder must be sitting at.
 
 **Memory.** `remember`/`recall` on the one MCP door; `otto_facts`, `hindsight`, the
 `otto-memory-store` Job and Otto's own embedding path are deleted (ADR 0036 — decided, not
@@ -414,6 +420,11 @@ router serves. *Falsifier:* if the cloud router's outage took Otto silent, the l
 re-promoted — and that is measured, not argued.
 
 **Wave 2 — Execute ADR 0036.** Delete the memory planes; write through `remember`.
+This wave is not new work: the estate already ordered it in idp#6162 ("import Hindsight, then
+retire it"), idp#6163 ("delete the duplicate memory layers"), idp#6229 ("wire unified estate
+memory into Otto numun, fleetview voice and agent-workforce") and idp#6165 (the epic) — all
+still open, while ADR 0036 has sat unimplemented since 2026-10-02. Wave 2 is those tickets,
+finished.
 *Proof:* `rg hindsight|otto_facts|otto-memory-store` finds nothing in the manifests; a fact
 written by Otto is recalled by the estate's `recall`; `bin/memory-gate --check` is green.
 *Falsifier:* if recall latency through the one door breaks the founder's tolerance, the door
@@ -517,3 +528,4 @@ Each of these is a measurement to take, not an argument to have.
 | The doctor's registry and the scheduled plane | `platform/estate/intents/telegram-agent.doctor.yaml` (#7361, #7380, #7386) |
 | Escalation and structured decisions from anywhere | chidionyema/idp#7388, #7384, #7340 |
 | The parity tick measuring nothing | chidionyema/idp#7354; `docs/epics/2026-10-28-otto-minimum-viable-programme.md` (RC3) |
+| The tickets: memory already ordered (#6162, #6163, #6165, #6229), the API surface (#6986), the eval harness (#6921), the laptop's bounded door (#5708), the tailnet crash-loop (#5894), escalation and decisions (#7388, #7384, #7340) | chidionyema/idp, all open unless stated |

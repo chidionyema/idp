@@ -62,7 +62,10 @@ availability outranks the *accounting of the wrong thing*, not the absence of ac
 **D4 — Otto's memory planes are deleted, per ADR 0036.** `otto_facts`,
 `otto/memory/fast_recall.py`, the hindsight URL, the `otto-memory-store` Job and Otto's own
 embedding path all go. Writes move to `remember`. This decision adds nothing new here; it
-makes ADR 0036 enforceable, and names the gate that enforces it.
+makes ADR 0036 enforceable, and names the gate that enforces it. The estate has ordered this
+work already and it has not moved: idp#6162 ("import Hindsight, then retire it"), idp#6163
+("delete the duplicate memory layers"), idp#6229 and idp#6165 are all open against a decision
+from 2026-10-02.
 
 **D5 — A model-driven shell never runs beside a secret.** `terminal` and `code_execution` move
 out of the container that holds the bot token, the DB password and the GitHub token, into the
@@ -140,6 +143,11 @@ agent platform — the estate's human-facing surface, standing on the estate's o
 4. **The estate's executor becomes Otto's hands.** Otto's actions are slower and more gated
    than a direct pod-local call. Accepted: the gate is the feature (ADR 0024 asks only for the
    unundoable; the claim gate is what makes unattended work safe).
+5. **The eval the founder asked for gets a shape.** idp#6921 ("beat Muse") wants a BDD and an
+   eval harness that proves Otto beats a baseline. This decision does not build it, but it fixes
+   its shape: the graded surface is the estate's door, the baseline runs through the same door,
+   and the harness is the estate's — a private grader inside Otto would measure Otto against
+   itself.
 
 ## Enforcement
 
