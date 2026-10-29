@@ -87,6 +87,21 @@ class DiscoveryTimeoutRegression(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(payload["total_hits"], 0)
 
+    def test_a_child_timeout_exit_cannot_be_reported_as_success(self):
+        def graph(*args):
+            result = subprocess.CompletedProcess(
+                ["growmos"], 124, "", "child deadline exceeded"
+            )
+            with patch.object(discovery.subprocess, "run", return_value=result):
+                _rc, error = discovery.run(["growmos"], timeout=30)
+            return [], error
+
+        rc, payload = self.invoke(graph)
+        self.assertEqual(rc, 124)
+        self.assertTrue(
+            next(s for s in payload["sources"] if s["name"] == "graph")["timed_out"]
+        )
+
 
 class ExecutorTimeoutRegression(unittest.TestCase):
     def test_outer_timeout_retains_interrupted_stdout_and_stderr(self):

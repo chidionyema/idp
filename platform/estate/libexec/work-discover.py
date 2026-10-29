@@ -148,6 +148,8 @@ def run(args, cwd=None, timeout=25, env=None):
             timeout=timeout,
             env=env,
         )
+        if p.returncode == 124:
+            _SOURCE_STATUS.timed_out = True
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except FileNotFoundError:
         return 127, f"{args[0]}: not found"
