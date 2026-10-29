@@ -36,18 +36,43 @@ from pathlib import Path
 
 WATCH = Path(__file__).resolve().parents[2] / "bin/idp-disk-watch"
 # macOS matches the process name, and a process name is at most 16 characters: a longer one is
-# truncated and `pgrep -x` would never match it. So the brake target is named "ollama" -- the
-# name the founder's ollama actually has -- and the test's stand-in wears that name.
-PROC_NAME = "ollama"
+# truncated and `pgrep -x` would never match it.
+#
+# MEASURED 2026-10-29: the target was named "ollama" -- the name the founder's ollama actually
+# has -- and the founder's Ollama.app was RUNNING (pid 94885) while this suite ran. So the test
+# was not testing the brake: `pgrep -x ollama` found the founder's real server, `pkill -TERM -x
+# ollama` would have killed it, and the assertion "the brake target must be stopped" was graded
+# against a process the estate does not own. A test that can stop the founder's tooling is not a
+# test; it is a hazard that happens to be green most of the time.
+#
+# The brake target now comes from the guardian's own seam (DISK_WATCH_BRAKE_PROCS) and the test
+# points it at a name nothing else on the machine wears. The production default is still
+# "ollama" -- that is the process the brake exists for -- but the suite proves the BRAKE, not
+# the founder's server.
+PROC_NAME = "estdiskbrake"
 
 
 def _load():
-    loader = SourceFileLoader("estate_disk_watch_brake", str(WATCH))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[loader.name] = mod
-    loader.exec_module(mod)
+    """Load the guardian with the brake pointed at THIS test's stand-in, not at the founder's.
+
+    DISK_WATCH_BRAKE_PROCS is the guardian's own configuration seam, so pointing it here is the
+    production mechanism, not a test-only back door: the same code path runs with a different
+    target, exactly as it does in production with a different BRAKE_PROCS.
+    """
+    old = os.environ.get("DISK_WATCH_BRAKE_PROCS")
+    os.environ["DISK_WATCH_BRAKE_PROCS"] = PROC_NAME
+    try:
+        loader = SourceFileLoader("estate_disk_watch_brake", str(WATCH))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[loader.name] = mod
+        loader.exec_module(mod)
+    finally:
+        if old is None:
+            os.environ.pop("DISK_WATCH_BRAKE_PROCS", None)
+        else:
+            os.environ["DISK_WATCH_BRAKE_PROCS"] = old
     return mod
 
 
@@ -247,6 +272,12 @@ def test_the_brake_fires_once_per_cooldown(tmp_path):
     interventions in ten minutes and the founder's tooling was interrupted at the guardian's
     cadence rather than the estate's need."""
     bindir = _shims(tmp_path, free_pages=100, swap_used=4594.75)
+    # MEASURED 2026-10-29: this test created no stand-in, so the brake's pgrep found whatever
+    # the machine happened to be running -- the founder's Ollama server -- and the assertion was
+    # graded against a process the estate does not own. The brake must be proved against a
+    # process this test owns.
+    stand_in = _stand_in(bindir)
+    time.sleep(0.5)
     mod = _load()
     mod.LOG = str(tmp_path / "watch.log")
     mod.BRAKE_COOLDOWN_S = 300
@@ -259,6 +290,7 @@ def test_the_brake_fires_once_per_cooldown(tmp_path):
     second = Path(mod.LOG).read_text()
     assert "memory brake: stopped" in first, first
     assert second == first, "the brake must not claim a stop it did not make"
+    _kill(stand_in)
 
 
 def test_the_guardian_writes_a_heartbeat_the_spine_can_read(tmp_path):
