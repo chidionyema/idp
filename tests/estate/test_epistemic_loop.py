@@ -12,13 +12,11 @@ useless step for thirty minutes while the volume fell from 2361 MB to 396 MB, re
 from __future__ import annotations
 
 import importlib.util
-import json
 import subprocess
 import sys
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
-import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 LIBEXEC = REPO / "platform" / "estate" / "libexec"
