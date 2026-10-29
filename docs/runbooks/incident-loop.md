@@ -84,7 +84,7 @@ exactly that:
 
 ```bash
 bin/estate-incident-loop drill seed --worktree <worktree> --lane lane/incident-drill
-#   -> writes tests/test_incident_drill_canary.py with a deliberately wrong
+#   -> writes tests/test_<today>_incident_drill_canary.py with a deliberately wrong
 #      assertion, commits it on the drill lane and lets CI go red for a real reason
 bin/estate-incident-loop tick
 #   -> the loop senses the red run, raises one ticket with its priority, dispatches it

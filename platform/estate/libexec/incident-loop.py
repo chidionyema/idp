@@ -1172,7 +1172,11 @@ def test_the_policy_scores_a_critical_incident_above_a_minor_one():
 
 def drill_seed(worktree: str, lane: str) -> dict:
     """Write the canary into the worktree and hand the lane to the estate's own door."""
-    target = Path(worktree) / "tests" / "test_incident_drill_canary.py"
+    # The canary is a test file, so it carries the date it was injected: the estate's own
+    # rule refuses a test file named for a rule (test_incident_*) and asks for the day
+    # something broke.
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    target = Path(worktree) / "tests" / f"test_{day}_incident_drill_canary.py"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(CANARY, encoding="utf-8")
     state = {
