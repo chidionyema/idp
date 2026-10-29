@@ -789,16 +789,13 @@ def greenlane_state(repo: str) -> dict:
     cached = _STATE_CACHE.get(key)
     if cached and time.time() - cached[0] < 60:
         return cached[1]
-    code, out, _ = run_gh(
-        ["api", f"repos/{repo}/git/ref/refs/greenlane/state", "--jq", ".object.sha"]
-    )
-    if code != 0 or not out.strip():
-        return {}
-    sha = out.strip()
+    # The ref lives outside refs/heads, so the contents endpoint (which takes the ref as a
+    # query parameter) is the one that reads it: git/ref/refs/greenlane/state is a 404,
+    # measured, because the ref route takes a single path segment.
     code, out, _ = run_gh(
         [
             "api",
-            f"repos/{repo}/contents/state.json?ref={sha}",
+            f"repos/{repo}/contents/state.json?ref=refs/greenlane/state",
             "--jq",
             ".content",
         ]
