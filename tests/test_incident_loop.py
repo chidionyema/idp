@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 
-LIBEXEC = Path(__file__).resolve().parents[1] / "libexec" / "incident-loop.py"
-POLICY = Path(__file__).resolve().parents[3] / "catalog" / "incident-policy.json"
+LIBEXEC = Path(__file__).resolve().parents[1] / "platform" / "estate" / "libexec" / "incident-loop.py"
+POLICY = Path(__file__).resolve().parents[1] / "catalog" / "incident-policy.json"
 
 
 def _load():

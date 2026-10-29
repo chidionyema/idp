@@ -1128,6 +1128,10 @@ The drill writes this file with a deliberately wrong assertion, so the estate's 
 for a real reason and the loop has a real error to sense. `drill fix` rewrites it to the true
 assertion, and the lane goes green and merges. Nothing here is special-cased for the drill:
 the same sensors, the same ticket, the same dispatch, the same verdict.
+
+WHERE IT LIVES. Under tests/, because that is where the estate's CI collects test files from
+(bin/idp-tests-for's blanket runs every cheap tests/test_*.py); a canary in a directory no CI
+job collects would be a drill that cannot fail, and a test that executes nothing is not a test.
 """
 
 from __future__ import annotations
@@ -1135,7 +1139,13 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-LIBEXEC = Path(__file__).resolve().parents[1] / "libexec" / "incident-loop.py"
+LIBEXEC = (
+    Path(__file__).resolve().parents[1]
+    / "platform"
+    / "estate"
+    / "libexec"
+    / "incident-loop.py"
+)
 
 
 def _load():
@@ -1158,13 +1168,7 @@ def test_the_policy_scores_a_critical_incident_above_a_minor_one():
 
 def drill_seed(worktree: str, lane: str) -> dict:
     """Write the canary into the worktree and hand the lane to the estate's own door."""
-    target = (
-        Path(worktree)
-        / "platform"
-        / "estate"
-        / "tests"
-        / "test_incident_drill_canary.py"
-    )
+    target = Path(worktree) / "tests" / "test_incident_drill_canary.py"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(CANARY, encoding="utf-8")
     state = {
