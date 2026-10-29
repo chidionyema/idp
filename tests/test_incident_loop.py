@@ -17,11 +17,18 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-LIBEXEC = Path(__file__).resolve().parents[1] / "platform" / "estate" / "libexec" / "incident-loop.py"
+LIBEXEC = (
+    Path(__file__).resolve().parents[1]
+    / "platform"
+    / "estate"
+    / "libexec"
+    / "incident-loop.py"
+)
 POLICY = Path(__file__).resolve().parents[1] / "catalog" / "incident-policy.json"
 
 
@@ -163,6 +170,39 @@ def test_an_unknown_severity_or_blast_is_refused_not_guessed(policy):
         incident_loop.score_incident(policy, "catastrophic", "main")
     with pytest.raises(incident_loop.PolicyError):
         incident_loop.score_incident(policy, "major", "the-whole-estate")
+
+
+def test_a_red_candidate_is_a_major_error_on_a_lane(monkeypatch, policy):
+    """A candidate under the Greenlane's own gate blocks the trunk: it is not a minor push."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    runs = [
+        {
+            "id": 1,
+            "name": "ci",
+            "head_branch": "queue/b4507",
+            "conclusion": "failure",
+            "event": "push",
+            "created_at": now,
+            "html_url": "u",
+        },
+        {
+            "id": 2,
+            "name": "ci",
+            "head_branch": "some-branch",
+            "conclusion": "failure",
+            "event": "push",
+            "created_at": now,
+            "html_url": "u",
+        },
+    ]
+    monkeypatch.setattr(incident_loop, "run_gh", lambda args: (0, json.dumps(runs), ""))
+    incidents = incident_loop.sense_ci("chidionyema/idp", policy)
+    by_id = {incident["id"]: incident for incident in incidents}
+    candidate = by_id[incident_loop.fingerprint("ci", "chidionyema/idp", "1")]
+    push = by_id[incident_loop.fingerprint("ci", "chidionyema/idp", "2")]
+    assert candidate["severity"] == "major", candidate
+    assert candidate["blast"] == "lane", candidate
+    assert push["severity"] == "minor", push
 
 
 def test_the_ledger_holds_exactly_one_record_type(tmp_path):

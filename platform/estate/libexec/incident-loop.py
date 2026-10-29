@@ -403,6 +403,10 @@ def sense_ci(repo: str, policy: dict) -> list[dict]:
         branch = run.get("head_branch") or ""
         if branch == "main":
             severity, blast = "critical", "main"
+        elif branch.startswith("queue/"):
+            # A candidate under the Greenlane's own gate: a red one blocks the estate's
+            # trunk, so it is a major error on a lane, not a minor one on a push.
+            severity, blast = "major", "lane"
         elif run.get("event") == "pull_request":
             severity, blast = "major", "lane"
         else:
