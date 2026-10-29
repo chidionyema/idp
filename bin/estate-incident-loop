@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The estate incident loop: one error -> one ticket -> one priority -> one dispatch -> one lesson.
+#
+# WHY THIS EXISTS. The estate master epic's R-14 asks for "an error results in a ticket being
+# raised, prioritised, assigned and depending on capacity an agent is automatically launched",
+# and its own coverage table records R-14 as missing: "no path from a red CI job to an owned
+# ticket to a dispatched agent". Every part of that path existed separately; the join did not.
+#
+# WHAT IT IS. A thin door over platform/estate/libexec/incident-loop.py, which holds the loop,
+# the one incident ledger (~/.estate/state/incidents.db) and the one policy
+# (catalog/incident-policy.json). The same code is reachable as the governed intent
+# `incident-loop`, so an agent never has to shell out to reach it.
+#
+#   bin/estate-incident-loop tick     # one pass of the whole loop
+#   bin/estate-incident-loop sense    # what the sensors see right now
+#   bin/estate-incident-loop list     # the ledger
+set -euo pipefail
+IDP="$(cd "$(dirname "$0")/.." && pwd)"
+exec python3 "$IDP/platform/estate/libexec/incident-loop.py" "$@"
