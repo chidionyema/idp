@@ -150,7 +150,8 @@ if [ -n "$guard_hit" ]; then
   else
     echo "FAIL  guarded-paths  guarded paths touched WITHOUT valid X-Idp-Auth trailer:"
     printf '                 %s\n' $guard_hit
-    echo "                 Founder must run: bin/idp-auth '<reason>' <path>... then amend commit."
+    echo "                 Founder must run: bin/idp-auth '<reason>' <path>... and commit the"
+    echo "                 trailers on a CHILD of the signed commit (see docs/AUTH_CONTRACT.md)."
     rc=1
   fi
 fi
