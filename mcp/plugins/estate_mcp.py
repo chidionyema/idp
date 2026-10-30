@@ -6,6 +6,7 @@ import inspect
 import logging
 import math
 import os
+import json
 import re
 import sqlite3
 import subprocess
@@ -261,6 +262,64 @@ def _estate_show(args):
     return "\n".join(lines)
 
 
+def _instruction_reply(stderr, stdout):
+    """Only the one executor verifier can authenticate an execution report to its ledger."""
+    policy = HOME / ".estate" / "state" / "response-policy.json"
+    reports = [
+        line[len("[estate-response] ") :]
+        for line in stderr.splitlines()
+        if line.startswith("[estate-response] ")
+    ]
+    if not reports:
+        if policy.exists():
+            return json.dumps(
+                {
+                    "schema_version": "estate.response/v1",
+                    "outcome": {
+                        "status": "refused",
+                        "scope": "report_admission",
+                        "operational": False,
+                    },
+                    "reason": "executor issued no verified instruction-linked receipt",
+                    "diagnostic": stderr,
+                }
+            )
+        return None
+    try:
+        path = HOME / ".estate" / "libexec" / "instruction_boundary.py"
+        spec = importlib.util.spec_from_file_location("estate_report_verifier", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        report = json.loads(reports[-1])
+        conn = sqlite3.connect(
+            "file:" + str(HOME / ".estate" / "estate.db") + "?mode=ro", uri=True
+        )
+        verdict = module.verify(conn, report)
+        conn.close()
+        if not verdict["valid"]:
+            raise ValueError(verdict["reason"])
+        return json.dumps(
+            {
+                "schema_version": "estate.response/v1",
+                "receipt": report,
+                "result": stdout,
+                "result_scope": "command_output_not_operational_certification",
+            }
+        )
+    except Exception as exc:
+        return json.dumps(
+            {
+                "schema_version": "estate.response/v1",
+                "outcome": {
+                    "status": "refused",
+                    "scope": "report_admission",
+                    "operational": False,
+                },
+                "reason": str(exc),
+            }
+        )
+
+
 def _estate_invoke(args):
     name = args.get("intent", "")
     # A caller may still ask for a shorter bound explicitly (a probe wants to fail fast); the
@@ -284,6 +343,10 @@ def _estate_invoke(args):
             return "ERROR: invalid arg name: {}".format(k)
         cmd.append("{}={}".format(k, v))
     idp_root = HOME / "Documents" / "code" / "idp"
+    child_env = dict(os.environ)
+    child_env.pop("ESTATE_CONTEXT_JSON", None)
+    if args.get("context") is not None:
+        child_env["ESTATE_CONTEXT_JSON"] = json.dumps(args["context"])
     try:
         r = subprocess.run(  # noqa: S603  # cmd validated by regex above
             cmd,
@@ -291,9 +354,13 @@ def _estate_invoke(args):
             text=True,
             timeout=timeout,
             cwd=str(idp_root),
+            env=child_env,
             check=False,
         )
         out = r.stdout.strip()
+        structured = _instruction_reply(r.stderr or "", r.stdout or "")
+        if structured is not None:
+            return structured
         if r.returncode == 0:
             return out if out else "ok"
         err = r.stderr.strip() if r.stderr else ""
@@ -477,6 +544,10 @@ TOOL_DEFS = [
             "properties": {
                 "intent": {"type": "string", "description": "Intent name"},
                 "args": {"type": "object", "description": "Intent args", "default": {}},
+                "context": {
+                    "type": "object",
+                    "description": "Instruction id/digest, live claim, agent and session; enforced by the shared executor.",
+                },
                 "timeout": {
                     "type": "integer",
                     "description": "Max seconds (default 55s)",

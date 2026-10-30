@@ -23,6 +23,8 @@ import uuid
 
 # ---- Paths ---------------------------------------------------------------
 HOME    = Path.home()
+GUARD_HOME = Path(__import__("pwd").getpwuid(os.getuid()).pw_dir)
+GUARD_DB = GUARD_HOME / ".estate" / "estate.db"
 DB      = HOME / ".estate" / "estate.db"
 INTENTS = HOME / ".estate" / "intents"
 
@@ -73,6 +75,145 @@ def not_merged_hint(name):
 # ---- Step output cache (keyed by step name) ---------------------------------
 # Filled by run_steps, consumed by subsequent `from:` steps
 STEP_OUTPUTS = {}  # {step_name: {"stdout": str, "rc": int, "json": obj}}
+
+# ---- Shared instruction/claim/outcome boundary -------------------------------
+# The policy is host state, not an agent-controlled request flag. No policy file means
+# legacy operation with NO certification; activation is an explicit host operation.
+_REPORT_CONTEXT = {}
+_BOUNDARY_MODULE = None
+_GUARD_CONN = None
+
+def _instruction_boundary():
+    global _BOUNDARY_MODULE
+    if _BOUNDARY_MODULE is None:
+        import importlib.util
+        path = Path(__file__).resolve().parent.parent / "libexec" / "instruction_boundary.py"
+        spec = importlib.util.spec_from_file_location("estate_instruction_boundary", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _BOUNDARY_MODULE = module
+    return _BOUNDARY_MODULE
+
+def _guard_ledger(conn):
+    global _GUARD_CONN
+    if DB == GUARD_DB:
+        return conn
+    if _GUARD_CONN is None:
+        GUARD_DB.parent.mkdir(parents=True, exist_ok=True)
+        _GUARD_CONN = sqlite3.connect(str(GUARD_DB))
+        atexit.register(_GUARD_CONN.close)
+    return _GUARD_CONN
+
+
+def _guard_required():
+    if not GUARD_DB.exists():
+        return False
+    conn = sqlite3.connect("file:" + str(GUARD_DB) + "?mode=ro", uri=True)
+    try:
+        try:
+            row = conn.execute("SELECT required FROM response_policy_guard WHERE id=1").fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            row = None
+        return bool(row and row[0])
+    finally:
+        conn.close()
+
+
+def instruction_preflight(conn, intent_name=""):
+    context = {}
+    policy_path = GUARD_HOME / ".estate" / "state" / "response-policy.json"
+    if not policy_path.exists() and not _guard_required():
+        return None
+    policy = None
+    try:
+        boundary = _instruction_boundary()
+        policy = boundary.admit_policy(_guard_ledger(conn), policy_path)
+        context = json.loads(os.environ.get("ESTATE_CONTEXT_JSON", "{}"))
+        context = boundary.validate_context(context, policy)
+        context["claim_proof"] = boundary.verify_live_claim(context)
+        _policy_event(context["session_id"], "allow", "enforce", intent_name,
+            "instruction=" + context["instruction_id"] + " claim=" + context["claim"],
+            datetime.now(timezone.utc).isoformat(), runtime="estate-execute", gate_name="instruction-boundary")
+        return context
+    except Exception as exc:
+        _policy_event(context.get("session_id", "unanchored") if isinstance(context, dict) else "unanchored",
+            "refuse", "enforce", intent_name, str(exc), datetime.now(timezone.utc).isoformat(),
+            runtime="estate-execute", gate_name="instruction-boundary")
+        log(json.dumps({"schema_version": "estate.response/v1", "outcome": {
+            "status": "refused", "scope": "intent_admission", "operational": False},
+            "reason": str(exc), "required_instruction": policy, "context_fields": ["instruction_id", "instruction_sha256", "claim", "agent", "session_id"], "recovery": "Supply ESTATE_CONTEXT_JSON or reserved _context=JSON (also supported in legacy MCP args), with your own live claim, agent and session. No founder re-entry is needed."}))
+        raise SystemExit(3)
+
+def instruction_receipt(conn, ticket_id, status):
+    context = _REPORT_CONTEXT.get(ticket_id)
+    if context is None:
+        return
+    boundary = _instruction_boundary()
+    rows = conn.execute("SELECT step_idx,cmd,exit_code,duration_ms,ran_at FROM step_runs WHERE ticket_id=? ORDER BY id", (ticket_id,)).fetchall()
+    steps = [{"index": r[0], "command": r[1], "exit": r[2], "duration_ms": r[3], "at": r[4]} for r in rows]
+    output = "\n".join((str(v.get("stdout", "")) + str(v.get("stderr", ""))) for v in STEP_OUTPUTS.values())
+    receipt = boundary.record(_guard_ledger(conn), ticket_id, context, status, steps, output)
+    dest = GUARD_HOME / ".estate" / "state" / "response-receipts" / (ticket_id + ".json")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_text(json.dumps(receipt, sort_keys=True))
+    os.replace(tmp, dest)
+    log("[estate-response] " + json.dumps(receipt, sort_keys=True))
+
+
+def instruction_context_args(raw_args):
+    values = [a.split("=", 1)[1] for a in raw_args if a.startswith("_context=")]
+    if not values:
+        return raw_args
+    try:
+        if len(values) != 1:
+            raise ValueError("duplicate instruction context")
+        supplied = json.loads(values[0])
+        inherited = os.environ.get("ESTATE_CONTEXT_JSON")
+        if inherited and json.loads(inherited) != supplied:
+            raise ValueError("conflicting instruction contexts")
+        os.environ["ESTATE_CONTEXT_JSON"] = json.dumps(supplied)
+    except (ValueError, TypeError) as exc:
+        log(json.dumps({"schema_version": "estate.response/v1", "outcome": {"status": "refused", "scope": "intent_admission", "operational": False}, "reason": str(exc)}))
+        raise SystemExit(3)
+    return [a for a in raw_args if not a.startswith("_context=")]
+
+
+def instruction_control(argv):
+    if argv == ["--required-context"]:
+        path = GUARD_HOME / ".estate" / "state" / "response-policy.json"
+        sticky = _guard_required()
+        if not path.exists():
+            print(json.dumps({"enforced": sticky, "status": "refused" if sticky else "inactive",
+                "reason": "activated policy is missing" if sticky else "no host response policy"}))
+            return True
+        try:
+            policy = _instruction_boundary().load_policy(path)
+        except Exception as exc:
+            print(json.dumps({"enforced": True, "status": "refused", "reason": str(exc)}))
+            return True
+        print(json.dumps({"schema_version": "estate.response/v1", "enforced": True,
+            "instruction": policy, "context_fields": list(_instruction_boundary().FIELDS),
+            "note": "Fill your own live claim, agent and session; a template is not proof."}, sort_keys=True))
+        return True
+    if argv and argv[0] == "--verify-report":
+        if len(argv) != 2:
+            raise SystemExit("usage: estate-execute --verify-report <report.json>")
+        try:
+            report = json.loads(Path(argv[1]).read_text())
+            conn = sqlite3.connect("file:" + str(GUARD_DB) + "?mode=ro", uri=True)
+            verdict = _instruction_boundary().verify(conn, report)
+            conn.close()
+        except Exception as exc:
+            verdict = {"valid": False, "reason": str(exc)}
+        print(json.dumps(verdict, sort_keys=True))
+        if not verdict["valid"]:
+            raise SystemExit(1)
+        return True
+    return False
+
 
 # ---- DB init ------------------------------------------------------------
 def init_db():
@@ -175,25 +316,25 @@ def policy_decide(conn, ticket_id, intent_name, session_id=""):
         _t.sleep(min(POLICY_HOLD_MAX_S, POLICY_HOLD_MAX_S * p_fail))
     return decision, reason
 
-def _policy_event(session_id, decision, mode, intent_name, reason, now):
+def _policy_event(session_id, decision, mode, intent_name, reason, now, runtime="claude-code", gate_name=None):
     # One estate.agent gate event per decision, through the same outbox fleetview-backend
     # drains to NATS (outbox.py schema), so /fleet shows the gate deciding on real actions.
     verdict = "pass" if decision == "allow" else "refuse"
     payload = {
         "session_id": session_id or "direct",
-        "runtime": "claude-code",
+        "runtime": runtime,
         "kind": "gate",
         "at": now,
         "phase": "executing",
         "tool": {"name": "estate-execute", "target": intent_name},
         "gate": {
-            "name": f"estate-policy:{mode}",
+            "name": gate_name or f"estate-policy:{mode}",
             "verdict": verdict,
             "reason": f"{decision}: {reason}",
         },
     }
     try:
-        ob = sqlite3.connect(str(HOME / ".estate" / "outbox.db"), timeout=1)
+        ob = sqlite3.connect(str((GUARD_HOME if runtime == "estate-execute" else HOME) / ".estate" / "outbox.db"), timeout=1)
         ob.execute("""
             CREATE TABLE IF NOT EXISTS outbox (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,7 +355,7 @@ def _policy_event(session_id, decision, mode, intent_name, reason, now):
         ob.execute(
             "INSERT INTO outbox (created_at,session_id,runtime,kind,phase,payload,next_attempt_at) "
             "VALUES (?,?,?,?,?,?,?)",
-            (_t.time(), payload["session_id"], "claude-code", "gate", "executing",
+            (_t.time(), payload["session_id"], runtime, "gate", "executing",
              json.dumps(payload), _t.time()),
         )
         ob.commit()
@@ -224,6 +365,7 @@ def _policy_event(session_id, decision, mode, intent_name, reason, now):
 
 # ---- Ticket ops ----------------------------------------------------------
 def open_ticket(conn, intent_name, harness, goal=""):
+    context = instruction_preflight(conn, intent_name)
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     ticket_id = f"INTENT-{ts}-{uuid.uuid4().hex[:8]}"
     now = datetime.now(timezone.utc).isoformat()
@@ -233,6 +375,7 @@ def open_ticket(conn, intent_name, harness, goal=""):
         (ticket_id, intent_name, harness, goal, now, "running")
     )
     conn.commit()
+    _REPORT_CONTEXT[ticket_id] = context
     return ticket_id
 
 def log_step(conn, ticket_id, idx, cmd, rc, dur_ms):
@@ -249,6 +392,7 @@ def close_ticket(conn, ticket_id, status, error=None):
         (datetime.now(timezone.utc).isoformat(), status, error, ticket_id)
     )
     conn.commit()
+    instruction_receipt(conn, ticket_id, status)
 
 # ---- Argument resolution ------------------------------------------------
 def resolve_args(intent, raw_args):
@@ -446,6 +590,7 @@ def run_steps(conn, ticket_id, intent, args, depth=0):
             except (json.JSONDecodeError, TypeError):
                 STEP_OUTPUTS[step_name] = {"stdout": stdout, "rc": rc, "json": None}
             log(f"{indent}  exit {rc}  ({dur}ms)")
+            log_step(conn, ticket_id, idx, "intent:" + sub_name, rc, dur)
 
         # ---- PRIMITIVE: `cmd:` field runs shell ---------------------------
         elif "cmd" in step:
@@ -506,9 +651,9 @@ def run_steps(conn, ticket_id, intent, args, depth=0):
             # Cache the output
             try:
                 j = json.loads(stdout)
-                STEP_OUTPUTS[step_name] = {"stdout": stdout, "rc": rc, "json": j}
+                STEP_OUTPUTS[step_name] = {"stdout": stdout, "stderr": stderr, "rc": rc, "json": j}
             except (json.JSONDecodeError, TypeError):
-                STEP_OUTPUTS[step_name] = {"stdout": stdout, "rc": rc, "json": None}
+                STEP_OUTPUTS[step_name] = {"stdout": stdout, "stderr": stderr, "rc": rc, "json": None}
             log_step(conn, ticket_id, idx, cmd, rc, dur)
             log(f"  exit {rc}  ({dur}ms)")
 
@@ -547,7 +692,7 @@ def _run_composed(intent_name, args, depth=0):
                     if k not in sub_args and not k.startswith("_")})
 
     conn = init_db()
-    t_id = f"SUB-{uuid.uuid4().hex[:8]}"
+    t_id = open_ticket(conn, intent_name, "composed")
     status = run_steps(conn, t_id, sub_intent, sub_args, depth=depth)
     rc = 0 if status == "ok" else 1
     # Collect stdout from cached outputs
@@ -576,6 +721,7 @@ def cmd_list():
             log(f"    {desc}")
 
 def cmd_run(intent_name, raw_args):
+    raw_args = instruction_context_args(raw_args)
     # Handle --intent=<name> when called as: estate-execute pi --intent=<name>
     # The main() dispatcher sets harness_name='pi' intent_name=None in this case.
     # We resolve intent_name from raw_args.
@@ -619,6 +765,7 @@ def cmd_run(intent_name, raw_args):
 
 def cmd_harness(harness_name, intent_name, goal, raw_args):
     """Harness mode: set up restricted env, run steps, then spawn the harness."""
+    raw_args = instruction_context_args(raw_args)
     intent_path = INTENTS / f"{intent_name}.yaml"
     if not intent_path.exists():
         not_merged_hint(intent_name)
@@ -747,6 +894,9 @@ def cmd_harness(harness_name, intent_name, goal, raw_args):
 # ---- Main ---------------------------------------------------------------
 if __name__ == "__main__":
     import shutil
+
+    if instruction_control(sys.argv[1:]):
+        sys.exit(0)
 
     if len(sys.argv) >= 3 and sys.argv[1] == "--from":
         FROM_DIR = Path(sys.argv[2]).expanduser().resolve()

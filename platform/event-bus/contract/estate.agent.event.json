@@ -9,7 +9,7 @@
   "properties": {
     "session_id": { "type": "string", "minLength": 1, "description": "the agent session id this row belongs to" },
     "runtime": {
-      "enum": ["claude-code", "sovereign", "cyrus", "otto", "dagster", "github-actions"],
+      "enum": ["claude-code", "sovereign", "cyrus", "otto", "dagster", "github-actions", "estate-execute"],
       "description": "which process emits the row; adapters map each runtime's own record (hook ledger, Temporal history, session API, Langfuse trace, run state)"
     },
     "kind": {

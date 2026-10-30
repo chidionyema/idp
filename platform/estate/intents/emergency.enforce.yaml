@@ -1,0 +1,18 @@
+name: emergency.enforce
+description: >
+  Activate the converged instruction boundary after live checks.
+  The governed Greenlane remains the delivery path for code.
+args:
+  action: {type: string, default: stage}
+  root: {type: string, required: true}
+  policy: {type: string, default: ""}
+  context: {type: string, default: ""}
+  manifest: {type: string, default: ""}
+  sha256: {type: string, default: ""}
+door_s: 95
+steps:
+  - name: enforce
+    cmd: >-
+      python3 {{root}}/platform/estate/libexec/emergency_enforce.py
+      {{action}} --root {{root}} --policy {{policy}} --context {{context}}
+      --manifest {{manifest}} --sha256 {{sha256}}

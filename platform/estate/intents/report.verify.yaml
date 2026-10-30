@@ -1,0 +1,14 @@
+name: report.verify
+description: >
+  Verify an issued executor receipt against the shared ledger.
+  Validity does not certify service operation.
+args:
+  report: {type: string, required: true, description: Receipt JSON path}
+door_s: 20
+steps:
+  - name: verify
+    cmd: >-
+      python3 -c 'import os,pwd,subprocess,sys;
+      sys.exit(subprocess.call([pwd.getpwuid(os.getuid()).pw_dir+
+      "/.estate/bin/estate-execute","--verify-report",sys.argv[1]]))'
+      {{report}}
