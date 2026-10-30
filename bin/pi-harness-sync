@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""bin/pi-harness-sync — install the repo's pi extensions into the harness, then prove zero drift.
+
+WHY. The harness at ``~/.pi/agent/extensions`` was maintained by hand, which is why four real
+capabilities lived only on one machine and the repo did not know they existed. A hand-maintained
+harness is drift by definition; this is the door that makes it derived instead. The founder's
+Decision C (2026-10-30) is the contract: the four orphan extensions are imported into the repo
+(platform/estate/pi/) and the installed copies stop being anyone's private business -- they are
+the repo's files, written by this script, checked by bin/pi-harness-verify.
+
+WHAT IT DOES, in order:
+  1. reads the tracked extension sources at the ref (default ``origin/main``);
+  2. writes each one to its one installed path, through symlinks where the harness links into
+     ``~/.estate/memory`` (the link keeps pointing at the same bytes);
+  3. prunes the files under the harness root that the repo does not own -- an unowned file is a
+     second copy of a layer, and the estate deletes those in the same change;
+  4. runs the verifier and prints its verdict. Exit 0 only when the harness is byte-identical.
+
+SAFETY. ``--dry-run`` prints the plan and changes nothing. ``--no-prune`` installs without
+deleting anything (the verifier will then report the unowned files as drift, which is the
+truth). The harness root's ``README.md`` and ``tsconfig.json`` are pi's scaffolding and are
+never touched.
+
+EXIT CODES. 0 = installed and verified. 1 = drift remains. 2 = the contract could not answer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+
+def default_repo() -> Path:
+    here = Path(__file__).resolve()
+    for candidate in [here.parent.parent, *here.parents]:
+        if (candidate / ".git").exists():
+            return candidate
+    return Path.cwd()
+
+
+def load_contract(candidates: list[Path]):
+    """The contract lives in the estate's repo, not in whatever repo is being installed from."""
+    for repo in candidates:
+        module_dir = repo / "platform" / "estate" / "pi_harness"
+        if not (module_dir / "contract.py").is_file():
+            continue
+        if str(module_dir) not in sys.path:
+            sys.path.insert(0, str(module_dir))
+        import contract  # noqa: E402
+
+        return contract
+    raise RuntimeError(
+        "platform/estate/pi_harness/contract.py not found in: %s"
+        % ", ".join(str(c) for c in candidates)
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", default=None, help="the idp checkout (default: this script's repo)")
+    ap.add_argument("--ref", default="origin/main", help="the git ref to install from")
+    ap.add_argument(
+        "--pi-home",
+        default=os.path.expanduser("~/.pi/agent/extensions"),
+        help="the installed harness root (default: ~/.pi/agent/extensions)",
+    )
+    ap.add_argument("--no-prune", action="store_true", help="install, but delete nothing")
+    ap.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
+    args = ap.parse_args(argv)
+
+    repo = Path(args.repo).resolve() if args.repo else default_repo()
+    pi_home = Path(args.pi_home).expanduser()
+
+    try:
+        contract = load_contract([default_repo(), repo, Path.cwd()])
+    except Exception as exc:
+        print("ERROR the harness contract could not be loaded: %s" % exc, file=sys.stderr)
+        return 2
+
+    try:
+        actions = contract.sync(
+            str(repo), args.ref, pi_home, prune=not args.no_prune, dry_run=args.dry_run
+        )
+    except Exception as exc:
+        print("ERROR %s" % exc, file=sys.stderr)
+        return 2
+
+    for action in actions:
+        print("%-7s %s%s" % (action.kind, action.path, ("  (%s)" % action.detail) if action.detail else ""))
+    if args.dry_run:
+        print("dry-run  %d action(s); nothing changed" % len(actions))
+        return 0
+
+    try:
+        drift = contract.compare(str(repo), args.ref, pi_home)
+    except Exception as exc:
+        print("ERROR %s" % exc, file=sys.stderr)
+        return 2
+
+    for repo_path, rel in drift.missing:
+        print("DRIFT missing    %s -> %s" % (repo_path, rel))
+    for repo_path, rel in drift.modified:
+        print("DRIFT modified   %s -> %s" % (repo_path, rel))
+    for rel in drift.unmanaged:
+        print("DRIFT unmanaged  %s" % rel)
+    print(
+        "drift %d (matched %d) ref %s home %s"
+        % (drift.total, drift.matched, args.ref, pi_home)
+    )
+    return 0 if drift.clean else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
