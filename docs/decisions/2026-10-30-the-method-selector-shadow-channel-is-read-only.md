@@ -5,7 +5,7 @@
 **Claim:** [idp#7342](https://github.com/chidionyema/idp/issues/7342) (lane `lane/method-selector-sf23`)
 **Spec:** the founder's operational contract, `~/Downloads/OPERATIONAL_SPEC.md` v0.1 (the estate adaptive problem-solving repertoire)
 **Related:** [2026-10-28-the-method-selector-is-a-library-beside-the-decision-layer.md](2026-10-28-the-method-selector-is-a-library-beside-the-decision-layer.md) · [idp#7344](https://github.com/chidionyema/idp/issues/7344)
-**Evidence:** `platform/estate/method_selector/method_shadow.py` · `tests/test_method_selector_shadow.py` · `tests/test_method_selector_eval.py` · `eval/method-selector/report.md` · `features/assurance/method-selector.feature`
+**Evidence:** `platform/estate/method_selector/method_shadow.py` · `tests/test_method_selector_shadow.py` · `tests/test_method_selector_eval.py` · `eval/method-selector/report.md` · `features/assurance/method-selector-shadow.feature` (SF-2/SF-3) · `features/assurance/method-selector.feature` (SF-1)
 
 ## Context
 

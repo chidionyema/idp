@@ -197,11 +197,17 @@ of asserted.
 
 ```bash
 python3 -m pytest -q packages/method_selector/tests
+python3 -m pytest -q tests/test_method_selector_shadow.py tests/test_method_selector_eval.py \
+  tests/test_method_selector_shadow_feature.py
 ```
 
-The suite binds `features/assurance/method-selector.feature` (the founder's BDD acceptance
+The first suite binds `features/assurance/method-selector.feature` (the founder's BDD acceptance
 clause) to the real library and adds the negative tests: every "I do not know" path is pinned as
-a refusal, an abstention or an error.
+a refusal, an abstention or an error. The second binds
+`features/assurance/method-selector-shadow.feature` to the shadow channel and the held-out
+benchmark: the shadow's five hard rules (never raises, never changes the diagnosis, never
+invents evidence, never authorises, append-only), and the benchmark's verdict -- including the
+tie with the priority baseline, which is asserted so it cannot quietly become a win.
 
 ## What is deliberately not here
 
