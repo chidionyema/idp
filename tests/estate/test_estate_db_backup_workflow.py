@@ -146,7 +146,7 @@ def _run(
     fail_put: str = "",
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
-    binary = _fake_oci(tmp_path)
+    _fake_oci(tmp_path)
     bucket_dir = tmp_path / "bucket"
     bucket_dir.mkdir(exist_ok=True)
     log = tmp_path / "oci.log"
