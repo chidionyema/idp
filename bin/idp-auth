@@ -10,8 +10,14 @@
 #   bin/idp-auth "reason" <path> [<path>...]   -> prints the two trailer lines to stdout
 #
 # Founder ceremony to append to a commit:
-#   bin/idp-auth "unblock rotation-canary" platform/edge/otel-endpoint-exception.yaml \
-#     | git interpret-trailers --in-place --if-exists=addIfDifferent HEAD
+#   bin/idp-auth "unblock rotation-canary" platform/edge/otel-endpoint-exception.yaml > /tmp/trailers
+#   { printf 'fix: subject\n\n'; cat /tmp/trailers; } > /tmp/msg
+#   git commit --allow-empty -F /tmp/msg        # the trailers must ride on a CHILD commit
+#
+# Why a child and not an amend: this tool signs the sha that is HEAD at signing time, and
+# bin/idp-auth-verify rebuilds that payload from the PARENT of the commit it verifies. Amending
+# the signed commit keeps its parent, so the verifier would rebuild the payload over the wrong
+# sha and refuse. Sign L, commit the trailers as C (C^ == L), then verify C.
 #
 # The signature covers: UTC iso timestamp, current HEAD sha (or 'no-head'), the reason, and the
 # newline-joined guarded paths. bin/idp-auth-verify reconstructs and verifies against the

@@ -17,6 +17,14 @@ BASE="${1:-origin/main}"
 git fetch origin "${BASE#origin/}" 2>/dev/null || true
 HEAD_REV="$(git rev-parse HEAD)"
 
+# The base must resolve. If it does not, the changed-file set below cannot be computed, and an
+# uncomputed set is not an empty set -- it is an unknown one. Refuse rather than pass blind.
+# (The difference between "no guarded path was touched" and "I could not tell".)
+if ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+  echo "FAIL  guarded-paths  cannot resolve the base ref '$BASE'; refusing rather than passing blind"
+  exit 1
+fi
+
 # Bootstrap detection: if the base branch does not yet carry docs/keys/founder.pub, then this
 # is the PR that INTRODUCES the entire authorization contract. The contract cannot verify itself
 # before it exists. Bootstrap passes; every subsequent commit is fully enforced because main now
@@ -31,22 +39,114 @@ fi
 rc=0
 
 # 1) Guarded-path signature check.
-changed="$(git diff --name-only "$BASE"...HEAD_REV 2>/dev/null || true)"
+#
+# THE BUG THIS REPAIRS (2026-10-30). The line was:
+#     changed="$(git diff --name-only "$BASE"...HEAD_REV 2>/dev/null || true)"
+# HEAD_REV carried no '$', so the shell handed git the literal text "origin/main...HEAD_REV".
+# git could not resolve it, exited 128, and the failure was hidden twice over: 2>/dev/null threw
+# the fatal away and `|| true` swallowed the status. `changed` was therefore ALWAYS empty,
+# `guard_hit` was NEVER set, and the founder-signature requirement below NEVER FIRED -- not once,
+# since this file was introduced on 2026-09-17 (06b2a3110). Four later .githooks/ changes landed
+# with no X-Idp-Auth trailer, and the required `guarded-paths` check could not refuse any of them
+# because it never saw a guarded path. A gate that cannot fail is not a gate; this one could not
+# even try. The repair is the '$' -- and the failure is no longer swallowed: if the diff cannot
+# be computed the check REFUSES, because an unknown is not an empty set.
+if ! changed="$(git diff --name-only "$BASE...$HEAD_REV")"; then
+  echo "FAIL  guarded-paths  cannot determine the files changed against $BASE; refusing rather than passing blind"
+  exit 1
+fi
+# The guarded FILES are needed, not only the guarded patterns: the founder's signature names the
+# exact paths they authorized, and the landed content must be exactly what they signed.
+guarded_files=""
 guard_hit=""
-while IFS= read -r g; do
-  [ -z "$g" ] && continue
-  # A prefix match: exact file, or any file under a guarded directory.
-  # LAW 55 (pipe-verdict): capture grep output, then test, rather than pipe-into-if.
-  matches="$(printf '%s\n' "$changed" | grep -E "^${g}" || true)"
-  if [ -n "$matches" ]; then
-    guard_hit="$guard_hit $g"
-  fi
-done < <("$IDP/bin/idp-guarded-paths")
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  while IFS= read -r g; do
+    [ -z "$g" ] && continue
+    # A prefix match: exact file, or any file under a guarded directory.
+    case "$f" in
+      "$g"*)
+        guarded_files="${guarded_files}${f}
+"
+        guard_hit="$guard_hit $g"
+        break ;;
+    esac
+  done < <("$IDP/bin/idp-guarded-paths")
+done <<<"$changed"
 guard_hit="${guard_hit# }"
 
 if [ -n "$guard_hit" ]; then
-  if "$IDP/bin/idp-auth-verify" "$HEAD_REV" >/dev/null 2>&1; then
-    echo "ok    guarded-paths  founder signature valid; touched: $guard_hit"
+  # WHERE THE AUTHORIZATION IS LOOKED FOR.
+  #
+  # The founder signs a COMMIT. bin/idp-auth signs the sha that is HEAD at signing time, and
+  # bin/idp-auth-verify rebuilds that payload from the PARENT of the commit it verifies, so a
+  # signature is valid for exactly one commit: the one that follows the signed sha.
+  #
+  # The estate does not land that commit. The Greenlane builds a SQUASH of the lane onto main
+  # (greenlane/github.py), so the candidate's parent is main's tip, not the lane head's parent,
+  # and the payload the verifier rebuilds from the candidate never matches the one the founder
+  # signed. Measured 2026-10-30 on a one-commit lane: the signature was made over the lane head
+  # 23afeb66 and the candidate's parent was 2635172b -- a mismatch. NO founder signature could
+  # ever verify on a Greenlane candidate, so the guarded-path rule could only ever be satisfied
+  # by a commit the merge path never lands: the authorization was unreachable by construction.
+  # (Together with the '$' bug above, the rule has never once fired in the estate's history.)
+  #
+  # The repair keeps the signature's MEANING exactly as it was -- a founder signature over one
+  # specific commit -- and resolves only WHERE that commit is:
+  #   * the candidate names the lane it was built from: `Greenlane-Head: <sha>`;
+  #   * a merge commit keeps the lane's commits in its own history, so base..HEAD holds them;
+  #   * a direct pull request is graded on its own head.
+  # The signed commit must then cover the change three ways before it is accepted:
+  #   (a) it carries a valid Ed25519 founder signature (bin/idp-auth-verify);
+  #   (b) its X-Idp-Auth-Paths names every guarded file the change touches;
+  #   (c) the content it carries for those files is byte-identical to the content being landed.
+  # (c) is what stops an old, unrelated founder signature from being replayed onto a different
+  # guarded edit: a signature over `.githooks/pre-push` authorizes THAT content, not a standing
+  # right to change anything under `.githooks/` forever.
+  head_msg="$(git log -1 --format=%B "$HEAD_REV")"
+  auth_candidates="$HEAD_REV"
+  lane_head="$(printf '%s\n' "$head_msg" | awk -F': ' '/^Greenlane-Head: /{print $2; exit}')"
+  if [ -n "$lane_head" ] && git cat-file -e "$lane_head^{commit}" 2>/dev/null; then
+    auth_candidates="$lane_head $auth_candidates"
+  fi
+  range_commits="$(git rev-list "$BASE..$HEAD_REV" 2>/dev/null || true)"
+  auth_candidates="$auth_candidates $range_commits"
+
+  authorised=""
+  for c in $auth_candidates; do
+    "$IDP/bin/idp-auth-verify" "$c" >/dev/null 2>&1 || continue
+    signed_paths="$(git log -1 --format=%B "$c" | awk -F': ' '/^X-Idp-Auth-Paths: /{ $1=""; sub(/^ /,""); print; exit}')"
+    [ -n "$signed_paths" ] || continue
+    covered=1
+    IFS=',' read -r -a signed_list <<<"$signed_paths"
+    while IFS= read -r gf; do
+      [ -z "$gf" ] && continue
+      ok=0
+      for p in "${signed_list[@]}"; do
+        [ -z "$p" ] && continue
+        case "$gf" in
+          "$p"*) ok=1; break ;;
+        esac
+      done
+      if [ "$ok" != "1" ]; then
+        covered=0
+        break
+      fi
+      a_blob="$(git rev-parse "$c:$gf" 2>/dev/null || echo none)"
+      b_blob="$(git rev-parse "$HEAD_REV:$gf" 2>/dev/null || echo none)"
+      if [ "$a_blob" != "$b_blob" ]; then
+        covered=0
+        break
+      fi
+    done <<<"$guarded_files"
+    if [ "$covered" = "1" ]; then
+      authorised="$c"
+      break
+    fi
+  done
+
+  if [ -n "$authorised" ]; then
+    echo "ok    guarded-paths  founder signature valid on $authorised; touched: $guard_hit"
   else
     echo "FAIL  guarded-paths  guarded paths touched WITHOUT valid X-Idp-Auth trailer:"
     printf '                 %s\n' $guard_hit
