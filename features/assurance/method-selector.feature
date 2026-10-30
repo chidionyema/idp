@@ -8,6 +8,10 @@ Feature: The adaptive problem-solving method selector
   packages/method_selector - nothing here is mocked, because there is nothing to mock:
   the selector is a pure function over typed data.
 
+  SF-2 (the read-only shadow channel) and SF-3 (the held-out benchmark) live in
+  features/assurance/method-selector-shadow.feature, bound to the decision layer and to the
+  corpus rather than to the library.
+
   Scenario: A reproducible regression with history selects bisect, and Bayesian updating is not chosen by default
     Given a regression problem with repository history and a reproducible check
     When the selector runs

@@ -5,9 +5,20 @@ evidence-backed problem. It is a pure library: it reads typed data, it writes no
 no socket, it holds no credential, and it executes no method. The estate's decision layer calls
 it; the estate's executor runs what it approves; the estate's verifier judges the result.
 
-**Status.** SF-1 only. The library exists, is tested and is deterministic. It has **no callers
-yet**: the shadow wiring into the decision layer is SF-2, and it has not started. Nothing in the
-estate depends on this package today, and nothing breaks if it is deleted.
+**Status.** SF-1, SF-2 and SF-3 are landed.
+
+* **SF-1** -- the library: it exists, it is tested, it is deterministic, and it executes
+  nothing.
+* **SF-2** -- the shadow channel: `bin/estate-diagnose` now calls the selector, records what
+  it recommended next to what it actually did, and carries on. The recommendation is never
+  acted on, and the shadow channel cannot change a diagnosis's output or its exit status.
+* **SF-3** -- the benchmark: a held-out fixture corpus with hand-authored ground truth, four
+  independent baseline policies and an evaluator. The adaptive arm beats the always-Bayesian
+  baseline on the held-out split (76 resolutions against 6) and **ties** the
+  "highest-priority eligible method" baseline, which is the honest finding: the selector's
+  ranking adds nothing over catalogue priority, because `evidence_fit` is constant.
+
+SF-4 (a gated canary) and SF-5 (operational proof on /fleet) have not started.
 
 ## Call it
 
@@ -112,6 +123,59 @@ evidence ref, a missing required field.
 `ATTEMPT_LIMIT`, `COST_LIMIT`, `NO_ELIGIBLE_METHOD`, `PROBE_REQUESTED`,
 `CONTRACT_REJECTED`, `UNKNOWN_SCHEMA_VERSION`.
 
+## The shadow channel (SF-2)
+
+`bin/estate-diagnose` calls the selector after it has computed and written back the
+posterior. The diagnosis is already decided when the recommendation arrives.
+
+```bash
+bin/estate-diagnose --json case.json        # as before
+bin/estate-diagnose --json --shadow case.json  # the same, plus the advisory on stderr
+```
+
+* `--shadow` prints the advisory JSON on **stderr**, so the machine-readable stdout of the
+  diagnosis is unchanged.
+* The advisory is written to an append-only JSONL ledger outside the repository:
+  `~/.estate/method-selector/shadow.jsonl`, or `ESTATE_METHOD_SHADOW_LEDGER` to point
+  elsewhere.
+* `ESTATE_METHOD_SHADOW=off` switches the channel off with no deploy.
+* Every entry carries `recommendation_only: true` and `acted_on: false`, and pairs the
+  recommended method with the method that was really used (`bayesian_inference`), the winning
+  hypothesis and its posterior.
+* A shadow failure -- a missing package, an unwritable ledger, a malformed record -- cannot
+  change the diagnosis's stdout, its stderr, its posteriors or its exit status.
+
+Read the ledger, never act on it:
+
+```bash
+tail -n 5 ~/.estate/method-selector/shadow.jsonl | python3 -m json.tool --json-lines
+```
+
+The decision record: [2026-10-30-the-method-selector-shadow-channel-is-read-only.md](../decisions/2026-10-30-the-method-selector-shadow-channel-is-read-only.md).
+
+## The benchmark (SF-3)
+
+`eval/method-selector/` holds a held-out corpus of 204 decision-layer problems (34 classes,
+six deterministic variants each, split 102/102 by a rule that lives in the generator), four
+baseline policies that never import the selector's ranking code, and an evaluator that scores
+the resolution rate, the constraint violations and the cost of each arm.
+
+```bash
+python3 eval/method-selector/build_corpus.py --check          # the corpus is reproducible
+python3 eval/method-selector/audit.py --split held_out         # ground truth vs every arm
+python3 eval/method-selector/evaluator.py --split held_out --markdown
+```
+
+Held-out result: adaptive 76/102 resolved, always-Bayesian 6/102, unchecked kind reflex
+42/102, constraint-aware reflex 73/102, highest-priority-eligible 76/102 -- a tie with the
+adaptive arm on every task. Full numbers, the baselines' definitions and the root cause of
+the tie: `eval/method-selector/report.md` and `eval/method-selector/README.md`.
+
+**The shadow channel is the honest way to close the gap.** The benchmark says the selector
+chooses the right *kind* of method far more often than habit does, and that its ranking does
+not yet discriminate. The shadow ledger is how that gets measured on live problems instead
+of asserted.
+
 ## Operational notes
 
 - **Determinism.** The same request bytes produce the same fingerprint, method, ranking and
@@ -123,9 +187,9 @@ evidence ref, a missing required field.
 - **Cost is a plan, not a bill.** `estimated_cost` is the catalogue's per-attempt figure.
   `actual_cost` belongs to the outcome contract, filled in by whoever ran the method.
 - **Nothing here is proven.** Every catalogue entry is `evaluation_status = UNVERIFIED` until
-  the fixture suite and the independent evaluator land (SF-3). The selector may recommend any
-  method and may call none of them proven. It does not claim to beat the Bayesian-first
-  baseline; that claim needs SF-3 and SF-4.
+  an outcome corpus with real runs exists. SF-3 measured *the choice of method* against
+  baselines on held-out fixtures; it did not prove that any method is good at its job, and it
+  did not prove the ranking works -- it proved the opposite, and says so.
 - **Missing evidence is a fact.** The selector abstains and asks for a bounded probe; it never
   invents a prerequisite, and it never pretends a stale observation is a fresh one.
 
@@ -144,4 +208,5 @@ a refusal, an abstention or an error.
 - No service, no deployment, no scheduler, no store, no event, no credential.
 - No execution: the executor already exists and keeps that job.
 - No retrieval: the context broker already exists (#7344) and keeps that job.
-- No shadow wiring: that is SF-2, and it lands in the decision layer, not here.
+- No act on a recommendation: the shadow channel records, and the canary (SF-4) has not
+  started.

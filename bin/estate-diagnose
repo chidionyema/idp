@@ -38,8 +38,15 @@ REFUSALS (exit 2). A record is refused, not silently graded, when:
   - any evidence item is missing a likelihood distribution for any declared hypothesis
   - any evidence item's likelihood distribution for a hypothesis is missing any observed category
 
+SHADOW (SF-2). After the posterior is computed, this tool asks the adaptive method selector
+what it WOULD have recommended for the same record, and appends that answer to a read-only
+shadow ledger (~/.estate/method-selector/shadow.jsonl). The shadow is advisory: it never changes
+the posteriors, the table, the JSON output or the exit code, and nothing in the estate acts on
+it. It exists so the estate can compare, on real traffic, what it did against what the selector
+would have done -- recorded, not asserted.
+
 Usage:
-    bin/estate-diagnose RECORD.yaml [--min-posterior F] [--json] [--no-write]
+    bin/estate-diagnose RECORD.yaml [--min-posterior F] [--json] [--no-write] [--shadow]
 
 Exit codes: 0 valid (and, with --min-posterior, the winner cleared it); 2 the record is refused;
 3 the record is valid but the winning hypothesis's posterior fell below --min-posterior.
@@ -48,15 +55,18 @@ Exit codes: 0 valid (and, with --min-posterior, the winner cleared it); 2 the re
 from __future__ import annotations
 
 import argparse
+import json
 import math
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import yaml
 
 TOLERANCE = 1e-6
+SHADOW_DIR = Path(__file__).resolve().parent.parent / "platform" / "estate" / "method_selector"
 
 
 class Refused(Exception):
@@ -169,6 +179,49 @@ def _write_back(
     )
 
 
+def _shadow(
+    record: dict[str, Any], posteriors: dict[str, float], emit: bool
+) -> Optional[dict[str, Any]]:
+    """Run the read-only method-selector shadow over this record.
+
+    It is advisory and it is best effort: any failure -- a missing package, an unreadable
+    ledger, a malformed record -- is swallowed here, because a diagnostic aid must never be
+    the reason a diagnosis fails. The exit code of this tool is decided by the posterior,
+    not by the shadow.
+    """
+    try:
+        if os.environ.get("ESTATE_METHOD_SHADOW", "").strip().lower() in (
+            "off",
+            "0",
+            "false",
+            "no",
+        ):
+            return None
+        if str(SHADOW_DIR) not in sys.path:
+            sys.path.insert(0, str(SHADOW_DIR))
+        import method_shadow  # noqa: PLC0415
+
+        winner = max(posteriors, key=posteriors.get)
+        entry = method_shadow.record_shadow(
+            record,
+            actual={
+                "method_id": "bayesian_inference",
+                "winner": winner,
+                "winner_posterior": posteriors[winner],
+                "decision_layer": "estate-diagnose",
+            },
+            decision_layer="estate-diagnose",
+        )
+        if entry is not None and emit:
+            print(
+                json.dumps(entry, indent=2, sort_keys=True),
+                file=sys.stderr,
+            )
+        return entry
+    except Exception:
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="estate-diagnose", description=__doc__.splitlines()[0]
@@ -189,6 +242,14 @@ def main(argv: list[str] | None = None) -> int:
         "--no-write",
         action="store_true",
         help="do not write posteriors back into the record",
+    )
+    ap.add_argument(
+        "--shadow",
+        action="store_true",
+        help=(
+            "print the advisory method-selector shadow recommendation to stderr; the "
+            "shadow never changes this tool's output or exit code"
+        ),
     )
     args = ap.parse_args(argv)
 
@@ -228,6 +289,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.no_write:
         _write_back(path, record, posteriors)
+
+    # The shadow runs last, on purpose: it is a witness of the decision, never a part of it.
+    _shadow(record, posteriors, args.shadow)
 
     if args.min_posterior is not None and posteriors[winner] < args.min_posterior:
         print(
