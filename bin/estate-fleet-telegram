@@ -25,13 +25,13 @@ def tg_send(text):
         print("BLIND   estate-fleet-telegram  TELEGRAM_BOT_TOKEN / TELEGRAM_HOME_CHANNEL not set")
         sys.exit(2)
     base = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310 -- base is an https literal; only tests override it
         f"{base}/bot{token}/sendMessage",
         data=json.dumps({"chat_id": chat, "text": text[:4000]}).encode(),
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=20) as r:  # noqa: S310 -- see Request above
             ok = json.load(r).get("ok")
     except urllib.error.HTTPError as e:
         sys.exit(f"FAIL    estate-fleet-telegram  Telegram answered {e.code}")
@@ -58,7 +58,7 @@ def main(argv):
         if not (os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_HOME_CHANNEL")):
             print("BLIND   estate-fleet-telegram  TELEGRAM_BOT_TOKEN / TELEGRAM_HOME_CHANNEL not set")
             sys.exit(2)
-        sys.exit(subprocess.run([sys.executable, str(FLEET), "inbox", "--pipe", sys.executable, str(Path(__file__).resolve()), "_relay"]).returncode)
+        sys.exit(subprocess.run([sys.executable, str(FLEET), "inbox", "--pipe", sys.executable, str(Path(__file__).resolve()), "_relay"]).returncode)  # noqa: S603 -- fixed argv, no input
     elif argv and argv[0] == "send" and len(argv) > 1:
         tg_send(" ".join(argv[1:]))
         print("ok      estate-fleet-telegram  sent")
