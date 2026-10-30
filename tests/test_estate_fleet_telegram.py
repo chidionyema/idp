@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import socket
 import subprocess
 import threading
@@ -66,7 +65,7 @@ def run(exe, url, agent, *args, api=None, creds=True):
     env.pop("TELEGRAM_BOT_TOKEN", None)
     env.pop("TELEGRAM_HOME_CHANNEL", None)
     if creds:
-        env.update(TELEGRAM_BOT_TOKEN="T0K", TELEGRAM_HOME_CHANNEL="42")
+        env.update({"TELEGRAM_BOT_TOKEN": "T0K", "TELEGRAM_HOME_CHANNEL": "42"})
     if api:
         env["TELEGRAM_API_BASE"] = api
     return subprocess.run(
