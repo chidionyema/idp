@@ -224,7 +224,13 @@ while IFS=" " read -r local_ref local_sha remote_ref remote_sha; do
     # YAML is declarative too, and bin/idp-ci rung 1c.2 lints every *.yml/*.yaml in the diff
     # against .yamllint (a missing yamllint is a FAIL, never a skip). Without it here, no agent
     # could ever change .github/workflows/*.yml -- the gate refused the estate's own work.
-    case "$f" in *.tf|*.tfvars|*.hcl|*.json|*.md|*.txt|*.yml|*.yaml) continue ;; esac
+    # Gherkin (*.feature) is declarative for the same reason, and one step further: it has no
+    # parser at all. Neither bash -n nor py_compile can read it, so it fell into the unknown
+    # bucket and was refused as "readable as neither shell nor Python" -- the gate refused the
+    # estate's own BDD work while main already carried 194 feature files. The scenarios are
+    # bound and validated by pytest-bdd in CI (bin/idp-ci's bdd rung proves an unbound step is
+    # refused), so a .feature file is content, not a script.
+    case "$f" in *.tf|*.tfvars|*.hcl|*.json|*.md|*.txt|*.yml|*.yaml|*.feature) continue ;; esac
     # Unknown: no shebang, not a known extension. Accept it when EITHER parser reads it --
     # a file with no shebang is still one of the two languages, and refusing it would be the
     # same defect in the other direction.
