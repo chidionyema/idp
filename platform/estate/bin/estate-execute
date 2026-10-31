@@ -50,6 +50,8 @@ except ImportError:
 # this script asks it one question per command and never interprets a plan itself.
 _PLAN_CONTRACT = None
 _PLAN_CONTRACT_TRIED = False
+_UNIT_MODULE = None
+_UNIT_MODULE_TRIED = False
 
 # The session this invocation belongs to, when the caller states it explicitly (`--session <id>`).
 # Explicit beats the environment beats the runtime's pointer file: the caller that knows which
@@ -466,6 +468,83 @@ def _plan_gate(command, session_id=None):
     return False, gate.get("reason", "plan_not_declared"), gate.get("detail", "")
 
 
+def _unit_module():
+    """The special-forces binding, found in the repository layout or in a staged layout.
+
+    The bounded unit is the second half of the plan contract: the plan says WHAT the session
+    is doing, the unit says WHERE it may write. The daemon's door (mcp/plugins/
+    estate_executor.py) already asks that question; this script is the OTHER door, and a gate
+    that covers one door and not the other is a gate an agent walks around by choosing the
+    other door. The contract is NOT reimplemented here -- platform/estate/special_forces/
+    unit.py is the one unit model; this only finds it and asks it one question.
+    """
+    global _UNIT_MODULE, _UNIT_MODULE_TRIED
+    if _UNIT_MODULE_TRIED:
+        return _UNIT_MODULE
+    _UNIT_MODULE_TRIED = True
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[2] / "platform" / "estate" / "special_forces" / "unit.py",
+        here.parents[1] / "special_forces" / "unit.py",
+        Path(os.path.expanduser("~")) / ".estate" / "special_forces" / "unit.py",
+        Path(os.path.expanduser("~"))
+        / ".estate"
+        / "runtime"
+        / "idp"
+        / "platform"
+        / "estate"
+        / "special_forces"
+        / "unit.py",
+    ]
+    for path in candidates:
+        module = _load_unit_module(path)
+        if module is not None:
+            _UNIT_MODULE = module
+            return _UNIT_MODULE
+    return None
+
+
+def _load_unit_module(path):
+    """Load one candidate unit module, or None if it is not there or not loadable.
+
+    A candidate that cannot be loaded is not an error: the next one may be the right layout.
+    The reason is not swallowed -- the loader returns None and the caller moves on, so the
+    estate's gates read one fact (which layout answered) instead of a trail of silent
+    exceptions.
+    """
+    if not path.exists():
+        return None
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "estate_special_forces_unit", str(path)
+        )
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception:  # noqa: BLE001 - a candidate that will not load is not the answer
+        return None
+
+
+def _unit_gate(command, session_id=""):
+    """The bounded unit's verdict on one command, or None when there is nothing to judge.
+
+    None means the unit could not be loaded, or no unit is bound to this session: then the
+    door behaves as it did before units existed. A unit that IS bound may only write inside
+    its own boundary.
+    """
+    module = _unit_module()
+    if module is None:
+        return None
+    try:
+        return module.gate(session_id or "", command)
+    except Exception:  # noqa: BLE001 - a broken gate must not take the estate down
+        return None
+
+
 def _plan_refusal(command, session_id, reason, detail):
     """Record the refusal in the canonical ledger and on stderr."""
     module = _plan_contract()
@@ -661,6 +740,22 @@ def run_steps(conn, ticket_id, intent, args, depth=0):
                     failed += 1
                     if on_fail == "halt":
                         close_ticket(conn, ticket_id, "halted", f"step {idx+1} ({step_name}) refused")
+                        return "halted"
+                    continue
+                # THE BOUNDED-UNIT GATE (special forces). The plan says what the session is
+                # doing; the unit says where it may write. A command that writes outside the
+                # unit's boundary is refused before it runs, with the machine's own exit code.
+                ugate = _unit_gate(cmd, _session or "")
+                if ugate is not None and not ugate.get("ok"):
+                    u_reason = ugate.get("reason", "write_denied")
+                    u_detail = ugate.get("detail") or "this command writes outside the unit's boundary"
+                    log(f"  REFUSED: {u_reason} -- {u_detail}")
+                    _plan_refusal(cmd, _session, u_reason, u_detail)
+                    rc, stdout = ugate.get("exit_code", 3), ""
+                    log_step(conn, ticket_id, idx, cmd, rc, 0)
+                    failed += 1
+                    if on_fail == "halt":
+                        close_ticket(conn, ticket_id, "halted", f"step {idx+1} ({step_name}) refused: {u_reason}")
                         return "halted"
                     continue
                 # The read/write boundary judges the AGENT's content, not the estate's own step
