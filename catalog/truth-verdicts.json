@@ -1,16 +1,16 @@
 {
-  "contract_version": 2,
+  "contract_version": 3,
   "counts": {
-    "MEASURED_FAIL": 3,
+    "MEASURED_FAIL": 4,
     "MEASURED_OK": 3,
     "UNKNOWN": 0
   },
   "counts_all": {
-    "MEASURED_FAIL": 3,
+    "MEASURED_FAIL": 4,
     "MEASURED_OK": 3,
     "UNKNOWN": 1
   },
-  "generated_at": "2026-10-31T01:44:06Z",
+  "generated_at": "2026-10-31T05:48:33Z",
   "generator": "bin/idp-estate-truth",
   "host": {
     "hostname": "Roses-MBP",
@@ -27,19 +27,19 @@
   "predicates": [
     {
       "detail": "HTTP 530 (expected 200): error code: 1033\n (no LITELLM_CLOUD_PROBE_KEY on this host)",
-      "duration_s": 0.345,
+      "duration_s": 0.533,
       "id": "router.cloud.completion",
       "in_scope": true,
-      "measured_at": "2026-10-31T01:44:04Z",
+      "measured_at": "2026-10-31T05:48:11Z",
       "scope": "any",
       "verdict": "MEASURED_FAIL"
     },
     {
       "detail": "HTTP 503 (expected 200): ",
-      "duration_s": 0.049,
+      "duration_s": 3.666,
       "id": "router.laptop.completion",
       "in_scope": true,
-      "measured_at": "2026-10-31T01:44:04Z",
+      "measured_at": "2026-10-31T05:48:14Z",
       "scope": "laptop",
       "verdict": "MEASURED_FAIL"
     },
@@ -48,34 +48,43 @@
       "duration_s": 0.001,
       "id": "router.lanes.accounted",
       "in_scope": true,
-      "measured_at": "2026-10-31T01:44:04Z",
+      "measured_at": "2026-10-31T05:48:11Z",
       "scope": "laptop",
       "verdict": "MEASURED_OK"
     },
     {
       "detail": "the door is at https://mcp.mumchimp.com/estate/mcp",
-      "duration_s": 0.003,
+      "duration_s": 0.004,
       "id": "memory.recall",
       "in_scope": true,
-      "measured_at": "2026-10-31T01:44:04Z",
+      "measured_at": "2026-10-31T05:48:11Z",
       "scope": "laptop",
       "verdict": "MEASURED_OK"
     },
     {
-      "detail": "the runtime mirror is on main on the remote (4c56830e5d6f)",
-      "duration_s": 1.769,
+      "detail": "the runtime mirror is on main on the remote (10a4d6685d81)",
+      "duration_s": 22.161,
       "id": "runtime.current",
       "in_scope": true,
-      "measured_at": "2026-10-31T01:44:06Z",
+      "measured_at": "2026-10-31T05:48:33Z",
       "scope": "laptop",
       "verdict": "MEASURED_OK"
     },
     {
-      "detail": "the 1-minute load average is 37.0, over the front's threshold of 32.0 (8 x 4 cpu); the front refuses traffic on a saturated box",
+      "detail": "the runtime sync last succeeded 133 minute(s) ago at 2026-10-31T03:34:26Z (grace 600s) and the load gate refused 24 of its run(s) since; the gate refuses above a load of 12",
+      "duration_s": 0.041,
+      "id": "runtime.starved",
+      "in_scope": true,
+      "measured_at": "2026-10-31T05:48:11Z",
+      "scope": "laptop",
+      "verdict": "MEASURED_FAIL"
+    },
+    {
+      "detail": "the 1-minute load average is 731.6, over the front's threshold of 32.0 (8 x 4 cpu); the front refuses traffic on a saturated box",
       "duration_s": 0.0,
       "id": "host.load",
       "in_scope": true,
-      "measured_at": "2026-10-31T01:44:04Z",
+      "measured_at": "2026-10-31T05:48:11Z",
       "scope": "laptop",
       "verdict": "MEASURED_FAIL"
     },
@@ -84,7 +93,7 @@
       "duration_s": 0.0,
       "id": "estate-db.rows",
       "in_scope": false,
-      "measured_at": "2026-10-31T01:44:04Z",
+      "measured_at": "2026-10-31T05:48:11Z",
       "scope": "cluster",
       "verdict": "UNKNOWN"
     }
@@ -108,7 +117,7 @@
     },
     "laptop": {
       "counts": {
-        "MEASURED_FAIL": 2,
+        "MEASURED_FAIL": 3,
         "MEASURED_OK": 3,
         "UNKNOWN": 0
       },

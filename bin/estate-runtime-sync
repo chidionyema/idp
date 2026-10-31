@@ -137,6 +137,12 @@ LAUNCHERS = [
     # wrapper is in the repository now, so the sync stages it and the skip it records
     # names the command it refused.
     "load-gate-and-run",
+    # The gate itself, not only the wrapper (2026-10-31). The gate was hand-installed too, so
+    # the bytes that decide whether this box may run a job lived outside version control: the
+    # repository could not show them, review them, or prove them. bin/load-gate is the
+    # installed bytes, unchanged (sha256 03faf8965a8560e1f563ae3b92483d389b9b337a1ac7153326da505c316a65d8),
+    # so staging it installs the same gate and changes nothing about what it does.
+    "load-gate",
     "fleetview-frontend-launchd",
     # The progress writer is a command the surfaces call, not a daemon: it lives in ~/.estate/bin
     # so `estate-progress` and the estate.progress intent find the SAME bytes main carries,

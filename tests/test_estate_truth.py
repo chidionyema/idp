@@ -15,6 +15,7 @@ import importlib.machinery
 import importlib.util
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -401,6 +402,108 @@ def test_an_unreadable_runtime_mirror_is_unknown(monkeypatch, tmp_path):
         {"runtime_path": str(tmp_path / "here")}
     )
     assert verdict in (FAIL, UNKNOWN)
+
+
+# ---------------------------------------------------------------- the gate that says no
+
+
+def _stamp(epoch: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def _status(tmp_path, last_success=None, **extra):
+    p = tmp_path / "runtime-sync.status.json"
+    body = dict(extra)
+    if last_success is not None:
+        body["last_success"] = last_success
+    p.write_text(json.dumps(body))
+    return str(p)
+
+
+def _skips(tmp_path, lines):
+    p = tmp_path / "load-gate-skips.log"
+    p.write_text("".join(line + "\n" for line in lines))
+    return str(p)
+
+
+def _starved(status, skips, **pred):
+    args = {"status_path": status, "skip_log": skips, "grace_s": 600}
+    args.update(pred)
+    return truth.eval_runtime_starved(args)
+
+
+def test_a_refused_run_is_a_failure_not_a_success(tmp_path):
+    """The gate skipped the job and the wrapper exited 0, so launchd called it a success.
+    The estate's own convergence did not happen. That is a failure, and it is named."""
+    now = time.time()
+    status = _status(tmp_path, now - 60)
+    skips = _skips(
+        tmp_path,
+        [
+            _stamp(now - 30)
+            + " skip skip /Library/Frameworks/Python.framework/Versions/3.12/bin/python3"
+            " /Users/x/.estate/bin/estate-runtime-sync"
+        ],
+    )
+    verdict, detail, _ = _starved(status, skips)
+    assert verdict == FAIL
+    assert "refused 1 runtime sync run" in detail
+    assert "estate-runtime-sync" in detail
+
+
+def test_a_fresh_run_with_no_refusal_is_ok(tmp_path):
+    status = _status(tmp_path, time.time() - 30)
+    skips = _skips(tmp_path, [])
+    verdict, detail, _ = _starved(status, skips)
+    assert verdict == OK
+
+
+def test_a_convergence_starved_past_the_grace_is_a_failure(tmp_path):
+    """The gate refused every tick for an hour. Nothing else in the estate noticed."""
+    status = _status(tmp_path, time.time() - 3600)
+    skips = _skips(tmp_path, [])
+    verdict, detail, _ = _starved(status, skips)
+    assert verdict == FAIL
+    assert "minute(s) ago" in detail
+    assert "grace" in detail
+
+
+def test_a_runtime_sync_that_never_ran_is_a_failure(tmp_path):
+    """No state at all is a measurement: the job did not run. It is not UNKNOWN."""
+    verdict, detail, _ = truth.eval_runtime_starved(
+        {
+            "status_path": str(tmp_path / "absent.json"),
+            "skip_log": str(tmp_path / "absent.log"),
+        }
+    )
+    assert verdict == FAIL
+    assert "no state" in detail
+
+
+def test_a_state_without_a_success_is_a_failure(tmp_path):
+    status = _status(tmp_path, None, last_run=123.0)
+    verdict, detail, _ = _starved(status, _skips(tmp_path, []))
+    assert verdict == FAIL
+    assert "never completed a run" in detail
+
+
+def test_a_refusal_of_another_command_is_not_a_starvation(tmp_path):
+    """The gate protects several jobs. A refused log rotation is not a refused convergence."""
+    now = time.time()
+    status = _status(tmp_path, now - 30)
+    skips = _skips(
+        tmp_path,
+        [
+            _stamp(now - 10)
+            + " skip skip /bin/bash /Users/x/.estate/libexec/log-rotate.sh"
+        ],
+    )
+    verdict, detail, _ = _starved(status, skips)
+    assert verdict == OK
+
+
+def test_the_starvation_predicate_is_registered():
+    assert "runtime_starved" in truth.EVALUATORS
 
 
 # ---------------------------------------------------------------- the box under the router

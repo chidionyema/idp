@@ -1,0 +1,26 @@
+#!/bin/sh
+# Estate load-gate: refuse to run while the machine is drowning.
+# Exit 0 = safe to run. Exit 75 = skipped (EX_TEMPFAIL convention), reason logged.
+# Deployed 2026-10-24 during cloud-migration P0.T3. Thresholds overridable via env.
+LOAD=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')
+LOAD_MAX=${ESTATE_LOAD_MAX:-12}
+SWAP_FREE_MB=$(sysctl -n vm.swapusage 2>/dev/null | sed -n 's/.*free = \([0-9.]*\)M.*/\1/p')
+SWAP_FLOOR_MB=${ESTATE_SWAP_FLOOR_MB:-500}
+LOG=${ESTATE_LOAD_GATE_LOG:-$HOME/.estate/logs/load-gate.log}
+
+say() { mkdir -p "$(dirname "$LOG")"; echo "$(date -u +%FT%TZ) load-gate: $1" >> "$LOG"; }
+
+[ -n "$LOAD" ] || { say "no load reading, allowing"; exit 0; }
+over=$(awk -v l="$LOAD" -v m="$LOAD_MAX" 'BEGIN{print (l+0>m+0) ? 1 : 0}')
+if [ "$over" = "1" ]; then
+  say "skip ($0) load=$LOAD > $LOAD_MAX"
+  exit 75
+fi
+if [ -n "$SWAP_FREE_MB" ]; then
+  low=$(awk -v f="$SWAP_FREE_MB" -v m="$SWAP_FLOOR_MB" 'BEGIN{print (f+0<m+0) ? 1 : 0}')
+  if [ "$low" = "1" ]; then
+    say "skip ($0) swap free=${SWAP_FREE_MB}MB < ${SWAP_FLOOR_MB}MB"
+    exit 75
+  fi
+fi
+exit 0

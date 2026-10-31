@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- WHY THIS FILE EXISTS (2026-10-31). The runtime-sync launchd job was hand-installed on
+     this machine: it lived only in ~/Library/LaunchAgents, so the repository could not see
+     it, could not change it, and could not prove it. The same was true of the load gate it
+     runs behind. A job that exists only on one host is an estate that cannot be reasoned
+     about: the founder's runtime could stop converging and no gate, no CI run and no
+     review would ever name the cause.
+     The template below is the installed definition, verbatim in behaviour: the same
+     wrapper, the same interpreter, the same interval, the same log paths. Only the paths
+     are templated, so the same file installs on any host.
+     IT IS RENDERED, NOT COMMITTED (LAW 46). bin/idp-install-launchd renders this template
+     with envsubst and installs the result into ~/Library/LaunchAgents. The rendered plist
+     is never committed.
+     WHY ${HOME}/.estate AND NOT A CHECKOUT. launchd cannot read a program under
+     ~/Documents on macOS (TCC: exit 126), so the job must point at the installed runtime
+     under ~/.estate, which the runtime sync stages from main.
+     WHY THE GATE STAYS IN FRONT. The wrapper (bin/load-gate-and-run) runs the command only
+     when the load gate allows it. A skip is recorded WITH THE COMMAND in
+     ~/.estate/logs/load-gate-skips.log and the wrapper exits 0 so launchd keeps its
+     cadence. A skip is NOT evidence that the job ran: it is evidence that it did not, and
+     the truth predicate runtime.starved reads that log so a starved convergence is loud
+     rather than silent. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>ai.estate.runtime-sync</string>
+  <key>ProgramArguments</key><array>
+    <string>${HOME}/.estate/bin/load-gate-and-run</string>
+    <string>/Library/Frameworks/Python.framework/Versions/3.12/bin/python3</string>
+    <string>${HOME}/.estate/bin/estate-runtime-sync</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>300</integer>
+  <key>StandardOutPath</key><string>${HOME}/.estate/runtime-sync.out.log</string>
+  <key>StandardErrorPath</key><string>${HOME}/.estate/runtime-sync.err.log</string>
+</dict></plist>

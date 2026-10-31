@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "updated": "2026-10-30",
+  "version": 3,
+  "updated": "2026-10-31",
   "why": "The estate had a process for ownership (claims, heartbeats, the collision check) and a process for code (gates, CI, Greenlane) and no process for truth: nothing standing said whether the founder's own path answered. Every predicate here is a question about the founder's real path, and every one of them is answered with MEASURED_OK, MEASURED_FAIL or UNKNOWN. UNKNOWN is never OK.",
   "rules": [
     "A predicate's verdict is about its ANSWER, never about the connect: a path that refuses the connection has been measured, and it did not work.",
@@ -8,7 +8,8 @@
     "The aggregate verdict is total over the predicates THIS host can measure: any MEASURED_FAIL makes it MEASURED_FAIL, any UNKNOWN makes it UNKNOWN, and only an all-OK set is MEASURED_OK. There is no path by which the estate is reported healthy by omission.",
     "A predicate this host cannot measure at all -- a cluster question asked from a laptop -- is reported separately, by name, as out of scope, and it does not count against the verdict here. A board that can never be green teaches the estate to ignore the board. The total verdict over every predicate is published beside the host verdict as verdict_all, so the split hides nothing.",
     "The router's lane ledger carries two shapes: a bare lane name and a refusal record such as {'lane': 'glm', 'reason': '...', 'verdict': '...'}. Both are read. One unhashable dict must not be able to take the whole board down.",
-    "No predicate may print a credential, a prompt body or a response body. The probe prompt is the fixed string 'Reply with exactly: PONG' and the expected token is PONG."
+    "No predicate may print a credential, a prompt body or a response body. The probe prompt is the fixed string 'Reply with exactly: PONG' and the expected token is PONG.",
+    "A refused run is a failure, not a success. A gated job that the load gate refused did not run, whatever exit code it returned to the scheduler, and the estate reports the refusal instead of the exit code. The gate is the only way into the job; a report of a refusal never becomes a way around it."
   ],
   "predicates": [
     {
@@ -102,6 +103,21 @@
       ]
     },
     {
+      "id": "runtime.starved",
+      "summary": "the runtime sync is not being refused by the load gate, so the estate's own convergence is actually running",
+      "kind": "runtime_starved",
+      "scope": "laptop",
+      "status_path": "~/.estate/runtime-sync.status.json",
+      "skip_log": "~/.estate/logs/load-gate-skips.log",
+      "command_marker": "estate-runtime-sync",
+      "grace_s": 600,
+      "subjects": [
+        "bin/estate-runtime-sync",
+        "bin/load-gate",
+        "bin/load-gate-and-run"
+      ]
+    },
+    {
       "id": "host.load",
       "summary": "this box is not saturated, so the front is not refusing traffic for lack of headroom",
       "kind": "host_load",
@@ -134,20 +150,31 @@
   ],
   "paths": {
     "bin/idp-estate-truth": ["router.lanes.accounted"],
+    "bin/estate-runtime-sync": ["runtime.current", "runtime.starved"],
+    "bin/load-gate": ["runtime.starved"],
+    "bin/load-gate-and-run": ["runtime.starved"],
+    "launchd/ai.estate.runtime-sync.plist.tmpl": ["runtime.starved"],
     "platform/estate/libexec/estate-truth.py": [
       "router.lanes.accounted",
       "router.laptop.completion",
       "memory.recall",
-      "runtime.current"
+      "runtime.current",
+      "runtime.starved"
     ],
     "platform/estate/intents/estate-truth.yaml": ["router.laptop.completion", "memory.recall"],
     "catalog/truth-contract.json": [
       "router.lanes.accounted",
       "router.laptop.completion",
       "memory.recall",
-      "runtime.current"
+      "runtime.current",
+      "runtime.starved"
     ],
-    "tests/test_estate_truth.py": ["router.lanes.accounted", "runtime.current"],
+    "tests/test_estate_truth.py": [
+      "router.lanes.accounted",
+      "runtime.current",
+      "runtime.starved"
+    ],
+    "tests/test_load_gate.py": ["runtime.starved"],
     "bin/litellm-local": ["router.laptop.completion", "router.lanes.accounted"],
     "platform/llm/front.py": ["router.cloud.completion", "router.laptop.completion"]
   }

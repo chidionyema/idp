@@ -569,12 +569,111 @@ def eval_runtime_current(pred: dict) -> tuple:
     return FAIL, detail, time.time() - started
 
 
+def _skip_lines(path: Path, marker: str) -> list:
+    """The refusals the load gate recorded, oldest first.
+
+    The wrapper records the command it refused, so a starved job can be named. A skip is
+    not a fault in the job: it is the estate refusing to run a job on a box that cannot
+    take it. Nothing here is a shell: the log is read as text.
+    """
+    try:
+        raw = path.read_text(errors="replace")
+    except OSError:
+        return []
+    out = []
+    for line in raw.splitlines():
+        if " skip " not in line:
+            continue
+        if marker and marker not in line:
+            continue
+        out.append(line)
+    return out
+
+
+def eval_runtime_starved(pred: dict) -> tuple:
+    """Is the estate's own convergence being refused by the load gate?
+
+    The runtime sync runs every five minutes behind the load gate. The gate skips the job
+    when the box is too loaded, the wrapper records the refusal and exits 0 so launchd keeps
+    its cadence, and launchd reports success for a run that never happened. Measured
+    2026-10-31: the runtime tree sat on its old commit, the refusal log named 113 refused
+    runtime syncs, and every gate in the estate was green. This predicate reads the
+    persisted state and the refusal log directly, so a starved convergence is a
+    MEASURED_FAIL that carries the count and the last refusal, instead of a job reporting
+    success while nothing converges. It never opens a path around the gate: it reports the
+    refusal, it does not grant one.
+    """
+    started = time.time()
+    status_path = expand(pred.get("status_path", "~/.estate/runtime-sync.status.json"))
+    skip_log = expand(pred.get("skip_log", "~/.estate/logs/load-gate-skips.log"))
+    marker = str(pred.get("command_marker", "estate-runtime-sync"))
+    grace_s = float(pred.get("grace_s", 600))
+    load_max = os.environ.get("ESTATE_LOAD_MAX", "12")
+    if not status_path.is_file():
+        return (
+            FAIL,
+            "the runtime sync has recorded no state at %s" % status_path,
+            time.time() - started,
+        )
+    try:
+        status = json.loads(status_path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        return (
+            FAIL,
+            "the runtime sync state cannot be read: %s" % exc,
+            time.time() - started,
+        )
+    if not isinstance(status, dict):
+        return (
+            FAIL,
+            "%s is not a state document" % status_path,
+            time.time() - started,
+        )
+    try:
+        last_success = float(status.get("last_success") or 0)
+    except (TypeError, ValueError):
+        last_success = 0.0
+    skips = _skip_lines(skip_log, marker)
+    if not last_success:
+        return (
+            FAIL,
+            "the runtime sync has never completed a run (%s records no last_success) and the "
+            "load gate refused %d of its run(s)" % (status_path, len(skips)),
+            time.time() - started,
+        )
+    marker_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last_success))
+    since = [line for line in skips if line.split(" ", 1)[0] > marker_iso]
+    age = time.time() - last_success
+    if age > grace_s:
+        return (
+            FAIL,
+            "the runtime sync last succeeded %d minute(s) ago at %s (grace %ds) and the load "
+            "gate refused %d of its run(s) since; the gate refuses above a load of %s"
+            % (int(age // 60), marker_iso, int(grace_s), len(since), load_max),
+            time.time() - started,
+        )
+    if since:
+        return (
+            FAIL,
+            "the load gate refused %d runtime sync run(s) since the last success at %s; the "
+            "last refusal: %s" % (len(since), marker_iso, since[-1][-160:]),
+            time.time() - started,
+        )
+    return (
+        OK,
+        "the runtime sync succeeded %ds ago at %s with no refused run since"
+        % (int(age), marker_iso),
+        time.time() - started,
+    )
+
+
 EVALUATORS = {
     "http": eval_http,
     "command": eval_command,
     "file": eval_file,
     "host_load": eval_host_load,
     "runtime_current": eval_runtime_current,
+    "runtime_starved": eval_runtime_starved,
 }
 
 
