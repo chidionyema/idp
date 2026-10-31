@@ -1,0 +1,66 @@
+name: classify-agent-work
+description: >-
+  One door for the whole forensic classification of the agents' work: recover what was never
+  committed, rebuild what the agents wrote from the Pi and Cline transcripts, and compare the
+  reconstruction with what is actually on disk. It composes the estate's own doors --
+  recover-agent-work, forensic-extract, forensic-verify-disk -- instead of re-implementing
+  them, so there is one recovery, one extraction and one verdict, and each of the three keeps
+  its own place in the command ledger. The extraction is minutes of work and the door has a
+  ceiling, so the extraction is launched detached and the door reports the completion marker
+  instead of waiting for it; the verification runs when the manifest is there. By default the
+  door classifies and does not mutate anybody's worktree: ask for it with recover=1. Exit 0 =
+  the door ran. Exit 4 = the extraction has not produced a manifest yet.
+class: mutate
+args:
+  date: {type: string, default: "", description: "YYYYMMDD stamp for this run; default today"}
+  forensic_out: {type: string, default: "", description: "forensic directory; default $HOME/claude-forensics/forensic-<today>"}
+  recovery_out: {type: string, default: "", description: "recovery directory; default ~/.estate/recovery/<date>"}
+  recover: {type: int, default: 0, description: "1 = run the recovery first (it commits dirty worktrees onto recovery branches)"}
+  dry_run: {type: int, default: 0, description: "1 = the recovery writes its patches but creates no commit and no ref"}
+  wait_s: {type: int, default: 5, description: "seconds to wait for the extraction marker before returning"}
+door_s: 95
+# Each of the three doors reports for itself: a failed recovery does not stop the extraction,
+# and an extraction that is still running does not stop the report.
+halt_on_failure: false
+steps:
+  - name: recover
+    intent: recover-agent-work
+    args:
+      date: "{{date}}"
+      out: "{{recovery_out}}"
+      run: "{{recover}}"
+      dry_run: "{{dry_run}}"
+  - name: extract
+    intent: forensic-extract
+    args:
+      out: "{{forensic_out}}"
+      wait_s: "{{wait_s}}"
+  - name: verify
+    intent: forensic-verify-disk
+    args:
+      forensic: "{{forensic_out}}"
+  - name: report
+    cmd: |
+      DATE={{date}}
+      if [ -z "$DATE" ]; then DATE=$(date +%Y%m%d); fi
+      FORENSIC={{forensic_out}}
+      if [ -z "$FORENSIC" ]; then FORENSIC="$HOME/claude-forensics/forensic-$(date +%Y%m%d)"; fi
+      RECOVERY={{recovery_out}}
+      if [ -z "$RECOVERY" ]; then RECOVERY="$HOME/.estate/recovery/$DATE"; fi
+      echo "forensic directory: $FORENSIC"
+      if [ -f "$FORENSIC/EXTRACTED" ]; then
+        echo "  extraction: COMPLETE (marker $FORENSIC/EXTRACTED)"
+      else
+        echo "  extraction: still running; the marker is $FORENSIC/EXTRACTED"
+      fi
+      if [ -f "$FORENSIC/verify.md" ]; then
+        echo "  verdict: $FORENSIC/verify.md"
+      else
+        echo "  verdict: not written yet; when the marker appears run: forensic-verify-disk --forensic $FORENSIC"
+      fi
+      echo "recovery directory: $RECOVERY"
+      if [ -d "$RECOVERY" ]; then
+        echo "  files: $(ls -1 "$RECOVERY" | wc -l | tr -d ' ')"
+      else
+        echo "  nothing recovered (the recovery door writes here)"
+      fi

@@ -1,0 +1,95 @@
+name: recover-agent-work
+description: >-
+  Recover the work the agents never committed: the dirty worktrees an agent left behind, the
+  Cline checkpoints that only exist as a ref, and the index of the sessions that produced them.
+  Every dirty worktree is committed onto a recovery branch WITHOUT touching that worktree's
+  checkout -- the commit is built with a throwaway index and written with git commit-tree, so
+  the agent that owns the work comes back to the branch it left. The door never resets, cleans,
+  deletes, stashes, force-pushes or switches a branch; it never writes outside its own output
+  directory; and it pushes only to repositories it can PROVE are private. The sessions index
+  records where the transcripts are, it does not copy them: ~780 MiB copied for no new
+  recoverability is how a machine fills its disk (R5). Exit 0 = the step ran. Exit 4 = the
+  door refused to write because the disk was below its floor.
+class: mutate
+args:
+  date: {type: string, default: "", description: "YYYYMMDD stamp for this run; default today"}
+  out: {type: string, default: "", description: "output directory for the patches and the session index; default ~/.estate/recovery/<date>"}
+  run: {type: int, default: 1, description: "1 = recover; 0 = report what would be recovered and change nothing"}
+  dry_run: {type: int, default: 0, description: "1 = the commit step writes the patches but creates no commit and no ref"}
+  min_free_gb: {type: int, default: 2, description: "disk floor in GiB; the door refuses to copy below it"}
+door_s: 95
+# One step failing must not stop the rest: the whole point of the door is that the pinned
+# checkpoints survive even when a commit does not, and vice versa.
+halt_on_failure: false
+steps:
+  - name: discover
+    cmd: |
+      RUN={{run}}
+      if [ "$RUN" != "1" ]; then
+        echo "recovery not requested (run=$RUN): nothing was discovered, nothing was changed"
+        exit 0
+      fi
+      DATE={{date}}
+      if [ -z "$DATE" ]; then DATE=$(date +%Y%m%d); fi
+      OUT={{out}}
+      if [ -z "$OUT" ]; then OUT="$HOME/.estate/recovery/$DATE"; fi
+      python3 ~/.estate/libexec/recover-agent-work.py discover --date "$DATE" --out "$OUT"
+  - name: snapshot
+    cmd: |
+      RUN={{run}}
+      if [ "$RUN" != "1" ]; then
+        echo "recovery not requested (run=$RUN): no snapshot was taken"
+        exit 0
+      fi
+      DATE={{date}}
+      if [ -z "$DATE" ]; then DATE=$(date +%Y%m%d); fi
+      OUT={{out}}
+      if [ -z "$OUT" ]; then OUT="$HOME/.estate/recovery/$DATE"; fi
+      python3 ~/.estate/libexec/recover-agent-work.py snapshot --date "$DATE" --out "$OUT" --min-free-gb {{min_free_gb}}
+  - name: pin
+    cmd: |
+      RUN={{run}}
+      if [ "$RUN" != "1" ]; then
+        echo "recovery not requested (run=$RUN): no checkpoint was pinned"
+        exit 0
+      fi
+      DATE={{date}}
+      if [ -z "$DATE" ]; then DATE=$(date +%Y%m%d); fi
+      OUT={{out}}
+      if [ -z "$OUT" ]; then OUT="$HOME/.estate/recovery/$DATE"; fi
+      python3 ~/.estate/libexec/recover-agent-work.py pin --date "$DATE" --out "$OUT"
+  - name: commit
+    cmd: |
+      RUN={{run}}
+      if [ "$RUN" != "1" ]; then
+        echo "recovery not requested (run=$RUN): no worktree was committed"
+        exit 0
+      fi
+      DATE={{date}}
+      if [ -z "$DATE" ]; then DATE=$(date +%Y%m%d); fi
+      OUT={{out}}
+      if [ -z "$OUT" ]; then OUT="$HOME/.estate/recovery/$DATE"; fi
+      DRY=""
+      if [ "{{dry_run}}" = "1" ]; then DRY="--dry-run"; fi
+      python3 ~/.estate/libexec/recover-agent-work.py commit --date "$DATE" --out "$OUT" $DRY
+  - name: push
+    cmd: |
+      RUN={{run}}
+      if [ "$RUN" != "1" ]; then
+        echo "recovery not requested (run=$RUN): nothing was pushed"
+        exit 0
+      fi
+      DATE={{date}}
+      if [ -z "$DATE" ]; then DATE=$(date +%Y%m%d); fi
+      OUT={{out}}
+      if [ -z "$OUT" ]; then OUT="$HOME/.estate/recovery/$DATE"; fi
+      DRY=""
+      if [ "{{dry_run}}" = "1" ]; then DRY="--dry-run"; fi
+      python3 ~/.estate/libexec/recover-agent-work.py push --date "$DATE" --out "$OUT" $DRY
+  - name: report
+    cmd: |
+      DATE={{date}}
+      if [ -z "$DATE" ]; then DATE=$(date +%Y%m%d); fi
+      OUT={{out}}
+      if [ -z "$OUT" ]; then OUT="$HOME/.estate/recovery/$DATE"; fi
+      python3 ~/.estate/libexec/recover-agent-work.py report --date "$DATE" --out "$OUT"
