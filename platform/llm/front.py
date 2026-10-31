@@ -116,6 +116,17 @@ CLOUD = os.environ.get("ESTATE_ROUTER_CLOUD", "https://llm.mumchimp.com")
 # body: curl/8.7.1 -> 200, Python-urllib/3.12 -> 403 {"error code: 1010},
 # estate-router-front/1.0 -> 200. One stable estate signature is what the edge accepts.
 CLOUD_USER_AGENT = "estate-router-front/1.0"
+# The only path the front probes a target with. LiteLLM's /health is NOT used: it performs
+# live upstream calls and can hang (measured on 2026-10-31 with the host at load 53: slot 4002
+# answered /health/liveliness in 4 ms while /health was still answering after 8 s), so a probe
+# on /health can report a healthy router as dead. /health/liveliness is liveness only.
+PROBE_PATH = "/health/liveliness"
+# The header the front puts on every request it sends to the cloud route, and the marker it
+# recognises to refuse a cloud that sends the request BACK to this front. The marker is a
+# header, not a guess from the answer, so the loop is broken on the first cloud-returned hop
+# whatever the answer looked like.
+HOP_HEADER = "X-Estate-Hop"
+HOP_VALUE = "estate-front"
 PROBE_EVERY = 2.0
 PROBE_TIMEOUT = 3.0
 DOWN_AFTER = 2
@@ -250,22 +261,54 @@ def mark_slot_up(port: int) -> None:
     SLOT_DOWN_UNTIL.pop(port, None)
 
 
-async def answers(port: int) -> bool:
+async def answers(port: int, timeout: float = None) -> bool:
+    """Does this laptop slot answer right now?
+
+    The probe is /health/liveliness and nothing else (see PROBE_PATH): LiteLLM's /health calls
+    the upstreams and can hang, and a hanging probe reads as a dead router.
+    """
+    if timeout is None:
+        timeout = PROBE_TIMEOUT
     try:
         r, w = await asyncio.wait_for(
-            asyncio.open_connection("127.0.0.1", port), PROBE_TIMEOUT
+            asyncio.open_connection("127.0.0.1", port), timeout
         )
     except (OSError, asyncio.TimeoutError):
         return False
     try:
-        w.write(b"GET /health/liveliness HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        w.write(b"GET " + PROBE_PATH.encode() + b" HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
         await w.drain()
-        status = await asyncio.wait_for(r.readline(), PROBE_TIMEOUT)
+        status = await asyncio.wait_for(r.readline(), timeout)
         return b" 200 " in status
     except (OSError, asyncio.TimeoutError):
         return False
     finally:
         w.close()
+
+
+async def usable_slot(timeout: float = None):
+    """The first laptop slot that answers right now, or None when none does.
+
+    The front MEASURES the slots instead of trusting its own probe streak: under load the
+    watcher's probes can miss a slot that is in fact answering in milliseconds (the streak
+    then marks it down), and a front that trusted the streak would refuse a caller that a
+    healthy slot could have answered. Measured on 2026-10-31 with the host at load 53 while
+    the front refused every caller with 503: slot 4002 answered /health/liveliness in 4 ms.
+
+    The probe's timeout is PROBE_TIMEOUT -- the same bound the watcher gives a slot -- so a
+    front that refuses for saturation spends no longer deciding than it does waiting: a
+    slot that has not answered in PROBE_TIMEOUT is not going to answer the caller's request
+    either, and the caller is told at once.
+    """
+    if timeout is None:
+        timeout = PROBE_TIMEOUT
+    ports = backends()
+    results = await asyncio.gather(*(answers(p, timeout) for p in ports))
+    for port, ok in zip(ports, results):
+        if ok:
+            mark_slot_up(port)
+            return port
+    return None
 
 
 async def watch() -> None:
@@ -354,9 +397,33 @@ def for_cloud(head: bytes, host: str) -> bytes:
         head,
         b"Host: " + host.encode(),
         b"Connection: close",
-        drop=(b"user-agent",),
-        add=(b"User-Agent: " + CLOUD_USER_AGENT.encode(),),
+        drop=(b"user-agent", HOP_HEADER.encode()),
+        add=(
+            b"User-Agent: " + CLOUD_USER_AGENT.encode(),
+            HOP_HEADER.encode() + b": " + HOP_VALUE.encode(),
+        ),
     )
+
+
+def hop_marked(head: bytes) -> bool:
+    """Has this request already come back from the cloud route?
+
+    The front marks every request it sends to the cloud with HOP_HEADER. If a request arrives
+    carrying that marker, it has already been to the cloud and come back -- which is exactly
+    what happens when the cloud route's origin is this very front: the request would go out to
+    the cloud and return here, and the front would send it out again, for ever. The marker is
+    read from the request, never guessed from the answer, so the loop is broken on the first
+    cloud-returned hop whatever the answer looks like.
+    """
+    name = HOP_HEADER.encode().lower()
+    value = HOP_VALUE.encode().lower()
+    for line in head.split(b"\r\n")[1:]:
+        if not line:
+            continue
+        key, _, rest = line.partition(b":")
+        if key.strip().lower() == name and rest.strip().lower() == value:
+            return True
+    return False
 
 
 def for_slot(head: bytes, port: int) -> bytes:
@@ -761,18 +828,86 @@ async def ask_again(
     return True
 
 
+async def serve_slot(client_r, client_w, port, deadline, sent=None, head=None) -> bool:
+    """Serve the request from a laptop slot, bytes only, exactly as before.
+
+    `head` is the request head when the front already read it (the cloud leg reads it first).
+    It is written to the slot before the rest of the request is piped, so the slot sees the
+    caller's bytes in the caller's order -- the head is never lost and never rewritten.
+    """
+    if sent is None:
+        sent = Counter()
+    try:
+        back_r, back_w = await connect(port)
+    except (OSError, asyncio.TimeoutError):
+        return False
+    if head:
+        try:
+            back_w.write(head)
+            await back_w.drain()
+        except (ConnectionError, OSError):
+            back_w.close()
+            return False
+    up = asyncio.create_task(pipe(client_r, back_w))
+    try:
+        # The router closing its side ends the exchange (a finished response, or a draining
+        # router closing an idle keep-alive); the client then reconnects through the front.
+        await asyncio.wait_for(pipe(back_r, client_w, sent), remaining(deadline))
+        if sent.n:
+            mark_slot_up(port)
+    except asyncio.TimeoutError:
+        # The slot did not answer inside the budget. Its body was forwarded byte for byte,
+        # so the request cannot be asked of another target: the caller is told, at once,
+        # that the front could not answer in time, and may retry.
+        mark_slot_down(port)
+        if not sent.n:
+            await refuse(client_w, b"HTTP/1.1 504 Gateway Timeout", b"Retry-After: 10")
+    finally:
+        up.cancel()
+        for w in (back_w, client_w):
+            w.close()
+    return True
+
+
 async def handle(client_r, client_w) -> None:
     # One budget for the whole request, every target it may be asked of.
     deadline = time.monotonic() + ANSWER_BUDGET
     over, load = saturated()
     if over:
-        # The box cannot answer inside any budget. Say so at once, so the caller may retry
-        # instead of waiting for an answer that is never coming.
+        # The box is loaded. That used to be an immediate 503 for every caller, which threw
+        # away an answer the router could give in milliseconds: the laptop slot is a separate
+        # process with its own budget. Measured on 2026-10-31 with the host at load 53 while
+        # the front refused every caller with 503 -- and slot 4002 answered /health/liveliness
+        # in 4 ms the whole time. So the front MEASURES a slot and serves from it; it refuses
+        # only when no slot answers.
+        port = await usable_slot()
+        if port is None:
+            print(
+                f"front: the box is saturated (load {load:.1f} > {LOAD_MAX:.1f}) "
+                "and no laptop slot answers; refusing",
+                file=sys.stderr,
+                flush=True,
+            )
+            await refuse(
+                client_w, b"HTTP/1.1 503 Service Unavailable", b"Retry-After: 30"
+            )
+            client_w.close()
+            return
         print(
-            f"front: the box is saturated (load {load:.1f} > {LOAD_MAX:.1f}); refusing",
+            f"front: the box is saturated (load {load:.1f} > {LOAD_MAX:.1f}); "
+            f"serving from laptop slot {port}",
             file=sys.stderr,
             flush=True,
         )
+        if await serve_slot(client_r, client_w, port, deadline):
+            return
+        # The slot went away between the probe and the serve. Try the others; refuse only
+        # when none of them can be reached.
+        for other in backends():
+            if other == port:
+                continue
+            if await serve_slot(client_r, client_w, other, deadline):
+                return
         await refuse(client_w, b"HTTP/1.1 503 Service Unavailable", b"Retry-After: 30")
         client_w.close()
         return
@@ -782,6 +917,33 @@ async def handle(client_r, client_w) -> None:
         if isinstance(target, str):
             head = await read_head(client_r, min(300.0, remaining(deadline)))
             if head is None:
+                client_w.close()
+                return
+            if hop_marked(head):
+                # This request has already been to the cloud and come back here: the cloud
+                # route's origin is this front. Asking the cloud again would send it round
+                # for ever. Answer it from a laptop slot, and never from the cloud.
+                print(
+                    "front: the request came back from the cloud; "
+                    "the cloud is not asked again",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                port = await usable_slot()
+                if port is not None and await serve_slot(
+                    client_r, client_w, port, deadline, sent, head=head
+                ):
+                    return
+                for nxt in targets[index + 1 :]:
+                    if not isinstance(nxt, int):
+                        continue
+                    if await serve_slot(
+                        client_r, client_w, nxt, deadline, sent, head=head
+                    ):
+                        return
+                await refuse(
+                    client_w, b"HTTP/1.1 503 Service Unavailable", b"Retry-After: 30"
+                )
                 client_w.close()
                 return
             held = Held(head)
@@ -819,30 +981,8 @@ async def handle(client_r, client_w) -> None:
             client_w.close()
             return
         # A laptop slot: bytes only, exactly as before.
-        try:
-            back_r, back_w = await connect(target)
-        except (OSError, asyncio.TimeoutError):
+        if not await serve_slot(client_r, client_w, target, deadline, sent):
             continue
-        up = asyncio.create_task(pipe(client_r, back_w))
-        try:
-            # The router closing its side ends the exchange (a finished response, or a draining
-            # router closing an idle keep-alive); the client then reconnects through the front.
-            await asyncio.wait_for(pipe(back_r, client_w, sent), remaining(deadline))
-            if sent.n:
-                mark_slot_up(target)
-        except asyncio.TimeoutError:
-            # The slot did not answer inside the budget. Its body was forwarded byte for byte,
-            # so the request cannot be asked of another target: the caller is told, at once,
-            # that the front could not answer in time, and may retry.
-            mark_slot_down(target)
-            if not sent.n:
-                await refuse(
-                    client_w, b"HTTP/1.1 504 Gateway Timeout", b"Retry-After: 10"
-                )
-        finally:
-            up.cancel()
-            for w in (back_w, client_w):
-                w.close()
         return
     print(f"front: no router answers ({route()})", file=sys.stderr, flush=True)
     client_w.close()

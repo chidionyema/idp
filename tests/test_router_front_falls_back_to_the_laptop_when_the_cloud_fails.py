@@ -49,6 +49,9 @@ def front(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "ANSWER_TIMEOUT", 1.0)
     monkeypatch.setattr(mod, "MAX_BODY", 4096)
     monkeypatch.setattr(mod, "CLOUD_DOWN_UNTIL", 0.0)
+    # Pin the host-load check off: the scenario grades the cloud's failure, not this box's
+    # load. Saturation is graded in tests/test_router_front_saturation.py.
+    monkeypatch.setattr(mod, "saturated", lambda: (False, 0.0))
     (tmp_path / "active").write_text(f"{slot_port}\n")
     mod.slot_port = slot_port
     mod.cloud_port = cloud_port

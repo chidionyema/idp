@@ -10,6 +10,8 @@ from __future__ import annotations
 import importlib.util
 import os
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATH = os.path.join(ROOT, "platform", "estate", "libexec", "router-doctor.py")
 
@@ -53,8 +55,9 @@ def test_unknown_failure_is_never_healed():
     assert "E2E_CAUSES" in fix
 
 
-def test_pinned_token_in_settings_fails_the_check(tmp_path):
+def test_pinned_token_in_settings_fails_the_check(tmp_path, monkeypatch):
     d = _doctor()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "harness"))
     d.SETTINGS = tmp_path / "settings.json"
     d.SETTINGS.write_text(
         '{"env":{"ANTHROPIC_BASE_URL":"%s","ANTHROPIC_API_KEY":"x"}}' % d.BASE
@@ -65,8 +68,9 @@ def test_pinned_token_in_settings_fails_the_check(tmp_path):
     assert d.check_settings()[0]
 
 
-def test_a_changed_model_is_reverted_to_opusplan(tmp_path):
+def test_a_changed_model_is_reverted_to_opusplan(tmp_path, monkeypatch):
     d = _doctor()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "harness"))
     d.SETTINGS = tmp_path / "settings.json"
     d.SETTINGS.write_text(
         '{"model":"opus[1m]","env":{"ANTHROPIC_BASE_URL":"%s","ANTHROPIC_MODEL":"opus"}}'
@@ -77,6 +81,115 @@ def test_a_changed_model_is_reverted_to_opusplan(tmp_path):
     d.heal_settings()
     assert d.check_settings()[0]
     assert '"model": "opusplan"' in d.SETTINGS.read_text()
+
+
+def test_the_harness_settings_must_point_at_the_router(tmp_path, monkeypatch):
+    """The estate harness runs estate traffic: its Claude Code must use the router and pin
+    no token. Its model is its own business -- the doctor must not rewrite it."""
+    d = _doctor()
+    harness = tmp_path / "harness"
+    harness.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(harness))
+    (harness / "settings.json").write_text(
+        '{"model":"sonnet","env":{"ANTHROPIC_BASE_URL":"%s"}}' % d.BASE
+    )
+    ok, detail = d.check_settings()
+    assert ok is True, detail
+    (harness / "settings.json").write_text(
+        '{"model":"sonnet","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9999",'
+        '"ANTHROPIC_AUTH_TOKEN":"x"}}'
+    )
+    ok, detail = d.check_settings()
+    assert ok is False
+    assert "ANTHROPIC_BASE_URL" in detail and "ANTHROPIC_AUTH_TOKEN" in detail
+
+
+def test_a_missing_settings_file_does_not_crash_the_heal(tmp_path, monkeypatch):
+    """Measured 2026-10-31: ~/.claude does not exist on this machine and the old heal copied
+    the file before rewriting it -- a crash, not a fix."""
+    d = _doctor()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "harness"))
+    d.SETTINGS = tmp_path / "absent" / "settings.json"
+    with pytest.raises(d.Fix):
+        d.heal_settings()
+
+
+def test_the_claude_config_dir_comes_from_the_environment(tmp_path, monkeypatch):
+    d = _doctor()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    assert d.claude_config_dir() == tmp_path / "cc"
+    assert d.active_settings() == tmp_path / "cc" / "settings.json"
+
+
+def test_the_claude_config_dir_falls_back_to_the_harness_export(tmp_path, monkeypatch):
+    d = _doctor()
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(d, "HOME", tmp_path)
+    harness = tmp_path / ".estate" / "env"
+    harness.mkdir(parents=True)
+    (harness / "harness.sh").write_text(
+        'export CLAUDE_CONFIG_DIR="$HOME/.estate/harness/cc"\n'
+    )
+    assert d.claude_config_dir() == tmp_path / ".estate" / "harness" / "cc"
+
+
+def test_the_claude_config_dir_falls_back_to_the_default(tmp_path, monkeypatch):
+    d = _doctor()
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(d, "HOME", tmp_path)
+    assert d.claude_config_dir() == tmp_path / ".claude"
+
+
+def test_the_keychain_service_carries_the_config_dir_hash(tmp_path, monkeypatch):
+    """Measured 2026-10-31: the live service is "Claude Code-credentials-9e3a8f0a" and the
+    plain one is absent -- sha256 of ~/.estate/harness/cc, first 8 hex."""
+    import hashlib
+
+    d = _doctor()
+    cfg = tmp_path / ".estate" / "harness" / "cc"
+    cfg.mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    suffix = hashlib.sha256(str(cfg).encode()).hexdigest()[:8]
+    assert "Claude Code-credentials-" + suffix in d.keychain_services()
+    assert d.keychain_services()[0] == "Claude Code-credentials"
+
+
+def test_the_token_is_read_from_the_suffixed_service(tmp_path, monkeypatch):
+    d = _doctor()
+    cfg = tmp_path / "cc"
+    cfg.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    import hashlib
+
+    suffix = hashlib.sha256(str(cfg).encode()).hexdigest()[:8]
+    wanted = "Claude Code-credentials-" + suffix
+
+    def fake_sh(argv, timeout=60, **kw):
+        if wanted in argv:
+            return 0, '{"claudeAiOauth": {"accessToken": "t", "expiresAt": 1}}'
+        return 1, ""
+
+    monkeypatch.setattr(d, "sh", fake_sh)
+    oauth = d.keychain_token()
+    assert oauth["accessToken"] == "t"
+
+
+def test_the_heal_hands_the_config_dir_to_the_claude_cli(tmp_path, monkeypatch):
+    """launchd gives the doctor only PATH, so the doctor resolves the config dir and injects
+    it -- otherwise the refresh writes a login nobody reads."""
+    d = _doctor()
+    cfg = tmp_path / "cc"
+    cfg.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    seen = {}
+
+    def fake_sh(argv, timeout=60, **kw):
+        seen.update(kw)
+        return 0, "ok"
+
+    monkeypatch.setattr(d, "sh", fake_sh)
+    d.heal_token()
+    assert seen["env"]["CLAUDE_CONFIG_DIR"] == str(cfg)
 
 
 def test_a_slow_but_listening_router_is_never_restarted(monkeypatch):

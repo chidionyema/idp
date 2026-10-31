@@ -1,8 +1,9 @@
 """The front answers inside a budget that is smaller than the caller's patience.
 
 WHAT THIS GRADES. `platform/llm/front.py` claims: one caller's request is answered, or refused,
-inside ANSWER_BUDGET seconds; a box too loaded to answer is refused at once instead of being
-joined to a queue it cannot serve; and a front that can answer still answers.
+inside ANSWER_BUDGET seconds; a box too loaded to answer serves from a laptop slot that is
+answering, and refuses at once only when no slot answers; and a front that can answer still
+answers.
 
 WHY. On 2026-10-30 three Claude Code sessions gave up at once with "Request timed out" while the
 front held their requests for 22 minutes: the cloud's 120 s plus two laptop slots at 600 s each.
@@ -64,6 +65,9 @@ def front(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "PROBE_EVERY", 0.05)
     monkeypatch.setattr(mod, "PROBE_TIMEOUT", 0.2)
     monkeypatch.setattr(mod, "CLOUD_DOWN_UNTIL", 0.0)
+    # Pin the host-load check off: these scenarios grade the budget, not this box's load.
+    # Saturation is graded in test_a_saturated_box_* below.
+    monkeypatch.setattr(mod, "saturated", lambda: (False, 0.0))
     (tmp_path / "active").write_text(f"{a}\n")
     return mod
 
@@ -270,13 +274,52 @@ def test_a_refusal_about_the_request_is_still_relayed(front):
     asyncio.run(run())
 
 
-def test_a_saturated_box_is_refused_at_once(front, monkeypatch):
+def test_a_saturated_box_is_served_from_a_healthy_local_slot(front, monkeypatch):
+    """A loaded box is not a dead router: the front serves from a slot that answers.
+
+    WHY (2026-10-31). The front refused EVERY caller with 503 as soon as the host's load
+    passed LOAD_MAX, and it did so in about a millisecond -- measured on the live front while
+    the host was at load 53: 1484 refusals in the log, while slot 4002 answered
+    /health/liveliness in 4 ms the whole time. The refusal threw away an answer the laptop
+    could give. So the front now measures a slot and serves from it; the cloud is not even
+    asked, because the local answer is there.
+    """
+
+    async def run():
+        a, _ = front.SLOTS
+        cloud_port = int(front.CLOUD.rsplit(":", 1)[1])
+        cloud_state = {}
+        cloud = await starved(cloud_port, cloud_state)
+        slot = await answering(a, b"answer")
+        monkeypatch.setattr(front, "saturated", lambda: (True, 99.0))
+        task = asyncio.create_task(front.main())
+        await asyncio.sleep(0.2)
+        r, w = await asyncio.open_connection(*front.LISTEN)
+        w.write(REQUEST)
+        await w.drain()
+        head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 10)
+        assert b"200" in head, head
+        assert await asyncio.wait_for(r.read(6), 10) == b"answer"
+        assert (
+            cloud_state.get("asked", 0) == 0
+        )  # the cloud was never asked: the laptop answered
+        w.close()
+        task.cancel()
+        for srv in (cloud, slot):
+            srv.close()
+
+    asyncio.run(run())
+
+
+def test_a_saturated_box_with_no_answering_slot_is_refused_at_once(front, monkeypatch):
+    """When no laptop slot answers, the refusal is immediate and the router is never asked."""
+
     async def run():
         a, _ = front.SLOTS
         front.CLOUD = ""
         state = {}
         srv = await starved(a, state)
-        monkeypatch.setattr(front.os, "getloadavg", lambda: (999.0, 999.0, 999.0))
+        monkeypatch.setattr(front, "saturated", lambda: (True, 99.0))
         task = asyncio.create_task(front.main())
         await asyncio.sleep(0.2)
         line, elapsed = await ask(front)

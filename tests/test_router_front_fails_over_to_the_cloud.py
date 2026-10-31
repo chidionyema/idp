@@ -43,6 +43,9 @@ def front(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "PROBE_EVERY", 0.05)
     monkeypatch.setattr(mod, "PROBE_TIMEOUT", 0.2)
     monkeypatch.setattr(mod, "CLOUD_DOWN_UNTIL", 0.0)
+    # Pin the host-load check off: this scenario grades the cloud failover, not this box's
+    # load. Saturation is graded in tests/test_router_front_saturation.py.
+    monkeypatch.setattr(mod, "saturated", lambda: (False, 0.0))
     (tmp_path / "active").write_text(f"{a}\n")
     return mod
 

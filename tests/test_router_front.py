@@ -38,6 +38,10 @@ def front(tmp_path, monkeypatch):
     # real cloud; the cloud is graded in test_router_front_fails_over_to_the_cloud.py and
     # test_router_front_falls_back_to_the_laptop_when_the_cloud_fails.py.
     monkeypatch.setattr(mod, "CLOUD", "")
+    # The host's load is not the thing under test here: pin the saturation check off, so the
+    # scenario means the same thing on a quiet box and on a loaded one. Saturation itself is
+    # graded in tests/test_router_front_saturation.py.
+    monkeypatch.setattr(mod, "saturated", lambda: (False, 0.0))
     return mod
 
 
