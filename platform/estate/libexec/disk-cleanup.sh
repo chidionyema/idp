@@ -1206,6 +1206,506 @@ git -C "$HOME/Documents/code/idp" worktree list 2>/dev/null | awk 'NR>1 {print $
 done
 fi
 
+# NOTHING IS DELETED (2026-11-08). The first version of this phase removed candidate trees with
+# `rm -rf`, gated on an mtime floor and two git checks. That was an INFERENCE, not a proof: nothing
+# in a filesystem says whether a tree is abandoned or merely quiet, so a wrong inference was
+# unrecoverable -- there was no record of what had been in the tree and no way back. Naming that
+# edge honestly in a comment was not a fix; the reviewer was right to refuse it.
+#
+# So the phase now follows the estate's recovery law (AGENTS.md section 3a): QUARANTINE, do not
+# delete. A candidate is (1) recorded to a manifest with a sha256 per file, (2) COMPRESSED into a
+# quarantine archive, (3) the archive is VERIFIED against the manifest, and only then (4) the
+# original tree is removed. A restore untars the archive and verifies every file's sha256 against
+# the manifest, so a restore either reproduces the tree exactly or says which files it could not.
+#
+# WHY COMPRESSION, AND WHY NOT A MOVE. The first attempt quarantined with `mv` into a directory on
+# the same volume: measured on this machine, ~/.estate/state and ~/Documents/code are both on
+# /dev/disk1s1, so `mv` is a RENAME -- it frees zero bytes and the reclaimer would still not
+# reclaim. Measured on the real 150M cargo tree: tar+gzip -1 gives 38M in 20s, a 4x reduction, and
+# the freed bytes are real because the archive is a different, smaller set of bytes. So the
+# quarantine holds a COMPRESSED ARCHIVE, and the space comes back at once instead of at prune time.
+#
+# The judgement is still an inference -- a filesystem cannot say whether a tree is abandoned or
+# merely quiet. What changed is that the inference is now UNDOABLE: the bytes are in the archive,
+# hashed, and restorable by one command, so the honest edge is "a mistake has a window measured in
+# days to be noticed and put back" rather than "the tree is gone".
+ORPHAN_MIN_DAYS="${DISK_CLEANUP_ORPHAN_MIN_DAYS:-2}"
+# THE SIZE FLOOR. A tree under this size is not worth a reclaim: the churn of archiving and
+# restoring it is bigger than the bytes it frees, and the phase would spend its budget on noise.
+# The shipped floor is 100M (measured against the 2390M argon-sync tree that actually happened).
+# It is a knob like the others because the floor is a judgement about a volume, and a test that
+# has to write 100M to prove a 100M floor is a gate nobody runs.
+ORPHAN_MIN_MB="${DISK_CLEANUP_ORPHAN_MIN_MB:-100}"
+PRUNE_QUIET_DAYS="${DISK_CLEANUP_PRUNE_QUIET_DAYS:-7}"
+QUAR_MB="${DISK_CLEANUP_QUARANTINE_MB:-8192}"
+COMPRESS_S="${DISK_CLEANUP_COMPRESS_S:-60}"
+# THE HEADROOM AN ARCHIVE NEEDS BEFORE IT STARTS. The archive is written while the original tree
+# is still on the volume, so both are held at once; a reclaimer that fills the disk in order to
+# archive the disk is the opposite of the job. Measured on the real 150M cargo tree: tar+gzip -1
+# gives 38M, a 4x reduction, so 40% of the tree plus a reserve is a measured floor, not a guess.
+# Below it the tree is left exactly where it is and the reason is printed.
+ARCHIVE_MIN_FREE_PCT="${DISK_CLEANUP_ARCHIVE_MIN_FREE_PCT:-40}"
+ARCHIVE_MIN_FREE_RESERVE_MB="${DISK_CLEANUP_ARCHIVE_MIN_FREE_RESERVE_MB:-64}"
+# THE FAULT SEAM (tests only, off by default). DISK_CLEANUP_ARCHIVE_FAULT breaks the archive on
+# purpose, so the order -- VERIFY BEFORE THE ORIGINAL IS REMOVED -- can be falsified instead of
+# assumed. corrupt: the archive is truncated. missing: the archive is deleted. extra: a file
+# appears in the tree after the manifest was written, so the archive holds more than the manifest
+# describes. slow: the compression outruns its budget and is killed. Every one of them must leave
+# the tree exactly where it was.
+ARCHIVE_FAULT="${DISK_CLEANUP_ARCHIVE_FAULT:-none}"
+QUAR_ROOT="${DISK_CLEANUP_QUARANTINE-$HOME/.estate/state/disk-quarantine}"
+claim_worktrees() { git -C "$HOME/Documents/code/idp" worktree list 2>/dev/null | awk 'NR>1 {print $1}'; }
+inside_claimed_worktree() {
+  local p=$1 wt
+  for wt in $(claim_worktrees); do
+    case "$p" in "$wt"|"$wt"/*) return 0;; esac
+  done
+  return 1
+}
+orphan_candidates() {
+  local root
+  for root in "$HOME/Documents/code" "$HOME/code"; do
+    [ -d "$root" ] || continue
+    find "$root" -maxdepth 4 -type d \
+         \( -name rustup -o -name cargo -o -name toolchains \
+            -o -name '*copy-conflict*' -o -name '*backup-2026*' -o -name '*conflict-2026*' \) \
+         -not -path '*/.git/*' -not -path "$QUAR_ROOT/*" 2>/dev/null
+  done | sort -u
+}
+# A manifest is what makes a restore possible and a loss provable: path, size, mode, mtime and a
+# sha256 per file, written and fsync'd BEFORE anything moves. A manifest that does not exist yet is
+# not a restore record, so nothing else happens.
+write_manifest() {
+  local src=$1 man=$2 sz=$3
+  python3 - "$src" "$man" "$sz" <<'PY' || return 1
+import hashlib, json, os, sys, time
+src, man, sz = sys.argv[1], sys.argv[2], sys.argv[3]
+files, total, skipped = [], 0, 0
+# HARD LINKS: a second name for a file already in the tree is recorded with the first name as its
+# `linkname`, exactly as the archiver will store it. Without this the restore cannot tell a
+# hard-link member (which carries no bytes) from a regular one, and tarfile refuses to extract a
+# link member at all ("cannot extract (sym)link as file object").
+FIRST_NAME = {}
+for root, dirs, names in os.walk(src):
+    dirs.sort()
+    for nm in sorted(names):
+        p = os.path.join(root, nm)
+        rel = os.path.relpath(p, src)
+        try:
+            st = os.lstat(p)
+            if os.path.islink(p):
+                files.append({"rel": rel, "type": "symlink", "target": os.readlink(p)})
+                continue
+            if not os.path.isfile(p):
+                files.append({"rel": rel, "type": "special"}); skipped += 1; continue
+            h = hashlib.sha256()
+            with open(p, 'rb') as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b''):
+                    h.update(chunk)
+            entry = {"rel": rel, "type": "file", "size": st.st_size,
+                     "mode": oct(st.st_mode & 0o777), "sha256": h.hexdigest()}
+            # (st_dev, st_ino) is the file's identity: the same pair twice is one file with two
+            # names, so the second name records the first as its link target.
+            ident = (st.st_dev, st.st_ino)
+            if st.st_nlink > 1:
+                if ident in FIRST_NAME:
+                    entry["linkname_rel"] = FIRST_NAME[ident]
+                else:
+                    FIRST_NAME[ident] = rel
+            files.append(entry)
+            total += st.st_size
+        except OSError as e:
+            files.append({"rel": rel, "type": "unreadable", "error": str(e)}); skipped += 1
+rec = {"src": src, "root": os.path.basename(src.rstrip("/")),
+       "at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+       "size_mb": int(sz), "file_count": len(files), "bytes": total, "skipped": skipped,
+       "files": files}
+os.makedirs(os.path.dirname(man), exist_ok=True)
+tmp = man + ".tmp"
+with open(tmp, 'w') as fh:
+    json.dump(rec, fh, indent=1); fh.flush(); os.fsync(fh.fileno())
+os.replace(tmp, man)
+print(f"    manifest {len(files)} files, {total >> 20}M, sha256 each -> {man}")
+PY
+}
+# The archive must PROVE it holds what the manifest says before the original is touched: gzip
+# integrity, the same set of files, and the same total bytes. A mismatch aborts the reclaim and
+# leaves the tree exactly where it was.
+#
+# HARD LINKS. bsdtar stores a second name for a file already in the archive as a link entry that
+# carries no bytes of its own, so counting only the regular members under-counts a tree that is
+# perfectly whole. A link member therefore counts the size of the member it points at -- the same
+# bytes the manifest recorded for it -- and the comparison stays exact.
+verify_archive() {
+  local arc=$1 man=$2
+  gzip -t "$arc" 2>/dev/null || { echo "    archive failed its gzip integrity check" >&2; return 1; }
+  python3 - "$arc" "$man" <<'PY' || return 1
+import json, sys, tarfile
+arc, man = sys.argv[1], sys.argv[2]
+rec = json.load(open(man))
+want = {f["rel"] for f in rec["files"] if f.get("type") == "file"}
+known = want | {f["rel"] for f in rec["files"] if f.get("type") in ("unreadable", "special")}
+root = rec.get("root") or ""
+def rel(name):
+    # The archive holds the tree under its own name, so every member's first path component is
+    # the tree root and the rest is the path the manifest recorded. A LINK member's linkname is
+    # not always written with that root in front of it, so a name that does not start with the
+    # root is taken as already relative -- stripping its first component anyway would turn
+    # "toolchains/blob" into "blob" and the hard link would be counted as zero bytes.
+    if root:
+        if name.startswith(root + "/"):
+            return name[len(root) + 1:]
+        return name
+    return name.split("/", 1)[1] if "/" in name else ""
+with tarfile.open(arc, "r:gz") as tf:
+    members = tf.getmembers()
+    sizes, links = {}, {}
+    for m in members:
+        r = rel(m.name)
+        if m.islnk():
+            links[r] = rel(m.linkname)
+        elif m.isreg():
+            sizes[r] = m.size
+    for r in list(links):
+        t, seen = links[r], set()
+        while t in links and t not in seen:
+            seen.add(t); t = links[t]
+        sizes[r] = sizes.get(t, 0)
+missing = want - set(sizes)
+if missing:
+    print(f"    archive is missing {len(missing)} file(s) the manifest lists, e.g. {sorted(missing)[:3]}", file=sys.stderr)
+    sys.exit(1)
+extra = set(sizes) - known
+if extra:
+    print(f"    archive holds {len(extra)} file(s) the manifest does not describe, e.g. {sorted(extra)[:3]}", file=sys.stderr)
+    sys.exit(1)
+got_bytes = sum(sizes[r] for r in want)
+if got_bytes != rec["bytes"]:
+    print(f"    archive holds {got_bytes} bytes, the manifest says {rec['bytes']}", file=sys.stderr)
+    sys.exit(1)
+print(f"    archive verified: {len(want)} files, {got_bytes >> 20}M, matching the manifest")
+PY
+}
+# Quarantine a candidate: manifest -> archive -> verify -> remove the original. The original is the
+# LAST thing to go, and only after the archive has proved it holds the bytes.
+quarantine_tree() {
+  local src=$1 sz=$2 stamp dest man arc need_k have_k
+  # THE HEADROOM, BEFORE ANYTHING IS WRITTEN. The archive lands on the same volume as the tree,
+  # so for a while the volume holds both. If it cannot hold both, the tree is left alone.
+  need_k=$(( (sz * 1024 * ARCHIVE_MIN_FREE_PCT) / 100 + ARCHIVE_MIN_FREE_RESERVE_MB * 1024 ))
+  have_k=$(free_k 2>/dev/null); have_k=${have_k:-0}
+  if [ "$have_k" -lt "$need_k" ]; then
+    echo "    not enough free space to archive it safely ($((have_k / 1024))M free, needs about $((need_k / 1024))M): the tree stays where it is" >&2
+    return 1
+  fi
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  dest="$QUAR_ROOT/$stamp"
+  man="$dest/manifest.json"
+  arc="$dest/tree.tar.gz"
+  mkdir -p "$dest" || return 1
+  write_manifest "$src" "$man" "$sz" || { rm -rf "$dest"; return 1; }
+  # THE FAULT SEAM. See ARCHIVE_FAULT above: the archive is broken on purpose so the order
+  # (verify, THEN remove) can be falsified. The `extra` fault adds a file to the tree after the
+  # manifest was written, so the archive holds a file the manifest does not describe.
+  [ "$ARCHIVE_FAULT" = "extra" ] && : > "$src/.quarantine-fault-extra"
+  # tar preserves the tree's own name inside the archive, so a restore puts it back at the same
+  # path. pipefail: a tar that fails half way must not be hidden by gzip's success -- the verify
+  # below is the backstop, but the pipeline has to say so too. The compression is BOUNDED: a tree
+  # too big for the budget is left alone, not half-archived.
+  # COPYFILE_DISABLE=1: bsdtar on macOS otherwise emits AppleDouble sidecars (`._name`) for every
+  # file carrying extended attributes, and those members exist ONLY inside the archive. A tree that
+  # is perfectly whole then fails verification with thousands of "file(s) the manifest does not
+  # describe" -- MEASURED on the live argon-sync cargo tree: 3676 real files, 4926 phantom members.
+  # The fix belongs in the archiver (archive what is on disk), never in the verifier: a verifier
+  # that ignores unknown members cannot notice a real extra one.
+  if ! COPYFILE_DISABLE=1 tmo "$COMPRESS_S" bash -c 'set -o pipefail; if [ "$3" = slow ]; then sleep 5; fi; cd "$(dirname "$1")" && COPYFILE_DISABLE=1 tar cf - "$(basename "$1")" | gzip -1 > "$2"' _ "$src" "$arc" "$ARCHIVE_FAULT"; then
+    echo "    could not archive it within ${COMPRESS_S}s: the tree stays where it is" >&2
+    rm -rf "$dest"; return 1
+  fi
+  case "$ARCHIVE_FAULT" in
+    corrupt) : > "$arc" ;;
+    missing) rm -f "$arc" ;;
+  esac
+  if ! verify_archive "$arc" "$man"; then
+    echo "    the archive did not verify against the manifest: the tree stays where it is" >&2
+    rm -rf "$dest"; return 1
+  fi
+  # The manifest is updated with the archive's own path and hash, so a restore knows where the
+  # bytes are AND can prove the archive is the one that was made.
+  python3 - "$man" "$arc" <<'PY' || { rm -rf "$dest"; return 1; }
+import hashlib, json, os, sys
+man, arc = sys.argv[1], sys.argv[2]
+h = hashlib.sha256()
+with open(arc, "rb") as fh:
+    for chunk in iter(lambda: fh.read(1 << 20), b""):
+        h.update(chunk)
+rec = json.load(open(man)); rec["archive"] = arc
+rec["archive_bytes"] = os.path.getsize(arc)
+rec["archive_sha256"] = h.hexdigest()
+tmp = man + ".tmp"
+with open(tmp, "w") as fh:
+    json.dump(rec, fh, indent=1); fh.flush(); os.fsync(fh.fileno())
+os.replace(tmp, man)
+PY
+  if ! tmo "$DELETE_S" rm -rf "$src" 2>/dev/null; then
+    echo "    could not remove the original: the archive still holds the bytes" >&2
+    return 1
+  fi
+  local arc_mb; arc_mb=$(size_m "$arc")
+  echo "  quarantined  ${sz}M  $src"
+  echo "               archive ${arc_mb}M, net +$((sz - arc_mb))M, restorable: disk-cleanup.sh --restore $stamp"
+}
+restore_quarantine() {
+  local stamp=$1
+  local man="$QUAR_ROOT/$stamp/manifest.json"
+  if [ ! -f "$man" ]; then echo "no quarantine run '$stamp' under $QUAR_ROOT" >&2; return 2; fi
+  python3 - "$man" "$QUAR_ROOT/$stamp" <<'PY' || return 2
+import hashlib, json, os, shutil, sys, tarfile
+man, rundir = sys.argv[1], sys.argv[2]
+rec = json.load(open(man))
+arc = rec.get("archive") or os.path.join(rundir, "tree.tar.gz")
+src = rec["src"]
+if not os.path.exists(arc):
+    print(f"no archive for run '{os.path.basename(rundir)}'"); sys.exit(2)
+# THE ARCHIVE IS HASH-CHECKED BEFORE IT IS UNPACKED. The manifest recorded the hash of the
+# archive that was verified when the tree was quarantined, so a truncated or tampered archive is
+# refused instead of being unpacked over anything.
+want_arc = rec.get("archive_sha256")
+if want_arc:
+    h = hashlib.sha256()
+    with open(arc, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != want_arc:
+        print(f"the archive does not match the hash the manifest recorded: {arc}"); sys.exit(2)
+work = os.path.join(rundir, "extracted")
+# BOUNDED RESTORE (measured 2026-11-08: extractall of 3676 files exceeded a door's 100s ceiling).
+# A door runs this under a hard time ceiling, so the restore must not need one unbounded step to
+# reach its first copied file. Members are read ONE AT A TIME, straight out of the archive, in
+# manifest order: a run that is killed part-way has still restored a whole prefix of files (each
+# hash-checked on the way in), and a re-run finishes the rest because a restore never overwrites.
+tf = None
+try:
+    # STREAMED, NOT SEEKED (root cause, measured 2026-11-08). In "r:gz" mode both getmembers()
+    # and extractfile() re-read the gzip stream from its start, so indexing plus N per-file
+    # extractions decompressed this 37M archive dozens of times: 13 of 3676 files were restored
+    # per 100s door run. "r|gz" reads the members ONCE, forward, in the order the archiver wrote
+    # them -- and the manifest is written in that same order, so one pass serves every file.
+    # Python before 3.12 has no extraction filter; the archive is hash-checked above, and no
+    # member is extracted to a path derived from the archive -- only by manifest name -- so
+    # there is nothing for a filter to sanitise here.
+    tf = tarfile.open(arc, "r|gz")
+except Exception as e:
+    print(f"the archive could not be opened: {e}"); sys.exit(2)
+
+# ONE FORWARD PASS OVER THE ARCHIVE, and the manifest is the index into it. A per-file lookup into
+# a compressed tar cannot be cheap: "r:gz" re-reads the stream from its start for every
+# getmember()/extractfile() (measured 2026-11-08: 13 of 3676 files per 100s door run, and an
+# on-disk index that made 3643 files spuriously "differ"), and "r|gz" is forward-only so a
+# per-file scan silently skips members it has already consumed. So the loop is inverted: members
+# arrive once, in archive order, and each is matched against the manifest by name.
+root = rec.get("root") or os.path.basename(src.rstrip("/"))
+want = {}
+for f in rec.get("files", []):
+    if f.get("type") == "file":
+        want["/".join([root, f["rel"]])] = f
+restored = skipped = diff = 0
+seen = set()
+# Only the members some link in this manifest points at can ever be needed twice, and each is
+# dropped once its last link has used it -- so the held set stays small instead of being a copy of
+# the tree.
+NEEDED_BY = {}
+for _f in rec.get("files", []):
+    _ln = _f.get("linkname_rel")
+    if _ln:
+        _m = "/".join([root, _ln])
+        NEEDED_BY[_m] = NEEDED_BY.get(_m, 0) + 1
+HELD = {}
+for m in tf:
+    f = want.get(m.name)
+    if f is None:
+        continue
+    seen.add(m.name)
+    d = os.path.join(src, f["rel"])
+    # lexists, not exists: a broken symlink at the destination is still a path somebody put
+    # there, and a restore writes only where NOTHING is.
+    if os.path.lexists(d):
+        h = hashlib.sha256()
+        try:
+            with open(d, 'rb') as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b''):
+                    h.update(chunk)
+            same = h.hexdigest() == f["sha256"]
+        except OSError:
+            same = False
+        print(f"  {'ON-DISK-SAME' if same else 'ON-DISK-DIFFERS'}  {d}")
+        skipped += 1; diff += (0 if same else 1)
+        continue
+    # A HARD LINK IS A MEMBER WITH NO BYTES OF ITS OWN: bsdtar writes it as a link to the member
+    # already in the archive, and extractfile() refuses a link member outright ("cannot extract
+    # (sym)link as file object"). Its content is its target's content. A forward-only stream
+    # cannot go back for that target, so the bytes of every manifest member are held in memory as
+    # it passes (HELD) and a link is satisfied from there. Bounded by one tree's worth of bytes
+    # held one file at a time, and only for the tree being restored.
+    if m.islnk():
+        # The archive names the target its own way; the manifest names it tree-relative. Prefer the
+        # manifest's record, and fall back to whatever name the archiver used.
+        tname = m.linkname
+        want_t = "/".join([root, f["linkname_rel"]]) if f.get("linkname_rel") else tname
+        blob = HELD.get(want_t) if HELD.get(want_t) is not None else HELD.get(tname)
+        if blob is None:
+            print(f"  MISSING-UNRECOVERABLE  {d}  (its link target has no bytes in this archive)")
+            diff += 1; continue
+        payload = blob
+        h = hashlib.sha256(payload)
+        for _k in {want_t, tname}:
+            if NEEDED_BY.get(_k):
+                NEEDED_BY[_k] -= 1
+                if NEEDED_BY[_k] <= 0:
+                    HELD.pop(_k, None)
+    else:
+        src_f = tf.extractfile(m)
+        if src_f is None:
+            print(f"  MISSING-UNRECOVERABLE  {d}  (the archive has no bytes for this path)")
+            diff += 1; continue
+        payload = src_f.read()
+        h = hashlib.sha256(payload)
+        if NEEDED_BY.get(m.name):
+            HELD[m.name] = payload
+    os.makedirs(os.path.dirname(d) or ".", exist_ok=True)
+    with open(d, "wb") as out:
+        out.write(payload)
+    try:
+        os.utime(d, (m.mtime, m.mtime))
+    except OSError:
+        pass
+    # The manifest is the oracle: the bytes written must hash to what was recorded.
+    if h.hexdigest() == f["sha256"]:
+        restored += 1
+    else:
+        print(f"  MISSING-PARTIAL  {d}  (restored, but the hash does not match the manifest)")
+        diff += 1
+
+tf.close()
+# A manifest path the archive never yielded: named, never assumed absent-so-fine.
+for name, f in want.items():
+    if name not in seen:
+        d = os.path.join(src, f["rel"])
+        print(f"  MISSING-UNRECOVERABLE  {d}  (the archive has no member for this path)")
+        diff += 1
+
+# Symlinks are not file members with bytes of their own: recreate them by name, never overwriting.
+for f in rec.get("files", []):
+    if f.get("type") != "symlink":
+        continue
+    d = os.path.join(src, f["rel"])
+    if os.path.lexists(d):
+        print(f"  ON-DISK-SAME  {d}  (the link is already there; a restore never overwrites)")
+        skipped += 1; continue
+    os.makedirs(os.path.dirname(d) or ".", exist_ok=True)
+    try:
+        os.symlink(f["target"], d); restored += 1
+    except OSError as e:
+        print(f"  MISSING-PARTIAL  {d}  (could not recreate the link: {e})"); diff += 1
+
+print(f"restored {restored} file(s); {skipped} already present (not overwritten); {diff} differ")
+try:
+    tf.close()
+except Exception:
+    pass
+# NOTHING WAS UNPACKED TO A SCRATCH TREE: members are streamed out of the archive one at a time,
+# so the volume never holds an uncompressed copy of the quarantined tree. An `extracted` dir left
+# by an older restore (the pre-2026-11-08 shape) is removed here, because its whole point was to
+# be disposable and leaving it would double the space the quarantine was for.
+try:
+    if os.path.isdir(work):
+        shutil.rmtree(work)
+except OSError as e:
+    print(f"note: the scratch copy at {work} could not be removed ({e})")
+print(f"the archive is still in the quarantine ({arc}); remove the run when you no longer need it")
+sys.exit(1 if diff else 0)
+PY
+}
+# The quarantine is bounded, or it becomes the new leak. Oldest-first, and only runs quiet for
+# PRUNE_QUIET_DAYS: that window is the whole safety margin of an inference-based reclaimer, and it
+# is the number a reader should judge. A run that is still inside the window is SHELTERED, and
+# saying so is the point: a reader can see that the bytes are still there.
+prune_quarantine() {
+  local used run
+  [ -d "$QUAR_ROOT" ] || return 0
+  used=$(size_m "$QUAR_ROOT")
+  [ "$used" -gt "$QUAR_MB" ] || return 0
+  echo "quarantine budget ${QUAR_MB}M exceeded (${used}M): pruning runs quiet for ${PRUNE_QUIET_DAYS}d, oldest first"
+  for run in $(ls -1 "$QUAR_ROOT" 2>/dev/null | sort); do
+    [ "$used" -gt "$QUAR_MB" ] || break
+    [ -f "$QUAR_ROOT/$run/manifest.json" ] || continue
+    if [ -n "$(find "$QUAR_ROOT/$run" -maxdepth 0 -mtime -"$PRUNE_QUIET_DAYS" -print 2>/dev/null)" ]; then
+      echo "  shelter  $run  (younger than ${PRUNE_QUIET_DAYS}d: still restorable)"; continue
+    fi
+    echo "  prune    $run  ($(size_m "$QUAR_ROOT/$run")M, quarantined over ${PRUNE_QUIET_DAYS}d ago)"
+    tmo "$DELETE_S" rm -rf "$QUAR_ROOT/$run" >/dev/null 2>&1
+    used=$(size_m "$QUAR_ROOT")
+  done
+}
+reclaim_orphan_trees() {
+  local p sz age_days keep_why repo live_rustup live_cargo
+  live_rustup="${RUSTUP_HOME:-$HOME/.rustup}"
+  live_cargo="${CARGO_HOME:-$HOME/.cargo}"
+  echo "measured reclaim (orphaned duplicate toolchain under checkouts; quarantined, never deleted):"
+  # NOT A PIPELINE: `cmd | while read` runs the body in a subshell, so `budget_hit=1` set inside it
+  # never reached the caller and the run reported success (exit 0) after skipping work for want
+  # of budget. The loop reads from a process substitution instead, so the flag survives and the
+  # exit code says the run was unfinished.
+  while IFS= read -r p; do
+    [ -d "$p" ] || continue
+    case "$p" in "$live_rustup"|"$live_rustup"/*|"$live_cargo"|"$live_cargo"/*) continue;; esac
+    case "$p" in "$HOME/.rustup"*|"$HOME/.nvm"*|"$HOME/.cache/estate-tools"*) continue;; esac
+    sz=$(size_m "$p")
+    [ "$sz" -ge "$ORPHAN_MIN_MB" ] || continue
+    age_days=$(( ($(date +%s) - $(stat -f %m "$p" 2>/dev/null || echo 0)) / 86400 ))
+    keep_why=""
+    if lsof -nP +d "$p" 2>/dev/null | tail -n +2 | grep -q .; then keep_why="a process holds it open"; fi
+    [ -z "$keep_why" ] && inside_claimed_worktree "$p" && keep_why="inside a worktree a live claim covers"
+    if [ -z "$keep_why" ]; then
+      repo=$(git -C "$p" rev-parse --show-toplevel 2>/dev/null)
+      if [ -n "$repo" ]; then
+        # A candidate is a DIRECTORY, and a directory is never itself a tracked path: "git
+        # ls-files --error-unmatch cargo" fails for a directory whose files are all tracked, so
+        # the guard could never fire and a tracked tree would have been quarantined. The
+        # pathspec therefore carries the trailing slash -- "cargo/" matches the files under it.
+        rel_p="${p#$repo/}"
+        if [ "$rel_p" = "$p" ]; then
+          keep_why="git tracks it"
+        elif git -C "$repo" ls-files --error-unmatch -- "$rel_p/" >/dev/null 2>&1; then
+          keep_why="git tracks it"
+        fi
+      fi
+    fi
+    [ -z "$keep_why" ] && [ "$age_days" -lt "$ORPHAN_MIN_DAYS" ] && keep_why="touched ${age_days}d ago (< ${ORPHAN_MIN_DAYS}d)"
+    if [ -n "$keep_why" ]; then echo "  keep     ${sz}M  $p  ($keep_why)"; continue; fi
+    if [ "$APPLY" = 0 ]; then echo "  would    ${sz}M  $p  (${age_days}d old, orphaned duplicate; dry run moves nothing)"; continue; fi
+    # The archive must be able to FINISH inside the budget. A compression killed half way leaves
+    # the tree in place -- safe, but it spends the budget for nothing -- so the gate asks for the
+    # time the archive really needs, and falls back to the floor (the delete plus a margin) when
+    # the budget cannot hold a full-size compression. tmo caps the compression at whatever is
+    # left, so a short budget still gets a bounded attempt.
+    left=$(remaining)
+    need=$(( COMPRESS_S + DELETE_S + 5 ))
+    [ "$left" -lt "$need" ] && need=$(( DELETE_S + 15 ))
+    if [ "$left" -lt "$need" ]; then
+      echo "  SKIP     ${sz}M  $p  (${left}s left of the budget, quarantining it needs about ${need}s: run again)"
+      budget_hit=1; continue
+    fi
+    if ! quarantine_tree "$p" "$sz"; then
+      echo "  KEPT     ${sz}M  $p  (could not quarantine it safely: no archive, or the archive did not verify against the manifest, so it stays)"
+      continue
+    fi
+  done < <(orphan_candidates)
+  echo "measured reclaim: done"
+}
+if [ "${1:-}" = "--restore" ]; then shift; restore_quarantine "${1:?usage: disk-cleanup.sh --restore <stamp>}"; exit $?; fi
+if [ "$INCREMENTAL" != 1 ]; then prune_quarantine; reclaim_orphan_trees; fi
+
 # WHERE THE SPACE IS (2026-10-20). The list above is fixed, so on 2026-10-19 the log read "nothing
 # left to free" at 249M free while 6.3G of Chrome clones, an 8.6G staged macOS update and 0.8G of
 # ~/.estate logs and ledgers sat outside it -- the owner could not tell from the log what to decide
