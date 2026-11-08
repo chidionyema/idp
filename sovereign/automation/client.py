@@ -1,4 +1,5 @@
 """One gateway-normalized Temporal client for CLI/MCP/founder/voice."""
+
 from __future__ import annotations
 
 import os
@@ -18,11 +19,17 @@ async def start(request: dict[str, Any], release: dict[str, str]) -> dict[str, A
     plan = compile_request(request, release)
     client = await get_client()
     handle = await client.start_workflow(
-        "EstateAutomationWorkflowV1", plan, id=plan["workflow_id"],
+        "EstateAutomationWorkflowV1",
+        plan,
+        id=plan["workflow_id"],
         task_queue=config.TEMPORAL_TASK_QUEUE,
     )
-    return {"workflow_id": plan["workflow_id"], "run_id": handle.result_run_id,
-            "plan_hash": plan["plan_hash"], "status": "started"}
+    return {
+        "workflow_id": plan["workflow_id"],
+        "run_id": handle.result_run_id,
+        "plan_hash": plan["plan_hash"],
+        "status": "started",
+    }
 
 
 async def state(workflow_id: str) -> dict[str, Any]:
@@ -30,8 +37,8 @@ async def state(workflow_id: str) -> dict[str, Any]:
     handle = client.get_workflow_handle(workflow_id)
     try:
         return await handle.query("state")
-    except Exception:
+    except Exception as err:
         result = await handle.result()
         if not isinstance(result, dict):
-            raise TypeError("unreadable automation receipt")
+            raise TypeError("unreadable automation receipt") from err
         return result
