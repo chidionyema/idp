@@ -1,0 +1,53 @@
+description: >
+  The 13-of-14 estate-doors outage (#7334) is not a repairable TLS edge. It is
+  substrate collapse: the retired OKE cluster (ARM 4 OCPU / 24 GB) that served
+  otto / api / auth / identity / memory is gone, and the only surviving compute
+  is a single VM.Standard.E2.1.Micro (1 OCPU / 1 GB) in AD-2. That shape is
+  physically incapable of hosting the down services, so "restore the doors" is a
+  re-provision, not a config fix.
+
+hypotheses:
+  - id: substrate-collapse
+    claim: the down doors lost their compute because OKE was retired and no replacement host holds the capacity
+    verdict: CONFIRMED
+  - id: tls-edge-only
+    claim: the TLS EOF on 13 doors is a repairable network/TLS misconfiguration on an otherwise-capable substrate
+    verdict: REFUTED
+  - id: capacity-present-elsewhere
+    claim: a viable zero-new-cost host (ARM 4 OCPU / 24 GB) exists somewhere in the tenancy and only needs pointing at
+    verdict: REFUTED (exactly one instance, E2.1.Micro, 1 GB)
+
+evidence:
+  - command: "bin/dof-gate --lease"
+    output: "L2 repair-only, Genesis-Resolves: estate-doors, open_incidents: estate-doors#7334, otto#7333"
+    exit: 3
+  - command: "oci --region uk-london-1 compute instance list -c <estate compartment> --all"
+    output: "estate-recovery | VM.Standard.E2.1.Micro | RUNNING | AD-2 (1 OCPU / 1 GB)"
+    exit: 0
+  - command: "bin/idp-cloud cluster list"
+    output: "(empty - no OKE clusters)"
+    exit: 0
+  - command: "bin/idp-cloud cluster nodepools"
+    output: "(empty - no node pools)"
+    exit: 0
+  - command: "bin/idp-estate-homes --no-file"
+    output: "13 of 14 doors TLS EOF / connection reset; only llm answered HTTP 200"
+  - memory_door: "_ssl.c:1129 EOF - the memory/continuity service is itself a victim of the same outage"
+
+related_issues:
+  - "7334 [lane] estate-doors: a lane is down"
+  - "7333 [lane] otto: a lane is down"
+  - "7800 fix(dof): scope the freeze - BLOCKED_BY_TRUSTED_BASE, secure patch a6cbdd4d"
+  - "7735 ARM/k3s PR (source manifests, not evidence of a running control plane)"
+
+in_flight:
+  - "feat/k3s-legion-substrate (HEAD 53a01a9a9) - k3s Legion substrate: estate stack manifests for the Oracle ARM VM"
+  - "fix/recovery-run-command-pagination - fix broken OCI queue pagination"
+  - "lane/router-boot-storm - laptop fallback boots while cloud is down"
+
+next_action: >
+  Re-provision a viable free-tier substrate (the k3s-legion-substrate lane targets
+  the Oracle ARM VM), then redeploy otto/api/auth/identity/memory onto it and have
+  the trusted base read back the resolution. Record exact source SHA + deployed
+  digest + probe timestamp + independent observer per recovered service, or the
+  closure is BLIND-not-green and refused. Do not restore retired OKE (prohibited).
