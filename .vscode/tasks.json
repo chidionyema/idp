@@ -2,9 +2,9 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "estate: python strict staged",
+      "label": "estate: staged preflight",
       "type": "shell",
-      "command": "${workspaceFolder}/bin/idp-python-strict",
+      "command": "${workspaceFolder}/.githooks/pre-commit",
       "group": {
         "kind": "build",
         "isDefault": true

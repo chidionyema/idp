@@ -173,4 +173,39 @@ if [ -n "$staged_yaml" ]; then
   fi
 fi
 
+# 6. Parse machine-readable config at commit time. These formats fail cheaply
+# and otherwise consume a PR/CI round trip for a missing delimiter.
+staged_config=$(printf '%s\n' "$staged_all" | grep -E '\.(json|toml|plist)$|\.plist\.tmpl$' || true)
+config_files=()
+while IFS= read -r f; do
+  [ -n "$f" ] && [ -f "$f" ] && config_files+=("$f")
+done <<<"$staged_config"
+if [ "${#config_files[@]}" -gt 0 ]; then
+  python3 - "${config_files[@]}" <<'PY'
+import json
+import pathlib
+import plistlib
+import sys
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
+
+for name in sys.argv[1:]:
+    path = pathlib.Path(name)
+    try:
+        if name.endswith(".json"):
+            json.loads(path.read_text())
+        elif name.endswith(".toml"):
+            tomllib.loads(path.read_text())
+        else:
+            plistlib.loads(path.read_bytes())
+    except Exception as exc:
+        print(f"pre-commit: {name}: parse failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+print(f"  config parse: {' '.join(sys.argv[1:])}")
+PY
+fi
+
 exit 0

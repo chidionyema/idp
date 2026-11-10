@@ -84,3 +84,21 @@ def test_an_unused_import_is_refused_before_the_commit_exists(repo: Path) -> Non
     assert r.returncode == 1
     assert "ruff check E9,F,B,S" in r.stderr, r.stderr
     assert staged(repo, "unused.py") == "import json\n\nvalue = 1\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("bad.json", "{"),
+        ("bad.toml", "value = ["),
+        ("bad.plist", "<plist><dict>"),
+    ],
+)
+def test_invalid_config_is_refused_before_the_commit_exists(
+    repo: Path, name: str, body: str
+) -> None:
+    (repo / name).write_text(body)
+    git(repo, "add", name)
+    r = run_hook(repo)
+    assert r.returncode == 1
+    assert f"{name}: parse failed" in r.stderr, r.stderr
