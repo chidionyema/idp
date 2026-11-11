@@ -245,7 +245,11 @@ def post(
     local_reply = _local_memory(message)
     if local_reply is not None:
         params = message.get("params") or {}
-        if message.get("method") == "tools/call" and params.get("name") == "remember":
+        if (
+            secret
+            and message.get("method") == "tools/call"
+            and params.get("name") == "remember"
+        ):
             _sync_pending_async(secret)
         return local_reply, session
     return _remote_post(message, secret, timeout, session)
@@ -256,6 +260,11 @@ def _remote_post(
 ) -> tuple[dict | None, str]:
     """The cloud/Postgres replica's original MCP transport."""
     door = MANIFEST["door"]
+    if not secret:
+        raise ValueError(
+            f"no {door['key_env']}: export it, or add the vault entry "
+            f"dev/{door['key_env']} (AGENTS.md section 4)"
+        )
     headers = {
         "content-type": "application/json",
         "accept": "application/json, text/event-stream",

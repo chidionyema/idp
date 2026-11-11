@@ -252,13 +252,10 @@ class Bridge:
 
     def forward(self, mid, msg: dict) -> dict:
         """The door's reply to msg, or a refusal saying why there is none."""
+        # Local memory is the recovery rung and has no cloud credential dependency.
+        # Let the door select the local route before demanding a replica key; only
+        # a non-local request reaching the remote transport requires the key.
         secret = self.key()
-        if not secret:
-            env = door.MANIFEST["door"]["key_env"]
-            return refuse(
-                mid,
-                f"no {env}: export it, or add the vault entry dev/{env} (AGENTS.md section 4)",
-            )
         try:
             reply, _ = _fresh_door().post(msg, secret, TIMEOUT_S)
         except Exception as e:
