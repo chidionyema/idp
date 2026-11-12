@@ -29,6 +29,16 @@ REFUSE git revert --no-verify abc123
 REFUSE git am --no-verify < patch.mbox
 REFUSE git rebase --no-verify main
 REFUSE git tag --no-verify v1.0.0
+# `-n` is --no-verify on `commit` ALONE. Measured from `git <verb> -h` 2026-11-12:
+# commit -n, --no-verify | cherry-pick -n, --no-commit | revert -n, --no-commit.
+REFUSE git commit -n -m "sneaking past the hook"
+REFUSE git commit -nm "sneaking past the hook"
+REFUSE git commit -nm"sneaking past the hook"
+REFUSE git commit -anm "all and sneaking"
+PASS git cherry-pick -n abc123
+PASS git revert -n abc123
+PASS git cherry-pick --no-commit abc123
+PASS git rebase -n main
 REFUSE git push --no-verify origin lane/x
 REFUSE /usr/bin/git commit --no-verify -m "wip"
 REFUSE git --no-pager commit --no-verify -m "wip"

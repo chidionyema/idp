@@ -33,9 +33,10 @@ no network. The same input always gives the same answer, and anyone can re-deriv
                      # same defect one step later.
 
     HOOK_HOK   := "--no-verify" in argv[HEAD+1:]
-                  | "-n" in argv[HEAD+1:] when the verb is one where git spells
-                    --no-verify as -n (commit, merge, cherry-pick, revert, am).
-                    On `push`, -n is --dry-run and is NOT a bypass.
+                  | "-n" in argv[HEAD+1:] only when the verb is `commit`, the one
+                    verb where git spells --no-verify as -n.
+                    `cherry-pick`/`revert` spell -n as --no-commit, so they are
+                    NOT a bypass; on `push`, -n is --dry-run.
                   # --no-gpg-sign is NOT a bypass: signing is not verification.
 
     PATH_HOK   := an argv token equal to core.hooksPath / core.hookspath
@@ -83,8 +84,18 @@ COMMIT_FAMILY = {
     "push",
 }
 
-# `-n` is a bypass only on the verbs where git spells --no-verify that way.
-NO_VERIFY_SHORT = {"commit", "merge", "cherry-pick", "revert", "am"}
+# `-n` is a bypass ONLY on the verbs where git itself spells --no-verify that way.
+# Measured 2026-11-12 from `git <verb> -h`:
+#   commit       -n, --no-verify
+#   cherry-pick  -n, --no-commit
+#   revert       -n, --no-commit
+#   merge        (no -n short form documented)
+#   am           (no -n short form documented)
+# So `-n` is a bypass on `commit` alone. Treating it as one elsewhere refused
+# `git cherry-pick -n`, which keeps the hooks and is the ordinary way to stage a
+# pick -- a false refusal on correct work is an outage (AGENTS.md section 12), and
+# it bit this very session while landing this file.
+NO_VERIFY_SHORT = {"commit"}
 
 HOOK_HOKS = {"--no-verify"}
 HOOK_PATH_NAMES = {"core.hookspath"}  # compared lowercased
@@ -165,6 +176,18 @@ def _verbs_and_hooks(segment: list[str], head: int) -> tuple[set[str], bool, boo
             skip_next = True
             continue
         if token in HOOK_HOKS:
+            hook_hok = True
+            continue
+        # Short-option cluster: git accepts `-nm "msg"` as `--no-verify -m "msg"`, so a
+        # single-dash token whose cluster contains `n` is the same bypass spelled shorter.
+        # Checked against HOOK_HOK_VERBS so `cherry-pick -n` (--no-commit) is not swept in.
+        if (
+            token.startswith("-")
+            and not token.startswith("--")
+            and len(token) > 2
+            and "n" in token[1:].split("=")[0]
+            and (verbs & NO_VERIFY_SHORT)
+        ):
             hook_hok = True
             continue
         if token.startswith("-c") and len(token) > 2:

@@ -176,3 +176,26 @@ def test_sabotaging_the_matcher_the_other_way_also_turns_it_red(monkeypatch):
     assert misclassified > 0, (
         "the corpus passed with the matcher refusing everything -- false refusals are untested"
     )
+
+
+def test_the_corpus_catches_the_short_flag_bug_that_actually_happened(monkeypatch):
+    """A falsifier aimed at the real defect, not a hypothetical one.
+
+    On 2026-11-12 this gate refused `git cherry-pick -n`, which keeps the hooks:
+    -n is --no-commit on cherry-pick/revert and only --no-verify on commit. The
+    first corpus did not carry the -n short form at all, so it scored a clean 0/45
+    while the bug shipped. Restoring the old verb set must now turn the corpus red.
+    """
+    monkeypatch.setattr(
+        hook_bypass,
+        "NO_VERIFY_SHORT",
+        {"commit", "merge", "cherry-pick", "revert", "am"},
+    )
+    misclassified, details = hook_bypass.classify(_corpus_lines())
+    assert misclassified > 0, (
+        "the corpus cannot see the -n false-refusal regression -- the cases that "
+        "would have caught the 2026-11-12 bug are missing again"
+    )
+    assert any("cherry-pick -n" in d for d in details), (
+        "the regression is caught, but not by the cherry-pick -n case: %r" % (details,)
+    )
