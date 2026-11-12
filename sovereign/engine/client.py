@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import uuid
 from typing import Any, Literal
@@ -17,6 +18,7 @@ from sovereign.engine import fsm
 from sovereign.engine import receipts as receipts_mod
 
 _client: Any = None
+_LOG = logging.getLogger(__name__)
 
 WORKFLOW = "SessionWorkflow"
 
@@ -44,15 +46,26 @@ def _checked_instruction_id(value: str | None, *, by: str) -> str | None:
 
 
 def _instruction_fingerprint(
-    instruction_id: str, *, task: str, runner: str, repo: str | None,
-    by: str, budget: int, critical: bool,
+    instruction_id: str,
+    *,
+    task: str,
+    runner: str,
+    repo: str | None,
+    by: str,
+    budget: int,
+    critical: bool,
 ) -> str:
     # A stable, non-secret description of what this identity was asked to do.
     # A duplicate workflow ID is refused by Temporal, even with a different
     # payload. This digest is retained in Temporal memo for later readback.
     payload = {
-        "instruction_id": instruction_id, "task": task, "runner": runner,
-        "repo": repo, "by": by, "budget": budget, "critical": critical,
+        "instruction_id": instruction_id,
+        "task": task,
+        "runner": runner,
+        "repo": repo,
+        "by": by,
+        "budget": budget,
+        "critical": critical,
     }
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -134,25 +147,57 @@ async def start(
         admission_options["memo"] = {
             "instruction_id": instruction_id,
             "instruction_fingerprint": _instruction_fingerprint(
-                instruction_id, task=task, runner=runner, repo=repo,
-                by=by, budget=budget, critical=bool(critical),
+                instruction_id,
+                task=task,
+                runner=runner,
+                repo=repo,
+                by=by,
+                budget=budget,
+                critical=bool(critical),
             ),
         }
-    await client.start_workflow(
-        WORKFLOW,
-        params,
-        id=session_id,
-        task_queue=config.TEMPORAL_TASK_QUEUE,
-        **admission_options,
-    )
-    # The return is a Temporal server acceptance, NOT worker execution,
-    # successful tests, deployment, or operational yield. AlreadyStarted
-    # propagates: do not turn a conflicting replay into a false success.
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    replayed = False
+    try:
+        await client.start_workflow(
+            WORKFLOW,
+            params,
+            id=session_id,
+            task_queue=config.TEMPORAL_TASK_QUEUE,
+            **admission_options,
+        )
+    except WorkflowAlreadyStartedError as exc:
+        if instruction_id is None:
+            raise
+        # A duplicate response is not proof that this payload was admitted.
+        # Read the existing run's identity and memo before acknowledging a retry.
+        handle = client.get_workflow_handle(session_id, run_id=exc.run_id)
+        async with asyncio.timeout(config.CLIENT_QUERY_TIMEOUT_S):
+            description = await handle.describe()
+            existing_id = await description.memo_value("instruction_id", None)
+            existing_fingerprint = await description.memo_value(
+                "instruction_fingerprint", None
+            )
+        if (
+            existing_id != instruction_id
+            or existing_fingerprint
+            != admission_options["memo"]["instruction_fingerprint"]
+        ):
+            raise ValueError(
+                "instruction_id is already bound to a different or unverifiable request"
+            ) from exc
+        replayed = True
+    # This acknowledges admission or its verified readback, never operational yield.
     if instruction_id is not None:
-        return {
-            "session_id": session_id, "instruction_id": instruction_id,
+        result: dict[str, Any] = {
+            "session_id": session_id,
+            "instruction_id": instruction_id,
             "state": "TEMPORAL_ACCEPTED_UNVERIFIED",
         }
+        if replayed:
+            result["replayed"] = True
+        return result
     return {"session_id": session_id}
 
 
@@ -169,14 +214,14 @@ async def _state_of(handle: Any) -> dict[str, Any] | None:
         # A running workflow's `result()` would only block further, so
         # degrade to "unknown" rather than stacking a second wait.
         return None
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("Temporal state query fallback: %s", type(exc).__name__)
     try:
         result = await asyncio.wait_for(handle.result(), timeout=timeout)
         if isinstance(result, dict):
             return result
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("Temporal result unavailable: %s", type(exc).__name__)
     return None
 
 

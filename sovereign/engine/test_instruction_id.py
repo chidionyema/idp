@@ -3,6 +3,7 @@
 These tests exercise a real asynchronous caller and a fake unique-ID Temporal
 server. They never claim the production Temporal server is reachable.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +16,10 @@ import pytest
 from sovereign.engine import client as engine_client
 
 
+class AlreadyStarted(Exception):
+    run_id = "existing-run"
+
+
 class FakeTemporal:
     def __init__(self) -> None:
         self.accepted: dict[str, tuple] = {}
@@ -24,9 +29,21 @@ class FakeTemporal:
         self.calls.append(dict(kwargs))
         workflow_id = kwargs["id"]
         if workflow_id in self.accepted:
-            raise RuntimeError("Temporal WorkflowExecutionAlreadyStarted: duplicate")
+            raise AlreadyStarted("duplicate")
         self.accepted[workflow_id] = (workflow, params, kwargs)
         return object()
+
+    def get_workflow_handle(self, workflow_id, *, run_id):
+        assert run_id == "existing-run"
+        memo = self.accepted[workflow_id][2]["memo"]
+
+        async def memo_value(key, default=None):
+            return memo.get(key, default)
+
+        async def describe():
+            return types.SimpleNamespace(memo_value=memo_value)
+
+        return types.SimpleNamespace(describe=describe)
 
 
 @pytest.fixture()
@@ -46,6 +63,9 @@ def temporal(monkeypatch):
 
     common.WorkflowIDReusePolicy = Reuse
     monkeypatch.setitem(sys.modules, "temporalio.common", common)
+    errors = types.ModuleType("temporalio.exceptions")
+    errors.WorkflowAlreadyStartedError = AlreadyStarted
+    monkeypatch.setitem(sys.modules, "temporalio.exceptions", errors)
     return fake
 
 
@@ -82,39 +102,61 @@ def test_retry_after_completion_still_cannot_start_second_worker(temporal):
         instruction_id="I-0045",
     )
     asyncio.run(engine_client.start(**args))
-    with pytest.raises(RuntimeError, match="AlreadyStarted"):
-        asyncio.run(engine_client.start(**args))
+    replay = asyncio.run(engine_client.start(**args))
+    assert replay["instruction_id"] == "I-0045"
+    assert replay["replayed"] is True
     assert len(temporal.accepted) == 1
     assert len(temporal.calls) == 2
-    assert all(
-        call["id_reuse_policy"] == "reject-duplicate" for call in temporal.calls
-    )
+    assert all(call["id_reuse_policy"] == "reject-duplicate" for call in temporal.calls)
 
 
 def test_changed_payload_same_id_is_not_a_second_execution(temporal):
-    asyncio.run(engine_client.start(
-        task="first authorized work", instruction_id="GEN-123", by="telegram"
-    ))
-    with pytest.raises(RuntimeError, match="AlreadyStarted"):
-        asyncio.run(engine_client.start(
-            task="different work under the same ID",
-            instruction_id="GEN-123",
-            by="telegram",
-        ))
+    asyncio.run(
+        engine_client.start(
+            task="first authorized work", instruction_id="GEN-123", by="telegram"
+        )
+    )
+    with pytest.raises(
+        ValueError, match="bound to a different or unverifiable request"
+    ):
+        asyncio.run(
+            engine_client.start(
+                task="different work under the same ID",
+                instruction_id="GEN-123",
+                by="telegram",
+            )
+        )
     assert len(temporal.accepted) == 1
     original = temporal.accepted["GEN-123"][1]
     assert original["task"] == "first authorized work"
 
 
-@pytest.mark.parametrize("bad", [
-    "", "A", "AA", "bad/id", "bad id", "ID:001",
-    "x" * 101, "a\nmalicious", None,
-])
+def test_duplicate_without_matching_durable_memo_is_refused(temporal):
+    args = dict(task="real work", by="genesis", instruction_id="INS-00042")
+    asyncio.run(engine_client.start(**args))
+    temporal.accepted["INS-00042"][2]["memo"].pop("instruction_fingerprint")
+    with pytest.raises(ValueError, match="unverifiable request"):
+        asyncio.run(engine_client.start(**args))
+    assert len(temporal.accepted) == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "A",
+        "AA",
+        "bad/id",
+        "bad id",
+        "ID:001",
+        "x" * 101,
+        "a\nmalicious",
+        None,
+    ],
+)
 def test_invalid_instruction_id_never_contacts_temporal(temporal, bad):
     with pytest.raises(ValueError, match="instruction_id"):
-        asyncio.run(engine_client.start(
-            "task", instruction_id=bad, by="founder"
-        ))
+        asyncio.run(engine_client.start("task", instruction_id=bad, by="founder"))
     assert temporal.calls == []
 
 
@@ -127,9 +169,9 @@ def test_founder_and_telegram_cannot_silently_generate_session_id(temporal):
 
 def test_no_empty_instruction_is_accepted(temporal):
     with pytest.raises(ValueError, match="empty task"):
-        asyncio.run(engine_client.start(
-            "", by="founder", instruction_id="INS-EMPTY-001"
-        ))
+        asyncio.run(
+            engine_client.start("", by="founder", instruction_id="INS-EMPTY-001")
+        )
     assert temporal.calls == []
 
 
@@ -143,10 +185,24 @@ def test_legacy_adhoc_sessions_remain_compatible(temporal):
 
 def test_fingerprint_is_payload_sensitive_without_exposing_prompt():
     fingerprint = engine_client._instruction_fingerprint
-    x = fingerprint("INS-42", task="A", by="founder", runner="echo",
-                    repo=None, budget=10, critical=False)
-    y = fingerprint("INS-42", task="B", by="founder", runner="echo",
-                    repo=None, budget=10, critical=False)
+    x = fingerprint(
+        "INS-42",
+        task="A",
+        by="founder",
+        runner="echo",
+        repo=None,
+        budget=10,
+        critical=False,
+    )
+    y = fingerprint(
+        "INS-42",
+        task="B",
+        by="founder",
+        runner="echo",
+        repo=None,
+        budget=10,
+        critical=False,
+    )
     assert x != y
     assert len(x) == 64
     assert "A" not in x

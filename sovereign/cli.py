@@ -779,7 +779,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("start", help="start a session")
     p.add_argument("--task", required=True)
     p.add_argument(
-        "--instruction-id", default=None,
+        "--instruction-id",
+        default=None,
         help="stable, ingress-issued ID; Temporal refuses replay even after completion",
     )
     p.add_argument("--runner", default=config.SB_DEFAULT_RUNNER)
