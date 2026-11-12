@@ -560,7 +560,8 @@ def _spawn(cmd: list[str], log_path: Path, pid_path: Path) -> int:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "a") as log_f:
-        proc = subprocess.Popen(
+        # Both callers construct the executable and argument list internally.
+        proc = subprocess.Popen(  # noqa: S603
             cmd,
             stdout=log_f,
             stderr=subprocess.STDOUT,

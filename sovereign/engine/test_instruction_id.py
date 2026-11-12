@@ -4,6 +4,8 @@ These tests exercise a real asynchronous caller and a fake unique-ID Temporal
 server. They never claim the production Temporal server is reachable.
 """
 
+# Pytest assertions are test checks, never runtime input validation.
+# ruff: noqa: S101
 from __future__ import annotations
 
 import asyncio
