@@ -38,7 +38,9 @@ def verify_proof_1_physical_reality(
     for rel_path in changed_files:
         abs_path = os.path.join(repo_root, rel_path)
         if not os.path.isfile(abs_path):
-            return False, {"error": f"PROOF_1_FAILED: File '{rel_path}' does not exist on disk"}
+            return False, {
+                "error": f"PROOF_1_FAILED: File '{rel_path}' does not exist on disk"
+            }
         with open(abs_path, "rb") as f:
             raw = f.read()
         text_sample = raw.decode("utf-8", errors="ignore")
@@ -62,7 +64,9 @@ def verify_proof_2_boundary_and_gate(
 ) -> Tuple[bool, Dict]:
     for bad in BLACKLISTED_SHAS:
         if commit_sha.startswith(bad):
-            return False, {"error": f"PROOF_2_FAILED: Blacklisted breach commit {commit_sha}"}
+            return False, {
+                "error": f"PROOF_2_FAILED: Blacklisted breach commit {commit_sha}"
+            }
 
     if not changed_files:
         return False, {"error": "PROOF_2_FAILED: Empty file set"}
@@ -123,7 +127,9 @@ def evaluate_three_independent_proofs(
     real_system_ts: int = None,
 ) -> Tuple[bool, Dict]:
     ok1, p1 = verify_proof_1_physical_reality(repo_root, changed_files, expected_hashes)
-    ok2, p2 = verify_proof_2_boundary_and_gate(commit_sha, changed_files, has_founder_seal)
+    ok2, p2 = verify_proof_2_boundary_and_gate(
+        commit_sha, changed_files, has_founder_seal
+    )
     ok3, p3 = verify_proof_3_temporal_clock(claimed_unix_ts, real_system_ts)
 
     all_passed = ok1 and ok2 and ok3
@@ -136,7 +142,9 @@ def evaluate_three_independent_proofs(
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Verify 3 Independent Machine Proofs Locally")
+    parser = argparse.ArgumentParser(
+        description="Verify 3 Independent Machine Proofs Locally"
+    )
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--commit-sha", default="HEAD")
     parser.add_argument("--files", nargs="+", required=True)

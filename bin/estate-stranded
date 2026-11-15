@@ -44,7 +44,9 @@ def git(cwd: str, *args: str) -> tuple[int, str]:
 def worktrees(root: str) -> list[str]:
     """Every worktree path of every repo under root, plus root itself if it is a repo."""
     paths: list[str] = []
-    if os.path.isdir(os.path.join(root, ".git")) or os.path.isfile(os.path.join(root, ".git")):
+    if os.path.isdir(os.path.join(root, ".git")) or os.path.isfile(
+        os.path.join(root, ".git")
+    ):
         repos = [root]
     else:
         repos = sorted(
@@ -59,7 +61,9 @@ def worktrees(root: str) -> list[str]:
             candidates = [repo]
         else:
             candidates = [
-                line[len("worktree ") :] for line in out.splitlines() if line.startswith("worktree ")
+                line[len("worktree ") :]
+                for line in out.splitlines()
+                if line.startswith("worktree ")
             ]
         for path in candidates:
             if path in seen:
@@ -117,9 +121,18 @@ def measure(wt: str, now: int) -> dict | None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="estate-stranded")
     ap.add_argument("--root", default=DEFAULT_ROOT, help="directory of repos to scan")
-    ap.add_argument("--path", default="", help="scan one repo/worktree instead of --root")
-    ap.add_argument("--max-age", type=int, default=THRESHOLD_S, help="seconds before a commit is stranded")
-    ap.add_argument("--now", type=int, default=0, help="epoch override, for the falsifier")
+    ap.add_argument(
+        "--path", default="", help="scan one repo/worktree instead of --root"
+    )
+    ap.add_argument(
+        "--max-age",
+        type=int,
+        default=THRESHOLD_S,
+        help="seconds before a commit is stranded",
+    )
+    ap.add_argument(
+        "--now", type=int, default=0, help="epoch override, for the falsifier"
+    )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
@@ -135,8 +148,10 @@ def main(argv: list[str] | None = None) -> int:
                 rows.append(row)
 
     stranded = [
-        r for r in rows
-        if r.get("oldest_unpushed_age_s", 0) > a.max_age and r.get("unpushed_commits", 0) > 0
+        r
+        for r in rows
+        if r.get("oldest_unpushed_age_s", 0) > a.max_age
+        and r.get("unpushed_commits", 0) > 0
     ]
     errors = [r for r in rows if r.get("error")]
     payload = {
@@ -150,7 +165,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.json:
         print(json.dumps(payload, indent=2))
     else:
-        print(f"estate-stranded: scanned {len(rows)} worktree(s), threshold {a.max_age}s")
+        print(
+            f"estate-stranded: scanned {len(rows)} worktree(s), threshold {a.max_age}s"
+        )
         for r in stranded:
             print(
                 f"  STRANDED {r['branch']} @ {r['head']}  "

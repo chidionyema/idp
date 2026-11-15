@@ -31,13 +31,19 @@ REQUIRED_COLUMNS = ("instruction_id", "payload")
 
 
 def probe(path: str) -> dict:
-    row = {"db": path, "exists": os.path.isfile(path), "tables": [], "verdict": "SDO_ABSENT"}
+    row = {
+        "db": path,
+        "exists": os.path.isfile(path),
+        "tables": [],
+        "verdict": "SDO_ABSENT",
+    }
     if not row["exists"]:
         return row
     try:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         row["tables"] = sorted(
-            r[0] for r in con.execute("select name from sqlite_master where type='table'")
+            r[0]
+            for r in con.execute("select name from sqlite_master where type='table'")
         )
         for table in row["tables"]:
             if table not in EXPECTED:
@@ -56,23 +62,37 @@ def probe(path: str) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="sdo-probe")
-    ap.add_argument("--db", action="append", default=[], help="bus path to probe (repeatable)")
+    ap.add_argument(
+        "--db", action="append", default=[], help="bus path to probe (repeatable)"
+    )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
-    paths = a.db or ([os.environ["SDO_DB"]] if os.environ.get("SDO_DB") else []) + [DECLARED, *CANDIDATES]
+    paths = a.db or ([os.environ["SDO_DB"]] if os.environ.get("SDO_DB") else []) + [
+        DECLARED,
+        *CANDIDATES,
+    ]
     rows = [probe(p) for p in paths]
     available = [r for r in rows if r["verdict"] == "SDO_AVAILABLE"]
-    payload = {"ok": bool(available), "probed": rows, "verdict": "SDO_AVAILABLE" if available else "SDO_ABSENT"}
+    payload = {
+        "ok": bool(available),
+        "probed": rows,
+        "verdict": "SDO_AVAILABLE" if available else "SDO_ABSENT",
+    }
 
     if a.json:
         print(json.dumps(payload, indent=2))
     else:
         print(f"sdo-probe: {'AVAILABLE' if available else 'ABSENT'}")
         for r in rows:
-            print(f"  {r['verdict']:<15} {r['db']}" + (f" tables={','.join(r['tables'])}" if r["tables"] else ""))
+            print(
+                f"  {r['verdict']:<15} {r['db']}"
+                + (f" tables={','.join(r['tables'])}" if r["tables"] else "")
+            )
         if not available:
-            print("  the declared SDO bus does not exist on this machine; do not claim it is in use")
+            print(
+                "  the declared SDO bus does not exist on this machine; do not claim it is in use"
+            )
     return 0 if available else 3
 
 

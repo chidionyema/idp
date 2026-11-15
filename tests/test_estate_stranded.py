@@ -17,7 +17,9 @@ STALE_S = 11 * 60
 
 
 def run(*args, cwd, env=None):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env, check=True)
+    return subprocess.run(
+        args, cwd=cwd, capture_output=True, text=True, env=env, check=True
+    )
 
 
 def repo(tmp_path):

@@ -39,7 +39,9 @@ def test_a_shaped_bus_is_available(tmp_path):
 
 def test_a_database_without_the_table_is_not_available(tmp_path):
     db = tmp_path / "other.db"
-    sqlite3.connect(db).execute("create table unrelated (x integer)").connection.commit()
+    sqlite3.connect(db).execute(
+        "create table unrelated (x integer)"
+    ).connection.commit()
     p = run("--db", str(db))
     assert p.returncode == 3, p.stdout + p.stderr
     assert json.loads(p.stdout)["verdict"] == "SDO_ABSENT"
