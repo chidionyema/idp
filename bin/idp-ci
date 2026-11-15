@@ -750,7 +750,15 @@ if [ "$FAST" = 1 ]; then
   # Locally blind is red. In Actions this job installs no node_modules; portal-app (a required
   # check, run on pull requests) is the compiler there. Scoped by touched(): a diff with no
   # backstage/ file cannot change what tsc reads, and it was 175 s of a pre-push under load.
-  if touched backstage/ bin/idp-backstage-tsc; then (cd "$IDP" && bin/idp-backstage-tsc); rc=$?; else rc=4; fi
+  # tsc reads TypeScript and the package/tsconfig files, not templates or YAML. A backstage diff
+  # that touches only YAML (the OKE template deletions did) cannot change what the compiler sees,
+  # and without node_modules it would otherwise report BLIND for a change tsc never reads.
+  if touched backstage/ bin/idp-backstage-tsc; then
+    ts_files=$(cd "$IDP" && git diff --name-only --diff-filter=d "${IDP_CI_BASE}...HEAD" 2>/dev/null | grep -E '^backstage/.*\.(ts|tsx|json)$' || true)
+    if [ -z "$ts_files" ] && ! touched bin/idp-backstage-tsc; then rc=4
+    else (cd "$IDP" && bin/idp-backstage-tsc); rc=$?
+    fi
+  else rc=4; fi
   if [ $rc = 4 ]; then say "ok    tsc      backstage untouched since $IDP_CI_BASE"
   elif [ $rc = 0 ]; then say "ok    tsc      backstage"
   elif [ $rc = 3 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then say "skip  tsc      backstage (no node_modules in this job; portal-app is the required tsc)"

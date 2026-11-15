@@ -23,8 +23,12 @@ REGISTRY_GATE = ROOT / "bin" / "registry-gate"
 def test_laptop_and_cloud_run_the_same_command():
     pre = PREPUSH.read_text()
     cloud = FAST_GATE.read_text()
-    assert "IDP_CI_FAST=1" in pre and "bin/idp-ci" in pre, "pre-push does not call the shared gate"
-    assert "IDP_CI_FAST=1" in cloud and "bin/idp-ci" in cloud, "fast-gate does not call the shared gate"
+    assert "IDP_CI_FAST=1" in pre and "bin/idp-ci" in pre, (
+        "pre-push does not call the shared gate"
+    )
+    assert "IDP_CI_FAST=1" in cloud and "bin/idp-ci" in cloud, (
+        "fast-gate does not call the shared gate"
+    )
 
 
 def test_the_registry_requirement_is_a_prepush_rung():
