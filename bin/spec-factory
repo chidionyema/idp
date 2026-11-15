@@ -19,6 +19,7 @@ Resolution order:
 
 The wrapper never grants authority: a generated packet is a candidate, not a command.
 """
+
 from __future__ import annotations
 
 import os
@@ -34,8 +35,18 @@ def candidates() -> list[pathlib.Path]:
         out.append(pathlib.Path(explicit))
     argon = os.environ.get("ESTATE_ARGON", "").strip()
     if argon:
-        out.append(pathlib.Path(argon) / "tools" / "estate-spec-factory" / "spec_factory.py")
-    out.append(home / "Documents" / "code" / "argon" / "tools" / "estate-spec-factory" / "spec_factory.py")
+        out.append(
+            pathlib.Path(argon) / "tools" / "estate-spec-factory" / "spec_factory.py"
+        )
+    out.append(
+        home
+        / "Documents"
+        / "code"
+        / "argon"
+        / "tools"
+        / "estate-spec-factory"
+        / "spec_factory.py"
+    )
     return out
 
 
@@ -43,9 +54,16 @@ def main(argv: list[str]) -> int:
     for path in candidates():
         if path.is_file():
             try:
-                os.execv(sys.executable, [sys.executable, str(path), *argv])
-            except OSError as exc:  # pragma: no cover - exec only fails on a broken host
-                print(f"BLIND   spec-factory  cannot execute {path}: {exc}", file=sys.stderr)
+                os.execv(  # noqa: S606 - exec is the point: this process becomes the tool
+                    sys.executable, [sys.executable, str(path), *argv]
+                )
+            except (
+                OSError
+            ) as exc:  # pragma: no cover - exec only fails on a broken host
+                print(
+                    f"BLIND   spec-factory  cannot execute {path}: {exc}",
+                    file=sys.stderr,
+                )
                 return 2
     looked = ", ".join(str(p) for p in candidates())
     print(
