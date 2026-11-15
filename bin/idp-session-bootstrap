@@ -58,7 +58,9 @@ if [ -x "$FLEET" ]; then
     if ! ESTATE_AGENT="$AGENT" timeout 45 "$FLEET" inbox; then
         echo "BLIND   idp-session-bootstrap  fleet inbox unreadable; trying the bus recovery door" >&2
         if command -v estate-execute >/dev/null 2>&1; then
-            timeout 30 estate-execute bus-ensure >/dev/null 2>&1 || true
+            # The executor's ceiling is the one wall-clock bound (ADR 0043); do not add
+            # a second literal timeout inside this step.
+            estate-execute bus-ensure >/dev/null 2>&1 || true
         fi
         if ! ESTATE_AGENT="$AGENT" timeout 45 "$FLEET" inbox; then
             echo "BLIND   idp-session-bootstrap  fleet inbox still unreadable; no messages acknowledged" >&2
