@@ -156,7 +156,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"  STRANDED {r['branch']} @ {r['head']}  "
                 f"unpushed={r['unpushed_commits']} oldest={r['oldest_unpushed_age_s']}s  {r['worktree']}"
             )
-            print(f"    recover: estate-execute lane-submit cwd={r['worktree']} lane=lane/{r['branch']}")
+            # lane-submit defaults the lane to lane/<current branch>; name only the worktree.
+            print(f"    recover: estate-execute lane-submit cwd={r['worktree']}")
         for r in errors:
             print(f"  ERROR {r['worktree']}: {r['error']}")
         if not stranded and not errors:
