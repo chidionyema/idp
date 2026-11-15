@@ -53,7 +53,7 @@ MAX_CLOCK_DRIFT_SECONDS = 300
 def _introduced_lines(repo_root: str, rel_path: str) -> str:
     """The '+' lines of the staged change for rel_path; whole file when nothing is staged."""
     try:
-        diff = subprocess.run(
+        diff = subprocess.run(  # noqa: S603,S607 -- fixed argv, no shell, path is a repo file
             ["git", "diff", "--cached", "--unified=0", "--no-color", "--", rel_path],
             cwd=repo_root,
             capture_output=True,
