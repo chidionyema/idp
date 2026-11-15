@@ -206,12 +206,11 @@
     },
     {
       "context": "scope",
-      "kind": "check",
-      "cmd": [
-        "bin/idp-pr-scope-audit"
+      "kind": "derived",
+      "derived_from": [
+        "bin/idp-pr-scope-audit --live"
       ],
-      "args": [],
-      "paths": null
+      "reason": "bin/idp-pr-scope-audit grades a pull-request TITLE against the paths it touches; the title exists only after the PR opens, so there is nothing to grade at pre-push. It is deterministic given the title, and the agent chooses the title: type(scope) must match the changed paths or the body must enumerate them under co-changes. CI runs --live on the PR; a red scope is a wrong title, not an unproven diff."
     },
     {
       "context": "portal-app",
