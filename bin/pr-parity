@@ -40,8 +40,8 @@ MANIFEST = os.environ.get(
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(  # noqa: S603,S607 -- fixed argv, never a shell string
-        ["git", *args], cwd=ROOT, capture_output=True, text=True
+    return subprocess.run(  # noqa: S603 -- fixed argv, never a shell string
+        ["git", *args], cwd=ROOT, capture_output=True, text=True  # noqa: S607
     ).stdout.strip()
 
 
