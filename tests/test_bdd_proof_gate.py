@@ -661,3 +661,39 @@ def test_live_rerun_github_lookup_failure_keeps_original_refusal(
         ),
     )
     assert rc == 1, err
+
+
+def test_json_mode_accepts_a_node_test_summary() -> None:
+    """node --test is a runner; its own "# pass N" line is counts, not prose.
+
+    Measured 2026-11-15 on a web-only pull request: the gate spoke only pytest and
+    cucumber shapes, so a green `node --test` run (web/tests/*.test.mjs) was refused as
+    "no passing BDD run" -- a guard refusing correct work (AGENTS.md 9 R14).
+    """
+    rc, out, err = run_gate(
+        [],
+        clean_env(),
+        stdin=json.dumps(
+            {
+                "title": "t",
+                "headRefOid": HEAD,
+                "body": proof_body(HEAD, evidence="# pass 3\n# fail 0"),
+            }
+        ),
+    )
+    assert rc == 0, f"rc={rc} out={out} err={err}"
+
+
+def test_json_mode_still_refuses_a_zero_pass_node_summary() -> None:
+    rc, _out, err = run_gate(
+        [],
+        clean_env(),
+        stdin=json.dumps(
+            {
+                "title": "t",
+                "headRefOid": HEAD,
+                "body": proof_body(HEAD, evidence="# pass 0\n# fail 0"),
+            }
+        ),
+    )
+    assert rc == 1, err
