@@ -573,7 +573,7 @@ def test_live_rerun_recovers_same_head_proof_corrected_after_event(
         ["--live"],
         clean_env(
             GITHUB_EVENT_PATH=str(ev),
-            GH_TOKEN="read-only-test-token",
+            GH_TOKEN="read-only-test-token",  # noqa: S106 -- a fake, asserted never to reach a real API
             PATH=f"{bindir}:{os.environ.get('PATH', '')}",
             FAKE_GH_LOG=str(log),
             FAKE_GH_OUT=str(tmp_path / "gh-out.json"),
@@ -601,7 +601,7 @@ def test_live_rerun_never_accepts_changed_head_from_same_pr(tmp_path: Path) -> N
         ["--live"],
         clean_env(
             GITHUB_EVENT_PATH=str(ev),
-            GH_TOKEN="read-only-test-token",
+            GH_TOKEN="read-only-test-token",  # noqa: S106 -- a fake, asserted never to reach a real API
             PATH=f"{bindir}:{os.environ.get('PATH', '')}",
             FAKE_GH_LOG=str(tmp_path / "gh.log"),
             FAKE_GH_OUT=str(tmp_path / "gh-out.json"),
@@ -627,7 +627,7 @@ def test_live_rerun_never_accepts_foreign_pr_proof(tmp_path: Path) -> None:
         ["--live"],
         clean_env(
             GITHUB_EVENT_PATH=str(ev),
-            GH_TOKEN="read-only-test-token",
+            GH_TOKEN="read-only-test-token",  # noqa: S106 -- a fake, asserted never to reach a real API
             PATH=f"{bindir}:{os.environ.get('PATH', '')}",
             FAKE_GH_LOG=str(tmp_path / "gh.log"),
             FAKE_GH_OUT=str(tmp_path / "gh-out.json"),
@@ -654,7 +654,7 @@ def test_live_rerun_github_lookup_failure_keeps_original_refusal(
         ["--live"],
         clean_env(
             GITHUB_EVENT_PATH=str(ev),
-            GH_TOKEN="read-only-test-token",
+            GH_TOKEN="read-only-test-token",  # noqa: S106 -- a fake, asserted never to reach a real API
             PATH=f"{bindir}:{os.environ.get('PATH', '')}",
             FAKE_GH_LOG=str(tmp_path / "gh.log"),
             FAKE_GH_OUT=str(tmp_path / "gh-out.json"),
