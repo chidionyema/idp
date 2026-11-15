@@ -90,7 +90,7 @@ def _post(url: str, headers: Dict[str, str], body: Dict[str, Any],
     last_err: Optional[Exception] = None
     for attempt in range(4):
         box: Dict[str, Any] = {}
-        th = threading.Thread(target=lambda: box.update(_attempt()), daemon=True)
+        th = threading.Thread(target=lambda: box.update({"result": _attempt()}), daemon=True)
         th.start()
         th.join(total)
         if not box:
