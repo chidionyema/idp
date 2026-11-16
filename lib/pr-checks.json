@@ -80,16 +80,12 @@
     },
     {
       "context": "ruff-required",
-      "kind": "check",
-      "cmd": [
-        "bin/idp-ruff"
+      "kind": "derived",
+      "derived_from": [
+        "bin/idp-ruff (pre-push Layer 1c)",
+        "CI ruff-required job"
       ],
-      "args": [],
-      "paths": [
-        "**/*.py",
-        "pyproject.toml",
-        ".ruff.toml"
-      ]
+      "reason": "the pre-push hook already runs ruff (E9,F,B,S + format) on every pushed Python in Layer 1c, using the estate's own pyproject rule set, and CI's ruff-required job runs bin/idp-ruff on the runner that has ruff installed. A wall that repeats it inside idp-ci refuses in images without ruff, which is a fact about the image, not the change (measured 2026-11-15: offline-gate)."
     },
     {
       "context": "test",
