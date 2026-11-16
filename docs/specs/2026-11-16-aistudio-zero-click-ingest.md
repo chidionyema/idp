@@ -76,3 +76,16 @@ reader. The spec records the gap instead of pretending it is closed.
 `.github/workflows/genesis-aistudio-source-intake.yml` stays for the pinned private archive
 (its contract test is unchanged). It is no longer the route for AI Studio app turns: the
 zero-click path above is. The manual export step is what I-8096-REV2 removes.
+
+## Operating status (measured 2026-11-16)
+
+- `https://genesis-founder-surface.pages.dev/health` answers **200**, so the edge host exists.
+- The ingest routes in this lane are **not serving**: they are not on main, and the zero-click
+  capability is therefore `declared`, not `operating` (capability-index shows only the manual
+  `gha-genesis-aistudio-source-intake` workflow for AI Studio).
+- Greenlane could not mint its App token on the runs that judged this lane:
+  `TokenExchangeError: Request failed with status code 401` at the OCI OIDC step (runs
+  43788408501, 43800409549, 43801061008), and #8181 then failed closed. The fix is
+  PR #8182 (SEED App key, no OCI).
+- A partial-flush rule, a dedup rule and a sanitizer that never ran in production are still
+  `declared`; the falsifier proves the code, not the operation.
