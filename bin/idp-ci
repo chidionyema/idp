@@ -777,7 +777,7 @@ if [ "$FAST" = 1 ]; then
     pyn=$(printf '%s' "$pyf" | grep -c .)
     if [ "$pyn" = 0 ]; then say "ok    ruff-fmt no Python in the diff against $IDP_CI_BASE"
     else
-      _rf=$(cd "$IDP" && printf '%s\n' "$pyf" | tr '\n' '\0' | xargs -0 "${RUFF[@]}" format --check 2>&1)
+      _rf=$(cd "$IDP" && printf '%s\n' "$pyf" | tr '\n' '\0' | xargs -0 "${RUFF[@]}" format --check --force-exclude 2>&1)
       if printf '%s' "$_rf" | grep -qE 'Would reformat|error'; then
         say "FAIL  ruff-fmt  the Python this push touches; fix: ruff format <files>"
         printf '%s\n' "$_rf" | head -20 | sed 's/^/      /'; fail=1

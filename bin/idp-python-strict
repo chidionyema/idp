@@ -62,7 +62,7 @@ def staged_python() -> tuple[list[str], set[str]]:
 
 
 def ruff_check(path: str, fix: bool = False) -> bool:
-    cmd = [*RUFF_CMD, "check", "--quiet", "--select", RULES, "--ignore", IGNORE, "--per-file-ignores", PER_FILE, "--", path]
+    cmd = [*RUFF_CMD, "check", "--force-exclude", "--quiet", "--select", RULES, "--ignore", IGNORE, "--per-file-ignores", PER_FILE, "--", path]
     if fix:
         cmd.insert(3, "--fix")
     return (
@@ -76,7 +76,7 @@ def ruff_check(path: str, fix: bool = False) -> bool:
 
 
 def ruff_format(path: str, fix: bool = False) -> bool:
-    cmd = [*RUFF_CMD, "format"]
+    cmd = [*RUFF_CMD, "format", "--force-exclude"]
     if fix:
         cmd.append("--quiet")
     else:
@@ -127,8 +127,8 @@ def main() -> int:
             if f.endswith(".py") and os.path.isfile(f)
         ]
         if range_files:
-            subprocess.run([*RUFF_CMD, "format", "--quiet", "--"] + range_files, check=False)
-            subprocess.run([*RUFF_CMD, "check", "--fix", "--quiet", "--select", RULES, "--ignore", IGNORE, "--per-file-ignores", PER_FILE, "--"] + range_files, check=False)
+            subprocess.run([*RUFF_CMD, "format", "--force-exclude", "--quiet", "--"] + range_files, check=False)
+            subprocess.run([*RUFF_CMD, "check", "--force-exclude", "--fix", "--quiet", "--select", RULES, "--ignore", IGNORE, "--per-file-ignores", PER_FILE, "--"] + range_files, check=False)
     bad = False
     for f in files:
         was = None if f in added else head_copy(f)
