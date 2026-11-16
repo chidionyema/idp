@@ -47376,7 +47376,6 @@
           "--cached",
           "--check",
           "--fix",
-          "--force-exclude",
           "--ignore",
           "--name-only",
           "--per-file-ignores",
