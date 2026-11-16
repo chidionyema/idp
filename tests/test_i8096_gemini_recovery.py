@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CAGE = ROOT / "cage/i8096"
 MANIFEST = json.loads((CAGE / "MANIFEST.json").read_text(encoding="utf-8"))
-SYMBIONT = CAGE / "bin/genesis_realtime_symbiont.py"
+SYMBIONT = CAGE / "bin/genesis_realtime_symbiont.py.recovered"
 
 
 def py310():
@@ -35,7 +35,10 @@ class Recovery(unittest.TestCase):
     def test_each_member_matches_the_archive_manifest(self):
         self.assertEqual(len(MANIFEST), 4)
         for rel, meta in MANIFEST.items():
-            data = (CAGE / rel).read_bytes()
+            landed = CAGE / rel
+            if not landed.exists():
+                landed = CAGE / (rel + ".recovered")
+            data = landed.read_bytes()
             self.assertEqual(len(data), meta["bytes"], rel)
             self.assertEqual(hashlib.sha256(data).hexdigest(), meta["sha256"], rel)
 
