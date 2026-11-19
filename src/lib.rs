@@ -969,3 +969,9 @@ mod tests {
 }
 
 pub mod yield_gate;
+
+pub mod ingress;
+
+pub mod mirror;
+
+pub mod proxy;
