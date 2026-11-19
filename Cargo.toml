@@ -1,0 +1,8 @@
+[package]
+name = "genesis-firewall-omega"
+version = "0.9.0"
+edition = "2021"
+
+[lib]
+name = "genesis_firewall_omega"
+path = "src/lib.rs"
