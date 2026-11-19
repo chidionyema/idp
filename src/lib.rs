@@ -351,6 +351,10 @@ impl Ledger {
         self.recs.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.recs.is_empty()
+    }
+
     pub fn accept(&mut self, r: Obligation) {
         self.recs.insert(r.id.clone(), r);
         assert!(self.conserved());
