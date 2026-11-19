@@ -16,14 +16,5 @@ price_out_per_mtok = 9.0
 context_window = 1048576
 min_output_tokens = 256
 aliases = ["gemini", "vision", "gemini-3.5-flash", "claude-sonnet-tertiary"]
-fallbacks = ["minimax/MiniMax-M3.1-Flash", "deepseek/deepseek-flash", "zai/glm-5.3-flash", "gemini/gemini-2.5-flash", "groq/openai/gpt-oss-120b"]
+fallbacks = ["minimax/MiniMax-M3.1-Flash", "deepseek/deepseek-flash", "zai/glm-5.3-flash", "groq/openai/gpt-oss-120b"]
 
-[[models]]
-id = "gemini-2.5-flash"
-class = "paid"
-price_in_per_mtok = 0.3
-price_out_per_mtok = 2.5
-context_window = 1048576
-min_output_tokens = 256
-aliases = ["gemini-2.5-flash", "claude-haiku-secondary"]
-fallbacks = ["gemini/gemini-3.5-flash", "deepseek/deepseek-flash", "zai/glm-5.3-flash", "groq/openai/gpt-oss-120b"]
