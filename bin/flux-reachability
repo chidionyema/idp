@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""flux-reachability -- merged must mean "Flux will apply it".
+
+Flux reads one root path (clusters/oke in gotk-sync.yaml) and applies the platform folders named
+from there. MEASURED 2026-11-19: 44 of the deployable folders under platform/ are named by nothing
+in that graph, including platform/llm/pennyd and platform/llm/pennyd/deploy. That is how a
+provider fix merged to main while nothing deployed it.
+
+A folder is reachable when its path appears in a Kustomization reachable from the root, or when it
+is listed in catalog/flux-exceptions.txt with a reason (`path  # why`). Anything else is refused.
+
+  UNREACHABLE_PATH  a platform/**/kustomization.yaml that Flux never applies and nobody excused
+
+Usage: bin/flux-reachability [--root DIR] [--self-test]
+"""
+from __future__ import annotations
+
+import argparse
+import pathlib
+import re
+import sys
+
+ROOT = "clusters/oke"
+EXCEPTIONS = "catalog/flux-exceptions.txt"
+
+
+def reachable_paths(root: pathlib.Path) -> set[str]:
+    """Every `path:` a Kustomization in the root tree names, normalised without a leading ./."""
+    paths: set[str] = set()
+    base = root / ROOT
+    if not base.is_dir():
+        return paths
+    for f in base.rglob("*.yaml"):
+        for line in f.read_text(errors="replace").splitlines():
+            m = re.match(r"\s*path:\s*[\"']?([^\"'\s]+)", line)
+            if m:
+                paths.add(m.group(1).lstrip("./").rstrip("/"))
+    return paths
+
+
+def exceptions(root: pathlib.Path) -> set[str]:
+    p = root / EXCEPTIONS
+    if not p.exists():
+        return set()
+    return {
+        ln.split("#")[0].strip().lstrip("./").rstrip("/")
+        for ln in p.read_text().splitlines()
+        if ln.split("#")[0].strip()
+    }
+
+
+def unreachable(root: pathlib.Path) -> list[str]:
+    applied = reachable_paths(root)
+    excused = exceptions(root)
+    findings = []
+    for kust in sorted(root.glob("platform/**/kustomization.yaml")):
+        folder = str(kust.parent.relative_to(root))
+        if folder in applied or folder in excused:
+            continue
+        if any(folder == a or folder.startswith(a + "/") or a.startswith(folder + "/") for a in applied):
+            continue
+        findings.append(f"UNREACHABLE_PATH {folder}: Flux never applies it and no exception names it")
+    return findings
+
+
+def self_test() -> int:
+    import tempfile
+
+    ok = True
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        (root / ROOT / "flux-system").mkdir(parents=True)
+        (root / ROOT / "platform.yaml").write_text(
+            "spec:\n  path: ./platform/a\n---\nspec:\n  path: ./platform/b\n"
+        )
+        for name in ("a", "b", "c"):
+            (root / f"platform/{name}").mkdir(parents=True)
+            (root / f"platform/{name}/kustomization.yaml").write_text("resources: []\n")
+        bad = unreachable(root)
+        ok &= any("platform/c" in f for f in bad)
+        print("unapplied folder  ->", "REFUSED" if bad else "MISSED")
+
+        (root / "catalog").mkdir()
+        (root / EXCEPTIONS).write_text("# deliberately not deployed\nplatform/c  # local overlay only\n")
+        good = unreachable(root)
+        ok &= good == []
+        print("excused folder    ->", "accepted" if not good else f"WRONGLY REFUSED {good}")
+
+        (root / EXCEPTIONS).write_text("")
+        again = unreachable(root)
+        ok &= any("platform/c" in f for f in again)
+        print("excuse removed    ->", "REFUSED" if again else "MISSED")
+    print("ok flux-reachability --self-test" if ok else "FAIL flux-reachability --self-test")
+    return 0 if ok else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--self-test", action="store_true")
+    args = ap.parse_args()
+    if args.self_test:
+        return self_test()
+    findings = unreachable(pathlib.Path(args.root))
+    for line in findings:
+        print(line, file=sys.stderr)
+    if findings:
+        print(f"REFUSED: {len(findings)} folder(s) Flux never applies", file=sys.stderr)
+        return 1
+    print("ok: every platform kustomization is reachable from the Flux root or excused")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
