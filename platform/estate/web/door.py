@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import http.server
 import json
+import socket
 import sys
 import urllib.error
 import urllib.request
@@ -105,7 +106,79 @@ class Door(http.server.BaseHTTPRequestHandler):
         self._handle("DELETE")
 
 
+
+
+def self_test() -> int:
+    """Run the four refusals and the allowed path against a stub app, and print a real summary."""
+    import threading
+    import time
+
+    class Stub(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_a):
+            return
+
+        def do_GET(self):  # noqa: N802
+            body = b"app"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def free_port() -> int:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        return port
+
+    up_port, door_port = free_port(), free_port()
+    up = http.server.ThreadingHTTPServer(("127.0.0.1", up_port), Stub)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+
+    class D(Door):
+        pass
+
+    D.upstream = f"127.0.0.1:{up_port}"
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", door_port), D)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    time.sleep(0.3)
+
+    def call(headers=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{door_port}/app", headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
+                return resp.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    passed = failed = 0
+
+    def check(name, got, want):
+        nonlocal passed, failed
+        if got == want:
+            passed += 1
+        else:
+            failed += 1
+            print(f"FAIL {name}: got {got}, want {want}", file=sys.stderr)
+
+    started = time.monotonic()
+    check("no session refused", call(), 401)
+    tok = net_bind.open_session("SELF-TEST")
+    check("expired refused", call({"Authorization": f"Bearer {net_bind.open_session('SELF-TEST', ttl_s=-1)}"}), 403)
+    check("wrong ticket refused", call({"Authorization": f"Bearer {tok}", "X-Estate-Ticket": "OTHER"}), 403)
+    headers = {"Authorization": f"Bearer {tok}", "X-Estate-Nonce": "selftest-1"}
+    check("bound reaches app", call(headers), 200)
+    check("replay refused", call(headers), 409)
+    elapsed = time.monotonic() - started
+    srv.shutdown()
+    up.shutdown()
+    print(f"{passed} passed, {failed} failed in {elapsed:.2f}s")
+    return 0 if failed == 0 else 1
+
+
 def main() -> int:
+    if "--self-test" in sys.argv:
+        return self_test()
     ap = argparse.ArgumentParser()
     ap.add_argument("--listen", default="127.0.0.1:3081")
     ap.add_argument("--upstream", default="127.0.0.1:3080")
