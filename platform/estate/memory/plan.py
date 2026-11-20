@@ -357,7 +357,11 @@ def _is_plan_bootstrap(tool: str, args) -> bool:
     blob = ""
     if isinstance(args, dict):
         part = (
-            args.get("command") or args.get("cmd") or args.get("script") or args.get("code") or ""
+            args.get("command")
+            or args.get("cmd")
+            or args.get("script")
+            or args.get("code")
+            or ""
         )
         blob = part if isinstance(part, str) else " ".join(map(str, part))
     if not blob and args is not None:
