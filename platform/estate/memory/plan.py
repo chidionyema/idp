@@ -1402,7 +1402,13 @@ def main(argv: list) -> int:
         print(__doc__.split("\n\n")[-1], file=sys.stderr)
         return 2
     try:
-        calls = json.load(sys.stdin)
+        # MEASURED 2026-11-20: the opencode plugin calls `plan.py authorize <tool> <args-json>`
+        # through execFile and supplies NO stdin, so json.load raised JSONDecodeError on every
+        # single call, the handler below returned {"ok": true} and the plan lock has never once
+        # evaluated a plan. Empty stdin means "no calls published yet", not "the check broke":
+        # authorize() then judges against an empty plan, which is the verdict it was built to give.
+        raw = sys.stdin.read()
+        calls = json.loads(raw) if raw.strip() else []
         args = json.loads(argv[2]) if len(argv) == 3 else None
         print(
             json.dumps(
@@ -1411,14 +1417,13 @@ def main(argv: list) -> int:
                 )
             )
         )
-    except (
-        Exception
-    ) as e:  # fail open: a broken rule must not take a session down (R38)
+    except Exception as e:  # fail CLOSED: a lock that cannot judge must not admit
         print(
             json.dumps(
-                {"ok": True, "reason": f"plan check failed open: {type(e).__name__}"}
+                {"ok": False, "reason": f"plan check failed closed: {type(e).__name__}"}
             )
         )
+        return 1
     return 0
 
 
