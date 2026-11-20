@@ -53,7 +53,12 @@ pub async fn publish_once(
 /// the mirror fires on the bump itself and on nothing else.
 pub async fn run_mirror(engine: Arc<GroundTruthEngine>, cfg: MirrorConfig) {
     let mut rx = engine.tx.subscribe();
+    let mut last = 0u64;
     while let Ok(env) = rx.recv().await {
+        if env.fencing_token <= last {
+            continue;
+        }
         let _ = publish_once(&engine, &cfg, env.fencing_token).await;
+        last = env.fencing_token;
     }
 }
