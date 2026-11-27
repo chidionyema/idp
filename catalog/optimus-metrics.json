@@ -277,6 +277,18 @@
       "better": "lower",
       "owner": "delivery",
       "description": "Cases where estate-mcp.Dockerfile's python -c build checks fail against the files the image copies, measured before merge. 1 against main c8dc5b538 (the stale _invoke_remote check that turned build-multiarch red); 0 with idp#8650."
+    },
+    {
+      "name": "images.os_upgrade_layer_not_refreshable",
+      "measure": [
+        "python3",
+        "tests/test_os_upgrade_layers_refresh.py",
+        "--optimus"
+      ],
+      "unit": "images",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Images bin/dockerfiles lists whose OS-upgrade layer has no ARG OS_PACKAGES_AS_OF before it, so the GHCR layer cache replays it and published OS fixes never arrive. 15 on main 618156854; 0 with idp#8655."
     }
   ]
 }
