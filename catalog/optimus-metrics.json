@@ -325,6 +325,18 @@
       "better": "lower",
       "owner": "delivery",
       "description": "Declared install-time downloads the portal never uses that are still enabled in backstage/package.json, plus a yarn.lock root that does not mirror its dependenciesMeta. 1 on main c82f68ea8; 0 with idp#8655."
+    },
+    {
+      "name": "images.lago_api_critical_gems_unpatched",
+      "measure": [
+        "python3",
+        "tests/test_lago_api_gem_patch.py",
+        "--optimus"
+      ],
+      "unit": "advisories",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "CRITICAL gem advisories in the lago-api base image's lock (ADVISORIES in the test) that lago-api.Dockerfile does not patch to the fixed version. 1 on main 186bc1952; 0 with idp#8658."
     }
   ]
 }
