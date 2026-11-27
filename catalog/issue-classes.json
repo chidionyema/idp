@@ -607,6 +607,18 @@
       "falsifier": "tests/test_enforce_dof_unreadable_fails_open.py: the sentinel is unknown, a real incident still refuses, the cache serves within TTL and never stores the sentinel; a hook that passes the sentinel through refuses. hooks.enforce_refuses_on_unreadable_incidents 1 on main b04af78dc, 0 with idp#8669",
       "owner": "governance",
       "status": "open"
+    },
+    {
+      "class": "empty-cli-stdout-misread-as-blind",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "chidionyema/idp#7387: require_idle_command_queue json.loads('') on an idle OCI Run Command queue; runs 45465084919, 45670865333, 45870698471, 46042527394 refused BLIND before submitting"
+      ],
+      "gap": "The OCI CLI prints nothing on stdout when a --query result is empty (cli_util.py sends the notice to stderr); a parser that requires JSON turns the safe idle case into BLIND and refuses every recovery run.",
+      "compensating_action": "Exit-0 empty stdout is an empty list; any other non-JSON stays BLIND and carries the first 200 raw bytes.",
+      "falsifier": "tests/estate/test_run_command_empty_queue.py (the unguarded parse reverts to blind on '')",
+      "owner": "recovery",
+      "status": "open"
     }
   ]
 }

@@ -409,6 +409,18 @@
       "better": "lower",
       "owner": "governance",
       "description": "1 when estate-memory-enforce's dof_verdict refuses a write because dof-gate could not read the incident list (the dof-probe sentinel). 1 on main b04af78dc (refused every idp write fleet-wide on 2026-11-27 when the anonymous GitHub budget ran out); 0 with idp#8669."
+    },
+    {
+      "name": "recovery.idle_queue_judged_blind",
+      "measure": [
+        "python3",
+        "tests/estate/test_run_command_empty_queue.py",
+        "--optimus"
+      ],
+      "unit": "verdicts",
+      "better": "lower",
+      "owner": "recovery",
+      "description": "1 when require_idle_command_queue calls the OCI CLI's empty stdout (an idle queue) BLIND, refusing every recovery run (idp#7387); 0 when an idle queue is idle."
     }
   ]
 }
