@@ -118,3 +118,18 @@ def test_a_check_against_a_removed_helper_fails(app):
     p = _run(stale, app)
     assert p.returncode != 0
     assert "no laptop forwarding helper" in p.stderr
+
+
+if __name__ == "__main__":
+    if "--optimus" in sys.argv:
+        r = subprocess.run(  # noqa: S603 -- this file under pytest
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", __file__],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        m = re.search(r"(\d+) failed", r.stdout)
+        failing = int(m.group(1)) if m else (0 if r.returncode == 0 else 1)
+        print(f"optimus.estate_mcp.build_checks_failing={failing}")
+        raise SystemExit(0)
+    raise SystemExit("run under pytest, or with --optimus")
