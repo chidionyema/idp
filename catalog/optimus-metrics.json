@@ -363,6 +363,18 @@
       "description": "CRITICAL advisories in the hindsight-api vendor venv (ADVISORIES in the test) that hindsight-api.Dockerfile does not floor at the fixed version. 4 on main 43af9f558; 0 with idp#6113."
     },
     {
+      "name": "images.hindsight_api_floor_sites_unchecked",
+      "measure": [
+        "python3",
+        "tests/test_hindsight_api_pins.py",
+        "--optimus"
+      ],
+      "unit": "interpreters",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "1 when hindsight-api.Dockerfile's build-time floor check, run against a fake image tree, passes uv 0.12.5 in the system interpreter (usr/local/lib/python3.11/site-packages), which Trivy fails. 1 on main 86a662e3c (main run 46049122666); 0 with idp#8667."
+    },
+    {
       "name": "hooks.enforce_shared_name_unresolved_when_relocated",
       "measure": [
         "python3",
