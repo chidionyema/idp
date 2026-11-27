@@ -277,6 +277,18 @@
       "better": "lower",
       "owner": "delivery",
       "description": "Cases where estate-mcp.Dockerfile's python -c build checks fail against the files the image copies, measured before merge. 1 against main c8dc5b538 (the stale _invoke_remote check that turned build-multiarch red); 0 with idp#8650."
+    },
+    {
+      "name": "lane_where.false_gone_cases",
+      "measure": [
+        "python3",
+        "tests/test_lane_where.py",
+        "--optimus"
+      ],
+      "unit": "cases",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Pinned shapes where bin/lane-where answers GONE for a lane whose content is in main. 1 on main 618156854 (a lane landed after the clone's last fetch); 0 with idp#8653."
     }
   ]
 }
