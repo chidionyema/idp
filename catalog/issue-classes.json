@@ -507,6 +507,18 @@
       "falsifier": "tests/test_os_upgrade_layers_refresh.py known-bad cases (lago-api and lago-front as on main, a partial --only-upgrade, an ARG after the RUN, an ARG in an earlier stage, a commented ARG) must be refused and the known-good accepted",
       "owner": "delivery",
       "status": "open"
+    },
+    {
+      "class": "portal-install-downloads-vanished-binary",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "queue/b6405 portal-build job 140621394801: onnxruntime-node@1.21.0 postinstall fetched onnxruntime-linux-x64-gpu-1.21.0.tgz from GitHub releases, 404 Not Found, so `yarn install --immutable` failed for every lane touching backstage/ or sovereign/requirements.txt"
+      ],
+      "gap": "backstage's yarn install ran a third-party postinstall that downloads an optional CUDA binary from a URL the estate does not control; nothing declared which install scripts fetch from the network, so the asset's removal turned every portal lane red and would break the image build on its next cache miss",
+      "compensating_action": "backstage/package.json dependenciesMeta marks onnxruntime-node built: false (its CPU binaries for linux x64 and arm64 ship in the npm package; the download adds only the CUDA provider no runner or pod has), mirrored in the yarn.lock root workspace entry",
+      "falsifier": "tests/test_portal_install_skips_vanishing_downloads.py refuses main's manifest (no dependenciesMeta), a lockfile that does not mirror the manifest, and built: true; accepts the known-good",
+      "owner": "delivery",
+      "status": "open"
     }
   ]
 }
