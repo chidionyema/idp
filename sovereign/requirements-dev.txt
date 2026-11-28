@@ -28,6 +28,8 @@ pytest-bdd>=8.0
 # by Python coverage and returned "no tests ran" after a YAML-only edit (false green); selection is
 # bin/idp-tests-for. CI keeps the full suite as the proof.
 pytest-xdist>=3.6
+# #8821: a hung test fails by name at its bound instead of eating the 25-minute lane-tests job.
+pytest-timeout==2.3.1
 -r requirements.txt
 # bin/catalog-gen and bin/catalog-links-check import yaml; the bdd steps run them (crew#297)
 pyyaml>=6.0
