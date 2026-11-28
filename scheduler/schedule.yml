@@ -70,6 +70,31 @@ jobs:
     cron: 17 * * * *
     skip_on_battery: false
     timeout_s: 600
+  ai.estate.context-loss:
+    # Detects and recovers agent work a session wrote and the disk then lost. Mac-only state: it
+    # reads ~/.local/share/opencode/opencode.db, which exists only on this laptop, so runs_on is mac
+    # until the session store leaves the laptop. Same shape as ai.estate.pi-observe, which was
+    # first shipped as its own launchd plist -- the second scheduling layer crew#989 exists to
+    # retire; this entry is that job's home.
+    runs_on: mac
+    runs_on_ref: crew#989
+    ok_exit: [1]  # 1 = ran fine and reports a finding (new loss, or a broken invariant); not a crash
+    command:
+    - /usr/bin/python3
+    - $IDP/bin/estate-context-loss
+    description: Detects agent work lost from disk, recovers it to quarantine, and tells the founder once a day or the moment new work is lost.
+    cron: '*/15 * * * *'
+    # No load ceiling, deliberately, and only for the two jobs that exist to act on a degrading
+    # machine (this one and ai.estate.disk-reclaim). The ceiling is right for ordinary jobs: it
+    # keeps a drowning Mac from being handed more work. But a job whose whole purpose is to report
+    # or repair the degradation must not be refused by the degradation -- measured 2026-11-28:
+    # disk 1.1 GiB free (99%), swap 5.6/6 GiB, load 840, and every tick in the last 24h was
+    # SKIPPED, so the disk-cleanup job that would free the disk and this alarm that would say so
+    # were both silent. The value is above any observable load on purpose; the real gate is each
+    # job's own precondition (disk below its floor) plus its timeout.
+    max_load: 1000000.0
+    skip_on_battery: true
+    timeout_s: 600
   ai.estate.dep-alerts:
     # gh api runs anywhere, but its only output is tracked.board(), a line appended to the Mac's
     # board file that sessions on this Mac read; on the cluster the alert would land nowhere (LAW 28)
@@ -82,25 +107,40 @@ jobs:
     cwd: ~/.claude/scripts
     skip_on_battery: false
     timeout_s: 1800
-  ai.estate.disk-cleanup:
-    # bin/idp-disk-guard's 10G floor, acted on: regenerable caches + Cargo target/ dirs, and only
-    # while under the floor, so a healthy disk is never touched. Measured 2026-09-27: a one-off
-    # cleanup freed 469M and was eaten within hours (yarn cache back to 1560M, 3967M of target/).
-    # 2026-09-28: hourly was too slow -- the volume went from healthy to 402Mi free (98-100% of
-    # the container) between ticks, and this row never passed worktrees=true, so the ~2.4G sitting
-    # in settled agent worktrees was never in reach either (same gap ai.estate.disk-watch had,
-    # fixed there the same day). Every 10 minutes, with worktrees=true, closes both.
+  ai.estate.disk-reclaim:
+    # THE SUCCESSOR, and the reason this row changed name and command on 2026-11-28. It used to run
+    # `estate-execute disk-cleanup`, which the founder RETIRED on 2026-11-11 (the resident cleaner
+    # freed 3 MB/step while the volume fell 1526 MB -> 1012 MB, and it held the executor's 1500 MB
+    # floor closed against every door, including its own off switch). The retirement landed in the
+    # intent and in the launchd templates but NOT here, so this row spent every 10 minutes waking a
+    # tombstone: measured 2026-11-28, three consecutive runs (767f0177, b8e77fa9, 5286ba0e) each
+    # `exit 1 after 8s`, `BLIND disk-cleanup retired 2026-11-11 ... Use disk-reclaim.` A schedule row
+    # is an active advertisement: withdrawing the capability means withdrawing its row in the same
+    # change, or the automation keeps advertising the dead route and the failure is blamed on the
+    # scheduler. Meanwhile the declared successor had NO schedule at all, so nothing reclaimed the
+    # volume and it sat at 99% (1.1 GiB free measured 2026-11-28) with neither the retired cleaner
+    # nor its successor running.
+    #
+    # What runs now is the narrow, measured path the retirement note names: duplicate local gate
+    # runs, finished pytest scratch, the estate's own finished run records and stale dependency
+    # tree -- age-gated, lsof-guarded, bounded by budget_s, one run, `free before`/`free after` in
+    # the same run, and it never gates its own disable path (the founder's shape requirements for
+    # any cleanup). No resident guardian, no KeepAlive.
     runs_on: mac
     runs_on_ref: crew#516
     command:
     - ~/.estate/bin/estate-execute
-    - disk-cleanup
-    - apply=true
-    - only_below_mb=10240
-    - worktrees=true
+    - disk-reclaim
+    - budget_s=45
     cron: '*/10 * * * *'
+    # This is the remedy for the condition the load gate refuses on, so the gate must not apply to
+    # it. Measured 2026-11-28: disk shortfall -> swap thrash -> load 840 on 4 cores -> the estate's
+    # ceiling (8.0) skipped every tick, including this one, so the volume was never reclaimed. The
+    # job's own bounds (age gates, lsof, budget_s, one run) are the real gate; runs_on stays mac
+    # because the volume is this laptop's.
+    max_load: 1000000.0
     skip_on_battery: false
-    timeout_s: 900
+    timeout_s: 300
   # ai.estate.bus-ensure keeps the broker beside the door answering. It probes the NATS protocol on
   # loopback and starts the broker detached only when nothing answers. Measured 2026-10-24: the
   # launchd job for the same broker reported `state = running` with a live pid and no listener

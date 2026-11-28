@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""estate-context-loss: deterministic detection and recovery of lost agent work.
+
+Why this exists (measured 2026-11-28):
+  The continuity lane (platform/estate/continuity/) automates the LIFE of a
+  mission -- lease, epoch, checkpoint, takeover, fencing of a stale worker.
+  It never looks at a file. So the continuity lane made the *thought* immortal
+  while the *artifacts* a worker wrote to an ephemeral surface evaporated,
+  and nothing noticed: `rg 'opencode.db|session_v2|session_message'` over
+  idp/platform, idp/bin, ~/.estate/bin and ~/.estate/libexec returned ZERO
+  hits, and `rg 'context-monitor'` returned ZERO hits. The detector existed;
+  no scheduler ever ran it. The door was manual, so the loss accumulated for
+  five days before a human noticed (11-23).
+
+This job closes that gap. It is deterministic: no LLM, no agent, no
+incidental judgement. Every run:
+
+  1. runs the context-monitor against the live store (I1 persistence,
+     I2 freshness) and writes the report;
+  2. recovers byte-recoverable files into quarantine (never the original
+     path, never an overwrite, idempotent);
+  3. recovers edit-only partial files as the producer's own deltas, labelled
+     PARTIAL and never upgraded to a reconstruction;
+  4. writes a CUMULATIVE ledger: every quarantined file with its sha256 and
+     its verdict, so the evidence of a run is never erased by the next one;
+  5. notifies ONLY when loss appeared since the previous run -- a job that
+     cries every 15 minutes is a job nobody reads.
+
+Exit codes: 0 clean, 1 an invariant is broken or NEW loss appeared. A gate
+that cannot fail is not a gate (AGENTS.md 9.P1).
+
+Usage: estate-context-loss [--dry-run]
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# Every path below is overridable so the falsifiers can drive this door against a
+# throwaway store and a stub notifier. A capability whose failure path cannot be
+# exercised is not a capability (AGENTS.md 9.P1).
+DB = os.environ.get("ESTATE_CONTEXT_DB") or os.path.expanduser(
+    "~/.local/share/opencode/opencode.db"
+)
+STATE_DIR = os.environ.get("ESTATE_CONTEXT_STATE") or os.path.expanduser(
+    "~/.estate/state/context-monitor"
+)
+QUARANTINE = os.path.join(STATE_DIR, "quarantine")
+REPORT = os.path.join(STATE_DIR, "latest.json")
+LEDGER = os.path.join(STATE_DIR, "ledger.json")
+AUTOMATION_STATE = os.path.join(STATE_DIR, "automation-state.json")
+SINCE_DAYS = 30
+# The founder asked to SEE this intelligence (2026-11-28), so a clean run is
+# still reported -- once per day, not every 15 minutes. A failure or a new
+# loss is always reported immediately.
+DIGEST_INTERVAL_S = 24 * 3600
+
+
+def find_monitor() -> str:
+    """The monitor lives in idp. One copy, no drift (AGENTS.md 9.P7/R7)."""
+    here = Path(os.path.dirname(os.path.abspath(__file__)))
+    candidates = [
+        os.environ.get("ESTATE_CONTEXT_MONITOR", ""),
+        str(here.parent / "platform/estate/libexec/context-monitor.py"),
+        os.path.expanduser("~/.estate/libexec/context-monitor.py"),
+        os.path.expanduser(
+            "~/Documents/code/idp/platform/estate/libexec/context-monitor.py"
+        ),
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    raise SystemExit(
+        "estate-context-loss: context-monitor.py not found; set ESTATE_CONTEXT_MONITOR"
+    )
+
+
+def load_monitor(path: str):
+    spec = importlib.util.spec_from_file_location("context_monitor", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def sha256_file(path: str) -> str | None:
+    try:
+        with open(path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def build_ledger(cm, db: str) -> dict:
+    """Cumulative ledger: every quarantined file, its sha256, its verdict, and
+    whether its ORIGINAL path is back on disk.
+
+    The ledger is the evidence that survives the next run. Measured 2026-11-28:
+    the old recover() appended a manifest row only for files it wrote in that
+    run, so the second, idempotent run rewrote manifest.json with zero rows
+    and erased the record that 55 files had been recovered.
+    """
+    con = cm.connect(db)
+    try:
+        dirs = cm.load_session_dirs(con)
+        since_ms = int((time.time() - SINCE_DAYS * 86400) * 1000)
+        bodies: dict[tuple[str, str], str] = {}
+        deltas: set[tuple[str, str]] = set()
+        for op in cm._tool_ops(con, since_ms):
+            key = (op["session_id"], op["path"])
+            if op["tool"] == "write" and op["content"] is not None:
+                bodies[key] = op["content"]
+            elif op["tool"] == "edit":
+                deltas.add(key)
+
+        root = Path(os.path.expanduser(QUARANTINE))
+        files = []
+        for (sid, raw), body in sorted(bodies.items()):
+            original = cm.resolve_path(raw, dirs.get(sid))
+            target = root / sid / raw.lstrip("/")
+            if not target.exists():
+                continue
+            disk = sha256_file(str(target))
+            recorded = cm.sha256_text(body)
+            files.append(
+                {
+                    "session_id": sid,
+                    "original_path": original,
+                    "quarantine_path": str(target),
+                    "sha256": recorded,
+                    "quarantine_sha256": disk,
+                    "verdict": "MISSING-PARTIAL"
+                    if (sid, raw) in deltas
+                    else "MISSING-RECOVERABLE",
+                    "original_present": os.path.exists(original),
+                    "original_sha256": sha256_file(original),
+                }
+            )
+        partial = []
+        for (sid, raw) in sorted(deltas - set(bodies)):
+            original = cm.resolve_path(raw, dirs.get(sid))
+            target = root / sid / (raw.lstrip("/") + ".partial.json")
+            if not target.exists():
+                continue
+            partial.append(
+                {
+                    "session_id": sid,
+                    "original_path": original,
+                    "quarantine_path": str(target),
+                    "sha256": sha256_file(str(target)),
+                    "verdict": "MISSING-PARTIAL",
+                    "original_present": os.path.exists(original),
+                }
+            )
+        return {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "quarantine": str(root),
+            "counts": {
+                "quarantined_files": len(files),
+                "partial_evidence_files": len(partial),
+                "original_back_on_disk": sum(1 for f in files if f["original_present"]),
+                "original_still_absent": sum(
+                    1 for f in files if not f["original_present"]
+                ),
+            },
+            "files": files,
+            "partial_files": partial,
+        }
+    finally:
+        con.close()
+
+
+def notify(text: str, key: str) -> bool:
+    """Completion/failure delivery. Routine runs say nothing.
+
+    Uses subprocess, NOT execvp: execvp replaces the process image, which
+    discarded this job's own buffered stdout -- the alarm line was silently
+    lost on the first run. The key carries the identity of the loss set, so a
+    NEW loss is delivered every time while an unchanged one is not repeated.
+    """
+    override = os.environ.get("ESTATE_NOTIFY", "")
+    if override:
+        # A test seam is not a second notifier: when it is set it is the ONLY
+        # delivery route, so a stub can prove "nothing was sent" as well as
+        # "something was".
+        cmds = [[override, "--text", text, "--key", key]]
+    else:
+        cmds = [
+            ["estate-notify-done", "--text", text, "--key", key],
+            [
+                os.path.expanduser("~/.estate/bin/estate-notify-done"),
+                "--text",
+                text,
+                "--key",
+                key,
+            ],
+        ]
+    for cmd in cmds:
+        try:
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=60, check=False
+            )
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            continue
+        sys.stdout.flush()
+        if proc.returncode == 0:
+            print(f"notified key={key}")
+            return True
+    return False
+
+
+def digest_key() -> str:
+    """One digest per day, so the founder sees it once and not every 15 min."""
+    return "estate-context-loss-digest-" + time.strftime("%Y%m%d")
+
+
+def mark_digest(state: dict) -> None:
+    state["last_digest_at"] = int(time.time())
+    Path(AUTOMATION_STATE).write_text(json.dumps(state, indent=1) + "\n")
+
+
+def digest_text(state: dict, ledger: dict, report: dict) -> str:
+    """The intelligence, in the founder's language: what was lost, what came
+    back, and what is still out there."""
+    counts = ledger["counts"]
+    verdicts = report["work_map"]["verdicts"]
+    missing = state.get("missing_now", 0)
+    lines = [
+        "CONTEXT-LOSS digest (agent work recovery)",
+        f"store: {report.get('db')}",
+        f"sessions in window: {report['persistence']['sessions_in_window']}, "
+        f"zero-message (I1): {len(report['persistence']['zero_message_sessions'])}, "
+        f"stalled (I2): {bool(report['persistence']['persistence_stalled'])}",
+        f"files the agents touched: {sum(verdicts.values())} {verdicts}",
+        f"recovered into quarantine: {counts['quarantined_files']} files "
+        f"(sha256 each), plus {counts['partial_evidence_files']} edit-only partials",
+        f"originals back on disk: {counts['original_back_on_disk']}; "
+        f"still absent: {counts['original_still_absent']}",
+        f"still missing and NOT yet recovered: {missing}",
+        f"lifetime recovered: {state.get('total_recovered', 0)} files, "
+        f"{state.get('total_partial_extracted', 0)} partial deltas",
+        f"quarantine: {ledger['quarantine']}",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dry-run", action="store_true", help="detect and report; write nothing")
+    ap.add_argument("--db", default=DB)
+    args = ap.parse_args(argv)
+
+    if not os.path.exists(os.path.expanduser(args.db)):
+        # A monitor that cannot see its store has not found "no loss": it is
+        # blind. Exiting 0 here is the fail-open class (AGENTS.md 9.R1) -- the
+        # job would report health forever while judging nothing.
+        print(f"CONTEXT-LOSS-BLIND no store at {args.db}", flush=True)
+        return 3
+
+    cm = load_monitor(find_monitor())
+    report = cm.run(args.db, 7200, SINCE_DAYS)
+
+    Path(STATE_DIR).mkdir(parents=True, exist_ok=True)
+    if not args.dry_run:
+        # --dry-run says "write nothing" and it means it: the old order wrote
+        # latest.json before checking the flag.
+        Path(REPORT).write_text(json.dumps(report, indent=1) + "\n")
+
+    recovered = {"counts": {}, "files": []}
+    partial = {"counts": {}, "files": []}
+    if not args.dry_run:
+        recovered = cm.recover(args.db, SINCE_DAYS, QUARANTINE, execute=True)
+        partial = cm.recover_partial(args.db, SINCE_DAYS, QUARANTINE, execute=True)
+        ledger = build_ledger(cm, args.db)
+        Path(LEDGER).write_text(json.dumps(ledger, indent=1) + "\n")
+    else:
+        ledger = build_ledger(cm, args.db)
+
+    # NEW loss = still missing at the original path AND not already held in
+    # quarantine. Without this the job would report the same 309 files forever.
+    known = {f["original_path"] for f in ledger["files"] + ledger["partial_files"]}
+    missing_now = []
+    for f in report["work_map"]["files"]:
+        if not f["verdict"].startswith("MISSING"):
+            continue
+        if f["path"] in known:
+            continue
+        missing_now.append(f["path"])
+
+    prev = {}
+    if os.path.exists(AUTOMATION_STATE):
+        try:
+            prev = json.loads(Path(AUTOMATION_STATE).read_text())
+        except json.JSONDecodeError:
+            prev = {}
+    state = {
+        "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "missing_now": len(missing_now),
+        "missing_now_paths": sorted(missing_now),
+        "quarantined_files": ledger["counts"]["quarantined_files"],
+        "partial_evidence_files": ledger["counts"]["partial_evidence_files"],
+        "recovered_this_run": recovered["counts"].get("recovered", 0),
+        "partial_extracted_this_run": partial["counts"].get("extracted", 0),
+        "last_digest_at": prev.get("last_digest_at", 0),
+        "total_recovered": prev.get("total_recovered", 0)
+        + recovered["counts"].get("recovered", 0),
+        "total_partial_extracted": prev.get("total_partial_extracted", 0)
+        + partial["counts"].get("extracted", 0),
+    }
+    if not args.dry_run:
+        Path(AUTOMATION_STATE).write_text(json.dumps(state, indent=1) + "\n")
+
+    violations = report.get("violations") or []
+    # Counts lie: three new files lost while three others are recovered leaves
+    # the count unchanged and the alarm never fires. Compare IDENTITIES
+    # (AGENTS.md 9.P12: deduplicate on identity, and count what you drop).
+    prev_missing = set(prev.get("missing_now_paths") or [])
+    new_paths = sorted(set(missing_now) - prev_missing)
+    new_loss = len(new_paths)
+    now_s = time.time()
+    digest_due = (now_s - state["last_digest_at"]) > DIGEST_INTERVAL_S
+    # The key carries the identity of the loss set: a NEW loss is delivered,
+    # an unchanged one is not repeated.
+    loss_key = hashlib.sha256(
+        "\n".join(sorted(missing_now)).encode("utf-8")
+    ).hexdigest()[:16]
+
+    line = (
+        f"missing_unrecovered={len(missing_now)} "
+        f"quarantined={ledger['counts']['quarantined_files']} "
+        f"partial_evidence={ledger['counts']['partial_evidence_files']} "
+        f"recovered_this_run={state['recovered_this_run']} "
+        f"partial_extracted_this_run={state['partial_extracted_this_run']} "
+        f"violations={len(violations)}"
+    )
+
+    if violations:
+        print("CONTEXT-LOSS-DETECTED " + line, flush=True)
+        for v in violations:
+            print(f"  violation: {v.get('invariant')} {json.dumps(v)}", flush=True)
+        if not args.dry_run:
+            # Keyed on the violation itself, so a persistent one is reminded by
+            # the daily digest rather than re-sent every 15 minutes.
+            viol_key = hashlib.sha256(
+                json.dumps(violations, sort_keys=True).encode("utf-8")
+            ).hexdigest()[:16]
+            notify(
+                f"CONTEXT-LOSS invariant broken: {line}",
+                f"estate-context-loss-violation-{viol_key}",
+            )
+            mark_digest(state)
+        return 1
+
+    if new_loss > 0:
+        print("CONTEXT-LOSS-NEW " + line, flush=True)
+        for p in new_paths[:10]:
+            print(f"  new: {p}", flush=True)
+        if not args.dry_run:
+            notify(
+                f"CONTEXT-LOSS new={new_loss} {line}\n"
+                + "\n".join(new_paths[:10]),
+                f"estate-context-loss-{loss_key}",
+            )
+            mark_digest(state)
+        return 1
+
+    if digest_due:
+        print("CONTEXT-DIGEST " + line, flush=True)
+        if not args.dry_run:
+            notify(digest_text(state, ledger, report), digest_key())
+            mark_digest(state)
+        return 0
+
+    print("CONTEXT-OK " + line, flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

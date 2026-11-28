@@ -49,15 +49,45 @@ else
   ( cd "$FACTS" && "$IDP/.venv/bin/python" -c "from estate_dagster.facts import defs, SPECS; print('estate-facts ok:', len(SPECS), 'assets')" )
 fi
 
-if ! pgrep -qf "[d]agster-daemon run"; then  # bracket: never match a shell whose own command line names it (crew#85)
-  ( cd "$IDP/scheduler" && nohup "$IDP/.venv/bin/dagster-daemon" run -w workspace.yaml > "$IDP/run/dagster-daemon.out" 2>&1 & echo $! > "$IDP/run/dagster-daemon.pid" )
-  log "daemon    starting (pid $(cat "$IDP/run/dagster-daemon.pid"))"
+# The daemon and the webserver outlive this script, and this script has no tty under launchd or
+# an agent harness. macOS `nohup` REFUSES that case -- "nohup: can't detach from console:
+# Inappropriate ioctl for device" -- and exited before exec'ing, so on this Mac the scheduler was
+# never started by its own starter at all (measured 2026-11-28, beside the `.venv` blob that took
+# the venv away). No tty is not a reason to refuse to start a daemon: redirect every stream, and
+# detach with setsid (macOS has no setsid(1), so the platform python does it) so the child also
+# survives the parent exiting. One spawn for both, so the two cannot drift (LAW 46).
+spawn() {  # spawn <logfile> <cmd...> -> child pid on stdout
+  local out=$1; shift
+  ( cd "$IDP/scheduler" && exec 0</dev/null >>"$out" 2>&1 && \
+    exec /usr/bin/python3 -c 'import os,sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' "$@" ) &
+  echo $!
+}
+
+# When the Mac is degraded, `pgrep` itself fails ("sysmon request failed ... Cannot get process
+# list"). `! pgrep` then answers "not running" for a process that IS running, and this script
+# starts a second daemon on the same instance behind the first one's back. So: ask pgrep only when
+# pgrep can see the process table, and otherwise judge by the pid this script wrote.
+alive() {  # alive <pidfile> <pgrep-pattern>
+  local pid
+  if pgrep -q . 2>/dev/null; then
+    pgrep -qf "$2" 2>/dev/null
+    return $?
+  fi
+  pid=$(cat "$1" 2>/dev/null || true)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+if ! alive "$IDP/run/dagster-daemon.pid" "[d]agster-daemon run"; then  # bracket: never match a shell whose own command line names it (crew#85)
+  pid=$(spawn "$IDP/run/dagster-daemon.out" "$IDP/.venv/bin/dagster-daemon" run -w workspace.yaml)
+  echo "$pid" > "$IDP/run/dagster-daemon.pid"
+  log "daemon    starting (pid $pid)"
 else
   log "daemon    already running"
 fi
 if ! curl -fsS -o /dev/null "http://127.0.0.1:$PORT/server_info" 2>/dev/null; then
-  ( cd "$IDP/scheduler" && nohup "$IDP/.venv/bin/dagster-webserver" -w workspace.yaml -h 127.0.0.1 -p "$PORT" > "$IDP/run/dagster-web.out" 2>&1 & echo $! > "$IDP/run/dagster-web.pid" )
-  log "webserver starting on $PORT (pid $(cat "$IDP/run/dagster-web.pid"))"
+  pid=$(spawn "$IDP/run/dagster-web.out" "$IDP/.venv/bin/dagster-webserver" -w workspace.yaml -h 127.0.0.1 -p "$PORT")
+  echo "$pid" > "$IDP/run/dagster-web.pid"
+  log "webserver starting on $PORT (pid $pid)"
 else
   # crew#85, 2026-08-27 07:45Z: idp#316 landed, the running webserver kept the code location it had
   # imported before the merge (ImportError: load_gate), and every launch from the UI was refused

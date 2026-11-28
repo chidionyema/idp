@@ -16,8 +16,9 @@ These tests are the two halves of the fix:
     housekeeping), so the estate cannot deadlock behind its own gate (R38).
 
 And the third half, the one that keeps the fence satisfiable: a session whose runtime adapter
-is not installed has no ledger, so the door ALLOWS that work and RECORDS it instead of
-refusing. A gate that refuses a correct machine is an outage, not a gate.
+is not installed still has no ledger, so the refusal must NAME the one command that declares the
+plan without any adapter (`bin/estate-plan --session <id> declare_plan ...`). The door refuses,
+but never without showing the way out -- a gate with no satisfiable exit is an outage.
 
 Everything here runs offline: no daemon, no network, no mutation outside a temporary directory.
 """
@@ -148,21 +149,24 @@ def test_work_that_ran_without_a_plan_is_recorded(contract, monkeypatch):
     assert "example.invalid" in lines[-1]["command"]
 
 
-def test_a_session_whose_adapter_is_not_live_is_allowed_and_recorded(contract):
-    """The fence must be one a correct machine can satisfy.
+def test_a_named_session_with_no_ledger_is_refused_with_a_one_command_remedy(contract):
+    """The fence must be satisfiable, and the way out must not need an adapter (2026-11-28).
 
-    A session that presents an id but has NO ledger is a session whose runtime adapter is not
-    installed yet. Refusing it would trap a compliant agent whose plan was declared before the
-    adapter landed -- an outage, not a gate. So the work is allowed and RECORDED, and the
-    founder can see exactly how many sessions are still unenforced.
+    This test used to assert the opposite: a session id with no ledger was ALLOWED and recorded
+    (`session_unenforced`), because refusing it would trap a runtime whose adapter was not
+    installed. That was the fail-open the contract exists to end (AGENTS.md section 9 R1), and the
+    gate no longer has the path at all -- `rg -n session_unenforced platform/estate/memory/plan.py`
+    is empty. What makes the fence satisfiable instead is that compliance needs no adapter:
+    `bin/estate-plan --session <id> declare_plan ...` writes the declaration into the session's own
+    ledger, so the refusal must name it. A refusal that names no remedy is the outage the old
+    assertion was protecting against.
     """
     gate = door._plan_gate("git push origin lane/x", "adapter-not-live")
-    assert gate["ok"] is True
-    assert gate["reason"] == "session_unenforced"
-    door._record_unenforced_work("git push origin lane/x", "adapter-not-live", gate)
-    observe = Path(contract.PLAN_LEDGER_DIR) / contract.PLAN_OBSERVE_FILE
-    lines = [json.loads(x) for x in observe.read_text().splitlines() if x.strip()]
-    assert lines[-1]["session"] == "adapter-not-live"
+    assert gate["ok"] is False
+    assert gate["reason"] == "plan_not_declared"
+    assert contract.ESTATE_PLAN in gate["detail"]
+    assert "adapter-not-live" in gate["detail"]
+    assert "declare_plan" in gate["detail"]
 
 
 def test_the_session_marker_is_not_a_plan(contract):

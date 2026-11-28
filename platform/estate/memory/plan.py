@@ -914,6 +914,58 @@ def session_pointer_path(pid: int) -> str:
     return os.path.join(PLAN_LEDGER_DIR, "session-%d.json" % int(pid))
 
 
+def _process_started_epoch(pid: int) -> Optional[float]:
+    """When the process that holds `pid` RIGHT NOW started, or None if it cannot be read.
+
+    A pid is a NAME, not an identity: macOS recycles numbers (99999 wraps), and this machine
+    creates thousands of processes an hour. Measured 2026-11-28: a Dagster run worker inherited
+    the session of a process that had died on 2026-11-14 and merely owned the same pid (5606),
+    and every mutating step of its job was refused `plan_not_declared` because of it -- the
+    estate's own automation, judged as an agent session that never existed. So a pointer is only
+    trusted for the process INSTANCE it was written for: the pid must still name a process that
+    started at (about) the recorded time.
+    """
+    try:
+        out = subprocess.run(  # noqa: S603 -- fixed argv (/bin/ps), never a shell string
+            ["/bin/ps", "-o", "lstart=", "-p", str(int(pid))],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env={**os.environ, "LC_ALL": "C", "LANG": "C"},  # the date format ps prints
+        )
+    except Exception:  # noqa: BLE001 - a process table that cannot be read is not a crash
+        return None
+    text = " ".join((out.stdout or "").split())
+    if not text:
+        return None
+    try:
+        return time.mktime(time.strptime(text, "%a %b %d %H:%M:%S %Y"))
+    except Exception:  # noqa: BLE001 - an unparseable date means "unknown", not "stale"
+        return None
+
+
+def _pointer_belongs_to_this_process(data: dict, pid: int) -> bool:
+    """Is this pointer the binding of the process that owns `pid` now?
+
+    New pointers name the process instance (`started`). Older pointers name only the pid, so the
+    file's own age decides: a pointer written BEFORE the current process started belongs to an
+    earlier process that held the same number -- the recycled-pid defect above. When the process
+    table cannot be read at all, the old behaviour is kept (trust the pointer), because a broken
+    `ps` must not lock every agent out of the estate.
+    """
+    actual = _process_started_epoch(pid)
+    if actual is None:
+        return True
+    recorded = data.get("started")
+    if isinstance(recorded, (int, float)):
+        return abs(float(recorded) - actual) <= 2.0
+    try:
+        mtime = os.path.getmtime(session_pointer_path(pid))
+    except OSError:
+        return False
+    return mtime + 2.0 >= actual
+
+
 def write_session_pointer(
     session_id: str, pid: Optional[int] = None, overwrite: bool = True
 ) -> bool:
@@ -935,7 +987,18 @@ def write_session_pointer(
         if not overwrite and os.path.exists(path):
             return False
         with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"session_id": session_id, "at": time.time()}, fh, sort_keys=True)
+            json.dump(
+                {
+                    "session_id": session_id,
+                    "at": time.time(),
+                    # The process INSTANCE, not just its number: a pid is recycled, so a pointer
+                    # without this cannot say whether it belongs to the process asking now.
+                    "pid": os.getpid() if pid is None else int(pid),
+                    "started": _process_started_epoch(os.getpid() if pid is None else int(pid)),
+                },
+                fh,
+                sort_keys=True,
+            )
         return True
     except Exception:  # noqa: BLE001 - a pointer that cannot be written must not break the agent
         return False
@@ -1058,7 +1121,7 @@ def resolve_session_id() -> str:
         except (OSError, ValueError):
             continue
         sid = str((data or {}).get("session_id") or "").strip()
-        if sid:
+        if sid and _pointer_belongs_to_this_process(data or {}, pid):
             return sid
     return harness_session_id()
 
