@@ -2,8 +2,8 @@
 
 use ed25519_dalek::SigningKey;
 use meridian_beast_core::{
-    BeastDeny, BeastEngine, BeastReflex, BeastSignal, BillingClass, DomainBulkhead, DofLevel,
-    LaneSlot, ProcessClass, SovereignMark,
+    thinking, BeastDeny, BeastEngine, BeastReflex, BeastSignal, BillingClass, DomainBulkhead,
+    DofLevel, LaneSlot, ProcessClass, SovereignMark,
 };
 use std::process::ExitCode;
 
@@ -128,7 +128,44 @@ fn main() -> ExitCode {
         && beast.domains.get("prospector").map(|d| d.dof_level == DofLevel::L3FrozenBulkhead).unwrap_or(false)
         && beast.domains.get("idp-core").map(|d| d.dof_level == DofLevel::L0FullLease && d.founder_interrupts == 0).unwrap_or(false);
 
-    let ok = c1 && c2 && c3 && c4 && c5 && c6;
+    // 5. Mounted MITP Thinking-Packs pre-dispatch brain + S4 fail-closed + binary-schema grader
+    let pd_spec = thinking::PreDispatchSpec {
+        instruction_id: "INS-THINK-1".to_string(),
+        task_summary: "bounded patch".to_string(),
+        error_line: String::new(),
+        allowed_paths: vec!["crates/meridian-beast-core/src/lib.rs".to_string()],
+        scenario_input: thinking::ScenarioInput {
+            effect_class: thinking::EffectClass::I,
+            is_failure_event: false,
+            is_architectural_design: false,
+            simultaneous_failing_invariants: 1,
+            previously_eradicated_recurrence: false,
+            uncataloged_error: false,
+            conformal_ambiguity_set_size: 1,
+            host_disk_free_mb: 4000,
+            host_swap_used_mb: 256,
+            host_load_1m: 1.5,
+        },
+    };
+    let c7 = match beast.pre_dispatch(1_005, "idp-core", &pd_spec, &[]) {
+        Ok(plan) => {
+            let reject_prose = beast
+                .grade_worker_output(1_006, "idp-core", &plan, "BLOCKER: needs your seal")
+                .is_err();
+            let good_json = format!(
+                r#"{{"decision_id":"{}","status":"PATCH_APPLIED","touched_files":["crates/meridian-beast-core/src/lib.rs"],"diff_sha256":"{}","falsifier_rc":0}}"#,
+                plan.decision_id,
+                "a".repeat(64)
+            );
+            let accept_good = beast
+                .grade_worker_output(1_007, "idp-core", &plan, &good_json)
+                .is_ok();
+            reject_prose && accept_good && beast.wal.verify_full_chain().is_ok()
+        }
+        Err(_) => false,
+    };
+
+    let ok = c1 && c2 && c3 && c4 && c5 && c6 && c7;
     println!("optimus.beast.sovereign_kernel_operational={}", if ok { 1 } else { 0 });
     if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
