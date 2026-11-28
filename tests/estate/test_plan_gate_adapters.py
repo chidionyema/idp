@@ -422,7 +422,13 @@ def test_a_pointer_for_a_different_process_instance_is_ignored(ledger, monkeypat
     path = Path(ledger.session_pointer_path(os.getpid()))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps({"session_id": "sess-other", "at": time.time(), "started": time.time() - 86400})
+        json.dumps(
+            {
+                "session_id": "sess-other",
+                "at": time.time(),
+                "started": time.time() - 86400,
+            }
+        )
     )
     assert ledger.resolve_session_id() == ""
 

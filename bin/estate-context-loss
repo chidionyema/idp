@@ -144,7 +144,7 @@ def build_ledger(cm, db: str) -> dict:
                 }
             )
         partial = []
-        for (sid, raw) in sorted(deltas - set(bodies)):
+        for sid, raw in sorted(deltas - set(bodies)):
             original = cm.resolve_path(raw, dirs.get(sid))
             target = root / sid / (raw.lstrip("/") + ".partial.json")
             if not target.exists():
@@ -253,7 +253,9 @@ def digest_text(state: dict, ledger: dict, report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--dry-run", action="store_true", help="detect and report; write nothing")
+    ap.add_argument(
+        "--dry-run", action="store_true", help="detect and report; write nothing"
+    )
     ap.add_argument("--db", default=DB)
     args = ap.parse_args(argv)
 
@@ -364,8 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  new: {p}", flush=True)
         if not args.dry_run:
             notify(
-                f"CONTEXT-LOSS new={new_loss} {line}\n"
-                + "\n".join(new_paths[:10]),
+                f"CONTEXT-LOSS new={new_loss} {line}\n" + "\n".join(new_paths[:10]),
                 f"estate-context-loss-{loss_key}",
             )
             mark_digest(state)

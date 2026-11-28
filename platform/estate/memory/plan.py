@@ -994,7 +994,9 @@ def write_session_pointer(
                     # The process INSTANCE, not just its number: a pid is recycled, so a pointer
                     # without this cannot say whether it belongs to the process asking now.
                     "pid": os.getpid() if pid is None else int(pid),
-                    "started": _process_started_epoch(os.getpid() if pid is None else int(pid)),
+                    "started": _process_started_epoch(
+                        os.getpid() if pid is None else int(pid)
+                    ),
                 },
                 fh,
                 sort_keys=True,
