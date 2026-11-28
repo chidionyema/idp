@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""estate-dream-gate -- the compulsory offline dream gate as an EXIT CODE.
+
+WHY A DOOR AND NOT A LIBRARY CALL. The reflection before a lane's lease
+closes has to be enforceable by whatever runs the lane, and that is not one
+thing: a git hook, a CI step, an executor intent and a system timer all need
+the same verdict. So the gate is a PROCESS EXIT CODE: 0 means the lane
+completed its offline dream, 3 means it did not and the lease must stay open,
+4 means the dream was refused, 2 means the call was malformed.
+
+HARNESS-AGNOSTIC. No model vendor, no agent SDK, no hook framework. The exit
+code is the contract, and it is identical for every harness (AGENTS.md
+section 9, principle 10).
+
+  estate-dream-gate check-lane-close --instruction-id I-9200
+  estate-dream-gate score --proposal proposal.json
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+
+_IDP_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+def _load_consult_plane() -> None:
+    """`platform/` has no __init__.py on purpose (idp#3564): the bare name
+    `platform` belongs to the stdlib, so the consult plane is seeded into
+    sys.modules under its real dotted names instead."""
+    pkg_dir = os.path.join(_IDP_ROOT, "platform", "consult_plane")
+    spec = importlib.util.spec_from_file_location(
+        "platform.consult_plane", os.path.join(pkg_dir, "__init__.py")
+    )
+    if spec is None or spec.loader is None:
+        # FM:dro.cli-loader-missing
+        raise ImportError(f"the consult plane is not installed at {pkg_dir}")
+    pkg = importlib.util.module_from_spec(spec)
+    pkg.__path__ = [pkg_dir]
+    sys.modules["platform.consult_plane"] = pkg
+    spec.loader.exec_module(pkg)
+
+    for name in ("budget_ledger", "search_twin", "dialectical_consult", "dream_reflect"):
+        path = os.path.join(pkg_dir, f"{name}.py")
+        if not os.path.exists(path):
+            # FM:dro.cli-module-missing
+            raise ImportError(f"the consult plane module {name}.py is missing at {path}")
+        sub = importlib.util.spec_from_file_location(f"platform.consult_plane.{name}", path)
+        if sub is None or sub.loader is None:
+            # FM:dro.cli-module-missing
+            raise ImportError(f"the consult plane module {name}.py cannot be loaded")
+        module = importlib.util.module_from_spec(sub)
+        sys.modules[f"platform.consult_plane.{name}"] = module
+        sub.loader.exec_module(module)
+
+
+def main(argv: list[str]) -> int:
+    try:
+        _load_consult_plane()
+    except ImportError as exc:
+        print(f"DRO_USAGE {exc}", file=sys.stderr)
+        # FM:dro.cli-usage-refused
+        return 2
+    from platform.consult_plane.dream_reflect import main as dream_main
+
+    # FM:dro.cli-exit
+    return int(dream_main(argv))
+
+
+if __name__ == "__main__":
+    # FM:dro.cli-exit
+    raise SystemExit(main(sys.argv[1:]))
