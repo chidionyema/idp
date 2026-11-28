@@ -1047,3 +1047,76 @@ def test_an_unrouted_admission_record_is_named_not_a_traceback(repo, tmp_path):
         mod.auto_launch(mod.REGISTRY, {"decision": "REFUSED"}, "task", tmp_path, {})
     assert "record has no route" in str(unrouted.value)
     assert mod.launch_refusal_class(unrouted.value) == "RECORD_UNROUTED"
+
+
+def test_predispatch_mints_decision_id_and_matches_debugging_pack(repo, tmp_path):
+    """Pre-dispatch brain binds decision_id and deterministic debugging-pack remedy before inference."""
+    out = tmp_path / "o"
+    mission = (
+        "CI failed with: REFUSED: no live claim covers web/f1.txt\nScope: web/f1.txt\n"
+    )
+    r = admit(repo, out, mission, extra=("--skip-capacity",))
+    assert r.returncode == 0, r.stdout + r.stderr
+    rec = record(out)
+    assert rec["decision_id"].startswith("DEC-")
+    assert len(rec["decision_id"]) == 20
+    assert rec["matched_debug_pack"] is not None
+    assert rec["matched_debug_pack"]["id"] == "DBG-004"
+    txt = (out / "contract.txt").read_text()
+    assert f"BEAST_DECISION_ID: {rec['decision_id']}" in txt
+    assert "MATCHED_DEBUG_PACK: DBG-004" in txt
+    assert "ZERO-DISCRETION BINARY SCHEMA" in txt
+
+
+def test_binary_schema_grader_rejects_prose_blockers_and_out_of_scope():
+    """Off-schema prose, blocker excuses, and out-of-closure outputs are rejected fail-closed."""
+    mod = _auto_module()
+    dec_id = "DEC-0123456789abcdef"
+    allowed = ["web/f1.txt"]
+
+    for bad in (
+        "",
+        "I analyzed the issue and suggest...",
+        "BLOCKER: needs your seal to proceed",
+        json.dumps(
+            {
+                "decision_id": dec_id,
+                "status": "PATCH_APPLIED",
+                "touched_files": ["web/f2.txt"],
+                "diff_sha256": "a" * 64,
+                "falsifier_rc": 0,
+            }
+        ),
+        json.dumps(
+            {
+                "decision_id": dec_id,
+                "status": "PATCH_APPLIED",
+                "touched_files": ["web/f1.txt"],
+                "diff_sha256": "short",
+                "falsifier_rc": 0,
+            }
+        ),
+        json.dumps(
+            {
+                "decision_id": dec_id,
+                "status": "PATCH_APPLIED",
+                "touched_files": ["web/f1.txt"],
+                "diff_sha256": "a" * 64,
+                "falsifier_rc": 1,
+            }
+        ),
+    ):
+        with pytest.raises(ValueError, match="OFF_SCHEMA_WORKER_OUTPUT"):
+            mod.grade_worker_output(bad, dec_id, allowed)
+
+    good = json.dumps(
+        {
+            "decision_id": dec_id,
+            "status": "PATCH_APPLIED",
+            "touched_files": ["web/f1.txt"],
+            "diff_sha256": "b" * 64,
+            "falsifier_rc": 0,
+        }
+    )
+    parsed = mod.grade_worker_output(good, dec_id, allowed)
+    assert parsed["decision_id"] == dec_id and parsed["touched_files"] == allowed

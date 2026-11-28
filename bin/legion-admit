@@ -69,6 +69,135 @@ REGISTRY = HERE.parent / "platform/llm/pennyd/providers"
 # never an environment flag.
 SUBSCRIPTION_BILLING = "subscription"
 
+DEBUG_PACKS_PATH = HERE.parent / "docs" / "debugging-packs.json"
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+FORBIDDEN_NOTE_PREFIXES = ("docs/diagnoses/", "docs/notes/", ".growmos/")
+FORBIDDEN_NOTE_SUBSTRINGS = ("handoff", "journal")
+FORBIDDEN_WORKER_MARKERS = (
+    "blocker:",
+    "outside this lane",
+    "waiting on founder",
+    "handed_off",
+    "needs your seal",
+    "cannot proceed",
+)
+
+
+def match_debug_pack(mission: str, packs_path: Path | None = None) -> dict | None:
+    """Deterministic symptom lookup against docs/debugging-packs.json before inference."""
+    path = packs_path or DEBUG_PACKS_PATH
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    hay = mission.lower()
+    best: tuple[int, dict] | None = None
+    for pack in data.get("packs") or []:
+        if not isinstance(pack, dict):
+            continue
+        pid = str(pack.get("id") or "")
+        symptom = str(pack.get("symptom") or "").lower()
+        score = 0
+        if pid and pid.lower() in hay:
+            score += 100
+        if len(symptom) >= 8 and symptom in hay:
+            score += 50
+        else:
+            tokens = [t for t in re.split(r"[^a-z0-9_./:-]+", symptom) if len(t) >= 5]
+            hits = sum(1 for t in set(tokens) if t in hay)
+            if hits >= 2:
+                score += hits * 8
+        if score >= 16 and (best is None or score > best[0]):
+            best = (score, pack)
+    if best is None:
+        return None
+    p = best[1]
+    return {
+        "id": p.get("id"),
+        "title": p.get("title"),
+        "cause": p.get("cause"),
+        "falsifier": p.get("falsifier"),
+        "remedy": p.get("remedy"),
+    }
+
+
+def mint_decision_id(envelope: dict, mission: str) -> str:
+    """Machine-generated deterministic decision_id bound to exact base, paths, and mission."""
+    payload = json.dumps(
+        {
+            "base": envelope.get("base", ""),
+            "paths": sorted(envelope.get("paths", [])),
+            "mission_sha256": hashlib.sha256(mission.encode("utf-8")).hexdigest(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return "DEC-" + hashlib.sha256(payload).hexdigest()[:16]
+
+
+def grade_worker_output(
+    raw_text: str, decision_id: str, allowed_paths: list[str]
+) -> dict:
+    """Enforce strict binary JSON schema output on every worker response."""
+    trimmed = raw_text.strip()
+    if not trimmed:
+        raise ValueError("REFUSED: OFF_SCHEMA_WORKER_OUTPUT: empty output")
+    low = trimmed.lower()
+    for bad in FORBIDDEN_WORKER_MARKERS:
+        if bad in low:
+            raise ValueError(
+                f"REFUSED: OFF_SCHEMA_WORKER_OUTPUT: forbidden blocker marker {bad!r}"
+            )
+    if not (trimmed.startswith("{") and trimmed.endswith("}")):
+        raise ValueError(
+            "REFUSED: OFF_SCHEMA_WORKER_OUTPUT: prose commentary is forbidden; return one JSON object"
+        )
+    try:
+        obj = json.loads(trimmed)
+    except ValueError as exc:
+        raise ValueError(
+            f"REFUSED: OFF_SCHEMA_WORKER_OUTPUT: invalid JSON ({exc})"
+        ) from None
+    if not isinstance(obj, dict):
+        raise ValueError("REFUSED: OFF_SCHEMA_WORKER_OUTPUT: payload must be an object")
+    if obj.get("decision_id") != decision_id:
+        raise ValueError("REFUSED: OFF_SCHEMA_WORKER_OUTPUT: decision_id mismatch")
+    status = obj.get("status")
+    if status not in ("PATCH_APPLIED", "VERIFIED_NOOP"):
+        raise ValueError(
+            f"REFUSED: OFF_SCHEMA_WORKER_OUTPUT: invalid status {status!r}"
+        )
+    touched = obj.get("touched_files")
+    if not isinstance(touched, list) or not all(isinstance(p, str) for p in touched):
+        raise ValueError("REFUSED: OFF_SCHEMA_WORKER_OUTPUT: invalid touched_files")
+    allowed = {p.strip().lstrip("./") for p in allowed_paths}
+    for p in touched:
+        norm = p.strip().lstrip("./")
+        nlow = norm.lower()
+        if any(nlow.startswith(pref) for pref in FORBIDDEN_NOTE_PREFIXES) or any(
+            sub in nlow for sub in FORBIDDEN_NOTE_SUBSTRINGS
+        ):
+            raise ValueError(
+                f"REFUSED: OFF_SCHEMA_WORKER_OUTPUT: forbidden note path {p!r}"
+            )
+        if norm not in allowed:
+            raise ValueError(
+                f"REFUSED: OFF_SCHEMA_WORKER_OUTPUT: out-of-scope file {p!r}"
+            )
+    diff_sha = str(obj.get("diff_sha256") or "")
+    if status == "PATCH_APPLIED" and not HEX64_RE.fullmatch(diff_sha):
+        raise ValueError(
+            "REFUSED: OFF_SCHEMA_WORKER_OUTPUT: missing or invalid 64-hex diff_sha256"
+        )
+    if obj.get("falsifier_rc") != 0:
+        raise ValueError(
+            f"REFUSED: OFF_SCHEMA_WORKER_OUTPUT: non-zero falsifier_rc={obj.get('falsifier_rc')!r}"
+        )
+    return obj
+
+
 SCOPE_LINE = re.compile(r"^\s*\**scope\**\s*:\s*\**\s*(.+?)\s*$", re.I | re.M)
 PATHS_TOKEN = re.compile(r"(?<![\w-])paths=(\S+)")
 
@@ -135,15 +264,36 @@ def admit_scope(mission: str) -> tuple[bytes, dict]:
     return raw, envelope
 
 
-def contract(envelope: dict, limit: int) -> str:
+def contract(
+    envelope: dict,
+    limit: int,
+    decision_id: str | None = None,
+    debug_pack: dict | None = None,
+) -> str:
     files = "\n".join(f"  - {p}" for p in envelope["paths"])
+    head = "\n\nLEGION ADMISSION (trusted, enforced at submit):\n"
+    if decision_id:
+        head += f"BEAST_DECISION_ID: {decision_id}\n"
+    if debug_pack:
+        head += (
+            f"MATCHED_DEBUG_PACK: {debug_pack.get('id')} -- {debug_pack.get('title')}\n"
+            f"ROOT_CAUSE: {debug_pack.get('cause')}\n"
+            f"DETERMINISTIC_REMEDY: {debug_pack.get('remedy')}\n"
+            f"FALSIFIER: {debug_pack.get('falsifier')}\n"
+        )
+    schema_line = (
+        "ZERO-DISCRETION BINARY SCHEMA: Return ONLY raw JSON with "
+        '{"decision_id","status":"PATCH_APPLIED","touched_files":[...],"diff_sha256":"<64-hex>","falsifier_rc":0}. '
+        "Zero commentary, zero BLOCKER excuses.\n"
+    )
     return (
-        "\n\nLEGION ADMISSION (trusted, enforced at submit):\n"
-        f"You may change ONLY these files, at most {limit} of them, nothing under .github/ or .githooks/:\n"
-        f"{files}\n"
-        "A NEW file must not be Python (bin/language-gate refuses it at commit); tests/ excepted.\n"
-        "Any other change makes the whole patch refused. Base commit: "
-        f"{envelope['base']}\n"
+        head
+        + f"You may change ONLY these files, at most {limit} of them, nothing under .github/ or .githooks/:\n"
+        + f"{files}\n"
+        + "A NEW file must not be Python (bin/language-gate refuses it at commit); tests/ excepted.\n"
+        + schema_line
+        + "Any other change makes the whole patch refused. Base commit: "
+        + f"{envelope['base']}\n"
     )
 
 
@@ -272,9 +422,8 @@ def admissible_cost(route: dict) -> bool:
         spec = tomllib.loads(raw.decode("utf-8"))
     except (OSError, ValueError):
         return False
-    return (
-        billing_kind(spec) == SUBSCRIPTION_BILLING
-        and spec.get("id") == route.get("provider")
+    return billing_kind(spec) == SUBSCRIPTION_BILLING and spec.get("id") == route.get(
+        "provider"
     )
 
 
@@ -357,9 +506,11 @@ def auto_candidates(directory: Path, env: dict) -> list[dict]:
 
 def auto_probe(route: dict, env: dict) -> dict:
     if not admissible_cost(route):
-        return {"provider": route.get("provider", "UNKNOWN"),
-                "model": route.get("model", "UNKNOWN"),
-                "verdict": "cost-unverified"}
+        return {
+            "provider": route.get("provider", "UNKNOWN"),
+            "model": route.get("model", "UNKNOWN"),
+            "verdict": "cost-unverified",
+        }
     payload = {
         "model": route["model"],
         "messages": [
@@ -436,7 +587,9 @@ LAUNCH_CONTEXT_CAP = 32768
 LAUNCH_MAX_TOKENS = 4096
 
 
-def fitness_filter(routes: list[dict], ledger: Path | None, now: float) -> tuple[list[dict], list[dict]]:
+def fitness_filter(
+    routes: list[dict], ledger: Path | None, now: float
+) -> tuple[list[dict], list[dict]]:
     """Admit only routes with a fresh FIT verdict from bin/lane-fitness (idp#3525 UX-02).
 
     Founder, 2026-11-27: "we should never have a dead lane, we should know well ahead of time at
@@ -464,13 +617,16 @@ def fitness_filter(routes: list[dict], ledger: Path | None, now: float) -> tuple
         why = None
         if rec is None:
             why = "no-fitness-record"
-        elif rec.get("context_window") != min(r["context"], LAUNCH_CONTEXT_CAP) or rec.get(
-            "max_tokens"
-        ) != LAUNCH_MAX_TOKENS:
+        elif (
+            rec.get("context_window") != min(r["context"], LAUNCH_CONTEXT_CAP)
+            or rec.get("max_tokens") != LAUNCH_MAX_TOKENS
+        ):
             why = "measured-under-other-settings"
         else:
             try:
-                expires = calendar.timegm(time.strptime(rec["expires_at"], "%Y-%m-%dT%H:%M:%SZ"))
+                expires = calendar.timegm(
+                    time.strptime(rec["expires_at"], "%Y-%m-%dT%H:%M:%SZ")
+                )
             except (KeyError, TypeError, ValueError):
                 expires = 0
             if expires <= now:
@@ -480,7 +636,9 @@ def fitness_filter(routes: list[dict], ledger: Path | None, now: float) -> tuple
         if why is None:
             kept.append(r)
         else:
-            refused.append({"provider": r["provider"], "model": r["model"], "verdict": why})
+            refused.append(
+                {"provider": r["provider"], "model": r["model"], "verdict": why}
+            )
     return kept, refused
 
 
@@ -528,9 +686,13 @@ def auto_select(
         # Defence in depth: reject injected or stale paid admission records
         # before invoking even an injected probe callback.
         if not admissible_cost(route):
-            observations.append({"provider": route.get("provider", "UNKNOWN"),
-                                 "model": route.get("model", "UNKNOWN"),
-                                 "verdict": "cost-unverified"})
+            observations.append(
+                {
+                    "provider": route.get("provider", "UNKNOWN"),
+                    "model": route.get("model", "UNKNOWN"),
+                    "verdict": "cost-unverified",
+                }
+            )
             continue
         provider = route["provider"]
         if provider in unavailable:
@@ -678,7 +840,9 @@ def auto_launch(
                             {
                                 "id": selected["model"],
                                 "name": selected["model"],
-                                "contextWindow": min(selected["context"], LAUNCH_CONTEXT_CAP),
+                                "contextWindow": min(
+                                    selected["context"], LAUNCH_CONTEXT_CAP
+                                ),
                                 "maxTokens": LAUNCH_MAX_TOKENS,
                                 "input": ["text"],
                                 "reasoning": False,
@@ -724,7 +888,9 @@ def main() -> int:
     ap.add_argument(
         "--fitness-dir",
         type=Path,
-        default=Path(os.environ["LEGION_FITNESS_DIR"]) if os.environ.get("LEGION_FITNESS_DIR") else None,
+        default=Path(os.environ["LEGION_FITNESS_DIR"])
+        if os.environ.get("LEGION_FITNESS_DIR")
+        else None,
         help="bin/lane-fitness ledger; an auto route without a fresh FIT record is refused",
     )
     ap.add_argument("--session-dir", type=Path)
@@ -758,8 +924,9 @@ def main() -> int:
             return EXIT_SCOPE
     args.out.mkdir(parents=True, exist_ok=True)
     record: dict = {"harness": args.harness}
+    mission_text = os.environ.get(args.mission_env, "")
     try:
-        raw, envelope = admit_scope(os.environ.get(args.mission_env, ""))
+        raw, envelope = admit_scope(mission_text)
     except (ValueError, OSError) as exc:
         record["decision"] = "REFUSED_SCOPE"
         record["reason"] = str(exc)[:400]
@@ -771,11 +938,24 @@ def main() -> int:
     (args.out / "scope.sha256").write_text(digest + "\n")
     import verify_three_proofs  # on sys.path via _applicator(); the one source of the limit
 
+    decision_id = mint_decision_id(envelope, mission_text)
+    matched_pack = match_debug_pack(mission_text)
     (args.out / "contract.txt").write_text(
-        contract(envelope, verify_three_proofs.MAX_FILES_PER_CHANGE)
+        contract(
+            envelope,
+            verify_three_proofs.MAX_FILES_PER_CHANGE,
+            decision_id=decision_id,
+            debug_pack=matched_pack,
+        )
     )
     record.update(
-        {"scope_sha256": digest, "paths": envelope["paths"], "base": envelope["base"]}
+        {
+            "decision_id": decision_id,
+            "matched_debug_pack": matched_pack,
+            "scope_sha256": digest,
+            "paths": envelope["paths"],
+            "base": envelope["base"],
+        }
     )
 
     probes = []
@@ -796,7 +976,9 @@ def main() -> int:
         if chosen is None and unfit and not probes:
             record["decision"] = "REFUSED_UNFIT"
             (args.out / "admission.json").write_text(json.dumps(record, sort_keys=True))
-            summary = ", ".join(f"{u['provider']}/{u['model']}={u['verdict']}" for u in unfit)
+            summary = ", ".join(
+                f"{u['provider']}/{u['model']}={u['verdict']}" for u in unfit
+            )
             print(f"::error::REFUSED: NO_FIT_LANE before inference: {summary}")
             return EXIT_CAPACITY
         if chosen is None:
@@ -829,6 +1011,7 @@ def main() -> int:
     gh_out = os.environ.get("GITHUB_OUTPUT")
     if gh_out:
         with open(gh_out, "a", encoding="utf-8") as fh:
+            fh.write(f"decision_id={decision_id}\n")
             fh.write(f"scope_sha256={digest}\n")
             fh.write(f"scope_json={raw.decode()}\n")
             fh.write(f"provider={record.get('provider', '')}\n")
