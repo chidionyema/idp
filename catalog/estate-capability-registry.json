@@ -4,10 +4,10 @@
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
   "counts": {
     "intent": 121,
-    "layer": 334,
+    "layer": 335,
     "service": 123,
     "tool": 554,
-    "workflow": 115
+    "workflow": 116
   },
   "records": [
     {
@@ -21277,6 +21277,54 @@
       "rung": null,
       "writer": "repo",
       "path": "platform/research-engine/objective-adapter.py",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-router-edge-scripts-harness-profiles",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "One aliases table, every harness: check, emit, apply, and prove the check can fail.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/router-edge/scripts/harness-profiles.py",
       "depends_on": [],
       "metrics": [],
       "blind": [
@@ -70010,6 +70058,64 @@
         "health",
         "proof",
         "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:workflow/gha-sovereign-reconciler",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "sovereign-reconciler -- the GitHub Actions workflow sovereign-reconciler.yml.",
+      "contract": {
+        "inputs": [
+          "schedule",
+          "push",
+          "pull_request",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@v4",
+          "actions/setup-python@v5"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/sovereign-reconciler.yml",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics",
+        "dependencies"
       ],
       "known_issues": [],
       "mirrors": []
