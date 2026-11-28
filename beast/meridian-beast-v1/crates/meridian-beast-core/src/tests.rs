@@ -510,3 +510,207 @@ fn zero_negative_and_over_ceiling_costs_are_invalid() {
     }
     assert_eq!(e.domains["d"].total_reserved(), 0);
 }
+
+// ---- mounted MITP Thinking-Packs pre-dispatch & binary-schema falsifiers ----
+
+fn healthy_scenario(is_failure: bool) -> thinking::ScenarioInput {
+    thinking::ScenarioInput {
+        effect_class: thinking::EffectClass::I,
+        is_failure_event: is_failure,
+        is_architectural_design: false,
+        simultaneous_failing_invariants: 1,
+        previously_eradicated_recurrence: false,
+        uncataloged_error: false,
+        conformal_ambiguity_set_size: 1,
+        host_disk_free_mb: 4000,
+        host_swap_used_mb: 256,
+        host_load_1m: 1.5,
+    }
+}
+
+#[test]
+fn s4_host_crisis_refuses_llm_mutation_instead_of_failing_open() {
+    let mut crisis_in = healthy_scenario(false);
+    crisis_in.host_disk_free_mb = 500;
+    let contract = thinking::classify_scenario(&crisis_in);
+    assert_eq!(contract.scenario, thinking::ScenarioClass::S4HostSurvivalCrisis);
+    assert!(contract.llm_deliberation_bypassed);
+
+    let host = thinking::HostBarrierState {
+        disk_free_mb: 500.0,
+        disk_delta_mb_per_min: 0.0,
+        swap_used_mb: 200.0,
+        swap_delta_mb_per_min: 0.0,
+        load_1m: 1.0,
+        active_heavy_sessions: 1,
+    };
+    let llm_edit = thinking::ToolStepProposal {
+        tool_name: "Edit".to_string(),
+        target_resource: "bin/legion-admit".to_string(),
+        is_mutating: true,
+        is_local_heavy_build: false,
+        is_zero_disk_coordination_or_repair: false,
+        estimated_cost_micro_usd: 1,
+        expected_net_voi: 1.0,
+        reproducer_verified: true,
+        target_in_dependency_closure: true,
+    };
+    let decision = thinking::PreToolUseGateway::evaluate_step(
+        &contract,
+        &thinking::ExecutionConsumption::default(),
+        &host,
+        &thinking::CbfConfig::default(),
+        &std::collections::BTreeSet::new(),
+        &llm_edit,
+    );
+    assert_eq!(decision.action, thinking::StepAction::OffloadToCloudCi);
+    assert_eq!(decision.error_code, "ERR_S4_HOST_CRISIS_LLM_BYPASSED");
+}
+
+#[test]
+fn pre_dispatch_rejects_globs_guarded_paths_and_cross_subsystem_scopes() {
+    let make_spec = |paths: Vec<&str>| thinking::PreDispatchSpec {
+        instruction_id: "INS-T1".to_string(),
+        task_summary: "fix gate".to_string(),
+        error_line: String::new(),
+        allowed_paths: paths.into_iter().map(str::to_string).collect(),
+        scenario_input: healthy_scenario(false),
+    };
+    assert!(thinking::pre_dispatch_plan(&make_spec(vec!["bin/*.py"]), &[]).is_err());
+    assert!(thinking::pre_dispatch_plan(&make_spec(vec![".github/workflows/ci.yml"]), &[]).is_err());
+    assert!(thinking::pre_dispatch_plan(&make_spec(vec!["bin/a", "beast/b"]), &[]).is_err());
+    assert!(thinking::pre_dispatch_plan(&make_spec(vec!["docs/notes/excuse.md"]), &[]).is_err());
+    let ok = thinking::pre_dispatch_plan(&make_spec(vec!["bin/legion-admit", "tests/test_legion_admit.py"]), &[]);
+    assert!(ok.is_ok(), "single subsystem + tests/ must pass: {ok:?}");
+}
+
+#[test]
+fn pre_dispatch_matches_debug_pack_and_binds_footprint_hash() {
+    let rules = vec![thinking::DebugPackRule {
+        id: "DBG-004".to_string(),
+        symptom: "REFUSED: no live claim covers".to_string(),
+        cause: "stale focus cache".to_string(),
+        falsifier: "tests/test_claim_gate.py".to_string(),
+        remedy: "delete focus-register.json".to_string(),
+    }];
+    let spec = thinking::PreDispatchSpec {
+        instruction_id: "INS-DBG4".to_string(),
+        task_summary: "claim write blocked".to_string(),
+        error_line: "REFUSED: no live claim covers bin/legion-admit".to_string(),
+        allowed_paths: vec!["bin/legion-admit".to_string()],
+        scenario_input: healthy_scenario(true),
+    };
+    let plan = thinking::pre_dispatch_plan(&spec, &rules).expect("plan");
+    assert_eq!(plan.matched_debug_pack_id.as_deref(), Some("DBG-004"));
+    assert_eq!(plan.contract.scenario, thinking::ScenarioClass::S2FirstFailureP0);
+    assert!(plan.decision_id.starts_with("DEC-"));
+    assert!(plan.footprint_hash.starts_with("sha256:"));
+    assert_eq!(plan.max_turns, 1);
+}
+
+#[test]
+fn gateway_refuses_out_of_closure_duplicate_probe_and_missing_reproducer() {
+    let contract = thinking::classify_scenario(&healthy_scenario(true));
+    let host = thinking::HostBarrierState {
+        disk_free_mb: 4000.0,
+        disk_delta_mb_per_min: 0.0,
+        swap_used_mb: 100.0,
+        swap_delta_mb_per_min: 0.0,
+        load_1m: 1.0,
+        active_heavy_sessions: 1,
+    };
+    let ooc = thinking::ToolStepProposal {
+        tool_name: "Edit".to_string(),
+        target_resource: "other/file.rs".to_string(),
+        is_mutating: true,
+        is_local_heavy_build: false,
+        is_zero_disk_coordination_or_repair: false,
+        estimated_cost_micro_usd: 1,
+        expected_net_voi: 1.0,
+        reproducer_verified: true,
+        target_in_dependency_closure: false,
+    };
+    let d1 = thinking::PreToolUseGateway::evaluate_step(
+        &contract,
+        &thinking::ExecutionConsumption::default(),
+        &host,
+        &thinking::CbfConfig::default(),
+        &std::collections::BTreeSet::new(),
+        &ooc,
+    );
+    assert_eq!(d1.error_code, "ERR_OUT_OF_CLOSURE_MUTATION");
+
+    let mut no_repro = ooc.clone();
+    no_repro.target_in_dependency_closure = true;
+    no_repro.reproducer_verified = false;
+    let d2 = thinking::PreToolUseGateway::evaluate_step(
+        &contract,
+        &thinking::ExecutionConsumption::default(),
+        &host,
+        &thinking::CbfConfig::default(),
+        &std::collections::BTreeSet::new(),
+        &no_repro,
+    );
+    assert_eq!(d2.error_code, "ERR_SPECULATIVE_PATCH_BEFORE_REPRO");
+
+    let mut seen = std::collections::BTreeSet::new();
+    seen.insert("Read:bin/legion-admit".to_string());
+    let dup = thinking::ToolStepProposal {
+        tool_name: "Read".to_string(),
+        target_resource: "bin/legion-admit".to_string(),
+        is_mutating: false,
+        is_local_heavy_build: false,
+        is_zero_disk_coordination_or_repair: false,
+        estimated_cost_micro_usd: 1,
+        expected_net_voi: 1.0,
+        reproducer_verified: true,
+        target_in_dependency_closure: true,
+    };
+    let d3 = thinking::PreToolUseGateway::evaluate_step(
+        &contract,
+        &thinking::ExecutionConsumption::default(),
+        &host,
+        &thinking::CbfConfig::default(),
+        &seen,
+        &dup,
+    );
+    assert_eq!(d3.error_code, "ERR_ZERO_EIG_DUPLICATE_PROBE");
+}
+
+#[test]
+fn binary_schema_grader_rejects_prose_blockers_out_of_scope_and_accepts_valid() {
+    let spec = thinking::PreDispatchSpec {
+        instruction_id: "INS-G1".to_string(),
+        task_summary: "patch file".to_string(),
+        error_line: String::new(),
+        allowed_paths: vec!["bin/legion-admit".to_string()],
+        scenario_input: healthy_scenario(false),
+    };
+    let plan = thinking::pre_dispatch_plan(&spec, &[]).expect("plan");
+    let k = sk(1);
+    let mut e = engine(&k, two_api_one_sub(10_000));
+    let plan2 = e.pre_dispatch(1_000, "d", &spec, &[]).expect("engine plan");
+    assert_eq!(plan.decision_id, plan2.decision_id);
+
+    assert!(e.grade_worker_output(1_001, "d", &plan, "Here is my analysis...").is_err());
+    assert!(e.grade_worker_output(1_002, "d", &plan, "BLOCKER: needs your seal").is_err());
+
+    let bad_scope = format!(
+        r#"{{"decision_id":"{}","status":"PATCH_APPLIED","touched_files":["other/file.py"],"diff_sha256":"{}","falsifier_rc":0}}"#,
+        plan.decision_id,
+        "a".repeat(64)
+    );
+    assert!(matches!(
+        e.grade_worker_output(1_003, "d", &plan, &bad_scope),
+        Err(BeastDeny::OutOfClosureMutation { .. })
+    ));
+
+    let good = format!(
+        r#"{{"decision_id":"{}","status":"PATCH_APPLIED","touched_files":["bin/legion-admit"],"diff_sha256":"{}","falsifier_rc":0}}"#,
+        plan.decision_id,
+        "b".repeat(64)
+    );
+    let accepted = e.grade_worker_output(1_004, "d", &plan, &good).expect("valid");
+    assert_eq!(accepted.decision_id, plan.decision_id);
+    assert_eq!(e.wal.verify_full_chain(), Ok(()));
+}
