@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
+pub mod thinking;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum BillingClass {
@@ -120,6 +122,9 @@ pub enum BeastDeny {
     SelfCertificationBlocked { actor_urn: String },
     ForbiddenNoteOrBlockerBlocked { detail: String },
     DeterministicRotDetected { detail: String },
+    PreDispatchRequired { detail: String },
+    OutOfClosureMutation { path: String },
+    OffSchemaWorkerOutput { detail: String },
 }
 
 /// Autonomous sub-millisecond reflexes fired by the Beast with zero Founder intervention.
@@ -837,6 +842,78 @@ impl BeastEngine {
             instruction_id: instruction_id.to_string(),
             net_cost_minor_units: actual_cost,
             yield_units: 1,
+        }
+    }
+
+    /// Mandatory deterministic MITP Thinking-Packs pre-dispatch gate (zero LLM in hot path).
+    pub fn pre_dispatch(
+        &mut self,
+        now_utc: u64,
+        domain_id: &str,
+        spec: &thinking::PreDispatchSpec,
+        rules: &[thinking::DebugPackRule],
+    ) -> Result<thinking::PreDispatchContract, BeastDeny> {
+        let dom = self.domains.get(domain_id).ok_or_else(|| BeastDeny::UnknownDomain {
+            domain_id: domain_id.to_string(),
+        })?;
+        if dom.dof_level == DofLevel::L3FrozenBulkhead {
+            let deny = BeastDeny::DomainBulkheadFrozenL3 {
+                domain_id: domain_id.to_string(),
+            };
+            self.wal
+                .append(now_utc, domain_id, "PRE_DISPATCH", "DENY_FROZEN_L3");
+            return Err(deny);
+        }
+        match thinking::pre_dispatch_plan(spec, rules) {
+            Ok(contract) => {
+                let summary = format!(
+                    "PRE_DISPATCH_OK:{}:{:?}",
+                    contract.decision_id, contract.contract.scenario
+                );
+                self.wal.append(now_utc, domain_id, "PRE_DISPATCH", &summary);
+                Ok(contract)
+            }
+            Err(detail) => {
+                let deny = BeastDeny::PreDispatchRequired { detail: detail.clone() };
+                self.wal
+                    .append(now_utc, domain_id, "PRE_DISPATCH", &format!("DENY:{detail}"));
+                Err(deny)
+            }
+        }
+    }
+
+    /// Strict binary-schema grader for single-shot worker responses (zero commentary or excuses).
+    pub fn grade_worker_output(
+        &mut self,
+        now_utc: u64,
+        domain_id: &str,
+        contract: &thinking::PreDispatchContract,
+        raw_output: &str,
+    ) -> Result<thinking::WorkerOutputEnvelope, BeastDeny> {
+        match thinking::grade_worker_output(raw_output, contract) {
+            Ok(env) => {
+                self.wal.append(
+                    now_utc,
+                    domain_id,
+                    "GRADE_OUTPUT",
+                    &format!("ACCEPTED:{}", env.decision_id),
+                );
+                Ok(env)
+            }
+            Err(detail) => {
+                let deny = if detail.starts_with("ERR_OUT_OF_CLOSURE_OUTPUT:") {
+                    BeastDeny::OutOfClosureMutation {
+                        path: detail.trim_start_matches("ERR_OUT_OF_CLOSURE_OUTPUT:").to_string(),
+                    }
+                } else {
+                    BeastDeny::OffSchemaWorkerOutput {
+                        detail: detail.clone(),
+                    }
+                };
+                self.wal
+                    .append(now_utc, domain_id, "GRADE_OUTPUT", &format!("REJECTED:{detail}"));
+                Err(deny)
+            }
         }
     }
 }
