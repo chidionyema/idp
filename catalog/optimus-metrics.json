@@ -575,6 +575,17 @@
       "better": "higher",
       "owner": "delivery",
       "description": "How many of the friction producer's 6 built-in known-bad and known-good cases its alert rules get right, on synthetic results with no transcripts, so a CI runner can read it. 6 means every case behaved; the live friction.* metrics read BLIND wherever agent sessions are absent."
+    },
+    {
+      "name": "founder_gate.falsifiers_declared",
+      "measure": [
+        "python3",
+        "tests/founder_gate_falsifiers.py"
+      ],
+      "unit": "cases",
+      "better": "higher",
+      "owner": "delivery",
+      "description": "Number of falsifier tests declared for the founder admission gate (tests/test_estate_founder_gate.py): a FAILED or ACTION message to the founder with no Exhausted receipt, an unresolved receipt, or a receipt replayed for another instruction is refused, and DONE is admitted without one. Counts declared tests, it does not run them; that they pass is proved by the Greenlane running tests/. 0 on main while the suite is absent."
     }
   ]
 }
