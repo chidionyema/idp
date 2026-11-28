@@ -26,6 +26,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -393,6 +394,55 @@ def test_a_pointer_is_used_when_the_environment_is_silent(ledger, monkeypatch):
     assert ledger.resolve_session_id() == "sess-pointer"
 
 
+def test_a_recycled_pid_pointer_is_not_this_process_s_identity(ledger, monkeypatch):
+    """A pid is a number macOS reuses; a pointer must name a PROCESS INSTANCE (2026-11-28).
+
+    Measured: a Dagster run worker was refused `plan_not_declared` on every mutating step because
+    `~/.estate/plans/session-5606.json` -- written on 2026-11-14 by a process that had since died
+    -- named an agent session for pid 5606, and the worker's ancestor chain now held that number.
+    The estate's own automation was judged as an agent session that did not exist, so the disk
+    reclaim, the memory jobs and every other mutation were refused by a two-week-old file.
+    """
+    monkeypatch.delenv("ESTATE_SESSION_ID", raising=False)
+    monkeypatch.setattr(ledger, "_ancestor_pids", lambda *a, **k: [os.getpid()])
+    monkeypatch.setattr(ledger, "harness_session_id", lambda *a, **k: "")
+    path = Path(ledger.session_pointer_path(os.getpid()))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # an older-pointer (no `started`) written a day before this process existed
+    path.write_text(json.dumps({"session_id": "sess-dead", "at": 1.0}))
+    old = time.time() - 86400
+    os.utime(path, (old, old))
+    assert ledger.resolve_session_id() == ""
+
+
+def test_a_pointer_for_a_different_process_instance_is_ignored(ledger, monkeypatch):
+    monkeypatch.delenv("ESTATE_SESSION_ID", raising=False)
+    monkeypatch.setattr(ledger, "_ancestor_pids", lambda *a, **k: [os.getpid()])
+    monkeypatch.setattr(ledger, "harness_session_id", lambda *a, **k: "")
+    path = Path(ledger.session_pointer_path(os.getpid()))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "session_id": "sess-other",
+                "at": time.time(),
+                "started": time.time() - 86400,
+            }
+        )
+    )
+    assert ledger.resolve_session_id() == ""
+
+
+def test_a_new_pointer_records_the_process_instance(ledger):
+    """The writer must say which instance it is, or the reader can never tell."""
+    ledger.write_session_pointer("sess-instance", pid=os.getpid())
+    data = json.loads(Path(ledger.session_pointer_path(os.getpid())).read_text())
+    assert data["session_id"] == "sess-instance"
+    assert data["pid"] == os.getpid()
+    assert isinstance(data["started"], float)
+    assert abs(data["started"] - time.time()) < 120
+
+
 def test_no_identity_means_automation_not_a_refusal(ledger, monkeypatch):
     monkeypatch.delenv("ESTATE_SESSION_ID", raising=False)
     monkeypatch.setattr(ledger, "_ancestor_pids", lambda *a, **k: [])
@@ -573,6 +623,11 @@ def test_the_mcp_bridge_never_forwards_a_plan_tool_to_the_gateway(ledger, monkey
     instance.session_id = "sess-bridge"
     instance.calls = []
     instance.secret = "k"  # noqa: S105 - a stub gateway token, not a credential
+    # Bridge.__init__ declares this; a __new__-built stub must too, or handle() reads a missing
+    # attribute before it can answer (the drift this line fixes: the attribute was added to
+    # bin/estate-memory-mcp without the stub, so this falsifier was red for reasons unrelated to
+    # the contract it tests).
+    instance.require_session_metadata = False
     called = {"n": 0}
 
     def fake_post(msg, secret, timeout):
