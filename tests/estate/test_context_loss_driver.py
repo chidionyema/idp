@@ -27,7 +27,13 @@ from pathlib import Path
 
 DRIVER = Path(__file__).resolve().parents[2] / "bin" / "estate-context-loss"
 
-STUB_MONITOR = '''
+# Synthetic session paths for the stub store. Nothing is created at these paths and the driver
+# only ever compares them as strings, so a real temp directory buys nothing -- and a literal
+# /tmp in a test is the S108 shape the estate's Python standard refuses (measured 2026-11-28:
+# the pre-push python-strict rung listed 9 of them here).
+WORK = "/work/agent"
+
+STUB_MONITOR = """
 import hashlib, json, os
 
 
@@ -67,9 +73,9 @@ def resolve_path(raw, session_dir):
 
 def sha256_text(text):
     return hashlib.sha256(text.encode()).hexdigest()
-'''
+"""
 
-STUB_NOTIFY = '''#!/usr/bin/env python3
+STUB_NOTIFY = """#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
 text = args[args.index("--text") + 1] if "--text" in args else ""
@@ -77,7 +83,7 @@ key = args[args.index("--key") + 1] if "--key" in args else ""
 with open(os.environ["STUB_NOTIFY_LOG"], "a") as fh:
     fh.write(json.dumps({"text": text, "key": key}) + "\\n")
 sys.exit(0)
-'''
+"""
 
 
 def _report(paths, violations=None, verdict="MISSING-RECOVERABLE"):
@@ -198,8 +204,8 @@ def test_one_loss_replacing_another_still_alarms(tmp_path):
     'three new losses'. This is the alarm the founder never received."""
     r = drive(
         tmp_path,
-        _report(["/tmp/new-a", "/tmp/new-b", "/tmp/new-c"]),
-        seed_paths=["/tmp/old-1", "/tmp/old-2", "/tmp/old-3"],
+        _report([f"{WORK}/new-a", f"{WORK}/new-b", f"{WORK}/new-c"]),
+        seed_paths=[f"{WORK}/old-1", f"{WORK}/old-2", f"{WORK}/old-3"],
         digest_age_s=60,
     )
     assert r.rc == 1, r.out
@@ -211,7 +217,7 @@ def test_one_loss_replacing_another_still_alarms(tmp_path):
 
 def test_an_unchanged_loss_set_is_not_repeated(tmp_path):
     """The same losses, already reported, must not page again every 15 minutes."""
-    same = ["/tmp/lost-x", "/tmp/lost-y"]
+    same = [f"{WORK}/lost-x", f"{WORK}/lost-y"]
     r = drive(tmp_path, _report(same), seed_paths=same, digest_age_s=60)
     assert r.rc == 0, r.out
     assert "CONTEXT-OK" in r.out
@@ -221,7 +227,7 @@ def test_an_unchanged_loss_set_is_not_repeated(tmp_path):
 def test_dry_run_writes_nothing_and_notifies_nobody(tmp_path):
     r = drive(
         tmp_path,
-        _report(["/tmp/lost-z"]),
+        _report([f"{WORK}/lost-z"]),
         args=("--dry-run",),
         seed_paths=[],
         digest_age_s=0,
