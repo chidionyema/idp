@@ -33,7 +33,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PULL = ROOT / "platform" / "meridian-core-engines" / "scripts" / "gemini-outbox-pull"
 WORKSPACE = ROOT / "platform" / "meridian-core-engines"
-TOKEN = "test-token-DO-NOT-LEAK-0123456789"
+TOKEN = "test-token-DO-NOT-LEAK-0123456789"  # noqa: S105 -- a fake, asserted never to reach output
 FOLDER = "folder-outbox"
 
 _loader = importlib.machinery.SourceFileLoader("gemini_outbox_pull", str(PULL))
@@ -608,7 +608,8 @@ def test_unauthorised_is_a_transport_failure_not_a_rejection(
     drive, ingest_bin, repo, capsys
 ):
     good_packet(drive)
-    code = pull.run(source_for(drive, token="wrong"), ingest_bin, repo, True, "")
+    wrong = source_for(drive, token="wrong")  # noqa: S106 -- a fake, the server must refuse it
+    code = pull.run(wrong, ingest_bin, repo, True, "")
     assert code == 3
     assert drive.receipts() == {} and branches(repo) == ["main"]
 
