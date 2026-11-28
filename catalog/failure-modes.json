@@ -100,6 +100,429 @@
         "action": "HTTP 405 is retried LAND_MERGE_TRIES (4) times with LAND_RETRY_S (20s) backoff, re-reading the PR head and re-proving green for a new head between attempts; any other error, or the last attempt, raises RuntimeError and the lane goes back on its own head"
       },
       "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.score-out-of-range",
+      "trigger": "a score axis of a dream proposal is outside 0.0..10.0",
+      "resolution": {
+        "kind": "escalated",
+        "action": "raise ValueError naming the axis and the value, so a malformed claim is refused rather than silently clamped into a score the founder would read as evidence"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.blast-radius-invalid",
+      "trigger": "a dream proposal declares a blast radius that is not LOW, MEDIUM or HIGH",
+      "resolution": {
+        "kind": "escalated",
+        "action": "raise ValueError naming the invalid radius, so the blast-radius penalty is never guessed and a proposal cannot hide its own blast radius"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.executive-pitch-invalid",
+      "trigger": "the executive pitch of a dream proposal is empty, multi-line or longer than 160 characters",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise DreamReflectError, so the card the founder reads in three seconds always carries one scannable line and never a wall of text"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.rollback-plan-missing",
+      "trigger": "a dream proposal carries no rollback plan",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise DreamReflectError, so a change with no way back never reaches a VIP card and never reaches a lane"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.dream-cost-over-cap",
+      "trigger": "the measured cost of one offline dream cycle exceeds the per-cycle cap",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise DreamReflectError naming both figures, so a dream that would break the $200 conservation identity is refused before it is metered"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.benchmark-receipts-missing",
+      "trigger": "a dream proposal cites no search-twin benchmark receipt at all",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise BenchmarkEvidenceError, so an ungrounded optimisation is never scored and never shown to the founder"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.benchmark-envelope-unverified",
+      "trigger": "a cited benchmark receipt does not verify against the search twin (expired, tampered or unsigned)",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise BenchmarkEvidenceError naming the receipt, so only receipts this estate signed can ground a proposal"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.benchmark-injection-flagged",
+      "trigger": "a cited benchmark receipt carries an injection flag",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise BenchmarkEvidenceError naming the receipt, so a page that tried to instruct the reader can never be evidence"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.benchmark-tier3-only",
+      "trigger": "every cited benchmark receipt is Tier-3 quarantined",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise BenchmarkEvidenceError, so a bleeding-edge claim cannot rest on a forum post while the search twin still says it is quarantined"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.lane-close-without-dream",
+      "trigger": "a lane lease is closed for an instruction that has no completed offline dream reflection",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise DreamReflectionRequiredError with the instruction id, so the lease stays open until the reflection happens; this is the compulsory gate itself"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.self-mutation-forbidden",
+      "trigger": "an agent tries to apply its own dream proposal to the estate",
+      "resolution": {
+        "kind": "rerouted",
+        "action": "raise SelfMutationForbiddenError naming the actor, so ImproverCannotSelfCertify is mechanical: only the founder-and-greenlane pair can apply a change"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.proposal-not-found",
+      "trigger": "a proposal id is read that the dream store does not hold",
+      "resolution": {
+        "kind": "rerouted",
+        "action": "raise KeyError naming the proposal id, so a missing proposal is named rather than read as an empty one"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.founder-decision-invalid",
+      "trigger": "a founder decision is recorded with a state that is not APPROVED_FOR_LANE, SHADOW_TEST or REJECTED",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise ValueError naming the invalid state, so a proposal can never be moved into a state the founder did not choose"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.founder-rating-out-of-range",
+      "trigger": "a founder rating is recorded outside 1..5",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise ValueError, so the reputation average is computed only from ratings that were actually given"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "vip.delivery-failed",
+      "trigger": "the Telegram Bot API rejects a VIP card or cannot be reached",
+      "resolution": {
+        "kind": "rerouted",
+        "action": "raise VipDeliveryError carrying the HTTP status and the API's own message, and the card is NOT logged as sent, so an undelivered briefing can never read as a founder who decided nothing"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "vip.callback-data-invalid",
+      "trigger": "a callback arrives whose data is not a vip:<proposal>:<action> triple",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise ValueError naming the payload, so an unknown button press is refused instead of guessing which proposal it meant"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "vip.callback-action-unsupported",
+      "trigger": "a callback names a vip action the service does not implement",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise ValueError naming the action, so an unimplemented founder action never silently becomes a rejection"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.cli-gate-refused",
+      "trigger": "the dream CLI is asked to close a lane whose instruction has no completed offline dream",
+      "resolution": {
+        "kind": "prevented",
+        "action": "exit 3 with the DRO_REQUIRED_BEFORE_LEASE_CLOSE message, so any harness (git hook, CI step, executor intent) can enforce the compulsory gate by exit code alone"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.cli-usage-refused",
+      "trigger": "the dream CLI is called with an unreadable or incomplete argument",
+      "resolution": {
+        "kind": "prevented",
+        "action": "exit 2 naming the error, so a malformed invocation fails loudly instead of scoring nothing"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.cli-exit",
+      "trigger": "the dream CLI finishes and hands its exit code to the operating system",
+      "resolution": {
+        "kind": "prevented",
+        "action": "raise SystemExit(main()), so the process exit code IS the gate's verdict"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.cli-loader-missing",
+      "trigger": "the consult plane package is not installed where the dream gate expects it",
+      "resolution": {
+        "kind": "rerouted",
+        "action": "raise ImportError naming the path, so the gate refuses to run rather than reporting a clean lane close it never checked"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "dro.cli-module-missing",
+      "trigger": "a consult plane module the dream gate needs is missing from the install",
+      "resolution": {
+        "kind": "rerouted",
+        "action": "raise ImportError naming the module and its path, so a partial install is a named refusal and not a silent pass"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-valueerror-valueerror-monthly-cap-uusd-must-be-positive",
+      "trigger": "platform/consult_plane/budget_ledger.py raises ValueError when ValueError('monthly_cap_uusd must be positive')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the value is refused at the boundary that read it, before any state moves, so the caller sees the refusal instead of a wrong answer later"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-conservationviolationerror-conservationviolationerror-f-4-bucket-drift-",
+      "trigger": "platform/consult_plane/budget_ledger.py raises ConservationViolationError when ConservationViolationError(f'4-bucket drift: {snap.total_uusd} != {snap.monthly_cap_uusd}')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the transaction rolls back and the violation is raised, so a drifted bucket cannot be committed by a partially applied write"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-browsertransportforbiddenerror-browsertransportforbiddenerror-f-deny-forbid",
+      "trigger": "platform/consult_plane/budget_ledger.py raises BrowserTransportForbiddenError when BrowserTransportForbiddenError(f\"DENY: forbidden transport '{transport}'; use stateless_api or lane1_browser_rendering\")",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the transport is refused before the lease is taken, so no budget is spent on a channel the estate does not allow"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-valueerror-valueerror-estimated-uusd-must-be-non-negati",
+      "trigger": "platform/consult_plane/budget_ledger.py raises ValueError when ValueError('estimated_uusd must be non-negative')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the value is refused at the boundary that read it, before any state moves, so the caller sees the refusal instead of a wrong answer later"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-budgetexceedederror-budgetexceedederror-f-monthly-budget-exhaust",
+      "trigger": "platform/consult_plane/budget_ledger.py raises BudgetExceededError when BudgetExceededError(f'Monthly budget exhausted: need {estimated_uusd} uUSD, available {snap.available_uusd} uUSD')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the reservation is refused against the cap that would be broken, so the spend never starts and the ledger's four buckets still sum to the cap"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-budgetexceedederror-budgetexceedederror-f-instruction-cap-exceed",
+      "trigger": "platform/consult_plane/budget_ledger.py raises BudgetExceededError when BudgetExceededError(f'Instruction cap exceeded for {instruction_id}: {inst_committed + estimated_uusd} > {inst_cap}')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the reservation is refused against the cap that would be broken, so the spend never starts and the ledger's four buckets still sum to the cap"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-budgetexceedederror-budgetexceedederror-f-daily-cap-exceeded-for",
+      "trigger": "platform/consult_plane/budget_ledger.py raises BudgetExceededError when BudgetExceededError(f'Daily cap exceeded for {day}: {day_committed + estimated_uusd} > {day_cap}')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the reservation is refused against the cap that would be broken, so the spend never starts and the ledger's four buckets still sum to the cap"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-valueerror-valueerror-actual-uusd-must-be-non-negative",
+      "trigger": "platform/consult_plane/budget_ledger.py raises ValueError when ValueError('actual_uusd must be non-negative')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the value is refused at the boundary that read it, before any state moves, so the caller sees the refusal instead of a wrong answer later"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-budgeterror-budgeterror-f-lease-lease-id-is-not-inflight",
+      "trigger": "platform/consult_plane/budget_ledger.py raises BudgetError when BudgetError(f'Lease {lease_id} is not INFLIGHT')",
+      "resolution": {
+        "kind": "rerouted",
+        "action": "the named lease is not in flight, so the caller re-reserves and retries; the ledger refuses a settle or a release for a lease it does not hold"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.budget-ledger-budgetexceedederror-budgetexceedederror-f-actual-spend-overrun-o",
+      "trigger": "platform/consult_plane/budget_ledger.py raises BudgetExceededError when BudgetExceededError(f'Actual spend overrun ({overrun} uUSD) exceeds available {snap.available_uusd} uUSD')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the reservation is refused against the cap that would be broken, so the spend never starts and the ledger's four buckets still sum to the cap"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.dialectical-consult-runtimeerror-runtimeerror-unreachable-consultation-state",
+      "trigger": "platform/consult_plane/dialectical_consult.py raises RuntimeError when RuntimeError('Unreachable consultation state')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the state machine's exhaustiveness guard fires, so an impossible state is named rather than carried forward as a wrong answer"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.discovery-poe-antiabusereapederror-antiabusereapederror-f-session-reaped-ioc-se",
+      "trigger": "platform/consult_plane/discovery_poe.py raises AntiAbuseReapedError when AntiAbuseReapedError(f'SESSION_REAPED_IOC: session {session_id} terminated after {strikes} abuse strikes')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the lane is reaped at the budget it was given, so an over-running lane stops instead of spending more of the estate's money"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.discovery-poe-tierdemotederror-tierdemotederror-f-tier-1-only-session-sessi",
+      "trigger": "platform/consult_plane/discovery_poe.py raises TierDemotedError when TierDemotedError(f'TIER_1_ONLY: session {session_id} demoted for quota/cooldown thrashing')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the lane's tier is demoted and the demotion is raised, so the cheaper route is used for the next attempt rather than the expensive one"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.discovery-poe-tierdemotederror-tierdemotederror-f-tier-1-only-instruction-i",
+      "trigger": "platform/consult_plane/discovery_poe.py raises TierDemotedError when TierDemotedError(f'TIER_1_ONLY: instruction {instruction_id} exceeded {self.max_consults_per_instruction} frontier consu",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the lane's tier is demoted and the demotion is raised, so the cheaper route is used for the next attempt rather than the expensive one"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.discovery-poe-tierdemotederror-tierdemotederror-f-tier-1-only-cooldown-viol",
+      "trigger": "platform/consult_plane/discovery_poe.py raises TierDemotedError when TierDemotedError(f'TIER_1_ONLY: cooldown violation on session {session_id}')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the lane's tier is demoted and the demotion is raised, so the cheaper route is used for the next attempt rather than the expensive one"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.discovery-poe-proofofeffortincompleteerror-proofofeffortincompleteerror-missing-strikes",
+      "trigger": "platform/consult_plane/discovery_poe.py raises ProofOfEffortIncompleteError when ProofOfEffortIncompleteError(missing, strikes, new_status)",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the proof of effort is refused as incomplete with the missing pieces named, so a lane cannot buy a decision it did not earn"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.founder-firewall-founderfirewalldenyerror-founderfirewalldenyerror-f-founder-firewall-",
+      "trigger": "platform/consult_plane/founder_firewall.py raises FounderFirewallDenyError when FounderFirewallDenyError(f\"FOUNDER_FIREWALL_DENY: '{raw_class_override}' is not in the 4-class admission whitelist\")",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the action is refused for the agent that asked for it and the founder's seal is required, so an agent can never take a founder-only action itself"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.founder-firewall-founderfirewalldenyerror-founderfirewalldenyerror-founder-firewall-de",
+      "trigger": "platform/consult_plane/founder_firewall.py raises FounderFirewallDenyError when FounderFirewallDenyError('FOUNDER_FIREWALL_DENY: invalid admission_class')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the action is refused for the agent that asked for it and the founder's seal is required, so an agent can never take a founder-only action itself"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.search-twin-valueerror-valueerror-signing-secret-must-be-at-least-1",
+      "trigger": "platform/consult_plane/search_twin.py raises ValueError when ValueError('signing_secret must be at least 16 bytes')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the value is refused at the boundary that read it, before any state moves, so the caller sees the refusal instead of a wrong answer later"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.search-twin-researchfirewallerror-researchfirewallerror-deny-cannot-promote-in",
+      "trigger": "platform/consult_plane/search_twin.py raises ResearchFirewallError when ResearchFirewallError('DENY: cannot promote invalid or expired search receipt')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the receipt is refused before it can be promoted into memory, so an unverifiable, tampered, injected or quarantined source never becomes evidence"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.search-twin-researchfirewallerror-researchfirewallerror-deny-tier-3-source-can",
+      "trigger": "platform/consult_plane/search_twin.py raises ResearchFirewallError when ResearchFirewallError('DENY: Tier 3 source cannot be promoted to estate memory')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the receipt is refused before it can be promoted into memory, so an unverifiable, tampered, injected or quarantined source never becomes evidence"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.service-criticalservicealerterror-criticalservicealerterror-probe-receipt-cons",
+      "trigger": "platform/consult_plane/service.py raises CriticalServiceAlertError when CriticalServiceAlertError(probe_receipt, 'consult-plane unhealthy; halt active branch cleanly (zero Chrome/manual fallba",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the service halts the lane fail-closed and carries the probe receipt, so an unhealthy plane stops the work instead of degrading it quietly"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.service-tierdemotederror-tierdemotederror-tier-1-only-duplicate-or-pa",
+      "trigger": "platform/consult_plane/service.py raises TierDemotedError when TierDemotedError('TIER_1_ONLY: duplicate or paraphrased request with no cached answer to serve')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the lane's tier is demoted and the demotion is raised, so the cheaper route is used for the next attempt rather than the expensive one"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.stuck-router-lanefrozenforconsulterror-lanefrozenforconsulterror-f-compulsory-consu",
+      "trigger": "platform/consult_plane/stuck_router.py raises LaneFrozenForConsultError when LaneFrozenForConsultError(f'COMPULSORY_CONSULT_REQUIRED: lane {instruction_id} is frozen ({already_frozen[0]}: {already_",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the lane stays frozen until the consultation lands, so a stuck lane is held rather than pushed on with no advice"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
+    },
+    {
+      "id": "consult.stuck-router-valueerror-valueerror-consult-digest-is-required-to-unf",
+      "trigger": "platform/consult_plane/stuck_router.py raises ValueError when ValueError('consult_digest is required to unfreeze a stuck lane')",
+      "resolution": {
+        "kind": "prevented",
+        "action": "the value is refused at the boundary that read it, before any state moves, so the caller sees the refusal instead of a wrong answer later"
+      },
+      "falsifier": "tests/test_named_failure_modes.py"
     }
   ]
 }

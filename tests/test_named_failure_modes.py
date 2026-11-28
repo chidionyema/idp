@@ -21,6 +21,7 @@ files with the FM tag removed must be refused. A gate that cannot fail is not a 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -58,11 +59,66 @@ NAMED = (
     "greenlane.required-check-slow-past-deadline",
     "greenlane.no-pull-request-for-landed-lane",
     "greenlane.merge-refused-not-405-or-budget-spent",
+    "dro.score-out-of-range",
+    "dro.blast-radius-invalid",
+    "dro.executive-pitch-invalid",
+    "dro.rollback-plan-missing",
+    "dro.dream-cost-over-cap",
+    "dro.benchmark-receipts-missing",
+    "dro.benchmark-envelope-unverified",
+    "dro.benchmark-injection-flagged",
+    "dro.benchmark-tier3-only",
+    "dro.lane-close-without-dream",
+    "dro.self-mutation-forbidden",
+    "dro.proposal-not-found",
+    "dro.founder-decision-invalid",
+    "dro.founder-rating-out-of-range",
+    "vip.delivery-failed",
+    "vip.callback-data-invalid",
+    "vip.callback-action-unsupported",
+    "dro.cli-gate-refused",
+    "dro.cli-usage-refused",
+    "dro.cli-exit",
+    "dro.cli-loader-missing",
+    "dro.cli-module-missing",
+    "consult.budget-ledger-valueerror-valueerror-monthly-cap-uusd-must-be-positive",
+    "consult.budget-ledger-conservationviolationerror-conservationviolationerror-f-4-bucket-drift-",
+    "consult.budget-ledger-browsertransportforbiddenerror-browsertransportforbiddenerror-f-deny-forbid",
+    "consult.budget-ledger-valueerror-valueerror-estimated-uusd-must-be-non-negati",
+    "consult.budget-ledger-budgetexceedederror-budgetexceedederror-f-monthly-budget-exhaust",
+    "consult.budget-ledger-budgetexceedederror-budgetexceedederror-f-instruction-cap-exceed",
+    "consult.budget-ledger-budgetexceedederror-budgetexceedederror-f-daily-cap-exceeded-for",
+    "consult.budget-ledger-valueerror-valueerror-actual-uusd-must-be-non-negative",
+    "consult.budget-ledger-budgeterror-budgeterror-f-lease-lease-id-is-not-inflight",
+    "consult.budget-ledger-budgetexceedederror-budgetexceedederror-f-actual-spend-overrun-o",
+    "consult.dialectical-consult-runtimeerror-runtimeerror-unreachable-consultation-state",
+    "consult.discovery-poe-antiabusereapederror-antiabusereapederror-f-session-reaped-ioc-se",
+    "consult.discovery-poe-tierdemotederror-tierdemotederror-f-tier-1-only-session-sessi",
+    "consult.discovery-poe-tierdemotederror-tierdemotederror-f-tier-1-only-instruction-i",
+    "consult.discovery-poe-tierdemotederror-tierdemotederror-f-tier-1-only-cooldown-viol",
+    "consult.discovery-poe-proofofeffortincompleteerror-proofofeffortincompleteerror-missing-strikes",
+    "consult.founder-firewall-founderfirewalldenyerror-founderfirewalldenyerror-f-founder-firewall-",
+    "consult.founder-firewall-founderfirewalldenyerror-founderfirewalldenyerror-founder-firewall-de",
+    "consult.search-twin-valueerror-valueerror-signing-secret-must-be-at-least-1",
+    "consult.search-twin-researchfirewallerror-researchfirewallerror-deny-cannot-promote-in",
+    "consult.search-twin-researchfirewallerror-researchfirewallerror-deny-tier-3-source-can",
+    "consult.service-criticalservicealerterror-criticalservicealerterror-probe-receipt-cons",
+    "consult.service-tierdemotederror-tierdemotederror-tier-1-only-duplicate-or-pa",
+    "consult.stuck-router-lanefrozenforconsulterror-lanefrozenforconsulterror-f-compulsory-consu",
+    "consult.stuck-router-valueerror-valueerror-consult-digest-is-required-to-unf",
 )
 
 
 def source_files() -> list[str]:
-    """Every file the gate would read as code: the repo's own, minus tests."""
+    """Every file the gate would read as code: the repo's own, minus tests.
+
+    The set must be the SAME set the gate reads, or the falsifier grades less
+    than the gate enforces: a tag that drifts out of a file the gate no longer
+    reads would still pass here while the gate refuses the push. The gate
+    judges .py, .sh, .bash, workflow YAML, and any extensionless file whose
+    first line is a shebang (bin/ doors are extensionless by convention), so
+    this walks the same rule.
+    """
     out = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True
     ).stdout.splitlines()
@@ -72,6 +128,16 @@ def source_files() -> list[str]:
         if "tests" in parts[:-1] or rel.startswith("test_") or rel.endswith("_test.py"):
             continue
         if rel.endswith((".py", ".sh", ".bash")):
+            keep.append(rel)
+            continue
+        if not os.path.exists(ROOT / rel):
+            continue
+        try:
+            with open(ROOT / rel, "rb") as fh:
+                first = fh.readline(256)
+        except OSError:
+            continue
+        if first.startswith(b"#!"):
             keep.append(rel)
     return keep
 
