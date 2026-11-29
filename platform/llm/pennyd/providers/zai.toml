@@ -8,6 +8,11 @@ api_key_file = "/run/secrets/pennyd/zai/ZAI_API_KEY"
 kind = "bearer"
 key_env = "ZAI_API_KEY"
 
+[billing]
+# CBF-1: Z.AI coding plan is a monthly subscription, never cross-bound to metered API_CREDIT.
+kind = "subscription"
+period = "monthly"
+
 [[models]]
 id = "glm-5.3"
 class = "paid"
@@ -16,7 +21,7 @@ price_out_per_mtok = 4.4
 context_window = 1000000
 min_output_tokens = 8192
 aliases = ["glm", "glm-5.3", "zai/glm-5.3", "claude-sonnet-primary"]
-fallbacks = ["minimax/MiniMax-M3.1-Flash", "deepseek/deepseek-flash", "zai/glm-5.3-flash", "groq/openai/gpt-oss-120b"]
+fallbacks = ["minimax/MiniMax-M3.1-Flash", "zai/glm-5.3-flash", "groq/openai/gpt-oss-120b"]
 
 [[models]]
 id = "glm-5.3-flash"
@@ -26,4 +31,4 @@ price_out_per_mtok = 0.5
 context_window = 1048576
 min_output_tokens = 8192
 aliases = ["glm-flash", "zai/glm-5.3-flash", "claude-haiku-primary"]
-fallbacks = ["minimax/MiniMax-M3.1-Flash", "deepseek/deepseek-flash", "groq/openai/gpt-oss-120b"]
+fallbacks = ["minimax/MiniMax-M3.1-Flash", "groq/openai/gpt-oss-120b"]
