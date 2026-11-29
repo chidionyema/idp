@@ -758,6 +758,7 @@ def verify_agent_scope(paths: list[str]) -> None:
 # One fixed token per launch refusal. The launcher's stdout is shared with an untrusted
 # worker, so only these tokens are printed, never an exception's own text.
 LAUNCH_REFUSALS = (
+    ("REFUSED: AGENT_TIMEOUT", "AGENT_TIMEOUT"),
     ("REFUSED: AGENT_EMPTY_PATCH", "AGENT_EMPTY_PATCH"),
     ("REFUSED: AGENT_SCOPE_ESCAPE", "AGENT_SCOPE_ESCAPE"),
     ("REFUSED: AGENT_SCOPE_EMPTY", "AGENT_SCOPE_EMPTY"),
@@ -768,6 +769,42 @@ LAUNCH_REFUSALS = (
     ("record has no route", "RECORD_UNROUTED"),
     ("provider registry identity mismatch", "REGISTRY_IDENTITY_MISMATCH"),
 )
+
+DEFAULT_LAUNCH_TIMEOUT_S = 600
+MIN_LAUNCH_TIMEOUT_S = 30
+MAX_LAUNCH_TIMEOUT_S = 1200
+
+
+def launch_timeout_s(env: dict) -> int:
+    raw = str(env.get("LEGION_LAUNCH_TIMEOUT_S") or "").strip()
+    if not raw:
+        return DEFAULT_LAUNCH_TIMEOUT_S
+    try:
+        val = int(raw)
+    except ValueError:
+        return DEFAULT_LAUNCH_TIMEOUT_S
+    return max(MIN_LAUNCH_TIMEOUT_S, min(val, MAX_LAUNCH_TIMEOUT_S))
+
+
+def pi_fitness_fallback(
+    registry: Path,
+    env: dict,
+    fitness_dir: Path | None,
+    cooldown_file: Path | None,
+    now: float,
+) -> tuple[dict | None, list[dict], list[dict]]:
+    """When pinned pi/minimax fails capacity (e.g. http-402), try the fitness-verified auto pool."""
+    if fitness_dir is None:
+        return None, [], []
+    cooldown = load_cooldown(cooldown_file, now)
+    try:
+        routes = auto_candidates(registry, env)
+        routes, unfit = fitness_filter(routes, fitness_dir, now)
+        chosen, probes = auto_select(routes, env, cooldown=cooldown, now=now)
+    except (ValueError, OSError, KeyError, TypeError):
+        chosen, probes, unfit = None, [], []
+    save_cooldown(cooldown_file, cooldown, now)
+    return chosen, probes, unfit
 
 
 def launch_refusal_class(exc: BaseException) -> str:
@@ -853,23 +890,29 @@ def auto_launch(
             }
         )
     )
-    rc = subprocess.run(
-        [
-            "pi",
-            "-p",
-            "--provider",
-            "estate-admitted",
-            "--model",
-            selected["model"],
-            "--session-dir",
-            str(session_dir),
-            task,
-        ],
-        env=child,
-        stdin=subprocess.DEVNULL,
-        timeout=240,
-        check=False,
-    ).returncode
+    timeout_s = launch_timeout_s(env)
+    try:
+        rc = subprocess.run(
+            [
+                "pi",
+                "-p",
+                "--provider",
+                "estate-admitted",
+                "--model",
+                selected["model"],
+                "--session-dir",
+                str(session_dir),
+                task,
+            ],
+            env=child,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout_s,
+            check=False,
+        ).returncode
+    except subprocess.TimeoutExpired:
+        raise ValueError(
+            f"REFUSED: AGENT_TIMEOUT: harness exceeded {timeout_s}s launch timeout"
+        ) from None
     if rc == 0:
         verify_agent_scope(record["paths"])
     return rc
@@ -997,11 +1040,33 @@ def main() -> int:
                 break
         record["probes"] = probes
         if probes and "provider" not in record:
-            record["decision"] = "REFUSED_CAPACITY"
-            (args.out / "admission.json").write_text(json.dumps(record, sort_keys=True))
             summary = ", ".join(f"{p['lane']}={p['verdict']}" for p in probes)
-            print(f"::error::REFUSED: CAPACITY_EXHAUSTED before inference: {summary}")
-            return EXIT_CAPACITY
+            if args.harness == "pi" and args.fitness_dir is not None:
+                chosen, fb_probes, fb_unfit = pi_fitness_fallback(
+                    registry,
+                    dict(os.environ),
+                    args.fitness_dir,
+                    args.cooldown_file,
+                    time.time(),
+                )
+                record["fallback_probes"] = fb_probes
+                record["fitness"] = fb_unfit
+                if chosen is not None:
+                    record.update(
+                        provider=chosen["provider"],
+                        model=chosen["model"],
+                        route=chosen,
+                        fallback_from=summary,
+                    )
+            if "provider" not in record:
+                record["decision"] = "REFUSED_CAPACITY"
+                (args.out / "admission.json").write_text(
+                    json.dumps(record, sort_keys=True)
+                )
+                print(
+                    f"::error::REFUSED: CAPACITY_EXHAUSTED before inference: {summary}"
+                )
+                return EXIT_CAPACITY
     record["decision"] = "ADMITTED"
     (args.out / "admission.json").write_text(json.dumps(record, sort_keys=True))
     line = f"ADMITTED scope={digest[:12]} files={len(envelope['paths'])}"
