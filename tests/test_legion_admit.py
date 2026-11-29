@@ -593,7 +593,7 @@ def test_auto_launcher_binds_base_model_and_isolates_key(tmp_path):
         scope_check.assert_called_once_with(["web/f0.txt"])
         assert run.call_args.kwargs["env"]["LEGION_SELECTED_KEY"] == "n"
         assert "OTHER_API_KEY" not in run.call_args.kwargs["env"]
-        assert run.call_args.kwargs["timeout"] == 240
+        assert run.call_args.kwargs["timeout"] == mod.DEFAULT_LAUNCH_TIMEOUT_S
         config = (tmp_path / "legion-pi/models.json").read_text()
         assert '"apiKey": "$LEGION_SELECTED_KEY"' in config
         model = json.loads(config)["providers"]["estate-admitted"]["models"][0]
@@ -1120,3 +1120,141 @@ def test_binary_schema_grader_rejects_prose_blockers_and_out_of_scope():
     )
     parsed = mod.grade_worker_output(good, dec_id, allowed)
     assert parsed["decision_id"] == dec_id and parsed["touched_files"] == allowed
+
+
+def test_pi_minimax_402_falls_back_to_fit_route_when_fitness_dir_has_one(
+    repo, tmp_path, provider, monkeypatch
+):
+    """Measured 2026-11-29 (runs 46231714796/46231713125/46231711445): HARNESS=pi
+    refused with CAPACITY_EXHAUSTED (minimax=http-402) even when --fitness-dir already
+    carried a fresh FIT route. With a FIT route, pi falls back cleanly; with no FIT
+    route, pi still fails closed with exit 75."""
+    _, url = provider
+    _Provider.codes = {"minimax": 402}
+
+    # 1. Known-bad: minimax=402 and empty fitness dir -> still refused exit 75.
+    empty_fit = tmp_path / "empty-fit"
+    empty_fit.mkdir()
+    r_bad = admit(
+        repo,
+        tmp_path / "out_bad",
+        "Scope: web/f1.txt",
+        url,
+        HARNESS="pi",
+        extra=("--fitness-dir", str(empty_fit)),
+    )
+    assert r_bad.returncode == 75, r_bad.stdout + r_bad.stderr
+    assert "minimax=http-402" in r_bad.stdout
+
+    # 2. Known-good: minimax=402, but a fresh FIT route exists in fitness_dir ->
+    # fallback selects that FIT route and admits (exit 0) instead of dying.
+    mod = _auto_module()
+    fit_dir = _fit(tmp_path, "openrouter", "nvidia/nemotron-3.5-lightning:free")
+    good_route = {
+        "provider": "openrouter",
+        "model": "nvidia/nemotron-3.5-lightning:free",
+        "base": f"{url}/openrouter",
+        "key_env": "OPENROUTER_API_KEY",
+        "context": 1_000_000,
+        "class": "free",
+        "price_in": 0,
+        "price_out": 0,
+        "billing": "metered",
+    }
+    monkeypatch.setattr(mod, "auto_candidates", lambda _reg, _env: [good_route])
+    monkeypatch.setattr(
+        mod,
+        "auto_select",
+        lambda routes, _env, cooldown=None, now=None: (
+            (routes[0], [{"provider": routes[0]["provider"], "verdict": "capacity"}])
+            if routes
+            else (None, [])
+        ),
+    )
+    chosen, fb_probes, fb_unfit = mod.pi_fitness_fallback(
+        mod.REGISTRY,
+        {"OPENROUTER_API_KEY": "k"},
+        fit_dir,
+        None,
+        now=__import__("time").time(),
+    )
+    assert chosen is not None, f"expected FIT fallback route, unfit={fb_unfit}"
+    assert chosen["provider"] == "openrouter"
+    assert fb_probes and fb_probes[0]["verdict"] == "capacity"
+
+
+def test_auto_launch_timeout_is_600s_default_and_classified_as_agent_timeout(
+    tmp_path, monkeypatch
+):
+    """Measured 2026-11-29 (run 46231513944): a working agent with 2 in-scope files
+    changed was killed at 241s by hardcoded timeout=240 with an unclassified traceback.
+    Default launch timeout must be >=600s, env-configurable, and classify TimeoutExpired
+    as AGENT_TIMEOUT."""
+    mod = _auto_module()
+    assert mod.DEFAULT_LAUNCH_TIMEOUT_S >= 600
+    assert mod.launch_timeout_s({"LEGION_LAUNCH_TIMEOUT_S": "420"}) == 420
+    assert (
+        mod.launch_timeout_s({"LEGION_LAUNCH_TIMEOUT_S": "invalid"})
+        == mod.DEFAULT_LAUNCH_TIMEOUT_S
+    )
+
+    err = ValueError("REFUSED: AGENT_TIMEOUT: harness exceeded 600s launch timeout")
+    assert mod.launch_refusal_class(err) == "AGENT_TIMEOUT"
+
+    # Verify auto_launch converts subprocess.TimeoutExpired into ValueError(AGENT_TIMEOUT)
+    reg = tmp_path / "providers"
+    reg.mkdir()
+    reg_file = reg / "openrouter.toml"
+    reg_file.write_text(
+        'id = "openrouter"\ndialect = "openai"\n'
+        'base_url = "https://openrouter.ai/api/v1"\n'
+        'request_path = "/chat/completions"\n'
+        '[auth]\nkind = "bearer"\nkey_env = "OPENROUTER_API_KEY"\n'
+        '[[models]]\nid = "m-free"\nclass = "free"\n'
+        "price_in_per_mtok = 0\nprice_out_per_mtok = 0\n"
+        "context_window = 131072\n",
+        encoding="utf-8",
+    )
+    route = {
+        "provider": "openrouter",
+        "model": "m-free",
+        "base": "https://openrouter.ai/api/v1",
+        "key_env": "OPENROUTER_API_KEY",
+        "context": 131072,
+        "class": "free",
+        "price_in": 0,
+        "price_out": 0,
+        "billing": "metered",
+        "registry": str(reg_file),
+        "registry_sha256": hashlib.sha256(reg_file.read_bytes()).hexdigest(),
+    }
+    monkeypatch.setattr(mod, "auto_candidates", lambda _d, _e: [route])
+    monkeypatch.setattr(mod.subprocess, "check_output", lambda *a, **k: "abc123\n")
+
+    seen_timeout = {}
+
+    def _boom(*args, **kwargs):
+        seen_timeout["val"] = kwargs.get("timeout")
+        raise subprocess.TimeoutExpired(cmd="pi", timeout=kwargs.get("timeout", 0))
+
+    monkeypatch.setattr(mod.subprocess, "run", _boom)
+    runner_tmp = tmp_path / "rt"
+    runner_tmp.mkdir()
+    rec = {
+        "decision": "ADMITTED",
+        "base": "abc123",
+        "paths": ["web/f1.txt"],
+        "route": route,
+    }
+    env = {
+        "RUNNER_TEMP": str(runner_tmp),
+        "ADMITTED_KEY_ENV": "OPENROUTER_API_KEY",
+        "LEGION_SELECTED_KEY": "tok",
+        "ADMITTED_PROVIDER": "openrouter",
+        "ADMITTED_MODEL": "m-free",
+        "LEGION_LAUNCH_TIMEOUT_S": "615",
+    }
+    with pytest.raises(ValueError) as exc_info:
+        mod.auto_launch(reg, rec, "do task", tmp_path / "sess", env)
+    assert seen_timeout["val"] == 615
+    assert mod.launch_refusal_class(exc_info.value) == "AGENT_TIMEOUT"
