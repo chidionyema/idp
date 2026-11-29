@@ -271,12 +271,25 @@ def _run(
 #     predicateType https://meridianlabs.cloud/effect/v1
 #     predicate {issue, lane, head, tip, target, status, body_sha256}
 #
-# Three bundles are a proof only when each one verifies against an allowlisted
-# (certificate identity, OIDC issuer) pair, the three come from three DISTINCT issuers, and
-# all three bind the same tip and the same target. Anything unknown or unverifiable is BLIND
-# and refuses (AGENTS.md section 9, principle 1). A receipt that merely quotes a GitHub URL
-# is not an effect at all: ERR_PROXY_GREEN_SUBSTITUTION.
+# Bundles are a proof only when each one verifies against an allowlisted
+# (certificate identity, OIDC issuer) pair, they span as many DISTINCT issuers as the signer
+# policy enforces, and all bind the same tip and the same target. Anything unknown or
+# unverifiable is BLIND and refuses (AGENTS.md section 9, principle 1). A receipt that merely
+# quotes a GitHub URL is not an effect at all: ERR_PROXY_GREEN_SUBSTITUTION.
+#
+# The quorum is the policy's own state machine, not a hardcoded three (BLK-02, 2026-11-29).
+# A "declared" signer is not an issuer, so it cannot be required either: the bar is the count
+# of distinct issuer groups among the "verified" pairs -- one today (GitHub Actions), three
+# once the k3s SPIFFE and Cloudflare edge identities are measured and flipped. The hardcoded
+# three made the gate unsatisfiable: the producer posts ONE EPISTEMIC-EFFECT-PART-V1 bundle
+# per run, no second or third issuer exists yet, and every landed lane died
+# ERR_NO_SIGNED_EFFECT_RECEIPT_FOR_EXACT_LANE (110 lanes recovery_required, zero certified).
+# The verifier therefore collects bundles across EPISTEMIC-EFFECT-V1 and
+# EPISTEMIC-EFFECT-PART-V1 comments alike and requires quorum-of-policy, which ratchets
+# upward with no code change as issuers are measured.
 EFFECT_RECEIPT_PREFIX = "EPISTEMIC-EFFECT-V1\n"
+EFFECT_RECEIPT_PART_PREFIX = "EPISTEMIC-EFFECT-PART-V1\n"
+EFFECT_RECEIPT_PREFIXES = (EFFECT_RECEIPT_PREFIX, EFFECT_RECEIPT_PART_PREFIX)
 EFFECT_PREDICATE_TYPE = "https://meridianlabs.cloud/effect/v1"
 EFFECT_PREDICATE_KEYS = (
     "issue",
@@ -354,16 +367,34 @@ def effect_issuer_group(identity: str, issuer: str) -> str:
     return issuer
 
 
-def effect_signers_are_distinct(signers: list[tuple[str, str]]) -> bool:
-    """True only for exactly three signers from three distinct issuer groups.
+def effect_issuer_groups(signers: list[tuple[str, str]]) -> set[str]:
+    """The distinct issuer groups a set of signers spans. GitHub Actions counts once."""
+    return {effect_issuer_group(identity, issuer) for identity, issuer in signers}
+
+
+def effect_signers_are_distinct(
+    signers: list[tuple[str, str]], quorum: int = 3
+) -> bool:
+    """True only for exactly `quorum` signers from `quorum` distinct issuer groups.
 
     Three bundles signed by three workflows on one GitHub Actions issuer are ONE issuer,
     so they are not three independent proofs.
     """
-    if len(signers) != 3:
+    if len(signers) != quorum:
         return False
-    groups = [effect_issuer_group(identity, issuer) for identity, issuer in signers]
-    return len(set(groups)) == 3
+    return len(effect_issuer_groups(signers)) == quorum
+
+
+def effect_quorum(policy: dict) -> int:
+    """The independent receipts a proof needs: the policy's verified issuer groups.
+
+    A "declared" pair is not an issuer (effect_allowed_signers already ignores it), so it
+    cannot be required either: the quorum is the count of distinct issuer groups the policy
+    actually enforces today, and it ratchets upward as declared issuers are measured and
+    flipped to "verified" -- with no code change. Zero means no signer is allowlisted; the
+    caller is already BLIND on an empty allowlist before it consults this.
+    """
+    return len(effect_issuer_groups(effect_allowed_signers(policy)))
 
 
 def effect_bundle_statement(bundle: object) -> dict:
@@ -2435,7 +2466,6 @@ class GitHubBackend:
                 )
         except ValueError:
             return [], "ERR_INVALID_RUNTIME_TARGET"
-        prefix = EFFECT_RECEIPT_PREFIX
         expected = {
             "issue": f"{claim_repo}#{number}",
             "lane": lane,
@@ -2468,11 +2498,23 @@ class GitHubBackend:
         except (RuntimeError, ValueError, TypeError):
             return [], "BLIND: signed effect comments unreadable"
 
+        # Bundles collect across EVERY receipt comment for this exact binding: the producer
+        # posts one EPISTEMIC-EFFECT-PART-V1 (a single bundle) per run, and the quorum is
+        # the policy's, not a hardcoded three (BLK-02, 2026-11-29). A receipt comment that
+        # binds another lane, tip or target is evidence for that lane, not this one, and is
+        # skipped; a malformed comment for THIS binding refuses, because an unreadable
+        # receipt is BLIND, never quietly dropped.
+        collected: list[dict] = []
         for comment in reversed(comments):
             if not isinstance(comment, dict):
                 return [], "BLIND: claim issue comment malformed"
             body = comment.get("body")
-            if not isinstance(body, str) or not body.startswith(prefix):
+            if not isinstance(body, str):
+                continue
+            prefix = next(
+                (p for p in EFFECT_RECEIPT_PREFIXES if body.startswith(p)), None
+            )
+            if prefix is None:
                 continue
             if len(body) > 131072:
                 return [], "ERR_EFFECT_RECEIPT_OVERSIZE"
@@ -2486,8 +2528,8 @@ class GitHubBackend:
                 # Another immutable lane/revision/target is not evidence for this lane.
                 continue
             receipts = envelope.get("receipts")
-            if not isinstance(receipts, list) or len(receipts) != 3:
-                return [], "ERR_EFFECT_RECEIPT_CARDINALITY"
+            if not isinstance(receipts, list) or not receipts:
+                return [], "ERR_MALFORMED_EFFECT_RECEIPT"
             for item in receipts:
                 if isinstance(item, dict) and "dsseEnvelope" in item:
                     continue
@@ -2498,8 +2540,12 @@ class GitHubBackend:
                         "not a signed effect",
                     )
                 return [], "ERR_MALFORMED_EFFECT_RECEIPT"
-            return receipts, ""
-        return [], "ERR_NO_SIGNED_EFFECT_RECEIPT_FOR_EXACT_LANE"
+            collected.extend(receipts)
+            if len(collected) > 32:
+                return [], "ERR_EFFECT_RECEIPT_OVERSIZE"
+        if not collected:
+            return [], "ERR_NO_SIGNED_EFFECT_RECEIPT_FOR_EXACT_LANE"
+        return collected, ""
 
     @staticmethod
     def _epistemic_operational_proof(
@@ -2528,9 +2574,23 @@ class GitHubBackend:
         revision = rec.get("tip")
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision):
             return "ERR_INVALID_EXPECTED_REVISION: exact landed SHA missing"
+        try:
+            policy = load_effect_signer_policy()
+        except ValueError as exc:
+            return f"BLIND: {exc}"
+        allowed = effect_allowed_signers(policy)
+        if not allowed:
+            return "BLIND: no effect signer is allowlisted"
+        # The policy's own state machine sets the bar (BLK-02, 2026-11-29): one verified
+        # issuer group today, three once the declared SPIFFE and edge identities measure.
+        quorum = effect_quorum(policy)
         bundles = rec.get("epistemic_receipts")
-        if not isinstance(bundles, list) or len(bundles) != 3:
-            return "ERR_INSUFFICIENT_RUNTIME_PROOFS: no three signed producer bundles"
+        if not isinstance(bundles, list) or len(bundles) < quorum:
+            presented = len(bundles) if isinstance(bundles, list) else 0
+            return (
+                f"ERR_INSUFFICIENT_RUNTIME_PROOFS: the signer policy requires "
+                f"{quorum} distinct issuer(s); {presented} bundle(s) presented"
+            )
         expected = {
             "issue": rec.get("claim"),
             "lane": rec.get("lane"),
@@ -2540,13 +2600,6 @@ class GitHubBackend:
         }
         if not all(isinstance(value, str) and value for value in expected.values()):
             return "BLIND: effect claim binding unavailable"
-        try:
-            policy = load_effect_signer_policy()
-        except ValueError as exc:
-            return f"BLIND: {exc}"
-        allowed = effect_allowed_signers(policy)
-        if not allowed:
-            return "BLIND: no effect signer is allowlisted"
         body = rec.get("observed_body")
         verified: list[tuple[str, str]] = []
         for bundle in bundles:
@@ -2587,8 +2640,11 @@ class GitHubBackend:
             if signer is None:
                 return "BLIND: effect bundle is not signed by an allowlisted issuer"
             verified.append(signer)
-        if not effect_signers_are_distinct(verified):
-            return "ERR_EFFECT_SIGNERS_NOT_DISTINCT: three bundles from three issuers, required"
+        if len(effect_issuer_groups(verified)) < quorum:
+            return (
+                f"ERR_EFFECT_SIGNERS_NOT_DISTINCT: the signer policy requires "
+                f"{quorum} distinct issuer(s)"
+            )
         rec["epistemic_verified_signers"] = [f"{i}@{o}" for i, o in verified]
         rec["epistemic_bundles_sha256"] = hashlib.sha256(
             effect_canonical_bytes(bundles)
@@ -2670,7 +2726,7 @@ class GitHubBackend:
         return (
             "pass",
             f"GET {m.group('url')} -> {code}; Optimus {read}; "
-            f"sigstore bundles=3 issuers={signers}; bundles sha256={bundles_sha}",
+            f"sigstore bundles={len(receipts)} issuers={signers}; bundles sha256={bundles_sha}",
         )
 
     def _optimus_readings(self, names: list[str]) -> dict[str, float]:

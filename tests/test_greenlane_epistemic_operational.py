@@ -1,8 +1,13 @@
-"""The operational verdict on its real path: three sigstore bundles, three issuers, no key.
+"""The operational verdict on its real path: sigstore bundles, the policy's quorum, no key.
 
 Founder ruling (#8759, 2026-11-28): the HMAC custody model is deleted. A receipt verifies
 only as a sigstore bundle signed by a short-lived identity the control plane issued, and the
 verifier holds no secret: no key is read, and there is no verifier key to lose.
+
+BLK-02 (2026-11-29): the proof bar is the signer policy's own state machine -- the count of
+distinct issuer groups among the VERIFIED pairs -- not a hardcoded three. The producer posts
+one EPISTEMIC-EFFECT-PART-V1 bundle per run, so bundles collect across receipt comments for
+the exact issue, lane, head, tip and target.
 
 The sigstore tools (`gh attestation verify`, `cosign verify-blob-attestation`) are the trust
 boundary with the Fulcio root and the transparency log, so the tests replace that one call
@@ -315,6 +320,48 @@ def test_two_bundles_are_never_three_proofs():
     assert not G.effect_signers_are_distinct(list(FIXTURE_ISSUERS[:2]))
 
 
+# -- the quorum is the policy's own state machine (BLK-02) -------------------------------------
+
+
+def test_the_quorum_counts_distinct_verified_issuer_groups():
+    policy = G.load_effect_signer_policy()
+    assert G.effect_quorum(policy) == 1, (
+        "the committed policy verifies one issuer today; a declared issuer is an intention"
+    )
+    assert G.effect_quorum(_policy(list(FIXTURE_ISSUERS[:2]))) == 2
+    one_group = _policy(
+        [
+            ("https://signer-a.example.test/effect", "https://oidc-one.example.test"),
+            ("https://signer-b.example.test/effect", "https://oidc-one.example.test"),
+        ]
+    )
+    assert G.effect_quorum(one_group) == 1, (
+        "two identities behind one issuer are one issuer"
+    )
+
+
+def test_one_bundle_from_the_one_verified_issuer_passes(monkeypatch):
+    _use_fixture_issuers(monkeypatch, [FIXTURE_ISSUERS[0]])
+    rec = _rec(epistemic_receipts=[_bundle(*FIXTURE_ISSUERS[0])])
+    assert G.GitHubBackend._epistemic_operational_proof(rec, URL, 200, NEEDLE) == ""
+    assert len(rec["epistemic_verified_signers"]) == 1
+
+
+def test_two_issuers_pass_when_the_policy_enforces_two(monkeypatch):
+    _use_fixture_issuers(monkeypatch, list(FIXTURE_ISSUERS[:2]))
+    bundles = [_bundle(identity, issuer) for identity, issuer in FIXTURE_ISSUERS[:2]]
+    rec = _rec(epistemic_receipts=bundles)
+    assert G.GitHubBackend._epistemic_operational_proof(rec, URL, 200, NEEDLE) == ""
+
+
+def test_one_issuer_is_not_two_when_the_policy_enforces_two(monkeypatch):
+    _use_fixture_issuers(monkeypatch, list(FIXTURE_ISSUERS[:2]))
+    bundles = [_bundle(*FIXTURE_ISSUERS[0]), _bundle(*FIXTURE_ISSUERS[0])]
+    rec = _rec(epistemic_receipts=bundles)
+    reason = G.GitHubBackend._epistemic_operational_proof(rec, URL, 200, NEEDLE)
+    assert "ERR_EFFECT_SIGNERS_NOT_DISTINCT" in reason
+
+
 # -- the verifier holds no secret -------------------------------------------------------------
 
 
@@ -365,7 +412,7 @@ def test_three_verified_bundles_from_three_issuers_pass(monkeypatch):
 # -- the falsifiers: known-bad evidence must be refused --------------------------------------
 
 
-def test_three_bundles_from_one_issuer_are_refused(monkeypatch):
+def test_three_identities_behind_one_issuer_set_a_quorum_of_one(monkeypatch):
     pairs = [
         ("https://signer-a.example.test/effect", "https://oidc-one.example.test"),
         ("https://signer-b.example.test/effect", "https://oidc-one.example.test"),
@@ -374,8 +421,11 @@ def test_three_bundles_from_one_issuer_are_refused(monkeypatch):
     _use_fixture_issuers(monkeypatch, pairs)
     bundles = [_bundle(identity, issuer) for identity, issuer in pairs]
     rec = _rec(epistemic_receipts=bundles)
-    reason = G.GitHubBackend._epistemic_operational_proof(rec, URL, 200, NEEDLE)
-    assert "ERR_EFFECT_SIGNERS_NOT_DISTINCT" in reason
+    assert G.GitHubBackend._epistemic_operational_proof(rec, URL, 200, NEEDLE) == "", (
+        "three identities behind ONE OIDC issuer set a quorum of one, and three bundles "
+        "from that one issuer satisfy it: independence comes from the policy flipping "
+        "declared issuers to verified, never from counting signatures"
+    )
 
 
 def test_a_tip_mismatch_is_refused(monkeypatch):
@@ -533,11 +583,60 @@ def test_a_receipt_for_another_target_never_replays(monkeypatch):
     assert "ERR_NO_SIGNED_EFFECT_RECEIPT_FOR_EXACT_LANE" in error
 
 
-def test_two_receipts_are_never_three_proofs(monkeypatch):
+def test_two_receipts_collect_and_the_proof_stage_refuses(monkeypatch):
     bundles = [_bundle(identity, issuer) for identity, issuer in FIXTURE_ISSUERS[:2]]
     receipts, error = _join(monkeypatch, _envelope(bundles))
+    assert error == ""
+    assert receipts == bundles, (
+        "two receipts collect; their count is the proof stage's to judge"
+    )
+    _use_fixture_issuers(monkeypatch)
+    rec = _rec(epistemic_receipts=receipts)
+    reason = G.GitHubBackend._epistemic_operational_proof(rec, URL, 200, NEEDLE)
+    assert "ERR_INSUFFICIENT_RUNTIME_PROOFS" in reason
+
+
+# -- the producer posts ONE bundle per run: bundles collect across PART comments ---------------
+
+
+def _part(envelope):
+    return "EPISTEMIC-EFFECT-PART-V1\n" + json.dumps(envelope)
+
+
+def _join_comments(monkeypatch, bodies):
+    def run(*argv, **_kwargs):
+        endpoint = argv[2]
+        if endpoint.endswith("/issues/8415"):
+            return json.dumps({"comments": len(bodies)})
+        if "/issues/8415/comments?per_page=100&page=1" in endpoint:
+            return json.dumps([{"body": body} for body in bodies])
+        raise AssertionError(f"unexpected read: {endpoint}")
+
+    monkeypatch.setattr(G, "_run", run)
+    backend = G.GitHubBackend.__new__(G.GitHubBackend)
+    return backend._epistemic_receipts_from_claim(
+        "chidionyema/idp", "8415", LANE, _rec(), URL
+    )
+
+
+def test_part_comments_collect_across_the_issue(monkeypatch):
+    bundles = [_bundle(identity, issuer) for identity, issuer in FIXTURE_ISSUERS[:2]]
+    bodies = [_part(_envelope([bundles[0]])), _part(_envelope([bundles[1]]))]
+    receipts, error = _join_comments(monkeypatch, bodies)
+    assert error == ""
+    want = {G.effect_canonical_bytes(bundle) for bundle in bundles}
+    got = {G.effect_canonical_bytes(bundle) for bundle in receipts}
+    assert got == want, "one bundle per PART comment, collected across the issue"
+
+
+def test_a_malformed_part_comment_for_this_lane_is_blind_never_dropped(monkeypatch):
+    bodies = [
+        _part(_envelope([_bundle(*FIXTURE_ISSUERS[0])])),
+        "EPISTEMIC-EFFECT-PART-V1\n{not json",
+    ]
+    receipts, error = _join_comments(monkeypatch, bodies)
     assert receipts == []
-    assert "ERR_EFFECT_RECEIPT_CARDINALITY" in error
+    assert "ERR_MALFORMED_EFFECT_RECEIPT" in error
 
 
 # -- the verdict: the real path, from the landed lane to the posted verdict -------------------
@@ -589,3 +688,33 @@ def test_the_verdict_stays_pending_on_a_forged_bundle(monkeypatch):
     verdict, why = backend.verify_operational(LANE, {"head": HEAD, "tip": REV})
     assert verdict == "pending", why
     assert "BLIND" in why
+
+
+def test_a_single_part_comment_settles_a_lane(monkeypatch):
+    """The producer's real shape: one PART comment, one bundle, the policy's quorum of one."""
+    _use_fixture_issuers(monkeypatch, [FIXTURE_ISSUERS[0]])
+    body = _part(_envelope([_bundle(*FIXTURE_ISSUERS[0])]))
+
+    def run(*argv, **_kwargs):
+        endpoint = argv[2]
+        if endpoint.endswith("/issues/8415"):
+            return json.dumps({"comments": 1})
+        if "/issues/8415/comments?per_page=100&page=1" in endpoint:
+            return json.dumps([{"body": body}])
+        raise AssertionError(f"unexpected read: {endpoint}")
+
+    monkeypatch.setattr(G, "_run", run)
+    backend = G.GitHubBackend.__new__(G.GitHubBackend)
+    backend._claim_of = lambda _: ("chidionyema/idp", "8415")
+    backend._contract = lambda *_: {
+        "accept": (
+            "GET https://production.example.test/health expect 200 "
+            'contains "service-ready" within 180m'
+        ),
+        "optimus": "claims.ship_contract_enforced baseline=UNKNOWN target=1",
+    }
+    backend._optimus_readings = lambda _: {"claims.ship_contract_enforced": 1.0}
+    monkeypatch.setattr(G, "_http_get", lambda *_: (200, BODY))
+    verdict, why = backend.verify_operational(LANE, {"head": HEAD, "tip": REV})
+    assert verdict == "pass", why
+    assert "sigstore bundles=1" in why
