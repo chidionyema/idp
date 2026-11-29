@@ -32,7 +32,55 @@ python=python3
 if [ -z "${CI:-}" ] && [ -x "$HOME/.estate/venv-ci/bin/python" ]; then
   python="$HOME/.estate/venv-ci/bin/python"
 fi
+
+# Anti-cheat diff check on every file changed against merge-base (idp#8831).
+# Runs fast (<1s) and refuses assertion drops, added test skips, tautologies,
+# mocked integration tests, and placeholder/brand-regression theatre.
+gate="$root/platform/estate/gates/vip_readiness_gate.py"
+if [ -f "$gate" ] && git rev-parse --verify -q origin/main >/dev/null 2>&1; then
+  base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+  if [ -n "$base" ] && [ "$base" != "$(git rev-parse HEAD)" ]; then
+    "$python" - "$gate" "$base" <<'PY'
+import importlib.util, subprocess, sys
+gate_path, base = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("vip_readiness_gate", gate_path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+
+changed = subprocess.check_output(
+    ["git", "diff", "--name-only", "--diff-filter=AM", f"{base}..HEAD"],
+    text=True,
+).splitlines()
+all_findings = []
+for rel in changed:
+    if not rel or rel == "platform/estate/gates/vip_readiness_gate.py":
+        continue
+    try:
+        head_text = open(rel, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError):
+        continue
+    b = subprocess.run(["git", "show", f"{base}:{rel}"], capture_output=True, text=True)
+    base_text = b.stdout if b.returncode == 0 else None
+    all_findings.extend(
+        mod.check_anti_cheat_diff(path=rel, base_text=base_text, head_text=head_text)
+    )
+if all_findings:
+    for f in all_findings:
+        print(f"FAIL  vip-anticheat  {f.rule}  {f.target}: {f.detail}", file=sys.stderr)
+    raise SystemExit(1)
+print(f"ok    vip-anticheat  {len(changed)} changed file(s) clean")
+PY
+  fi
+fi
+
+extra_tests=()
+if [ -f "$root/tests/test_vip_readiness_gate.py" ]; then
+  extra_tests+=(tests/test_vip_readiness_gate.py)
+fi
+
 exec "$python" -B -m pytest -q -p no:cacheprovider --strict-config --strict-markers \
   tests/test_greenlane_merges_a_head_it_proves.py \
   tests/test_greenlane_state_cas.py \
-  tests/test_greenlane_unallocated_runner_circuit.py
+  tests/test_greenlane_unallocated_runner_circuit.py \
+  "${extra_tests[@]}"
