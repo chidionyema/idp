@@ -52953,7 +52953,9 @@
       "kind": "tool",
       "summary": "!/usr/bin/env bash",
       "contract": {
-        "inputs": [],
+        "inputs": [
+          "--name-only"
+        ],
         "outputs": [
           "stdout",
           "exit code"
