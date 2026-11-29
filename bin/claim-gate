@@ -593,7 +593,25 @@ def ship_contract(texts: list[str]) -> dict | None:
     return fields
 
 
-def contract_problems(where: str, texts: list[str], head: str = "") -> list[str]:
+def _load_cbf_barriers():
+    """Load platform/estate/gates/cbf_barriers.py dynamically without stdlib collision."""
+    import importlib.util
+
+    gate_path = ROOT / "platform" / "estate" / "gates" / "cbf_barriers.py"
+    if not gate_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("estate_cbf_barriers", gate_path)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def contract_problems(
+    where: str, texts: list[str], head: str = "", files: list[str] | None = None
+) -> list[str]:
     """Why the claim's ship contract does not admit the change; empty means it does."""
     c = ship_contract(texts)
     how = (
@@ -605,10 +623,26 @@ def contract_problems(where: str, texts: list[str], head: str = "") -> list[str]
     if c is None:
         return [f"{where} has no SHIP-CONTRACT: {how}"]
     out: list[str] = []
-    if not ACCEPT.match(c.get("accept", "")):
+    accept_line = c.get("accept", "")
+    if not ACCEPT.match(accept_line):
         out.append(
             f"{where} SHIP-CONTRACT accept is not `GET https://... expect NNN within Nm`"
         )
+    elif files:
+        targets = ROOT / "platform" / "deploy" / "targets.json"
+        cbf = _load_cbf_barriers()
+        if cbf is not None and targets.is_file():
+            rep = cbf.check_cbf4_non_proxy_settlement(files, accept_line, targets)
+            for v in rep.violations:
+                if v.rule in (
+                    "CBF_PROXY_GREEN_URL_REFUSED",
+                    "CBF_PROXY_INSECURE_OR_LOOPBACK",
+                    "CBF_PROXY_UNRELATED_RAW_TARGET",
+                    "CBF_PROXY_RAW_MISSING_NEEDLE",
+                ):
+                    out.append(
+                        f"{where} SHIP-CONTRACT accept refused [{v.rule}]: {v.detail}"
+                    )
     metrics = [m.strip() for m in c.get("optimus", "").split(";") if m.strip()]
     if not metrics or not all(OPTIMUS.match(m) for m in metrics):
         out.append(
@@ -750,6 +784,7 @@ def verdict(
             where,
             [issue.get("body") or ""] + [x.get("body", "") for x in comments],
             head,
+            files=files,
         )
     # demo-render pushes updated demo GIFs onto every lane branch whenever main advances.
     # They are auto-generated infrastructure, not product changes, and do not belong to any agent's

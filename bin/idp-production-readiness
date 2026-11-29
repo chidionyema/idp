@@ -74,9 +74,31 @@ PY
   fi
 fi
 
+# CBF-1 billing-class isolation guard across platform/llm/pennyd/providers/*.toml.
+cbf_gate="$root/platform/estate/gates/cbf_barriers.py"
+if [ -f "$cbf_gate" ] && [ -d "$root/platform/llm/pennyd/providers" ]; then
+  "$python" - "$cbf_gate" "$root/platform/llm/pennyd/providers" <<'PY'
+import importlib.util, pathlib, sys
+gate_path, providers_dir = sys.argv[1], pathlib.Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location("estate_cbf_barriers", gate_path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+rep = mod.check_cbf1_billing_isolation(providers_dir)
+if rep.status != "SAFE":
+    for v in rep.violations:
+        print(f"FAIL  cbf-billing  {v.rule}  {v.target}: {v.detail}", file=sys.stderr)
+    raise SystemExit(1)
+print(f"ok    cbf-billing  {rep.metrics.get('providers_checked', 0)} provider(s) isolated (0 cross-class edges)")
+PY
+fi
+
 extra_tests=()
 if [ -f "$root/tests/test_vip_readiness_gate.py" ]; then
   extra_tests+=(tests/test_vip_readiness_gate.py)
+fi
+if [ -f "$root/tests/test_cbf_barriers.py" ]; then
+  extra_tests+=(tests/test_cbf_barriers.py)
 fi
 
 exec "$python" -B -m pytest -q -p no:cacheprovider --strict-config --strict-markers \
