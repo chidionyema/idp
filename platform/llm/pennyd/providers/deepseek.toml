@@ -8,6 +8,10 @@ api_key_file = "/run/secrets/pennyd/deepseek/DEEPSEEK_API_KEY"
 kind = "bearer"
 key_env = "DEEPSEEK_API_KEY"
 
+[billing]
+# CBF-1: metered API-credit lane; never cross-bind into MONTHLY_SUB fallbacks.
+kind = "metered"
+
 [[models]]
 id = "deepseek-flash"
 class = "paid"
@@ -23,7 +27,7 @@ aliases = [
     "fast",
     "claude-sonnet-secondary",
 ]
-fallbacks = ["minimax/MiniMax-M3.1-Flash", "zai/glm-5.3-flash", "groq/openai/gpt-oss-120b"]
+fallbacks = ["groq/openai/gpt-oss-120b"]
 
 [[models]]
 id = "deepseek-v4-pro"
@@ -33,4 +37,4 @@ price_out_per_mtok = 3.96
 context_window = 1000000
 min_output_tokens = 8192
 aliases = ["deepseek-v4-pro", "claude-opus-primary"]
-fallbacks = ["deepseek/deepseek-flash", "zai/glm-5.3-flash", "groq/openai/gpt-oss-120b"]
+fallbacks = ["deepseek/deepseek-flash", "groq/openai/gpt-oss-120b"]
