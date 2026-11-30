@@ -756,6 +756,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "infra.placement_door_wrong_verdicts",
+      "measure": [
+        "python3",
+        "tests/estate/test_oci_free_capacity.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "fixture tables for which oci-free-capacity returns the wrong exit code (idp#8903). The door that counted HARDWARE_NOT_SUPPORTED as blind reads 1; the fixed door reads 0."
     }
   ]
 }

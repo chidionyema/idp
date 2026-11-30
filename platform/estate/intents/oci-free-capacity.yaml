@@ -1,0 +1,22 @@
+name: oci-free-capacity
+description: >
+  READ-ONLY. Which OCI Always Free compute shapes can be placed right now in UK-LONDON-1, read from
+  OCI's own compute-capacity-report: VM.Standard.A1.Flex (the ARM k3s node of ADR 0048) at 4/24,
+  2/12 and 1/6, and VM.Standard.E2.1.Micro (the free AMD fallback). The estate spends GBP 0 on
+  infrastructure (founder, 2026-11-30), so only Always Free shapes are asked about and no answer
+  this door gives can lead an agent to a paid host. Run it instead of asking the founder where
+  something can run. Exit 0 = an A1 placement is AVAILABLE (build the k3s node); 4 = A1 is full
+  but E2.1.Micro is AVAILABLE (run the free fallback); 3 = nothing Always Free can be placed
+  (keep the holding page, retry); 2 = BLIND, a read could not be parsed (never read as capacity).
+  Measured 2026-11-30 15:40Z: every A1 size OUT_OF_HOST_CAPACITY in all three ADs; E2.1.Micro
+  AVAILABLE in AD-2 only (AD-1 OUT_OF_HOST_CAPACITY, AD-3 HARDWARE_NOT_SUPPORTED); exit 4.
+class: read
+args: {}
+# The 12 reads run in parallel. One read took ~16 s on a loaded client, and the serial version
+# hit the executor's 100 s ceiling at the sixth read (ticket INTENT-20261130-153711-abb634b7).
+door_s: 60
+halt_on_failure: true
+steps:
+  - name: capacity
+    cmd: >
+      bash ~/.estate/libexec/oci-free-capacity.sh

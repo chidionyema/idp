@@ -24,6 +24,29 @@ selected action. Preserve the evidence under KARMA and test recurrence across
 harnesses before claiming fleet-wide improvement.
 <!-- ESTATE_CAPABILITY_ADVERTISING_END -->
 
+### Where things may run: decided, never asked (founder, 2026-11-30)
+
+The estate spends GBP 0 on infrastructure. No paid VPS, no OCI Pay-As-You-Go upgrade, no paid
+tier of any vendor. Fly is dead and OKE is retired. The homes are the Cloudflare edge free tier,
+GitHub Actions and Pages, and OCI Always Free: `VM.Standard.A1.Flex` for the ARM k3s node
+(ADR 0048), and `VM.Standard.E2.1.Micro` as the free AMD fallback.
+
+Never ask the founder where something should run, which provider to use, or whether to pay.
+The founder has already answered those questions. To decide placement, run the read-only door
+`estate-execute oci-free-capacity`:
+
+| Exit | Meaning | Action |
+|---|---|---|
+| 0 | An A1.Flex placement is available | Build or resume the k3s node (ADR 0048) |
+| 4 | A1 is full, but E2.1.Micro is available | Run the workload on the free micro host |
+| 3 | Nothing Always Free can be placed | Keep the static floor (below), then re-run |
+| 2 | BLIND | Fix the read; never treat it as capacity |
+
+A customer-facing site never serves a TLS error. Its floor is a static holding page on GitHub
+Pages. mumchimp.com has used this floor since 2026-11-30, from repo `chidionyema/mumchimp-holding`.
+Proposing a paid option, or handing a hosting choice back to the founder, violates this
+section.
+
 ### Infrastructure incident first step
 
 For a service outage, run `bin/idp-estate-homes --no-file --service SERVICE`

@@ -750,6 +750,23 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "infra-placement-handed-to-founder",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "mumchimp.com down since the OKE loss; agents asked the founder whether to rent a Hetzner VPS or upgrade OCI to Pay-As-You-Go, and the founder answered 'we not paying for anything ... guarantee no agents ask me about infra again' (session 7b5fa85a, 2026-11-30)"
+      ],
+      "gap": "no door answered 'where can this run for free right now', so agents turned an answerable capacity question into a founder decision and offered paid options",
+      "compensating_action": "read-only door oci-free-capacity asks OCI compute-capacity-report for every Always Free placement and maps it to an exit code; docs/agents/infrastructure-incidents.md states the GBP-0 ruling and the exit-code-to-action table; estate memory decision infra.no-paid-infra-never-ask-founder",
+      "falsifier": "tests/estate/test_oci_free_capacity.py runs the real door against a fake oci over six tables (all full, micro only, A1 beats micro, HARDWARE_NOT_SUPPORTED known, unparseable read blind, no tenancy blind); --optimus reads 1 against the door that counted HARDWARE_NOT_SUPPORTED as blind and 0 against the fixed door",
+      "owner": "claude-code",
+      "surfaces": [
+        "infra",
+        "intents",
+        "agents-docs"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }
