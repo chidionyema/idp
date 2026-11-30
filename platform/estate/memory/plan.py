@@ -418,8 +418,52 @@ def _session_hint() -> str:
     return (" --session " + sid) if sid else ""
 
 
+# idp#8331, 2026-11-30: agents opened 10 pull requests as the founder's account in 24 h
+# (#8865..#8919; three for one claim in 12 minutes). The Greenlane closed every one, but each had
+# already run `pull_request` CI under his identity and every red run reached his phone. Closing
+# after the fact is a recurrence, not a fix: the call that opens the PR is refused here, before
+# it runs, on every hooked harness. AGENTS.md law 1: push lane/<name>; the Greenlane App opens it.
+_CMD = r"(?:^|[\n;&|(]|\$\()\s*(?:\w+=\S*\s+)*"
+_PR_OPEN = re.compile(
+    _CMD
+    + r"gh\s+pr\s+create\b"
+    + r"|"
+    + _CMD
+    + r"gh\s+api\b[^\n|;&]*\bpulls\b[^\n|;&]*\s(?:-f|-F|--field|--raw-field)\s+head="
+    + r"|"
+    + _CMD
+    + r"curl\b[^\n|;&]*(?:-X\s*POST|--request\s+POST)[^\n|;&]*/repos/[^/\s]+/[^/\s]+/pulls\b",
+    re.I,
+)
+_PR_TOOLS = ("create_pull_request", "pull_request_create", "createpullrequest")
+_SHELLS = ("bash", "shell", "run_shell_command", "execute_command", "terminal", "exec")
+
+
+def opens_pull_request(tool: str, args) -> bool:
+    """True when this tool call would open a pull request: a PR-creating tool, or a shell
+    command whose own command word opens one (a search for the text does not)."""
+    name = bare(tool).lower().replace("-", "_")
+    if any(t in name for t in _PR_TOOLS):
+        return True
+    if not any(name == sh or name.endswith("_" + sh) for sh in _SHELLS):
+        return False
+    cmd = args.get("command") if isinstance(args, dict) else args
+    return isinstance(cmd, str) and bool(_PR_OPEN.search(cmd))
+
+
+PR_REFUSAL = (
+    "Refused: this call opens a pull request (AGENTS.md law 1). A PR an agent opens runs CI as "
+    "the founder's account and every red run reaches his phone (idp#8331). Push the branch as "
+    "lane/<name> with bin/lane-push-api --lane lane/<name> --claim <owner/repo#N> --agent <you> "
+    "and stop: the Greenlane App opens the PR and lands it. A frozen main holds the lane; it "
+    "does not lose it."
+)
+
+
 def authorize(tool: str, plan: dict | None, args=None) -> dict:
     name = bare(tool)
+    if opens_pull_request(tool, args):
+        return _refuse(PR_REFUSAL)
     if (
         name in NEVER_BLOCKED
         or name in MEMORY_READS
