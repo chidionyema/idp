@@ -21,16 +21,42 @@ network and a live issue, and a gate that depends on GitHub is not a gate.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 CLAIM_OPEN = REPO / "bin" / "claim-open"
 FOCUS = REPO / "platform" / "estate" / "memory" / "focus.py"
 
-# The narrowest PATH a process can plausibly be given: the system binaries, and nothing a user
-# installed. This is what the executor's environment looked like when the defect was measured.
-BARE_PATH = "/usr/bin:/bin"
+# The narrowest PATH a process can plausibly be given, and the machine the defect was measured on:
+# gh only in ~/.local/bin, which that PATH omits. 2026-11-30: the old BARE_PATH ("/usr/bin:/bin")
+# was only bare on the Mac -- a GitHub runner ships gh in /usr/bin, so the falsifier read "gh is now
+# discoverable on the bare PATH" and the suite was red on every lane that selected it. The machine
+# is now built per test: a PATH directory holding git and python3 and nothing else, and a HOME
+# whose ~/.local/bin holds a gh -- the measured layout, on any host.
+BARE_PATH = ""  # set per test by the `machine` fixture
+HOME = ""
+
+
+@pytest.fixture(autouse=True)
+def machine(tmp_path, monkeypatch):
+    bare = tmp_path / "bare-path"
+    bare.mkdir()
+    for tool in ("git", "python3"):
+        found = shutil.which(tool)
+        assert found, f"{tool} is needed to build the bare PATH"
+        (bare / tool).symlink_to(found)
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    gh = home / ".local" / "bin" / "gh"
+    gh.write_text("#!/bin/sh\nexit 0\n")
+    gh.chmod(0o755)
+    monkeypatch.setitem(globals(), "BARE_PATH", str(bare))
+    monkeypatch.setitem(globals(), "HOME", str(home))
+    return gh
 
 
 def _probe(program: str, source: Path) -> str:
@@ -43,10 +69,10 @@ def _probe(program: str, source: Path) -> str:
         f"print(getattr(m, {program!r}, ''))\n"
     )
     out = subprocess.run(  # noqa: S603 - fixed argv, no shell string
-        ["/usr/bin/python3", "-c", script],
+        [shutil.which("python3") or "/usr/bin/python3", "-c", script],
         capture_output=True,
         text=True,
-        env={**os.environ, "PATH": BARE_PATH},
+        env={**os.environ, "PATH": BARE_PATH, "HOME": HOME},
         timeout=60,
     )
     assert out.returncode == 0, f"loading {source.name} failed: {out.stderr[-800:]}"
@@ -60,10 +86,14 @@ def test_the_bare_path_really_cannot_see_gh() -> None:
     to put gh somewhere the bare PATH can see, not because the resolver did the work.
     """
     probe = subprocess.run(  # noqa: S603 - fixed argv, no shell string
-        ["/usr/bin/python3", "-c", "import shutil;print(shutil.which('gh') or '')"],
+        [
+            shutil.which("python3") or "/usr/bin/python3",
+            "-c",
+            "import shutil;print(shutil.which('gh') or '')",
+        ],
         capture_output=True,
         text=True,
-        env={**os.environ, "PATH": BARE_PATH},
+        env={**os.environ, "PATH": BARE_PATH, "HOME": HOME},
         timeout=60,
     )
     assert probe.returncode == 0
@@ -82,6 +112,9 @@ def test_claim_open_invokes_an_absolute_gh() -> None:
     )
     gh = _probe("GH", CLAIM_OPEN)
     assert os.path.isabs(gh), f"claim-open resolved GH to a bare name {gh!r}"
+    assert gh == os.path.join(HOME, ".local", "bin", "gh"), (
+        "found by the fallback, not the PATH"
+    )
     assert os.path.isfile(gh) and os.access(gh, os.X_OK), (
         f"GH is not executable: {gh!r}"
     )
@@ -106,16 +139,19 @@ def test_focus_resolves_gh_where_shutil_which_would_fail() -> None:
         "print(m.resolve_tool('gh'))\n"
     )
     out = subprocess.run(  # noqa: S603 - fixed argv, no shell string
-        ["/usr/bin/python3", "-c", script],
+        [shutil.which("python3") or "/usr/bin/python3", "-c", script],
         capture_output=True,
         text=True,
-        env={**os.environ, "PATH": BARE_PATH},
+        env={**os.environ, "PATH": BARE_PATH, "HOME": HOME},
         timeout=60,
     )
     assert out.returncode == 0, f"loading focus.py failed: {out.stderr[-800:]}"
     gh = out.stdout.strip()
     assert os.path.isabs(gh), (
         f"focus.py resolved gh to {gh!r}, which is unusable as argv[0]"
+    )
+    assert gh == os.path.join(HOME, ".local", "bin", "gh"), (
+        "found by the fallback, not the PATH"
     )
     assert os.path.isfile(gh) and os.access(gh, os.X_OK), (
         f"resolved gh is not executable: {gh!r}"
