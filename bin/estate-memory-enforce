@@ -729,7 +729,39 @@ def plan_gate(data: dict) -> int:
     return 0
 
 
-def handback_gate(text: str, sid: str) -> bool:
+# Breach 2026-11-30: `stop_hook_active` used to end the Stop hook before any judging, so one
+# refusal bought a free pass and the retry handed work back unjudged. The retry is now judged; this
+# budget is what keeps a session from looping, and spending it is a recorded, visible breach.
+HANDBACK_BUDGET = 3
+
+
+def _streak(sid: str, op: str) -> int:
+    """Consecutive hand-back refusals in this session's current turn ("inc", "reset", "first")."""
+    path = os.path.join(
+        focus._home(), "handback-streak", re.sub(r"[^\w.-]", "_", sid) or "unknown"
+    )
+    if op == "reset":
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return 0
+    try:
+        with open(path) as f:
+            n = int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        n = 0
+    n = 1 if op == "first" else n + 1
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(str(n))
+    except OSError:
+        pass
+    return n
+
+
+def handback_gate(text: str, sid: str, active: bool = False) -> bool:
     """True when the turn ends by handing work back and a block decision was printed.
 
     The founder wants workers that drive a feature to operational and proven, not narrators that
@@ -747,9 +779,37 @@ def handback_gate(text: str, sid: str) -> bool:
         )
         return False
     if not verdict["block"]:
+        _streak(sid, "reset")
         return False
+    n = _streak(sid, "inc" if active else "first")
+    if n > HANDBACK_BUDGET:
+        _streak(sid, "reset")
+        record(
+            "stop",
+            "breach",
+            "handback refusal budget exhausted",
+            session=sid,
+            refusals=n - 1,
+            found=verdict["found"][:3],
+        )
+        print(
+            json.dumps(
+                {
+                    "systemMessage": (
+                        f"FIREWALL BREACH: this session handed work back after {n - 1} refusals "
+                        f"({'; '.join(verdict['found'][:3])}). Recorded in enforce-ledger.jsonl."
+                    )
+                }
+            )
+        )
+        return True
     record(
-        "stop", "refuse", "handed work back", session=sid, found=verdict["found"][:3]
+        "stop",
+        "refuse",
+        "handed work back",
+        session=sid,
+        refusals=n,
+        found=verdict["found"][:3],
     )
     print(json.dumps({"decision": "block", "reason": verdict["reason"]}))
     return True
@@ -757,14 +817,15 @@ def handback_gate(text: str, sid: str) -> bool:
 
 def stop(data: dict) -> int:
     sid = data.get("session_id", "")
-    if data.get("stop_hook_active"):
-        return 0  # already refused once this turn: never loop a session
+    active = bool(data.get("stop_hook_active"))
     text = transcript_text(data)
     if text is None:
         record("stop", "unknown", "transcript unreadable", session=sid)
         return 0
-    if handback_gate(text, sid):
+    if handback_gate(text, sid, active):
         return 0
+    if active:
+        return 0  # the write-back gate below refuses once per turn; the hand-back gate above does not
     paths = edited_paths(text)
     if not paths:
         return 0

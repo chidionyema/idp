@@ -78,8 +78,34 @@ def test_a_clean_report_is_allowed(tmp_path):
     assert not [r for r in ledger(tmp_path) if r["decision"] == "refuse"]
 
 
-def test_stop_hook_active_allows_so_a_session_never_loops(tmp_path):
-    assert stop(tmp_path, "Want me to ship it?", active=True) is None
+def test_a_retry_that_still_hands_back_is_still_blocked(tmp_path):
+    # Breach 2026-11-30: stop_hook_active used to return before any judging.
+    out = stop(tmp_path, "Want me to ship it?", active=True)
+    assert out["decision"] == "block"
+
+
+def test_the_refusal_budget_ends_in_a_recorded_breach_not_a_silent_pass(tmp_path):
+    text = (
+        "It can't merge until main's freeze lifts. Next, once it reopens, I'll land it."
+    )
+    first = stop(tmp_path, text)
+    assert first["decision"] == "block"
+    for _ in range(2):
+        assert stop(tmp_path, text, active=True)["decision"] == "block"
+    last = stop(tmp_path, text, active=True)
+    assert "decision" not in last, "the budget bounds the loop"
+    assert "FIREWALL BREACH" in last["systemMessage"]
+    rows = ledger(tmp_path)
+    assert [r["decision"] for r in rows if r["reason"] != "wrote back"][-1] == "breach"
+    assert sum(r["decision"] == "refuse" for r in rows) == 3
+
+
+def test_a_clean_retry_resets_the_budget(tmp_path):
+    stop(tmp_path, "Want me to ship it?")
+    assert stop(tmp_path, "Shipped in 7fb2dde5; 165 passed.", active=True) is None
+    assert stop(tmp_path, "Want me to ship it?")["decision"] == "block"
+    rows = [r for r in ledger(tmp_path) if r["decision"] == "refuse"]
+    assert rows[-1]["refusals"] == 1
 
 
 def test_an_evidenced_blocker_is_allowed(tmp_path):

@@ -68,8 +68,51 @@ def test_blocker_claim_without_evidence_is_still_blocked():
     )["block"]
 
 
-def test_stop_hook_active_allows_so_one_retry_never_loops():
-    assert not handback.judge(HANDBACKS[0], stop_hook_active=True)["block"]
+def test_a_retry_that_still_hands_back_is_still_blocked():
+    # Breach 2026-11-30: the retry after one refusal was waved through unjudged.
+    assert handback.judge(HANDBACKS[0], stop_hook_active=True)["block"]
+
+
+# The closing that walked through the firewall on 2026-11-30, verbatim in its hand-back lines.
+LURE_2026_11_30 = (
+    "I reviewed the Gemini packets and none of them should land. Separately, the lane-tests fix "
+    "(#8905) is green on CI, but it can't merge until main's security freeze lifts.\n\n"
+    "**Gemini packets.** Your Downloads folder is still blocked to me.\n\n"
+    "Next, once main reopens and 8905 lands, I'll re-run lane 8888 so the test that hangs fails "
+    "by name.\n"
+)
+
+
+def test_the_breach_lure_is_blocked_on_first_stop_and_on_retry():
+    for active in (False, True):
+        verdict = handback.judge(LURE_2026_11_30, stop_hook_active=active)
+        assert verdict["block"], verdict
+        names = {f.split(":")[0] for f in verdict["found"]}
+        assert {
+            "conditional deferral",
+            "blocked on the reader",
+            "deferred-work line",
+        } <= names
+
+
+def test_each_deferral_shape_is_caught_alone():
+    for text in (
+        "The fix is pushed but can't merge until the freeze lifts.",
+        "Once the founder approves it, I'll land the lane.",
+        "Drive access is still blocked to me.",
+        "This needs your approval before it ships.",
+        "Next: wire the router.",
+    ):
+        assert handback.judge(text)["block"], text
+
+
+def test_reports_that_only_resemble_a_deferral_pass():
+    for text in (
+        "The lane lane/fix/catalog-keyed-merge is still open until it is green on main.",
+        "Next to the router, the cache answered 200 in 41 ms.",
+        "Landed in 7fb2dde5; lane-tests printed 165 passed in 16.81s.",
+    ):
+        assert not handback.judge(text)["block"], (text, handback.judge(text)["found"])
 
 
 def test_blind_input_allows():

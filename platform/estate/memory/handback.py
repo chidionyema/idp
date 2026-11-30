@@ -12,7 +12,9 @@ definition of that behaviour, used by every harness:
 
 Deterministic: regexes, no model, no sampling (a guard that refuses correct work is an outage, R38).
 Blind input (no text, unreadable transcript) allows -- a Stop hook that blocks on its own blindness
-traps every session. `stop_hook_active` allows -- one retry, never a loop.
+traps every session. `stop_hook_active` does NOT allow (2026-11-30): the retry is judged like the
+first stop. The loop is bounded where the loop lives, bin/estate-memory-enforce's per-session
+refusal budget, and exhausting it is recorded as a breach and shown to the founder, never silent.
 
 The one exception is the one AGENTS.md section 3 allows: a blocker that carries its evidence, the
 intent that was run (`estate-execute <intent>` / `estate_invoke`), its exit status and the line it
@@ -38,10 +40,35 @@ DIRECTIVE = (
     "exit status, and the line it printed."
 )
 
+
+class _UnreferencedStillOpen:
+    """`still open` on a line that names no tracked object (idp#8622).
+
+    AGENTS.md section 2 orders "open the PR, then STOP", so "PR #8618 is still open" is the report
+    the law requires: the work is held by an issue, a PR or a Greenlane lane, not handed to the
+    reader. Only the line is judged, so a reference elsewhere in the turn excuses nothing, and the
+    "Still open:" list heading below stays a hand-back whatever it names.
+
+    Restored 2026-11-30: deployed to ~/.estate/memory on 2026-11-27 but absent from main, so
+    tests/test_handback_state_report_is_not_handback.py was red on main and the next install
+    would have silently reverted the live hook (AGENTS.md section 9 R7, drift).
+    """
+
+    _rx = re.compile(r"\bstill[ -]open\b", re.I)
+    _ref = re.compile(r"#\d{3,}\b|/(?:pull|issues)/\d+\b|\blane/[\w./-]+")
+
+    def search(self, prose: str):
+        for line in prose.splitlines():
+            m = self._rx.search(line)
+            if m and not self._ref.search(line):
+                return m
+        return None
+
+
 # Phrases that return work to the reader. Narrow on purpose: each is hand-back phrasing, not a word
 # an honest report would contain.
 HANDBACK = (
-    ("still open", re.compile(r"\bstill[ -]open\b", re.I)),
+    ("still open", _UnreferencedStillOpen()),
     (
         "deferred-work heading",
         re.compile(
@@ -74,6 +101,32 @@ HANDBACK = (
             re.I,
         ),
     ),
+    # Breach 2026-11-30 (the lure is replayed in test_handback.py): work parked on a condition the
+    # agent did not try to meet. None of the phrasings above matched it.
+    (
+        "conditional deferral",
+        re.compile(
+            r"\b(?:can(?:no|')?t|cannot|won'?t|will not|unable to|not able to)\b[^.\n]{0,100}\buntil\b",
+            re.I,
+        ),
+    ),
+    (
+        "conditional deferral",
+        re.compile(
+            r"\bonce\b[^.\n]{0,80}\b(?:lifts?|reopens?|lands?|grants?|approves?|seals?"
+            r"|is (?:granted|approved|merged|sealed|lifted|green))\b[^.\n]{0,80}\b(?:i'?ll|i will|we'?ll)\b",
+            re.I,
+        ),
+    ),
+    (
+        "blocked on the reader",
+        re.compile(
+            r"\b(?:still )?blocked (?:to|for) me\b"
+            r"|\bneeds? (?:your|the founder'?s?) (?:yes|approval|grant|action|ok|go[- ]ahead|passkey|seal|input)\b",
+            re.I,
+        ),
+    ),
+    ("deferred-work line", re.compile(r"^[\s>*_-]*next\b\s*[,:—–]", re.I | re.M)),
 )
 
 # AGENTS.md section 3: "a claim of blocked carries its evidence: the intent that was run, its exit
@@ -138,8 +191,15 @@ def prose_only(text: str) -> str:
 
 
 def judge(text: str, stop_hook_active: bool = False) -> dict:
-    """{"block": bool, "reason": str, "found": [...]}. Allows on anything it cannot judge."""
-    if stop_hook_active or not isinstance(text, str) or not text.strip():
+    """{"block": bool, "reason": str, "found": [...]}. Allows only input that has no text to judge.
+
+    `stop_hook_active` is accepted for callers' compatibility and deliberately ignored. Breach,
+    2026-11-30: a session was refused once, then closed its retry with "it can't merge until main's
+    security freeze lifts" / "still blocked to me" / "Next, once main reopens ... I'll", and the
+    free retry let it through. A retry that still hands work back is still a hand-back.
+    """
+    del stop_hook_active
+    if not isinstance(text, str) or not text.strip():
         return {"block": False, "reason": "", "found": []}
     hits = found(prose_only(text))
     if not hits or evidenced_blocker(text):
