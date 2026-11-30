@@ -1,0 +1,13 @@
+/* Cross-route polish; leave the release-owned stylesheet intact. */
+.mi-interior :is(h1,h2,h3), .mi-hero-title { text-wrap: balance; }
+.mi-interior p, .mi-hero-intro { text-wrap: pretty; }
+.mi-interior :is(.mi-service-detail,.mi-portfolio-row,.mi-insights-row) > * { min-width: 0; overflow-wrap: anywhere; }
+.mi-button, .mi-nav-cta, .mi-menu-toggle, .mi-qa-suggestion { min-height: 44px; }
+.mi-nav-link { position: relative; padding-block: 12px; }
+.mi-nav-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 5px; height: 1px; background: currentColor; }
+.mi-header :focus-visible, .mi-hero :focus-visible, .mi-page-hero :focus-visible, .mi-footer :focus-visible { outline: 2px solid #eac47e; outline-offset: 4px; }
+.mi-interior :is(h2,h3)[id], main :is(section,article)[id] { scroll-margin-top: 110px; }
+.mi-service-card, .mi-venture, .mi-qa-source { transition: border-color var(--duration-base), box-shadow var(--duration-base), background var(--duration-base); }
+@media (hover:hover) { .mi-service-card:hover, .mi-qa-source:hover { box-shadow: 0 8px 24px #0d0d0a0b; } }
+@media (max-width: 600px) { .mi-interior :is(.mi-page-hero-bottom,.mi-split-heading,.mi-close-bottom) { min-width: 0; } .mi-interior .mi-button { max-width: 100%; white-space: normal; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .mi-service-card, .mi-venture, .mi-qa-source, .mi-button, .mi-nav-cta { transition: none; } }
