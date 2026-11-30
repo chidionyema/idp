@@ -1,6 +1,6 @@
 @cp8
 Feature: k8s adapter — the same desired-vs-actual interface, deferred until a cluster exists
-  Substrate is the laptop until k8s (Fly destroyed 2026-08-25, OKE planned
+  Substrate is the laptop until k8s (OKE planned
   but not live). cp4's drift tool and cp2's fat tool stand in launchd and
   colima state for "desired vs actual" today. This checkpoint proves the
   adapter interface without a live cluster call, so swapping in Flux/k8s
