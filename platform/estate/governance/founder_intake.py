@@ -36,6 +36,7 @@ import hashlib
 import os
 import re
 import sys
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import ledger
@@ -314,8 +315,12 @@ def intake(
     repeat = find_repeat(text)
     record["repeat_of"] = repeat["earlier"].get("id") if repeat else None
     record["repeat_score"] = repeat["score"] if repeat else 0.0
+    # Repeat similarity is not event identity. Distinct prompts can have the same
+    # token set, arrive in the same second, or repeat the exact original wording.
+    # Keep every issuance separate and bind its verbatim UTF-8 bytes.
+    record["instruction_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     record["id"] = (
-        f"prompt-{record['ts'].replace(':', '').replace('-', '')}-{record['fingerprint'][:6]}"
+        f"prompt-{record['ts'].replace(':', '').replace('-', '')}-{uuid.uuid4().hex}"
     )
     stored = dict(record)
     stored["text"] = text

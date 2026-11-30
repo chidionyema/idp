@@ -44,3 +44,36 @@ def test_repeat_hit_is_reported_not_crashed(tmp_path):
     )
     assert "Traceback" not in r.stderr, r.stderr
     assert r.returncode == 2 and r.stdout.startswith("REPEAT")
+
+
+def test_same_second_instruction_burst_preserves_individual_identity(monkeypatch, tmp_path):
+    import hashlib
+
+    monkeypatch.syspath_prepend(str(BIN.parents[1] / "platform" / "estate"))
+    from governance import founder_intake, ledger
+
+    monkeypatch.setenv("ESTATE_GOVERNANCE_HOME", str(tmp_path))
+    monkeypatch.setattr(ledger, "now", lambda: "2026-11-30T13:00:00Z")
+    prompts = [
+        "inspect before deploy" if i % 2 == 0 else "deploy before inspect"
+        for i in range(30)
+    ]
+    records = [
+        founder_intake.intake(
+            prompt, session=f"session-{i % 3}", publish_to_memory=False
+        )
+        for i, prompt in enumerate(prompts)
+    ]
+    stored = ledger.read_jsonl(ledger.prompts_path())
+    assert len(stored) == len(records) == 30
+    assert len({record["fingerprint"] for record in records}) == 1
+    assert len({record["id"] for record in records}) == 30
+    assert [record["id"] for record in stored] == [
+        record["id"] for record in records
+    ]
+    assert [record["text"] for record in stored] == prompts
+    assert all(
+        record["instruction_sha256"] == hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        for record, prompt in zip(stored, prompts)
+    )
+    assert all(record["repeat_of"] for record in records[1:])
