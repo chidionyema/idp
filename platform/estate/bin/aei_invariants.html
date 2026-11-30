@@ -19,6 +19,8 @@ table{width:100%;border-collapse:collapse}td,th{padding:5px 6px;border-bottom:1p
 th{font-size:11px;color:var(--tx2);font-weight:600}td.s{font-weight:700;white-space:nowrap}
 .dim{opacity:.45}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}small{color:var(--tx2)}
 #ev div{padding:4px 0;border-bottom:1px solid var(--bd)}
+.card{border:1px solid var(--bd);border-left:4px solid var(--bd);border-radius:6px;padding:8px 10px;margin-bottom:8px;background:var(--s2)}.card.WARNING{border-left-color:var(--warn)}.card.CAUTION{border-left-color:var(--cau)}.card.GO{border-left-color:var(--go)}.card.STALE{border-left-color:var(--stale)}.card .top{font-size:13px}.card .val{font-size:18px;margin:2px 0}.card .det{color:var(--tx2);font-size:13px}.card .tm{color:var(--tx2);font-size:11px;margin-top:4px}
+main{padding:10px}header{padding:10px}#age{display:block;width:100%}
 </style></head><body>
 <header><div id=verdict class=STALE>CONNECTING</div><div class=chips id=counts></div><small id=age></small></header>
 <div id=los>LOSS OF SIGNAL: the watcher has not reported within its bound. Every value below is STALE, not GO.</div>
@@ -33,6 +35,9 @@ th{font-size:11px;color:var(--tx2);font-weight:600}td.s{font-weight:700;white-sp
 </div></main>
 <script>
 const $=id=>document.getElementById(id);let after=0,snap=null,lastOk=0;
+const pad=n=>String(n).padStart(2,'0');
+function ts(s){if(s===null||s===undefined)return 'never';const d=new Date(s*1000);return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate())+' '+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+':'+pad(d.getUTCSeconds())+'Z'}
+function ago(s){if(s===null||s===undefined)return '';const a=Math.max(0,Math.round(Date.now()/1000-s));return a<90?a+'s ago':a<5400?Math.round(a/60)+'m ago':Math.round(a/3600)+'h ago'}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
 function table(rows,cols){const t=el('table');const h=el('tr');cols.forEach(c=>h.append(el('th','',c[0])));t.append(h);rows.forEach(r=>{const tr=el('tr',r._dim?'dim':'');cols.forEach(c=>{const td=el('td',c[2]?c[2](r):'',c[1](r));tr.append(td)});t.append(tr)});return t}
 function render(){
@@ -40,18 +45,18 @@ function render(){
   const stale=(snap.age_s===null)||(snap.age_s>snap.max_age_s)||(Date.now()-lastOk>10000);
   $('los').style.display=stale?'block':'none';
   const v=stale?'STALE':snap.verdict;$('verdict').className=v;$('verdict').textContent=stale?'LOSS OF SIGNAL':snap.verdict;
-  $('age').textContent='snapshot age '+(snap.age_s)+'s · ledger seq '+snap.ledger.seq+' · head '+snap.ledger.head.slice(0,12);
+  $('age').textContent='as of '+ts(snap.generated_at)+' ('+ago(snap.generated_at)+') · watcher up since '+ts(snap.started_at)+' · ledger #'+snap.ledger.seq+' '+snap.ledger.head.slice(0,12)+' · page fetched '+ts(lastOk/1000);
   const c=$('counts');c.textContent='';Object.entries(snap.counts).forEach(([k,n])=>{const x=el('span','chip '+k,k+' '+n);c.append(x)});
   const main=snap.params.filter(p=>p.console!=='META'),meta=snap.params.filter(p=>p.console==='META');
   const cols=[['Console',p=>p.console],['Status',p=>p.status+(stale?' (STALE)':''),p=>'s '+(stale?'STALE':p.status)],['Parameter',p=>p.title],['Value',p=>String(p.value),()=>'mono'],['Detail',p=>p.detail]];
   main.sort((a,b)=>({WARNING:0,STALE:1,CAUTION:2,ADVISORY:3,GO:4}[a.status]-{WARNING:0,STALE:1,CAUTION:2,ADVISORY:3,GO:4}[b.status]));
   main.forEach(p=>p._dim=stale);meta.forEach(p=>p._dim=stale);
-  const P=$('params');P.textContent='';P.append(table(main,cols));
-  const M=$('meta');M.textContent='';M.append(table(meta,[['Status',p=>p.status,p=>'s '+p.status],['Item',p=>p.title],['Value',p=>String(p.value),()=>'mono'],['Detail',p=>p.detail]]));
+  const P=$('params');P.textContent='';main.forEach(p=>{const c=el('div','card '+(stale?'STALE':p.status)+(stale?' dim':''));const top=el('div','top');top.append(el('b','',(stale?'STALE':p.status)),el('span','',' '+p.console+' · '+p.title));c.append(top,el('div','val mono',String(p.value)),el('div','det',p.detail),el('div','tm mono','read '+ts(p.checked_at)+' ('+ago(p.checked_at)+') · status since '+ts(p.changed_at)+' ('+ago(p.changed_at)+') · limit '+p.max_age_s+'s'));P.append(c)});
+  const M=$('meta');M.textContent='';meta.forEach(p=>{const c=el('div','card '+p.status);const top=el('div','top');top.append(el('b','',p.status),el('span','',' '+p.title));c.append(top,el('div','val mono',String(p.value)),el('div','det',p.detail),el('div','tm mono','read '+ts(p.checked_at)+' · since '+ts(p.changed_at)));M.append(c)});
   const G=$('guards');G.textContent='';snap.guards.forEach(g=>g._dim=stale);
-  G.append(table(snap.guards,[['State',g=>g.state,g=>'s '+(g.state==='CHANGED'||g.state==='MISSING'?'WARNING':g.state==='PINNED-NOW'?'CAUTION':'GO')],['File',g=>g.file,()=>'mono'],['sha256',g=>g.sha,()=>'mono']]));
+  G.append(table(snap.guards,[['State',g=>g.state,g=>'s '+(g.state==='CHANGED'||g.state==='MISSING'?'WARNING':g.state==='PINNED-NOW'?'CAUTION':'GO')],['File',g=>g.file,()=>'mono'],['sha256',g=>g.sha,()=>'mono'],['First seen',g=>ts(g.pinned_at),()=>'mono'],['Checked',g=>ts(g.checked_at),()=>'mono']]));
 }
 async function poll(){try{const r=await fetch('/invariants/console/data',{cache:'no-store'});snap=await r.json();lastOk=Date.now()}catch(e){}render()}
-async function evs(){try{const r=await fetch('/invariants/console/events?after='+after,{cache:'no-store'});const a=await r.json();const box=$('ev');a.forEach(e=>{after=Math.max(after,e.seq);const d=el('div',e.kind==='ATTEMPT'||e.kind==='BYPASS'||e.kind==='GUARD_CHANGED'?'WARNING':'');d.textContent=new Date(e.ts*1000).toISOString().slice(11,19)+' #'+e.seq+' '+e.kind+' '+e.param+' '+JSON.stringify(e.detail);box.prepend(d)});while(box.children.length>150)box.lastChild.remove()}catch(e){}}
+async function evs(){try{const r=await fetch('/invariants/console/events?after='+after,{cache:'no-store'});const a=await r.json();const box=$('ev');a.forEach(e=>{after=Math.max(after,e.seq);const d=el('div',e.kind==='ATTEMPT'||e.kind==='BYPASS'||e.kind==='GUARD_CHANGED'?'WARNING':'');d.textContent=ts(e.ts)+' #'+e.seq+' '+e.kind+' '+e.param+' '+JSON.stringify(e.detail);box.prepend(d)});while(box.children.length>150)box.lastChild.remove()}catch(e){}}
 poll();evs();setInterval(poll,2000);setInterval(evs,2000);setInterval(render,1000);
 </script></body></html>

@@ -154,6 +154,63 @@ def test_the_verdict_is_no_go_when_any_parameter_is_a_warning():
     assert snap["verdict"] == "NO-GO" and snap["counts"]["WARNING"] >= 1
 
 
+def test_every_parameter_and_guard_carries_a_reading_time():
+    p, now = _world(), time.time()
+    p.gate_log.write_text("")
+    (p.estate / "hooks" / "pre-push").write_text("a")
+    watch = w.Watch(p)
+    watch.net, watch.net_at = [], now
+    snap = watch.tick(now)
+    assert all(x.get("checked_at") and x.get("changed_at") for x in snap["params"])
+    assert all(g.get("checked_at") for g in snap["guards"]) and snap["started_at"]
+    assert any(g.get("pinned_at") for g in snap["guards"] if g["state"] != "MISSING")
+
+
+def test_no_ingest_token_is_a_named_warning_never_a_silent_skip():
+    ok, why = w.push_cloud({"params": [], "generated_at": 1.0}, token="")
+    assert ok is False and "no LIVE_STATE_INGEST_TOKEN" in why
+    p, now = _world(), time.time()
+    p.gate_log.write_text("")
+    watch = w.Watch(p)
+    watch.net, watch.net_at = [], now + 10_000
+    watch.cloud = (False, why, now)
+    assert _status([watch._cloud_param(now)])["cloud.push"] == "WARNING"
+
+
+def test_cloud_events_carry_the_reading_time_and_a_sensor_interval():
+    snap = {
+        "generated_at": 100.0,
+        "params": [
+            {
+                "id": "a",
+                "status": "GO",
+                "title": "t",
+                "console": "c",
+                "value": 1,
+                "detail": "d",
+                "checked_at": 90.5,
+                "changed_at": 50.0,
+            }
+        ],
+    }
+    ev = w.cloud_events(snap)
+    assert (
+        ev[0]["ts"] == 90500
+        and ev[0]["interval_s"] == w.SENSOR_INTERVAL_S
+        and ev[0]["kind"] == "invariant"
+    )
+    assert ev[0]["value"]["changed_at"] == 50.0
+
+
+def test_an_unreachable_cloud_is_reported_not_raised():
+    ok, why = w.push_cloud(
+        {"params": [], "generated_at": 1.0},
+        token="t",  # noqa: S106 -- a literal test value, not a credential
+        url="http://127.0.0.1:9/append",
+    )
+    assert ok is False and why
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

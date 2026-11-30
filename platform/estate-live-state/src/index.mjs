@@ -1,5 +1,6 @@
 import { SCHEMA } from "./fold.mjs";
 import { EstateLiveStateDO } from "./live-state-do.mjs";
+import { PAGE, invariantRows } from "./invariants.mjs";
 
 export { EstateLiveStateDO };
 
@@ -37,11 +38,22 @@ export default {
       return json({ ok: true, schema: SCHEMA, zone: env.DEPLOYMENT_ZONE ?? null, commit_sha: env.COMMIT_SHA ?? null });
     }
 
+    // The console shell holds no data and no secret, so it is public; its data is behind the read token.
+    if (pathname === "/invariants" && request.method === "GET") {
+      return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+
     const stub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
 
     if (pathname === "/append" && request.method === "POST") {
       const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
       return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
+    }
+    if (pathname === "/invariants/data" && request.method === "GET") {
+      const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const res = await stub.fetch(new Request(new URL("/snapshot", request.url)));
+      return json(invariantRows(await res.json(), Date.now()));
     }
     if ((pathname === "/snapshot" && request.method === "GET") || pathname === "/ws") {
       const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);

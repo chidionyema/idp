@@ -382,6 +382,8 @@ def check_guards(p: Paths, now: float) -> tuple[dict, list[dict], list[dict]]:
                 "file": key.replace(str(p.home), "~"),
                 "sha": (sha or "")[:16],
                 "state": state,
+                "pinned_at": pins.get(key, {}).get("at"),
+                "checked_at": now,
             }
         )
     p.state.mkdir(parents=True, exist_ok=True)
@@ -598,6 +600,69 @@ def check_meta(p: Paths, now: float, tick_ms: float, params: list[dict]) -> list
     ]
 
 
+CLOUD_URL = "https://live.meridianlabs.cloud/append"
+PUSH_S = 30
+SENSOR_INTERVAL_S = (
+    120  # the cloud turns a sensor silent for twice this into BLIND by itself
+)
+
+
+def cloud_events(snap: dict) -> list[dict]:
+    """The snapshot as live-state events: one per parameter, each stamped with the time it was read."""
+    out = []
+    for prm in snap["params"]:
+        out.append(
+            {
+                "source": "invariant-watch@laptop",
+                "kind": "invariant",
+                "subject": prm["id"],
+                "ts": int(float(prm.get("checked_at", snap["generated_at"])) * 1000),
+                "status": "DIRECT",
+                "value": {
+                    "status": prm["status"],
+                    "title": prm["title"],
+                    "console": prm["console"],
+                    "value": prm["value"],
+                    "detail": prm["detail"],
+                    "checked_at": prm.get("checked_at"),
+                    "changed_at": prm.get("changed_at"),
+                },
+                "interval_s": SENSOR_INTERVAL_S,
+            }
+        )
+    return out
+
+
+def push_cloud(
+    snap: dict, token: str | None = None, url: str = CLOUD_URL
+) -> tuple[bool, str]:
+    """POST the readings to the edge. No token is a named, visible state, never a silent skip."""
+    token = (
+        token
+        if token is not None
+        else os.environ.get("LIVE_STATE_INGEST_TOKEN", "").strip()
+    )
+    if not token:
+        return False, "no LIVE_STATE_INGEST_TOKEN on this machine"
+    req = urllib.request.Request(  # noqa: S310
+        url,
+        data=json.dumps(cloud_events(snap)).encode(),
+        headers={
+            "authorization": f"Bearer {token}",
+            "content-type": "application/json",
+            "user-agent": "invariant-watch",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310
+            return r.status == 200, f"HTTP {r.status}"
+    except urllib.error.HTTPError as exc:
+        return False, f"HTTP {exc.code}"
+    except (OSError, ValueError) as exc:
+        return False, f"{type(exc).__name__}"
+
+
 # ---- the poller ------------------------------------------------------------------------------
 
 
@@ -605,9 +670,63 @@ class Watch:
     def __init__(self, paths: Paths):
         self.p = paths
         self.last: dict[str, str] = {}
+        self.started_at = time.time()
+        self.cloud: tuple[bool, str, float] | None = None
+        self.changed: dict[str, float] = self._load_changed()
+        self.changed: dict[str, float] = self._load_changed()
         self.net: list[dict] = []
         self.net_at = 0.0
         self.cursor: int | None = None
+
+    def _cloud_param(self, now: float) -> dict:
+        if self.cloud is None:
+            return _param(
+                "cloud.push",
+                "META",
+                "Readings reach the cloud console",
+                "STALE",
+                "not yet",
+                "first push pending",
+                "no device is a home",
+                CLOUD_URL,
+                max_age=PUSH_S * 3,
+            )
+        ok, why, at = self.cloud
+        st = "GO" if ok else "WARNING"
+        detail = (
+            f"last push {time.strftime('%Y-%m-%d %H:%M:%SZ', time.gmtime(at))}: {why}"
+        )
+        if not ok:
+            detail += (
+                "; until it works the phone and cloud console show this laptop as BLIND"
+            )
+        return _param(
+            "cloud.push",
+            "META",
+            "Readings reach the cloud console",
+            st,
+            why,
+            detail,
+            "no device is a home",
+            CLOUD_URL,
+            max_age=PUSH_S * 3,
+        )
+
+    def _load_changed(self) -> dict[str, float]:
+        try:
+            return json.loads(
+                (self.p.state / "changed.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return {}
+
+    def _load_changed(self) -> dict[str, float]:
+        try:
+            return json.loads(
+                (self.p.state / "changed.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return {}
 
     def _gate_events(self, now: float) -> None:
         try:
@@ -674,6 +793,8 @@ class Watch:
         params += check_aei_feed(self.p, now)
         self._gate_events(now)
         params += check_meta(self.p, now, (time.time() - t0) * 1000, params)
+        params.append(self._cloud_param(now))
+        net_ids = {x["id"] for x in self.net}
         for prm in params:
             prev = self.last.get(prm["id"])
             if prev is not None and prev != prm["status"]:
@@ -684,12 +805,21 @@ class Watch:
                     {"from": prev, "to": prm["status"], "value": prm["value"]},
                     now,
                 )
+                self.changed[prm["id"]] = now
+            self.changed.setdefault(prm["id"], now)
             self.last[prm["id"]] = prm["status"]
+            # The time of the reading itself: a network parameter is as old as its last request.
+            prm["checked_at"] = self.net_at if prm["id"] in net_ids else now
+            prm["changed_at"] = self.changed[prm["id"]]
+        (self.p.state / "changed.json").write_text(
+            json.dumps(self.changed), encoding="utf-8"
+        )
         worst = max((RANK[x["status"]] for x in params), default=4)
         verdict = [k for k, v in RANK.items() if v == worst][0]
         seq, head = ledger_head(self.p)
         snap = {
             "generated_at": now,
+            "started_at": self.started_at,
             "verdict": "GO" if worst <= RANK["ADVISORY"] else "NO-GO",
             "worst": verdict,
             "counts": {k: sum(1 for x in params if x["status"] == k) for k in RANK},
@@ -717,7 +847,10 @@ def main(argv: list[str]) -> int:
         )
         while True:
             try:
-                w.tick()
+                snap = w.tick()
+                if w.cloud is None or time.time() - w.cloud[2] >= PUSH_S:
+                    ok, why = push_cloud(snap)
+                    w.cloud = (ok, why, time.time())
             except Exception as exc:  # noqa: BLE001 -- a failed tick is itself an event, never silence
                 ledger_append(
                     w.p,

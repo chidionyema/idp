@@ -1,0 +1,38 @@
+# The cloud's own invariant readings, every 5 minutes, from GitHub Actions: router, retired /seal and
+# the live-state worker itself. They land in live state (kind "invariant") and show on
+# https://live.meridianlabs.cloud/invariants with every laptop switched off (founder, 2026-11-30:
+# "nothing here to be macbook dependent"). The ingest token is derived exactly as in
+# estate-live-state-release.yml: HMAC-SHA256 of a fixed label under the one Cloudflare root.
+name: estate-invariants-cloud
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: estate-invariants-cloud
+  cancel-in-progress: true
+jobs:
+  forward:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: platform/estate-live-state
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Forward the cloud checks to live state
+        working-directory: platform/estate-live-state
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   invariants-cloud  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          ingest=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$ingest"
+          LIVE_STATE_INGEST_TOKEN="$ingest" node scripts/invariants-forward.mjs
