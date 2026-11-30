@@ -131,7 +131,7 @@ const CFG = { feed: "/pulse.json", pollMs: 5000, maxAge: __MAX_AGE__ };
 const hist = [];                 // ring buffer of samples for sparklines + deltas
 const HIST_MAX = 240;            // ~20 min at 5s
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "?").replace(/[&<>\"']/g,
+const esc = s => String(s ?? "?").replace(/[&<>"']/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 function verdictOf(payload, fetchErr, ageS) {
