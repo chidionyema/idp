@@ -756,6 +756,17 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "lifeboat.agent_reachable_founder_seal_paths",
+      "measure": [
+        "python3",
+        "tests/lifeboat_seal_retired.py"
+      ],
+      "unit": "paths",
+      "better": "lower",
+      "owner": "security",
+      "description": "Paths by which an agent-reachable bearer can mint a founder seal: lifeboat src files that read env.FOUNDER_SEAL_*, src files that import the signer, and FOUNDER_SEAL_* names bin/idp-otto-homes pushes from the otto-lifeboat vault entry. Read from the files, no network. 4 on main 064bf0a0; 0 with idp#8025."
     }
   ]
 }

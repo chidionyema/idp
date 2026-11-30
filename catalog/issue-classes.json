@@ -750,6 +750,23 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "agent-reachable-founder-seal",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "platform/lifeboat/src/seal.js signed the founder's X-Idp-Auth trailer with FOUNDER_SEAL_KEY_PEM for any caller holding FOUNDER_SEAL_TOKEN; bin/idp-otto-homes read both from the vault entry otto-lifeboat, which every agent on the founder's login reads through bin/idp-cloud, so any agent could forge the founder's approval (idp#8025, founder 2026-11-30: 'the fact you have ability to is a security issue and should be closed now')"
+      ],
+      "gap": "an approval whose signing authority an agent can reach is not an approval: the guarded-path seal proved nothing about who asked",
+      "compensating_action": "/seal answers 410 for every method and names the founder passkey as successor; seal.js no longer exports a signer or reads a secret; bin/idp-otto-homes no longer pushes FOUNDER_SEAL_* and deletes them from the Worker on every deploy (a 404 means already gone, anything else fails the deploy)",
+      "falsifier": "platform/lifeboat/test/seal-retired.test.mjs sets the old key and bearer in env and requires 410 with no trailer on POST, GET, OPTIONS and PUT; python3 tests/lifeboat_seal_retired.py prints optimus.lifeboat.agent_reachable_founder_seal_paths=4 on main and 0 with the fix",
+      "owner": "security",
+      "surfaces": [
+        "lifeboat",
+        "founder-seal",
+        "vault"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

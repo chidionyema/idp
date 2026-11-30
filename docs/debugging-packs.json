@@ -413,6 +413,16 @@
       "remedy": "greenlane/engine.py calls the backend's format_fix when the pre-CI refusal starts with FORMAT_REFUSAL; GitHubBackend.format_fix formats in an isolated worktree with the pinned ruff, keeps the claim trailers, never fixes its own fix twice, and refuses unchanged when the pinned ruff is absent.",
       "status": "fixed",
       "law": "AGENTS.md law 6 (one of each layer: the estate's pinned ruff and bin/idp-ruff-format stay the only formatter; Greenlane applies it, it does not add a second one)"
+    },
+    {
+      "id": "DBG-042",
+      "title": "the founder's seal was signable by any agent that could read one vault entry, so a seal proved nothing about who approved",
+      "symptom": "POST https://lifeboat-llm.meridianlabs.cloud/seal with the bearer from vault entry otto-lifeboat returned a signed X-Idp-Auth trailer; bin/idp-otto-homes read FOUNDER_SEAL_TOKEN and FOUNDER_SEAL_KEY_PEM from that same entry",
+      "cause": "MEASURED 2026-11-30: the signing key and the bearer that unlocked it were both reachable by every agent on the founder's login (bin/idp-cloud secret get otto-lifeboat), so a guarded-path approval could be minted by the agent it was meant to constrain",
+      "falsifier": "tests/lifeboat_seal_retired.py prints optimus.lifeboat.agent_reachable_founder_seal_paths=4 on main and 0 with idp#8025; platform/lifeboat/test/seal-retired.test.mjs fails 8/8 against the old signer",
+      "remedy": "retire the route (410, successor named), delete the signer, stop pushing the two names and delete them from the Worker on every deploy; the founder approves through the passkey (bin/idp-passkey-verify.mjs). Still open and founder-only: remove the two fields from the otto-lifeboat vault entry, and encrypt ~/.idp/founder.key",
+      "status": "fixed",
+      "law": "AGENTS.md section 9 R1/R4 (an irreversible, outward-facing authority must be machine-guarded); the founder's seal is a signature only the founder may make"
     }
   ]
 }
