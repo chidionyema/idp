@@ -57,11 +57,33 @@ def _triggers(workflow: dict) -> set[str]:
     return set(on if isinstance(on, (dict, list)) else [])
 
 
+def _paced(root: Path) -> set[str]:
+    """Workflows a pacemaker re-runs when they miss: only when the pacemaker has a home
+    outside GitHub's scheduler (a Cloudflare Worker that knocks it) and the workflow is one
+    of the obligations Chronos grades for it (legions/estate-clocks.json)."""
+    worker = root / "platform" / "pacemaker" / "worker.js"
+    reg = root / "legions" / "estate-clocks.json"
+    if not worker.exists() or not reg.exists():
+        return set()
+    data = json.loads(reg.read_text())
+    homes = set((data.get("pacemaker") or {}).get("homes") or {})
+    if "cloudflare" not in homes:
+        return set()
+    return {
+        f".github/workflows/{o['workflow']}"
+        for o in data.get("obligations") or []
+        if o.get("workflow")
+    }
+
+
 def witness_findings(root: Path, witnesses=WITNESSES) -> list[str]:
     out = []
+    paced = _paced(root)
     for rel in witnesses:
         wf = yaml.safe_load((root / rel).read_text()) or {}
         trig = _triggers(wf)
+        if rel in paced:
+            continue
         if "schedule" in trig and not trig & OFF_SCHEDULER_TRIGGERS:
             out.append(
                 f"witness: {rel} grades scheduled clocks but only the same scheduler wakes it"
@@ -140,6 +162,27 @@ def test_witness_woken_only_by_its_own_scheduler_fires(tmp_path):
     assert len(witness_findings(root)) == 1
 
 
+def test_a_witness_paced_from_cloudflare_is_cured_only_with_a_worker(tmp_path):
+    root = _tree(
+        tmp_path,
+        gate="",
+        key=True,
+        frozen=[],
+        on={"schedule": [{"cron": "17,47 * * * *"}]},
+        rows={},
+    )
+    (root / "legions").mkdir()
+    reg = {
+        "pacemaker": {"homes": {"github-cron": 90, "cloudflare": 30}},
+        "obligations": [{"id": "drill", "workflow": "estate-homes-drill.yml"}],
+    }
+    (root / "legions" / "estate-clocks.json").write_text(json.dumps(reg))
+    assert len(witness_findings(root)) == 1  # declared, but no Worker knocks it
+    (root / "platform" / "pacemaker").mkdir(parents=True)
+    (root / "platform" / "pacemaker" / "worker.js").write_text("// knock")
+    assert witness_findings(root) == []
+
+
 def test_mac_rows_are_same_host_cluster_rows_are_not(tmp_path):
     root = _tree(
         tmp_path,
@@ -157,8 +200,13 @@ def test_mac_rows_are_same_host_cluster_rows_are_not(tmp_path):
     assert [f.split()[1] for f in same_host_findings(root)] == ["a", "b"]
 
 
-def test_the_measure_reads_the_real_tree():
-    assert isinstance(findings(), list)
+# The ratchet: a change may cure same-fate paths, never add one. Lower this with every cure.
+SAME_FATE_CEILING = 43
+
+
+def test_no_change_adds_a_same_fate_path():
+    found = findings()
+    assert len(found) <= SAME_FATE_CEILING, "\n".join(found)
 
 
 if __name__ == "__main__":

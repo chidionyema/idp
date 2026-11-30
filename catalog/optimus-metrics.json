@@ -779,7 +779,7 @@
       "unit": "count",
       "better": "lower",
       "owner": "estate",
-      "description": "Recovery paths that share fate with what they recover, read from the repo: the DoF exit (recovery permit code, founder key) missing from main or frozen while red; a clock witness woken only by the scheduler it grades; schedule.yml rows that run on one host and log their misses only there. 44 on main 064bf0a04 (2 dof-exit, 1 witness, 41 same-host); target 0."
+      "description": "Recovery paths that share fate with what they recover, read from the repo: the DoF exit (recovery permit code, founder key) missing from main or frozen while red; a clock witness woken only by the scheduler it grades; schedule.yml rows that run on one host and log their misses only there. 44 on main 064bf0a04 (2 dof-exit, 1 witness, 41 same-host); 43 once the Cloudflare pacemaker home paces the drill; target 0. tests/test_recovery_independence.py holds the ceiling, so no change can raise it."
     }
   ]
 }
