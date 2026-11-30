@@ -1490,11 +1490,11 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             if new_count >= max_new:
                 continue
             if open_now + new_count >= max_open:
-                summary["notes"].append(
-                    f"the ledger holds {open_now} open incidents; the policy's cap "
-                    f"({max_open}) stops new ones"
-                )
-                break
+                # 2026-11-30 (#8856 RCA, P1): a full ledger silenced every new outage for 19
+                # hours while the tick reported success. A new failure the cap refuses is
+                # counted and makes the tick BLIND; existing incidents keep being worked.
+                summary["blocked_by_cap"] = summary.get("blocked_by_cap", 0) + 1
+                continue
             new_count += 1
         if dry_run:
             score, label = score_incident(
@@ -1517,6 +1517,11 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             if leg:
                 summary["dispatched"] += 1
                 summary["notes"].append(f"{row['id']} -> {leg} {ref}")
+    if summary.get("blocked_by_cap"):
+        summary["notes"].append(
+            f"BLIND: {summary['blocked_by_cap']} new failure(s) sensed and not ticketed -- "
+            f"the ledger holds {open_now} open incidents and the policy's cap is {max_open}"
+        )
     # A cap on NEW incidents must never freeze an existing P0. Retry unfinished rows
     # on every tick, highest score first, with a bounded recovery budget.
     recovery_budget = max(1, int(policy["sense"].get("recover_per_tick", 1)))
@@ -1829,7 +1834,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             for note in summary["notes"]:
                 print(f"  - {note}")
-        return 0
+        # Saturation is BLIND, never success: the workflow pages the founder on a non-zero rc.
+        return 2 if summary.get("blocked_by_cap") else 0
 
     print(f"unknown action {args.action!r}")
     return 2
