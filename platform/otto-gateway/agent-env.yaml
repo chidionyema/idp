@@ -51,7 +51,6 @@ spec:
   permissions:
     metadata: read
     contents: write
-    pull_requests: write
     issues: write
     checks: read
   auth:

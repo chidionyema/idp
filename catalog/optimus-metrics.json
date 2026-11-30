@@ -768,6 +768,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "Of five pull-request-opening calls an agent can make (gh pr create, gh api pulls -f head=, curl POST /pulls, with env and cd prefixes), how many the plan gate on every hooked tool call does not refuse as opening a PR (idp#8331). 5 on main 064bf0a04; 0 with the PR rule."
+    },
+    {
+      "name": "identity.agent_pr_openers",
+      "measure": [
+        "python3",
+        "tests/test_only_greenlane_opens_prs.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "Agent identities the estate mints that can open a pull request: App lanes other than platform-engineer (the Greenlane's) carrying pull_requests, in-cluster GithubAccessToken generators granting it, and a workstation bootstrap minting any lane but agent-session (founder decision 2026-11-30, idp#8331: only the Greenlane opens PRs). 8 on main 064bf0a04; 0 here."
     }
   ]
 }
