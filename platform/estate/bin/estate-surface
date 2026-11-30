@@ -204,7 +204,7 @@ function spark(id, key, color) {
   ctx.clearRect(0, 0, W, H);
   const pts = hist.map(h => h[key]).filter(v => v != null);
   if (pts.length < 2) { ctx.fillStyle = "#4c545e"; ctx.font = "20px monospace";
-    ctx.fillText("gathering…", 8, H / 2 + 6); return; }
+    ctx.fillText("gathering\\u2026", 8, H / 2 + 6); return; }
   const min = Math.min(...pts), max = Math.max(...pts), span = (max - min) || 1;
   ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath();
   pts.forEach((v, i) => {
