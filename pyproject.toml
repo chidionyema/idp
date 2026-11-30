@@ -33,3 +33,10 @@ typeCheckingMode = "basic"
 # Parallelism stays opt-in: `-n auto` here made every pytest call in an environment
 # without pytest-xdist die with "unrecognized arguments: -n" (measured 2026-11-06 in CI).
 addopts = "--ignore=tests/browser"
+# A test that never returns must be named and failed, not left to eat the job. Measured
+# 2026-11-30: lane-tests run 46338979868 printed [ 43%] at 02:10:08, then nothing until the
+# job's own timeout-minutes cancelled it at 02:33:25, and its annotation step could only say
+# "no pytest summary line | 0 failing test(s)". pytest-timeout (sovereign/requirements-dev.txt)
+# was installed and unconfigured. 300 s is the per-file budget bin/idp-tests-for's blind-base
+# lane proposes; no single test is meant to come near it.
+timeout = 300
