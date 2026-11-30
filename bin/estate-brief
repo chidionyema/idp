@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(
@@ -78,6 +79,70 @@ def graph_lessons(limit: int) -> list[dict]:
         return []
     rows.sort(key=lambda e: e.get("created", ""), reverse=True)
     return rows[:limit]
+
+
+LESSONS_REPO = "chidionyema/idp"
+LESSONS_REF = "refs/greenlane/lessons"
+
+
+def _fetch_lessons_text(timeout: float) -> str:
+    """lessons.jsonl as the Greenlane wrote it: a file override (offline, tests) or GitHub."""
+    override = os.environ.get("ESTATE_LESSONS_FILE", "")
+    if override:
+        with open(override, encoding="utf-8") as f:
+            return f.read()
+    out = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [
+            "gh",
+            "api",
+            f"repos/{LESSONS_REPO}/contents/lessons.jsonl?ref={LESSONS_REF}",
+            "-H",
+            "Accept: application/vnd.github.raw",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=True,
+    )
+    return out.stdout
+
+
+def machine_lessons(
+    limit: int, timeout: float = 5, fetch=_fetch_lessons_text
+) -> list[dict]:
+    """What each landed lane learned, recorded by the Greenlane, not by an agent (#6161).
+
+    Newest first. A line that is not JSON costs that line. An unreachable ref prints one line on
+    stderr and returns [], so a session is never blocked and the gap is never silent.
+    """
+    try:
+        text = fetch(timeout)
+    except Exception as exc:  # never block a session on it
+        print(
+            f"estate-brief: no machine lessons ({type(exc).__name__}: {str(exc)[:120]})",
+            file=sys.stderr,
+        )
+        return []
+    rows: list[dict] = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("schema") == "estate-lesson.v1":
+            rows.append(row)
+    rows.sort(key=lambda r: r.get("landed_at", ""), reverse=True)
+    return rows[:limit]
+
+
+def machine_lesson_line(row: dict) -> str:
+    failed = "; ".join(f.get("message", "") for f in row.get("failed", [])[:2])
+    paths = ", ".join(row.get("fix_paths", [])[:4])
+    text = (
+        f"{row.get('lane', '')} ({row.get('claim', '')}): a check failed: {failed}"
+        f" -- fixed by {str(row.get('fixed_by', ''))[:8]} in {paths}"
+    )
+    return f"- {' '.join(text.split())[:ITEM_CHARS]}"
 
 
 def _governance_path() -> str:
@@ -170,6 +235,7 @@ def render(brief: dict) -> str:
         f"{' '.join((e.get('description') or '').split())[:ITEM_CHARS]}"
         for e in brief.get("lessons", [])
     ]
+    machine = [machine_lesson_line(r) for r in brief.get("machine_lessons", [])]
     register = focus.render_register(brief.get("active_focus"))
     page = state_section()
     endings = brief.get("endings", "")
@@ -177,6 +243,7 @@ def render(brief: dict) -> str:
         not recent
         and not relevant
         and not lessons
+        and not machine
         and not register
         and not page
         and not endings
@@ -193,6 +260,11 @@ def render(brief: dict) -> str:
         out += ["Nearest to this task:", *relevant]
     if lessons:
         out += ["Recent lessons (graph):", *lessons]
+    if machine:
+        out += [
+            "Lessons the Greenlane recorded (a check failed, a later commit fixed it):",
+            *machine,
+        ]
     if endings:
         out.append(endings)
     if register:
@@ -233,6 +305,7 @@ def main(argv: list[str]) -> int:
     brief["relevant"], _ = drop_stale_focus(brief.get("relevant", []))
     brief["active_focus"] = focus.live_focus()
     brief["lessons"] = graph_lessons(args.limit)
+    brief["machine_lessons"] = machine_lessons(args.limit)
     brief["endings"] = endings_section()
     text = render(brief)
     if text:
