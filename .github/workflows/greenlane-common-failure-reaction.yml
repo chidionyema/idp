@@ -42,4 +42,20 @@ jobs:
         run: |
           set -euo pipefail
           policy_sha="$(git rev-parse HEAD:catalog/dof-registry.json)"
-          python3 bin/idp-greenlane-reactor --state "$RUNNER_TEMP/greenlane-state.json" --policy-sha "$policy_sha" --repo "$GH_REPO" --apply
+          python3 bin/idp-greenlane-reactor --state "$RUNNER_TEMP/greenlane-state.json" --policy-sha "$policy_sha" --repo "$GH_REPO" --apply | tee "$RUNNER_TEMP/reaction.txt"
+      # A recorded reaction is an outage every lane shares: an issue comment alone sat unread
+      # for 19 hours on idp#8856. A new fingerprint pages the founder once; a duplicate does not.
+      - name: Page the founder on a new common-mode failure
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SEED_HERMES_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.SEED_HERMES_TELEGRAM_HOME_CHANNEL }}
+        run: |
+          set -euo pipefail
+          line=$(grep -m1 '^reaction recorded' "$RUNNER_TEMP/reaction.txt" || true)
+          [ -n "$line" ] || { echo "no new reaction to page"; exit 0; }
+          finding=$(head -1 "$RUNNER_TEMP/reaction.txt" | jq -r '"\(.check) red on base \(.base) across \(.lanes|length) lanes (\(.count) verdicts)"')
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT:-}" ]; then echo "BLIND   reaction  Telegram secrets not set"; exit 1; fi
+          text=$(printf 'Greenlane common-mode failure: %s\n%s\n%s/%s/actions/runs/%s' "$finding" "$line" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT}" --data-urlencode "text=${text}")
+          [ "$code" = "200" ] || { echo "Telegram answered HTTP $code"; exit 1; }

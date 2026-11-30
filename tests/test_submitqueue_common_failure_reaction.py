@@ -116,3 +116,63 @@ def test_no_write_when_canonical_owner_is_closed():
         assert "missing or closed" in str(error)
     else:
         raise AssertionError("must not write to a closed canonical issue")
+
+
+def sec(i, name):
+    """The real idp#8856 verdict shape: every candidate red on security-scan."""
+    return {
+        "id": f"b{i}",
+        "members": [name],
+        "base": "064bf0a04e27",
+        "outcome": "red",
+        "reason": "ci-success failure https://github.com/chidionyema/idp/actions/runs/"
+        f"{i}/job/{i} -- security-scan > Run ./.github/actions/security-scan https://g",
+    }
+
+
+def test_a_required_check_red_across_lanes_is_common_mode():
+    """idp#8856: 19 security-scan reds across 6 lanes were graded INSUFFICIENT."""
+    f = classify({"history": [sec(1, "lane/a"), sec(2, "lane/b")]}, POLICY)
+    assert f.status == "COMMON_MODE"
+    assert f.check == "security-scan"
+    assert f.lanes == ("lane/a", "lane/b")
+
+
+def test_one_lane_red_on_a_check_is_its_own_defect():
+    f = classify({"history": [sec(1, "lane/a"), sec(2, "lane/a")]}, POLICY)
+    assert f.status == "INSUFFICIENT"
+
+
+def test_two_different_checks_are_not_one_common_mode():
+    rows = [sec(1, "lane/a"), row(2, name="lane/b", gate="bdd")]
+    assert classify({"history": rows}, POLICY).status == "INSUFFICIENT"
+
+
+def test_dof_keeps_its_owner_and_fingerprint_when_both_qualify():
+    rows = [row(1), row(2, name="lane/b"), sec(3, "lane/c"), sec(4, "lane/d")]
+    for r in rows:
+        r["base"] = BASE
+    f = classify({"history": rows}, POLICY)
+    assert f.check == "dof-gate"
+    assert f.fingerprint == classify({"history": rows[:2]}, POLICY).fingerprint
+
+
+def test_a_check_reaction_writes_to_the_check_incident_not_7800():
+    finding = classify({"history": [sec(1, "lane/a"), sec(2, "lane/b")]}, POLICY)
+    calls = []
+
+    def fake(repo, *args):
+        calls.append(args)
+        if args[0].endswith("issues/7800"):
+            raise AssertionError("a check failure is not the DoF owner's incident")
+        if args[0].endswith("issues/8889"):
+            return {"state": "open"}
+        if "comments?" in args[0]:
+            return []
+        if args[0] == "-X" and args[1] == "POST":
+            return {"id": 1}
+        raise AssertionError(args)
+
+    assert react(finding, "chidionyema/idp", call=fake).startswith("reaction recorded")
+    assert calls[-1][2].endswith("issues/8889/comments")
+    assert "security-scan" in calls[-1][-1]

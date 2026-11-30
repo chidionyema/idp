@@ -14,12 +14,16 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, asdict
-from datetime import datetime, timezone
 
 GATE = re.compile(r"(?:^|\s--\s)dof-gate\s*>")
+# Any required check, named the way Greenlane records a red verdict: "... -- <check> > <step>".
+CHECK = re.compile(r"(?:^|\s--\s)([a-z0-9][a-z0-9_.-]*)\s*>")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$")
-INCIDENT = 7800
+INCIDENT = 7800  # dof-gate: the trusted-base policy owner
+CHECK_INCIDENT = (
+    8889  # any other required check red on every candidate (idp#8856 RCA 4b)
+)
 
 
 @dataclass(frozen=True)
@@ -31,6 +35,7 @@ class Finding:
     policy_sha: str = ""
     count: int = 0
     lanes: tuple[str, ...] = ()
+    check: str = "dof-gate"
 
 
 def classify(state: object, policy_sha: str) -> Finding:
@@ -53,42 +58,65 @@ def classify(state: object, policy_sha: str) -> Finding:
         ):
             break
         epoch.append(r)
-    hits = [
-        r
-        for r in epoch
-        if r.get("outcome") in ("red", "timeout")
-        and isinstance(r.get("reason"), str)
-        and GATE.search(r["reason"])
-        and isinstance(r.get("members"), list)
-    ]
-    independent = tuple(
-        sorted(
-            {
-                n
-                for r in hits
-                for n in r["members"]
-                if isinstance(n, str) and n.startswith("lane/")
-            }
+    by_check: dict[str, list[dict]] = {}
+    for r in epoch:
+        if r.get("outcome") not in ("red", "timeout") or not isinstance(
+            r.get("members"), list
+        ):
+            continue
+        reason = r.get("reason")
+        if not isinstance(reason, str):
+            continue
+        if GATE.search(reason):
+            by_check.setdefault("dof-gate", []).append(r)
+            continue
+        m = CHECK.search(reason)
+        if m:
+            by_check.setdefault(m.group(1), []).append(r)
+
+    def lanes_of(rows: list[dict]) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                {
+                    n
+                    for r in rows
+                    for n in r["members"]
+                    if isinstance(n, str) and n.startswith("lane/")
+                }
+            )
+        )
+
+    # The DoF veto keeps its owner and its fingerprint; any other check that fails the same
+    # base across independent lanes is main itself failing it, which blocks every lane
+    # (idp#8856: 19 security-scan reds across 6 lanes were graded INSUFFICIENT here).
+    common = sorted(
+        (
+            (name != "dof-gate", -len(rows), name)
+            for name, rows in by_check.items()
+            if len(rows) >= 2 and len(lanes_of(rows)) >= 2
         )
     )
-    if len(independent) < 2 or len(hits) < 2:
+    if not common:
         return Finding(
             "INSUFFICIENT",
-            "no repeated baseline policy veto across independent lanes",
+            "no repeated baseline failure across independent lanes",
             base=base,
             policy_sha=policy_sha,
         )
-    key = hashlib.sha256(
-        f"greenlane\0{base}\0{policy_sha}\0dof-gate".encode()
-    ).hexdigest()
+    name = common[0][2]
+    rows = by_check[name]
+    if name == "dof-gate":
+        key = hashlib.sha256(
+            f"greenlane\0{base}\0{policy_sha}\0dof-gate".encode()
+        ).hexdigest()
+        reason = "independent lanes repeatedly refused by identical trusted DoF base"
+    else:
+        key = hashlib.sha256(f"greenlane\0{base}\0check\0{name}".encode()).hexdigest()
+        reason = (
+            f"main fails required check {name}: every independent lane is red on it"
+        )
     return Finding(
-        "COMMON_MODE",
-        "independent lanes repeatedly refused by identical trusted DoF base",
-        key,
-        base,
-        policy_sha,
-        len(hits),
-        independent,
+        "COMMON_MODE", reason, key, base, policy_sha, len(rows), lanes_of(rows), name
     )
 
 
@@ -108,14 +136,15 @@ def react(finding: Finding, repo: str, call=gh) -> str:
         return f"no action: {finding.status}: {finding.reason}"
     if not REPO.fullmatch(repo):
         raise ValueError("invalid repository identifier")
-    issue = call(repo, f"repos/{repo}/issues/{INCIDENT}")
+    incident = INCIDENT if finding.check == "dof-gate" else CHECK_INCIDENT
+    issue = call(repo, f"repos/{repo}/issues/{incident}")
     if not isinstance(issue, dict) or issue.get("state") != "open":
         raise RuntimeError("canonical trusted-base incident is missing or closed")
     marker = f"greenlane-common-mode-fingerprint: {finding.fingerprint}"
     # Paginated finite data reads are NOT periodic polling or wait loops.
     for page in range(1, 11):
         items = call(
-            repo, f"repos/{repo}/issues/{INCIDENT}/comments?per_page=100&page={page}"
+            repo, f"repos/{repo}/issues/{incident}/comments?per_page=100&page={page}"
         )
         if not isinstance(items, list):
             raise RuntimeError(
@@ -129,24 +158,37 @@ def react(finding: Finding, repo: str, call=gh) -> str:
             break
     else:
         raise RuntimeError("BLIND: incident comment history exceeds bounded read")
-    body = (
-        "## Operations Reaction — repeated Greenlane common-mode failure\n\n"
-        f"{marker}\n\n"
-        f"Verified trusted base (12–40-char index): `{finding.base}`; "
-        f"policy blob: `{finding.policy_sha}`. "
-        f"{finding.count} failed verdicts across {len(finding.lanes)} independent lanes.\n"
-        "Affected branches: " + ", ".join(finding.lanes[:25]) + "\n\n"
-        "Existing #7800 owner: resolve the exact trusted-base policy rejection via "
-        "its independently authorized route, then read back main and a real "
-        "previously blocked lane landing. DO NOT repeat unchanged costly CI, "
-        "invent authorisation, or close on source-only proof. "
-        "This event cannot grant any merge or change any required check."
-    )
+    if finding.check != "dof-gate":
+        body = (
+            f"## Operations Reaction — main fails required check `{finding.check}`\n\n"
+            f"{marker}\n\n"
+            f"Base `{finding.base}`: {finding.count} red verdicts on `{finding.check}` "
+            f"across {len(finding.lanes)} independent lanes. No lane can land until main "
+            "passes it.\n"
+            "Affected branches: " + ", ".join(finding.lanes[:25]) + "\n\n"
+            "Owner: fix the check's root on main (or its expiring input), prove one blocked "
+            "lane landing, then read back main. DO NOT retry unchanged CI. "
+            "This event cannot grant any merge or change any required check."
+        )
+    else:
+        body = (
+            "## Operations Reaction — repeated Greenlane common-mode failure\n\n"
+            f"{marker}\n\n"
+            f"Verified trusted base (12–40-char index): `{finding.base}`; "
+            f"policy blob: `{finding.policy_sha}`. "
+            f"{finding.count} failed verdicts across {len(finding.lanes)} independent lanes.\n"
+            "Affected branches: " + ", ".join(finding.lanes[:25]) + "\n\n"
+            "Existing #7800 owner: resolve the exact trusted-base policy rejection via "
+            "its independently authorized route, then read back main and a real "
+            "previously blocked lane landing. DO NOT repeat unchanged costly CI, "
+            "invent authorisation, or close on source-only proof. "
+            "This event cannot grant any merge or change any required check."
+        )
     call(
         repo,
         "-X",
         "POST",
-        f"repos/{repo}/issues/{INCIDENT}/comments",
+        f"repos/{repo}/issues/{incident}/comments",
         "-f",
         f"body={body}",
     )
