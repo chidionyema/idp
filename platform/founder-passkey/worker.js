@@ -17,6 +17,9 @@
 //   GET  /registration/<nonce>   read it back (the bootstrap run polls this)
 //   POST /approve/<challenge>    a signed assertion for that challenge (kept, up to 5, 1 day)
 //   GET  /approve/<challenge>    every assertion posted for it; the verifier picks the valid one
+//
+// An assertion carries its credentialId: bin/idp-passkey-verify.mjs refuses one without it
+// ("credential not enrolled"), so a relay that dropped it could never deliver an approval.
 
 const B64U = /^[A-Za-z0-9_-]{16,128}$/;
 const TTL = 86400;
@@ -66,7 +69,7 @@ if(h.get('register')){
   btn('Approve with Face ID',async()=>{
    if(!ch){await ready;throw new Error('the page was still preparing the request')}
    const a=await navigator.credentials.get({publicKey:{challenge:ch,rpId:location.hostname,userVerification:'required',allowCredentials:[]}});
-   const body={authenticatorData:b64u.enc(a.response.authenticatorData),clientDataJSON:b64u.enc(a.response.clientDataJSON),signature:b64u.enc(a.response.signature)};
+   const body={credentialId:b64u.enc(a.rawId),authenticatorData:b64u.enc(a.response.authenticatorData),clientDataJSON:b64u.enc(a.response.clientDataJSON),signature:b64u.enc(a.response.signature)};
    const r=await fetch('/approve/'+b64u.enc(ch),{method:'POST',body:JSON.stringify(body)});
    if(!r.ok) throw new Error('relay answered '+r.status);
    say('Approved. The estate lands it from here.','ok')});
@@ -119,9 +122,9 @@ export default {
         if (req.method === 'POST') {
           if (list.length >= 5) return json({ error: 'full' }, 429);
           const b = await readBody(req);
-          if (!okB64u(b.authenticatorData, 2048) || !okB64u(b.clientDataJSON, 4096) || !okB64u(b.signature, 512))
+          if (!okB64u(b.credentialId, 512) || !okB64u(b.authenticatorData, 2048) || !okB64u(b.clientDataJSON, 4096) || !okB64u(b.signature, 512))
             return json({ error: 'bad assertion' }, 400);
-          list.push({ authenticatorData: b.authenticatorData, clientDataJSON: b.clientDataJSON, signature: b.signature });
+          list.push({ credentialId: b.credentialId, authenticatorData: b.authenticatorData, clientDataJSON: b.clientDataJSON, signature: b.signature });
           await env.APPROVALS.put(k, JSON.stringify(list), { expirationTtl: TTL });
           return json({ ok: true });
         }

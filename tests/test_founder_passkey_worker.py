@@ -37,8 +37,9 @@ out.regAgain = await call('POST', '/registration/' + N, { credentialId: 'evil', 
 out.regRead = await call('GET', '/registration/' + N);
 out.badPath = await call('GET', '/registration/short');
 out.apMissing = await call('GET', '/approve/' + C);
-for (let i = 0; i < 5; i++) out['ap' + i] = await call('POST', '/approve/' + C, { authenticatorData: 'AA' + i, clientDataJSON: 'BB', signature: 'CC' });
-out.apFull = await call('POST', '/approve/' + C, { authenticatorData: 'AA', clientDataJSON: 'BB', signature: 'CC' });
+for (let i = 0; i < 5; i++) out['ap' + i] = await call('POST', '/approve/' + C, { credentialId: 'cred_1', authenticatorData: 'AA' + i, clientDataJSON: 'BB', signature: 'CC' });
+out.apNoCred = await call('POST', '/approve/' + 'e'.repeat(43), { authenticatorData: 'AA', clientDataJSON: 'BB', signature: 'CC' });
+out.apFull = await call('POST', '/approve/' + C, { credentialId: 'cred_1', authenticatorData: 'AA', clientDataJSON: 'BB', signature: 'CC' });
 out.apRead = await call('GET', '/approve/' + C);
 out.apJunk = await call('POST', '/approve/' + 'd'.repeat(43), 'not json');
 const m = out.page.text.match(/<script>([\s\S]*)<\/script>/);
@@ -98,7 +99,10 @@ def test_approvals_are_kept_capped_and_validated(results: dict) -> None:
     assert results["apMissing"]["status"] == 404
     assert all(results[f"ap{i}"]["status"] == 200 for i in range(5))
     assert results["apFull"]["status"] == 429
-    assert len(json.loads(results["apRead"]["text"])) == 5
+    kept = json.loads(results["apRead"]["text"])
+    assert len(kept) == 5
+    assert all(a["credentialId"] == "cred_1" for a in kept)
+    assert results["apNoCred"]["status"] == 400
     assert results["apJunk"]["status"] == 400
 
 
@@ -119,3 +123,19 @@ def test_face_id_is_asked_first_inside_the_tap() -> None:
     assert "crypto.subtle.digest" not in handler, (
         "the digest belongs at page load, not in the tap"
     )
+
+
+def test_the_page_sends_every_field_the_verifier_requires() -> None:
+    """The relay and bin/idp-passkey-verify.mjs are two halves of one protocol. The page posted no
+    credentialId and the verifier refuses an assertion without one, so no approval could verify."""
+    src = WORKER.read_text()
+    verifier = (REPO / "bin/idp-passkey-verify.mjs").read_text()
+    required = verifier.split(
+        "['credentialId','authenticatorData','clientDataJSON','signature']", 1
+    )
+    assert len(required) == 2, (
+        "the verifier's assertion fields changed: update this contract"
+    )
+    body = src.split("const body={", 1)[1].split("};", 1)[0]
+    for field in ("credentialId", "authenticatorData", "clientDataJSON", "signature"):
+        assert field + ":" in body, field

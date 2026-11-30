@@ -3,6 +3,8 @@
 
     bin/dof-gate <base> <head>     judge every commit in base..head (CI; a needs of ci-success)
     bin/dof-gate --lease           print the current lease (session start, any harness)
+    bin/dof-gate --permit-request <base> <head> <issue> <incident> <requestedAt>
+                                   the manifest comment and the passkey link for one recovery permit
 
 Decider: machine. The incidents are the open `[lane] <service>: a lane is down` issues the
 cloud drill files and closes (catalog/dof-registry.json says why they are not re-probed here).
@@ -205,6 +207,210 @@ def clean_merge(sha: str) -> bool:
         return False
 
 
+# --- the authentic patch-bound trusted recovery permit -------------------------------------
+#
+# The one exit the refusal above names (idp#7800). The founder approves the exact commits of one
+# lane with the passkey (platform/founder-passkey); the gate admits those commits, and only
+# those, while an incident is open. Every input but the signature is untrusted:
+#   - the manifest travels in a comment on the open incident issue (anyone can post one);
+#   - the assertions come from the passkey relay, which holds no authority;
+#   - the key and the verifier are read from BASE, so a lane can neither plant a key nor
+#     rewrite the check that judges it.
+# The signed manifest pins baseSha, the lane head and contentSha256 over the raw tree delta
+# base..head. Commit ids are content addressed, so a permit admits exactly the approved bytes;
+# replaying it can only re-admit the same commits, and any new commit is outside it. A permit
+# is NOT a pass: every other required check still runs on the candidate.
+
+KEYRING = "catalog/founder-passkey.json"
+VERIFIER = "bin/idp-passkey-verify.mjs"
+PERMIT_MARK = re.compile(r"<!--\s*dof-recovery-permit\s+(\{.*?\})\s*-->", re.S)
+
+
+def content_sha256(base: str, head: str) -> str:
+    """sha256 over the raw tree delta (mode, blob id, path), stable across git versions."""
+    raw = git("diff-tree", "-r", "--no-renames", "--full-index", "--raw", base, head)
+    return hashlib.sha256((raw + "\n").encode()).hexdigest()
+
+
+def permit_change(issue: int, incident: str, head: str) -> str:
+    return f"DoF recovery permit: land {head[:12]} while {incident} (#{issue}) is down"
+
+
+def permit_manifest(base: str, head: str, issue: int, incident: str, requested_at: str) -> dict:
+    return {
+        "version": "idp-founder-approval-v1",
+        "requestedAt": requested_at,
+        "baseSha": base,
+        "contentSha256": content_sha256(base, head),
+        "change": permit_change(issue, incident, head),
+        "targets": [{"pr": issue, "head": head}],
+    }
+
+
+def _base_file(base: str, path: str) -> str | None:
+    try:
+        return git("show", f"{base}:{path}")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
+
+
+def _node(script: str, args: list, cwd: str) -> subprocess.CompletedProcess | None:
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        return None
+    return subprocess.run([node, script, *args], capture_output=True, text=True, timeout=20, cwd=cwd)
+
+
+def approval_challenge(verifier_src: str, manifest: dict) -> tuple[str, str] | None:
+    """(challenge base64url, payload base64url), computed by the verifier itself: one protocol."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mod = os.path.join(tmp, "idp-passkey-verify.mjs")
+        with open(mod, "w") as fh:
+            fh.write(verifier_src)
+        drv = os.path.join(tmp, "challenge.mjs")
+        with open(drv, "w") as fh:
+            fh.write(
+                "import {approvalPayload,sha256} from './idp-passkey-verify.mjs';\n"
+                "import {readFileSync} from 'node:fs';\n"
+                "const p=approvalPayload(JSON.parse(readFileSync(process.argv[2],'utf8')));\n"
+                "process.stdout.write(JSON.stringify([sha256(p).toString('base64url'),p.toString('base64url')]));\n"
+            )
+        with open(os.path.join(tmp, "m.json"), "w") as fh:
+            json.dump(manifest, fh)
+        res = _node(drv, [os.path.join(tmp, "m.json")], tmp)
+    if res is None or res.returncode != 0:
+        return None
+    challenge, payload = json.loads(res.stdout)
+    return challenge, payload
+
+
+def fetch_carriers(issue: int) -> list:
+    """Manifests posted on the incident issue: untrusted carriers, newest last."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    found = []
+    for page in range(1, 11):
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{REPO}/issues/{issue}/comments?per_page=100&page={page}",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "idp-dof-gate",
+                     **({"Authorization": f"Bearer {token}"} if token else {})},
+        )
+        with urllib.request.urlopen(req, timeout=15) as res:
+            batch = json.load(res)
+        for comment in batch:
+            for m in PERMIT_MARK.finditer(comment.get("body") or ""):
+                try:
+                    found.append(json.loads(m.group(1)))
+                except ValueError:
+                    continue
+        if len(batch) < 100:
+            break
+    return found
+
+
+def fetch_assertions(rp_id: str, challenge: str) -> list:
+    req = urllib.request.Request(f"https://{rp_id}/approve/{challenge}", headers={"User-Agent": "idp-dof-gate"})
+    with urllib.request.urlopen(req, timeout=15) as res:
+        got = json.load(res)
+    return got if isinstance(got, list) else []
+
+
+def verify_permit(base: str, keyring: dict, verifier_src: str, manifest: dict, assertions: list) -> dict | None:
+    """Run BASE's verifier; only its CRYPTO_ASSERTION_VERIFIED_ONLY receipt for this head counts."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mod = os.path.join(tmp, "idp-passkey-verify.mjs")
+        files = {"k.json": keyring, "m.json": manifest, "a.json": assertions}
+        with open(mod, "w") as fh:
+            fh.write(verifier_src)
+        for name, value in files.items():
+            with open(os.path.join(tmp, name), "w") as fh:
+                json.dump(value, fh)
+        res = _node(mod, ["--keyring", os.path.join(tmp, "k.json"), "--manifest", os.path.join(tmp, "m.json"),
+                          "--assertions", os.path.join(tmp, "a.json")], tmp)
+    # The verifier exits 3 with a receipt when, and only when, a signature verified.
+    if res is None or res.returncode != 3:
+        return None
+    try:
+        receipt = json.loads(res.stdout)
+    except ValueError:
+        return None
+    if (receipt.get("verdict") != "CRYPTO_ASSERTION_VERIFIED_ONLY" or receipt.get("signatureVerified") is not True
+            or receipt.get("targetHeads") != manifest["targets"]):
+        return None
+    return receipt
+
+
+def recovery_permit(base: str, incidents: list, *, carriers=fetch_carriers, assertions=fetch_assertions) -> dict | None:
+    """The commits a valid founder passkey permit admits, or None. Any doubt is None."""
+    keyring_src, verifier_src = _base_file(base, KEYRING), _base_file(base, VERIFIER)
+    if not keyring_src or not verifier_src:
+        return None  # no enrolled key on BASE: there is no one who can sign
+    try:
+        keyring = json.loads(keyring_src)
+        git("merge-base", "--is-ancestor", keyring["enrollmentCommit"], base)
+    except (ValueError, KeyError, TypeError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None  # enrollment not on BASE's history
+    for inc in incidents:
+        issue = inc.get("issue")
+        if not isinstance(issue, int):
+            continue
+        try:
+            posted = carriers(issue)[-5:]
+        except Exception:  # noqa: BLE001 -- an unreadable carrier is no permit
+            continue
+        for carrier in reversed(posted):
+            try:
+                pbase, phead = carrier["baseSha"], carrier["targets"][0]["head"]
+                expect = permit_manifest(pbase, phead, issue, inc["id"], carrier["requestedAt"])
+                if carrier != expect:
+                    continue  # not this incident, not this delta, or hand-edited
+                commits = [c for c in git("rev-list", f"{pbase}..{phead}").splitlines() if c]
+                ch = approval_challenge(verifier_src, expect)
+                if not commits or ch is None:
+                    continue
+                receipt = verify_permit(base, keyring, verifier_src, expect, assertions(keyring["rpId"], ch[0]))
+            except Exception:  # noqa: BLE001 -- unknown = refuse
+                continue
+            if receipt:
+                return {"issue": issue, "incident": inc["id"], "head": phead, "base": pbase,
+                        "challenge": ch[0], "commits": commits}
+    return None
+
+
+def permit_request(base: str, head: str, issue: int, incident: str, requested_at: str) -> dict:
+    """What the founder signs: the comment to post and the one link to open."""
+    keyring_src, verifier_src = _base_file(base, KEYRING), _base_file(base, VERIFIER)
+    if not keyring_src or not verifier_src:
+        return {"ok": False, "reason": f"no {KEYRING} or {VERIFIER} on {base[:12]}: enrol the passkey first"}
+    manifest = permit_manifest(base, head, issue, incident, requested_at)
+    ch = approval_challenge(verifier_src, manifest)
+    if ch is None:
+        return {"ok": False, "reason": "node could not compute the approval challenge"}
+    rp_id = json.loads(keyring_src)["rpId"]
+    return {"ok": True, "manifest": manifest, "challenge": ch[0],
+            "comment": f"<!-- dof-recovery-permit {json.dumps(manifest, separators=(',', ':'))} -->",
+            "approve_url": f"https://{rp_id}/#p={ch[1]}"}
+
+
+def apply_permit(decisions: list, permit: dict | None) -> list:
+    """Admit the refused commits the permit names; every other decision stands."""
+    if not permit:
+        return decisions
+    allowed = set(permit["commits"])
+    out = []
+    for d in decisions:
+        if not d["admitted"] and d["sha"] in allowed:
+            d = {**d, "admitted": True, "refused_by_scope": d.get("reason"),
+                 "reason": f"founder passkey recovery permit {permit['challenge'][:16]} for #{permit['issue']}"}
+        out.append(d)
+    return out
+
+
 def control_mode(registry: dict) -> str:
     """Mode is versioned registry data; unknown values cannot weaken enforcement."""
     mode = registry.get("control", {}).get("mode", "enforced")
@@ -240,6 +446,11 @@ def suspended_result(registry: dict, lease: bool = False) -> dict:
 
 
 def main(argv: list) -> int:
+    if argv[:1] == ["--permit-request"] and len(argv) == 6:
+        _, base, head, issue, incident, requested_at = argv
+        req = permit_request(base, head, int(issue), incident, requested_at)
+        print(json.dumps(req, indent=2))
+        return 0 if req["ok"] else 2
     if argv[:1] == ["--lease"]:
         registry, _ = load_registry(None)
         if control_mode(registry) == "disabled":
@@ -269,6 +480,8 @@ def main(argv: list) -> int:
             changed = [p for p in git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", sha).splitlines() if p]
             d = evaluate(registry, incidents, git("log", "-1", "--format=%B", sha), changed)
         decisions.append({"sha": sha, **d})
+    if incidents and not all(d["admitted"] for d in decisions):
+        decisions = apply_permit(decisions, recovery_permit(base, incidents))
     ok = all(d["admitted"] for d in decisions)
     if control_mode(registry) == "observe":
         print(json.dumps({"gate": "dof", "mode": "observe", "enforcement": "OBSERVE_ONLY",
