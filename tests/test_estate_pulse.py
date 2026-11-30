@@ -367,6 +367,127 @@ class VerdictCLI(unittest.TestCase):
         self.assertEqual((out, rc), ("UNKNOWN", 2))
 
 
+def _agents_proj(presence_seconds: float = 10.0, issue: int = 8898) -> dict:
+    comments = [_comment(
+        f"CLAIM agent=kimi model=kimi-k3 paths=a heartbeat={_ts(presence_seconds)}",
+        issue=issue)]
+    return pulse.build_agents_projection(comments, "")
+
+
+class TopologyProjection(unittest.TestCase):
+    """The estate as a flow: stage counts plus gate classification of the
+    blocked lanes. Gate classes are inference from reason strings."""
+
+    def test_flow_counts_stages(self):
+        f = pulse.build_topology(FIXTURE_STATE)["flow"]
+        self.assertEqual(f["candidates"], 100)
+        self.assertEqual(f["pending"], 2)
+        self.assertEqual(f["testing"], 1)
+        self.assertEqual(f["red"], 1)
+        self.assertEqual(f["conflicts"], 7)
+        self.assertEqual(f["verifying"], 2)
+        self.assertEqual(f["landed"], 1339)
+
+    def test_gates_classified_from_reasons(self):
+        g = pulse.build_topology(FIXTURE_STATE)["gates"]
+        self.assertEqual(g.get("claim-gate"), 2)
+        self.assertEqual(g.get("guarded-paths"), 1)
+
+    def test_corrupt_lane_skipped_not_counted(self):
+        t = pulse.build_topology(FIXTURE_STATE)
+        self.assertEqual(sum(t["gates"].values()), 3)
+
+    def test_empty_state_honest(self):
+        t = pulse.build_topology({"lanes": {}})
+        self.assertEqual(t["flow"]["pending"], 0)
+        self.assertEqual(t["gates"], {})
+
+    def test_classify_gate_rules(self):
+        self.assertEqual(pulse.classify_gate("no live claim: no `Claim:` line"), "claim-gate")
+        self.assertEqual(pulse.classify_gate("trusted DoF [x]: missing Genesis-Resolves"), "dof-genesis")
+        self.assertEqual(pulse.classify_gate("ci-success failure https://x"), "ci-success")
+        self.assertEqual(pulse.classify_gate("guarded-paths failure https://x"), "guarded-paths")
+        self.assertEqual(pulse.classify_gate("something else entirely"), "other")
+
+
+    def test_topology_accepts_int_counts(self):
+        state = {
+            "candidates": 6585, "conflicts": 435, "landed": 1339,
+            "verifying": {"lane/a": {"batch": "b1"}},
+            "lanes": {
+                "lane/a": {"status": "pending", "reason": "no live claim: x"},
+                "lane/b": {"status": "red", "reason": "guarded-paths: y"},
+                "lane/c": {"status": "testing"},
+            },
+        }
+        topo = pulse.build_topology(state)
+        self.assertEqual(topo["flow"]["candidates"], 6585)
+        self.assertEqual(topo["flow"]["conflicts"], 435)
+        self.assertEqual(topo["flow"]["landed"], 1339)
+        self.assertEqual(topo["flow"]["verifying"], 1)
+        self.assertEqual(topo["flow"]["pending"], 1)
+        self.assertEqual(topo["flow"]["red"], 1)
+        self.assertEqual(topo["flow"]["testing"], 1)
+        self.assertEqual(topo["gates"]["claim-gate"], 1)
+        self.assertEqual(topo["gates"]["guarded-paths"], 1)
+
+
+class JourneyProjection(unittest.TestCase):
+    """The agent's-eye gauntlet: six stages evaluated from the agent's own
+    heartbeat and attributable lanes. Land is never claimed."""
+
+    STATE = dict(FIXTURE_STATE, lanes=dict(
+        FIXTURE_STATE["lanes"],
+        **{
+            "lane/kimi-pulse": {"status": "pending", "head": "h1", "attempts": 0,
+                                "reason": "no live claim: chidionyema/idp#8898 heartbeat lapsed",
+                                "seq": 1},
+            "lane/other-work": {"status": "pending", "head": "h2", "attempts": 0,
+                                "reason": "no live claim: chidionyema/idp#8898 other",
+                                "seq": 2},
+        }))
+
+    def test_journey_shape_and_stage_states(self):
+        j = pulse.build_journey(self.STATE, _agents_proj())
+        self.assertTrue(j["available"])
+        self.assertEqual(j["stages"], ["declare", "claim", "push", "pickup", "gates", "land"])
+        w = j["journeys"][0]
+        self.assertEqual(w["agent"], "kimi")
+        self.assertEqual(w["stages"]["declare"]["state"], "pass")
+        self.assertEqual(w["stages"]["claim"]["state"], "pass")
+        self.assertEqual(w["stages"]["push"]["state"], "pass")
+        self.assertEqual(w["stages"]["pickup"]["state"], "wait")
+        self.assertEqual(w["stages"]["gates"]["state"], "fail")
+        self.assertIn("claim-gate", w["stages"]["gates"]["note"])
+        self.assertEqual(w["stages"]["land"]["state"], "unknown")  # never fabricated
+
+    def test_attribution_by_prefix_and_issue_tag(self):
+        w = pulse.build_journey(self.STATE, _agents_proj())["journeys"][0]
+        lanes = [m["lane"] for m in w["lanes"]]
+        self.assertIn("lane/kimi-pulse", lanes)    # lane/<agent>- prefix
+        self.assertIn("lane/other-work", lanes)    # #8898 in the reason
+        self.assertNotIn("lane/alpha", lanes)      # neither -> not attributable
+
+    def test_stale_heartbeat_fails_claim_stage(self):
+        w = pulse.build_journey(self.STATE, _agents_proj(1200))["journeys"][0]
+        self.assertEqual(w["stages"]["claim"]["state"], "fail")
+
+    def test_unavailable_agents_empty_journeys(self):
+        j = pulse.build_journey(self.STATE, {"available": False, "reason": "x", "agents": []})
+        self.assertFalse(j["available"])
+        self.assertEqual(j["journeys"], [])
+
+    def test_no_lanes_is_wait_never_pass(self):
+        w = pulse.build_journey({"lanes": {}}, _agents_proj())["journeys"][0]
+        self.assertEqual(w["stages"]["push"]["state"], "wait")
+        self.assertEqual(w["stages"]["land"]["state"], "unknown")
+
+    def test_build_pulse_carries_topology_and_journey(self):
+        p = pulse.build_pulse(self.STATE, _agents_proj())
+        self.assertEqual(p["topology"]["flow"]["pending"], 4)
+        self.assertEqual(p["journey"]["journeys"][0]["agent"], "kimi")
+
+
 class SurfaceShell(unittest.TestCase):
     """v3 contract: the server is thin -- shell + raw feed. The page computes
     the verdict in the browser with the SAME ladder the poller ships, renders
@@ -409,6 +530,20 @@ class SurfaceShell(unittest.TestCase):
         self.assertIn("agents projection unavailable", s)
         self.assertIn("Pending lanes", s)
         self.assertIn("malformed claim line(s) skipped", s)
+
+    def test_client_renders_topology_and_journey(self):
+        s = self._shell()
+        self.assertIn("renderTopology", s)
+        self.assertIn("renderJourney", s)
+        self.assertIn("feed carries no topology projection", s)
+        self.assertIn("feed carries no journey projection", s)
+        self.assertIn("gate classes inferred from reasons", s)
+        self.assertIn("Agent journey", s)
+        # the gauntlet renders as a stepper with pass/fail/wait/unknown states
+        self.assertIn("stepper", s)
+        self.assertIn("step.pass", s)
+        self.assertIn("step.fail", s)
+        self.assertIn("step.unknown", s)
 
     def test_client_escapes_html(self):
         s = self._shell()
