@@ -32,6 +32,7 @@ spec:
                     "-socketPath", "/spiffe-workload-api/spire-agent.sock", "-timeout", "60s"]
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true   # `api fetch x509` without -write prints to stdout, it writes nothing (KSV-0014, idp#8876)
             capabilities: { drop: ["ALL"] }
           volumeMounts:
             - name: spiffe-workload-api

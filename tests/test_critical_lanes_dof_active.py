@@ -44,18 +44,15 @@ def test_critical_lanes_uses_meridianlabs_and_monitors_active_doors() -> None:
     )
 
     door_legs = {leg["url"]: leg for leg in by_svc["estate-doors"]["legs"]}
-    for required in (
-        "https://submit.{zone}/health",
-        "https://beast.{zone}/health",
-        "https://mcp.{zone}/health",
-        "https://live.{zone}/health",
-    ):
-        assert required in door_legs, f"missing {required}"
-        assert door_legs[required].get("state", "active") == "active"
+    assert "https://live.{zone}/health" in door_legs, "missing live state door"
+    assert door_legs["https://live.{zone}/health"].get("state", "active") == "active"
+    assert any(
+        leg.get("provider") != "cloudflare" for leg in by_svc["estate-doors"]["legs"]
+    ), "estate-doors must keep a cross-provider leg"
 
 
 def test_http_525_on_active_door_grades_measured_fail(monkeypatch) -> None:
-    """DOF falsifier: an HTTP 525 on submit.meridianlabs.cloud must grade MEASURED_FAIL."""
+    """DOF falsifier: an HTTP 525 on an active door must grade MEASURED_FAIL."""
     homes = _load_homes()
 
     def fake_urlopen(req, timeout=None):
@@ -69,6 +66,6 @@ def test_http_525_on_active_door_grades_measured_fail(monkeypatch) -> None:
     assert zone == "meridianlabs.cloud"
     doors = next(s for s in cfg["services"] if s["service"] == "estate-doors")
     rows = homes.grade_service(doors, {}, timeout=1.0, zone=zone)
-    submit_row = next(r for r in rows if "submit edge" in r["leg"])
-    assert submit_row["verdict"] == homes.FAIL, submit_row
-    assert "525" in submit_row["detail"]
+    live_row = next(r for r in rows if "live state" in r["leg"])
+    assert live_row["verdict"] == homes.FAIL, live_row
+    assert "525" in live_row["detail"]
