@@ -4,8 +4,10 @@
 Every non-AGY harness routes every tool call here before execution:
   - AGY exemption is verified strictly from kernel process lineage (`beast-dispatch.is_agy_lineage`).
     Environment variables CANNOT grant exemption or downgrade enforcement to shadow mode.
-  - Non-AGY callers MUST hold a live, HMAC-signed single-shot `BEAST_DECISION_ID` lease minted by
-    `~/.estate/bin/beast-dispatch pre-dispatch`.
+  - Non-AGY callers MUST hold a live, HMAC-signed `BEAST_DECISION_ID` lease minted by
+    `~/.estate/bin/beast-dispatch pre-dispatch`, from the environment or bound to the payload's
+    session_id (`pre-dispatch --session <sid>`, idp#8886). Without one, only read-only calls and
+    the mint itself pass; every mutating call exits 2 (ERR_NO_LEASE).
   - Under S4 Host Survival Crisis (`llm_deliberation_bypassed=true`), arbitrary LLM tool calls are
     REFUSED (`exit 4`, OFFLOAD_TO_CLOUD_CI) -- only explicit zero-disk reclaim commands pass.
   - Mutating targets are verified against `lease["allowed_files"]` (real dependency closure).
@@ -104,6 +106,12 @@ def _is_read_only_shell(cmd: str) -> bool:
     if not c or not c.startswith(READ_ONLY_BASH):
         return False
     return not _SHELL_OPERATOR_RE.search(_QUOTED_RE.sub("", c))
+
+# The one mutating call a lease-less session may make is minting its own lease: one command,
+# no operator outside quotes (so "pre-dispatch ...; rm x" is not a mint).
+LEASE_MINT_RE = re.compile(
+    r"^\s*(?:(?:/usr/bin/)?python3\s+)?\S*beast-dispatch[\"']?\s+pre-dispatch\s(?:(?![;&|\n`$()<>]).)*$"
+)
 
 ZERO_DISK_REPAIR_RE = re.compile(
     r"(^|\s)(disk-reclaim|disk-cleanup\.sh|estate-cache-trim)(\s|$)"
@@ -228,41 +236,51 @@ def main() -> int:
         )
         return 0
 
+    # Lease resolution (idp#8886). An interactive agent cannot put BEAST_DECISION_ID into this
+    # hook's environment, so the lease is also resolved from the payload's session_id, bound by
+    # `beast-dispatch pre-dispatch --session <sid>`. The 2026-11-29 "fleet release" that admitted
+    # every lease-less call is deleted: without a lease only read-only calls and the mint itself
+    # pass; a mutating call is refused and told how to mint.
+    session_id = str(payload.get("session_id") or "").strip()
     decision_id = os.environ.get("BEAST_DECISION_ID", "").strip()
-    if not decision_id and not strict_check:
-        # Fleet release (2026-11-29): do not brick interactive/governed fleet sessions that
-        # hold no BEAST_DECISION_ID. Polling loops, worktree forks, and heavy local builds
-        # above remain refused, and estate-memory-enforce + protocol_gate + seal.py + git
-        # hooks remain armed. Fail closed only on true ENOSPC (<2048 MiB free).
-        host = bd.measure_host_state()
-        if float(host.get("disk_free_mb", 0.0)) < 2048.0:
-            err = "ERR_TRUE_ENOSPC_FLOOR"
-            sys.stderr.write(
-                f"MITP gate refused [{err}]: disk_free_mb={host.get('disk_free_mb')} < 2048 MiB.\n"
-            )
+    if not decision_id and hasattr(bd, "session_decision_id"):
+        decision_id = bd.session_decision_id(session_id)
+    if not decision_id:
+        bootstrap = bool(shell and LEASE_MINT_RE.search(_QUOTED_RE.sub("", cmd)))
+        if not mutating or bootstrap:
             _log_decision(
                 {
                     "ts": int(time.time()),
-                    "mode": "fleet_governed",
+                    "mode": "enforce",
                     "lineage": lineage,
                     "tool": tool,
-                    "error": err,
-                    "exit": 4,
+                    "target": target[:120],
+                    "session_id": session_id[:64],
+                    "action": "ALLOW_LEASE_MINT" if bootstrap else "ALLOW_READ_NO_LEASE",
+                    "exit": 0,
                 }
             )
-            return 4
+            return 0
+        err = "ERR_NO_LEASE"
+        sys.stderr.write(
+            f"MITP gate refused [{err}]: a mutating call needs a thinking-pack lease. Mint one bound "
+            f"to this session, then retry: ~/.estate/bin/beast-dispatch pre-dispatch --session "
+            f"{session_id or '<session_id>'} --scope <exact files> --goal <goal> --subgoals <list> "
+            "--prod-path <real path> --eta-minutes <=30 --dependencies <list>\n"
+        )
         _log_decision(
             {
                 "ts": int(time.time()),
-                "mode": "fleet_governed",
+                "mode": "enforce",
                 "lineage": lineage,
                 "tool": tool,
                 "target": target[:120],
-                "action": "ALLOW_GOVERNED_FLEET",
-                "exit": 0,
+                "session_id": session_id[:64],
+                "error": err,
+                "exit": 2,
             }
         )
-        return 0
+        return 2
 
     probe_key = "" if mutating else f"{tool}:{target[:120]}"
     lease_ok, lease_reason, lease = bd.load_and_verify_lease(
