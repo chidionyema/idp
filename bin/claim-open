@@ -82,6 +82,17 @@ def shared_agent_refusal(name: str) -> str:
     )
 
 
+# Every subprocess this door runs is bounded (estate law: no step over 100 s). Measured
+# 2026-11-10: bin/claim-open blocked in select() for 45 s on a subprocess with no timeout, printed
+# nothing, and the session learned to hand-post CLAIM comments -- the duplication the claim exists
+# to prevent. Defined before resolve_repo(), which runs at import and uses it.
+SUBPROCESS_BUDGET_S = 60
+
+
+class ClaimPreconditionError(Exception):
+    """The door's own refusal: names what failed, and says nothing was posted."""
+
+
 def resolve_repo() -> str:
     """The checkout to measure and claim: the one you are standing in, not this script's repo.
 
@@ -101,9 +112,15 @@ def resolve_repo() -> str:
     explicit = os.environ.get("ESTATE_CLAIM_REPO", "").strip()
     if explicit:
         return os.path.abspath(explicit)
-    p = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-        [GIT, "rev-parse", "--show-toplevel"], capture_output=True, text=True
-    )
+    try:
+        p = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+            [GIT, "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=SUBPROCESS_BUDGET_S,
+        )
+    except subprocess.TimeoutExpired:
+        return IDP
     root = p.stdout.strip()
     # Only a tree that can prove a claim is usable: a cwd inside some other repository (or no
     # repository) falls back rather than claiming against files this script cannot gate.
@@ -141,13 +158,21 @@ AGENT = re.compile(r"^Agent:\s*(\S+)\s*$", re.M)
 
 
 def run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 -- caller passes a fixed argv, never a shell string
-        cmd,  # noqa: S607
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        **kw,  # type: ignore[arg-type]
-    )
+    budget = kw.pop("timeout", None) or SUBPROCESS_BUDGET_S
+    try:
+        return subprocess.run(  # noqa: S603 -- caller passes a fixed argv, never a shell string
+            cmd,  # noqa: S607
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+            timeout=budget,
+            **kw,  # type: ignore[arg-type]
+        )
+    except subprocess.TimeoutExpired:
+        raise ClaimPreconditionError(
+            f"FAIL    claim-open  `{' '.join(map(str, cmd))[:160]}` stalled past {budget}s; "
+            "no claim was posted"
+        ) from None
 
 
 def _resolve_tool(name: str) -> str:
@@ -616,4 +641,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except ClaimPreconditionError as refused:
+        raise SystemExit(str(refused)) from None
