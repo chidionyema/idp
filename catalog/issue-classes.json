@@ -750,6 +750,47 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "clock-goes-dark-without-a-record",
+      "first_seen": "2026-08-28",
+      "instances": [
+        "crew#539: 24 Dagster jobs circuit-open, one dark 18h after its fix landed, until a person launched it by hand",
+        "idp#7799 2026-11-30: three failures still shut a row until a hand launch; skips lived only in Dagster's tick history"
+      ],
+      "gap": "a breaker with no probe and a skip with no durable record, so a clock can stop with nobody deciding to stop it and nothing counting it",
+      "compensating_action": "the breaker is half-open (probe after 1h, doubling, 24h cap) and every skipped tick writes run/scheduler-missed.jsonl",
+      "falsifier": "tests/test_chronos_breaker_half_open.py: no failure count holds a clock past 24h; every SkipReason in definitions.py goes through the ledger",
+      "owner": "chronos",
+      "surfaces": [
+        "scheduler"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-11-30"
+      ]
+    },
+    {
+      "class": "recovery-shares-fate-with-its-target",
+      "first_seen": "2026-11-20",
+      "instances": [
+        "idp#8856 2026-11-30: the DoF recovery permit lives in bin/dof-gate, which is immutableWhileRed, and is not on main, so the freeze locks its own exit",
+        "estate-homes-drill (the Chronos witness) declared 17,47 * * * * (48/day) and delivered 3 scheduled runs in 24h; it is woken only by the GitHub scheduler it grades",
+        "41 Mac schedule.yml rows log failures and missed ticks only on the Mac"
+      ],
+      "gap": "a recovery or witness path whose dependencies include its target or what the target's failure freezes",
+      "compensating_action": "every recovery exit and founder key lives on main before any incident; every witness has a wake source outside the domain it grades; every missed tick is recorded off the host that missed it",
+      "falsifier": "tests/test_recovery_independence.py: each of the three shapes fires on its known-bad tree and is quiet on the good one; --optimus counts them on the real tree",
+      "owner": "governance",
+      "surfaces": [
+        "dof",
+        "chronos",
+        "scheduler"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-11-30"
+      ]
     }
   ]
 }

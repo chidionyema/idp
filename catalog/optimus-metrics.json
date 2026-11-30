@@ -756,6 +756,30 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "chronos.clocks_dark_until_hand_launch",
+      "measure": [
+        "python3",
+        "tests/test_chronos_breaker_half_open.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "Ways a Chronos clock can stay dark until a person acts: the scheduler's breaker holding a row past 24h for any failure count, a skip that waits for a hand launch, or a skipped tick with no missed-tick ledger line (idp#7799). 2 on main 064bf0a04 (breaker shut until hand launch; skips recorded nowhere but Dagster's tick history); 0 on the half-open breaker."
+    },
+    {
+      "name": "recovery.same_fate_paths",
+      "measure": [
+        "python3",
+        "tests/test_recovery_independence.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "Recovery paths that share fate with what they recover, read from the repo: the DoF exit (recovery permit code, founder key) missing from main or frozen while red; a clock witness woken only by the scheduler it grades; schedule.yml rows that run on one host and log their misses only there. 44 on main 064bf0a04 (2 dof-exit, 1 witness, 41 same-host); target 0."
     }
   ]
 }
