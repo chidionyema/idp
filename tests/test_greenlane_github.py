@@ -46,7 +46,14 @@ class Recorded(GitHubBackend):
 
     def __init__(self, table: dict, **kw):
         super().__init__("o/idp", REQUIRED, **kw)
-        self.table, self.writes = table, []
+        self.table, self.writes, self.announced = table, [], []
+
+    def _announce(self, lane, head, status, reason):
+        # The bus is a side effect like a gh write: the double records it and never dials it.
+        # Dialling the real NATS (127.0.0.1:4222) from a runner held lane-tests for 12-25 min
+        # in test_statuses_map_the_engines_verdicts (run 46450536686, stack in _announce ->
+        # asyncio.run -> selector.poll) on four lanes on 2026-11-30.
+        self.announced.append((lane, head, status, reason))
 
     def gh(self, path, method="GET", fields=None):
         if method != "GET":
@@ -583,10 +590,29 @@ def test_a_lane_brought_up_to_date_by_update_branch_keeps_its_own_message(repo):
     assert "the real fix" in body and "main moves on" not in body and "root" not in body
 
 
+def test_the_double_never_dials_the_bus(monkeypatch):
+    """Falsifier for the 2026-11-30 hang: if Recorded stops overriding _announce, report()
+    reaches asyncio.run and this test fails at once instead of holding the lane."""
+    import greenlane.github as gg
+
+    dialled = []
+
+    def dial(coro, *a, **k):
+        coro.close()
+        dialled.append(1)
+
+    monkeypatch.setattr(gg.asyncio, "run", dial)
+    b = Recorded({}, run_url="https://run")
+    b.report("lane/x", "abc", LANDED, "why")
+    assert dialled == [], "Recorded dialled the bus"
+    assert b.announced == [("lane/x", "abc", LANDED, "why")]
+
+
 def test_statuses_map_the_engines_verdicts():
     b = Recorded({}, run_url="https://run")
     for status, state in ((LANDED, "success"), (RED, "failure"), (CONFLICT, "failure")):
         b.report("lane/x", "abc", status, "why")
+        assert b.announced[-1] == ("lane/x", "abc", status, "why")
         assert b.writes[-1] == (
             "POST",
             "statuses/abc",
