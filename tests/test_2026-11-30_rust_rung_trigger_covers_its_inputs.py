@@ -80,3 +80,12 @@ def test_scoping_still_skips_a_change_with_no_rust_input():
     assert not fires(
         ["docs/agents/coordination.md", "tests/test_pin_open.py"], triggers()
     )
+
+
+def test_the_trigger_runs_on_the_macs_bash_3_2():
+    """bin/idp-ci runs on macOS bash 3.2.57: no mapfile/readarray (bash 4 builtins), so the
+    rung reads its trigger as a word list. Falsifier: a mapfile there makes the Mac's trigger
+    list empty, and an empty "${a[@]}" under set -u aborts the whole gate."""
+    src = (ROOT / "bin" / "idp-ci").read_text()
+    assert "mapfile " not in src and "readarray " not in src
+    assert "touched $_rust_triggers" in src
