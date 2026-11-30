@@ -148,6 +148,32 @@
           ]
         },
         {
+          "name": "router edge door (Cloudflare)",
+          "provider": "cloudflare",
+          "fate": [
+            "provider:cloudflare"
+          ],
+          "role": "primary",
+          "state": "active",
+          "url": "https://llm.{zone}/health",
+          "expect": [
+            200
+          ]
+        },
+        {
+          "name": "lifeboat door (Cloudflare)",
+          "provider": "cloudflare",
+          "fate": [
+            "provider:cloudflare"
+          ],
+          "role": "secondary",
+          "state": "active",
+          "url": "https://lifeboat-llm.{zone}/health",
+          "expect": [
+            200
+          ]
+        },
+        {
           "name": "github actions greenlane (GitHub)",
           "provider": "github",
           "fate": [
