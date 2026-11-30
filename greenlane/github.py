@@ -49,6 +49,7 @@ from .engine import (
     UnavailableLaneObject,
 )
 from .ferrari import assess as ferrari_assess, format_fixes, source_assess
+from . import lessons
 
 STATE_REF = "refs/greenlane/state"
 # The capability witness is derived from the tree (`bin/capability-index emit`) and the
@@ -1775,6 +1776,28 @@ class GitHubBackend:
                     check=False,
                 )
             raise
+        self._record_lessons(members)
+
+    def _record_lessons(self, members: list[tuple[str, str, str]]) -> None:
+        """The machine writes what each landed lane learned, so no agent has to remember to
+        (founder, 2026-11-30; greenlane/lessons.py). After the land, never before it: a lesson
+        that cannot be recorded must not cost a proven landing, and it is printed, never
+        swallowed."""
+        landed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            added, duplicates = lessons.record(
+                self.git, _run, self.gh, members, landed_at
+            )
+        except Exception as exc:  # noqa: BLE001 - reported below; the land already happened
+            # FM:greenlane.lessons-not-recorded
+            line = f"FM:greenlane.lessons-not-recorded {type(exc).__name__}: {str(exc)[:400]}"
+        else:
+            line = f"lessons: +{added} recorded, {duplicates} already known ({lessons.LESSONS_REF})"
+        print(line)
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
 
     def _await_green(self, sha: str, deadline: float) -> None:
         """Block until every required check on sha is green; raise red or slow on anything else."""
