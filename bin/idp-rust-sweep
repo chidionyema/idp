@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""idp-rust-sweep -- one definition of "every crate manifest in this repo loads".
+
+    bin/idp-rust-sweep            judge; ok/FAIL per crate, exit 1 on any FAIL
+    bin/idp-rust-sweep --optimus  print optimus.idp.crate_manifests_load=1|0, exit 0
+
+Why (2026-11-30). `ci` run 46288744441 on main 064bf0a04 was red, and its only failing
+checks were three crates that cargo refused to load:
+
+    FAIL  rust  platform/edge-runtime   cargo test rc=101
+    FAIL  rust  platform/ground-truth   cargo test rc=101
+    FAIL  rust  platform/voice-gate     cargo test rc=101
+          error: current package believes it's in a workspace when it's not
+
+The lane that produced that main passed every pull-request check, because the pull-request
+rust check is `cargo check --workspace --locked` at the repo root and the root workspace's
+members are crates/mitp-core and crates/meridian-gate only: the three platform crates were
+in no gate's scope on the way in and in the full sweep's scope on the way out. A lane could
+therefore be green while main was red on the same bytes -- a difference of predicate, not
+of code.
+
+This script is that predicate, once: every directory that carries a Cargo.toml is asked to
+load, whether it is a workspace root, a workspace member, or a package that believes it is
+in a workspace that does not list it. `cargo metadata --no-deps` answers in about a second
+and builds nothing, so the check is cheap enough to run before a push and on every pull
+request, which is where a manifest defect belongs.
+
+Exit codes: 0 every crate loads; 1 at least one crate does not; 2 BLIND (cargo absent).
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SKIP_DIRS = {".git", "node_modules", "target", "rescued_patches2", "intake", "backstage"}
+
+
+def crate_manifests(root: Path) -> list[Path]:
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        if "Cargo.toml" in filenames:
+            out.append(Path(dirpath) / "Cargo.toml")
+    return sorted(out)
+
+
+def loads(manifest: Path, cargo: str) -> tuple[bool, str]:
+    proc = subprocess.run(  # noqa: S603
+        [cargo, "metadata", "--no-deps", "--format-version", "1", "--manifest-path", str(manifest)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0:
+        return True, ""
+    first = next((ln.strip() for ln in proc.stderr.splitlines() if ln.strip()), "")
+    return False, f"rc={proc.returncode} {first}"
+
+
+def main(argv: list[str]) -> int:
+    optimus = "--optimus" in argv
+    cargo = shutil.which("cargo") or ""
+    if not cargo:
+        if optimus:
+            print("optimus.idp.crate_manifests_load=0")
+            return 0
+        print("BLIND idp-rust-sweep: cargo is not on PATH", file=sys.stderr)
+        return 2
+    manifests = crate_manifests(ROOT)
+    bad = []
+    for manifest in manifests:
+        rel = manifest.parent.relative_to(ROOT)
+        ok, why = loads(manifest, cargo)
+        if not ok:
+            bad.append((rel, why))
+            if not optimus:
+                print(f"FAIL  crate-manifests  {rel}  {why}")
+    if optimus:
+        print(f"optimus.idp.crate_manifests_load={0 if bad else 1}")
+        return 0
+    print(
+        f"ok    crate-manifests  {len(manifests) - len(bad)}/{len(manifests)} Cargo.toml load"
+        + ("" if not bad else f"; {len(bad)} refuse to load")
+    )
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

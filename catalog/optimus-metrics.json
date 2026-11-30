@@ -756,6 +756,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "idp.crate_manifests_load",
+      "measure": [
+        "python3",
+        "bin/idp-rust-sweep",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "idp-ci",
+      "description": "1 when every directory carrying a Cargo.toml loads with cargo metadata --no-deps (idp#8864: three platform crates believed they were in the root workspace and were not, so main's offline-gate rust sweep was red while every pull request was green)"
     }
   ]
 }
