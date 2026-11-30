@@ -119,6 +119,8 @@ def home_files() -> list[str]:
         "bin/estate-plan",
         f"{memory}/door.py",
         f"{memory}/focus.py",
+        # The lesson feed the enforce hook imports (#8860): without it the deployed copy has no feed.
+        f"{memory}/fresh.py",
         f"{memory}/handback.py",
         f"{memory}/plan.py",
         f"{memory}/runtimes.json",
