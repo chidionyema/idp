@@ -1,4 +1,11 @@
-"""Falsifier: platform/ladder/critical-lanes.json arms DOF on active meridianlabs.cloud doors."""
+"""Falsifier: platform/ladder/critical-lanes.json arms DOF only on meridianlabs.cloud doors that have a home.
+
+A host is a home only while a deployed worker serves it (AGENTS.md, infrastructure strategy).
+submit, beast and mcp.{zone} pointed at the retired OKE origin and answered HTTP 525 with no
+worker on main; #8853 armed DoF on them and froze every lane (idp#8856). This file no longer
+depends on them: the 525 falsifier grades the live state door, which has a worker. The rule that
+no active edge leg may lack a worker lands after the repair, with its own falsifier file.
+"""
 
 from __future__ import annotations
 
@@ -44,18 +51,12 @@ def test_critical_lanes_uses_meridianlabs_and_monitors_active_doors() -> None:
     )
 
     door_legs = {leg["url"]: leg for leg in by_svc["estate-doors"]["legs"]}
-    for required in (
-        "https://submit.{zone}/health",
-        "https://beast.{zone}/health",
-        "https://mcp.{zone}/health",
-        "https://live.{zone}/health",
-    ):
-        assert required in door_legs, f"missing {required}"
-        assert door_legs[required].get("state", "active") == "active"
+    assert "https://live.{zone}/health" in door_legs
+    assert door_legs["https://live.{zone}/health"].get("state", "active") == "active"
 
 
 def test_http_525_on_active_door_grades_measured_fail(monkeypatch) -> None:
-    """DOF falsifier: an HTTP 525 on submit.meridianlabs.cloud must grade MEASURED_FAIL."""
+    """DOF falsifier: an HTTP 525 on the live state door must grade MEASURED_FAIL."""
     homes = _load_homes()
 
     def fake_urlopen(req, timeout=None):
@@ -69,6 +70,6 @@ def test_http_525_on_active_door_grades_measured_fail(monkeypatch) -> None:
     assert zone == "meridianlabs.cloud"
     doors = next(s for s in cfg["services"] if s["service"] == "estate-doors")
     rows = homes.grade_service(doors, {}, timeout=1.0, zone=zone)
-    submit_row = next(r for r in rows if "submit edge" in r["leg"])
-    assert submit_row["verdict"] == homes.FAIL, submit_row
-    assert "525" in submit_row["detail"]
+    live_row = next(r for r in rows if "live state" in r["leg"])
+    assert live_row["verdict"] == homes.FAIL, live_row
+    assert "525" in live_row["detail"]
