@@ -47,10 +47,10 @@ def _run(args: list[str], tmp_path: Path) -> subprocess.CompletedProcess:
 @pytest.mark.skipif(
     not (ENGINE / "Cargo.toml").exists(), reason="engine workspace not landed"
 )
-def test_engine_workspace_tests_pass(tmp_path: Path) -> None:
+def test_engine_workspace_tests_pass(live_target: Path) -> None:
     # Cargo.lock lands with the last member; once it exists the build must not drift from it.
     flags = ["--locked"] if (ENGINE / "Cargo.lock").exists() else []
-    done = _run(["test", "--workspace", *flags], tmp_path)
+    done = _run(["test", "--workspace", *flags], live_target.parent)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     assert "test result: ok" in done.stdout
 
@@ -59,8 +59,8 @@ def test_engine_workspace_tests_pass(tmp_path: Path) -> None:
     not (ENGINE / "crates" / "meridian-army" / "src" / "main.rs").exists(),
     reason="army binary not landed",
 )
-def test_army_prints_unified_sentinel(tmp_path: Path) -> None:
-    done = _run(["run", "-q", "--locked", "-p", "meridian-army"], tmp_path)
+def test_army_prints_unified_sentinel(live_target: Path) -> None:
+    done = _run(["run", "-q", "--locked", "-p", "meridian-army"], live_target.parent)
     assert done.returncode == 0, done.stderr[-3000:]
     assert done.stdout.strip() == SENTINEL
 
@@ -80,6 +80,9 @@ def _live(args: list[str], target: Path) -> subprocess.CompletedProcess:
 
 @pytest.fixture(scope="module")
 def live_target(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # EVERY cargo call in this file shares this one target dir (2026-11-30). The first two tests
+    # used their own tmp_path target, so a run paid three cold builds of the whole workspace and
+    # lane-tests hit its 25-minute timeout (lane 8888: "cancelled", never a verdict).
     base = tmp_path_factory.mktemp("engine-live")
     (base / "target").mkdir()
     return base / "target"
