@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # Not secrets: public endpoints, optional lanes and per-request inputs.
 EXEMPT = {
     "AI",
+    # A per-release, public manifest the AI Studio ingest holds server-side. It is not a standing
+    # secret: aistudio.js fails closed (PUBLIC_SOURCE_RELEASE_HELD) when it is absent. Found 2026-11-30
+    # when a lifeboat lane first selected this test since 22 Nov (idp#8025 lane); it was latent on main.
+    "AI_STUDIO_PUBLIC_RELEASE_MANIFEST_JSON",
     "GENESIS_REALTIME_URL",
     "MACBOOK_WEBHOOK_URL",
     "OMNIFLOW_RELAY_URL",
