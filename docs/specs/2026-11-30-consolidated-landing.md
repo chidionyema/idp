@@ -62,8 +62,10 @@ cheat the founder forbade (P13: "don't give an agent any chance to cheat").
 | A2 | **Lanes are judged on their delta.** For base-sensitive checks, `V_k(S ⊕ B) = red ⇔ findings(S ⊕ B) \ findings(S) ≠ ∅`. A base-only finding opens an owned issue; it does not red the lanes. | `k → every lane` | 6 HIGH trivy findings on paths a docs-only lane never touched (run 46348383877) |
 | A3 | **Forecast time bombs.** Anything that expires at `τ_e` opens its repair claim at `τ_e − Δ`, with Δ ≥ p95(merge→main) + 24 h. | `h_k` flipping under traffic | waivers `expired_at: 2026-11-30`, no claim before expiry |
 | A4 | **Repair closure.** For every component g: `Repair(g) ⊇ ⋃_{k ∈ K} paths that decide h_k`, so a repair lane can always also repair the checks that judge it. | `k → i` | `.trivyignore.yaml` outside every repairScope |
+| A5 | **Registries commute.** An append-only registry (one entry per lane) is sharded into one file per entry, or merged by key. Two lanes that each add an entry must not conflict in C. | the near-clique in C | `catalog/optimus-metrics.json` is touched by 17 of the 48 lanes and `catalog/issue-classes.json` by 10, so those lanes land one at a time |
 
-Any one of A2 or A4 breaks the instance cycle. A1 and A3 stop it from forming at all.
+Any one of A2 or A4 breaks the instance cycle. A1 and A3 stop it from forming at all. A5 raises
+the independence number of C, which bounds parallelism (section 6).
 
 ## 4. Duplicates and ownership
 
