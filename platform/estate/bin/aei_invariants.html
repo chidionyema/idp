@@ -1,0 +1,57 @@
+<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Estate invariants</title>
+<style>
+:root{--bg:#0b0c0e;--s1:#121316;--s2:#17191d;--bd:#262a30;--tx:#f2f4f7;--tx2:#9aa3ad;--go:#3ecf8e;--adv:#6aa9ff;--cau:#f5c542;--stale:#b58cff;--warn:#ff5d5d}
+@media (prefers-color-scheme:light){:root{--bg:#f6f7f9;--s1:#fff;--s2:#f0f2f5;--bd:#d9dde3;--tx:#14171a;--tx2:#586069;--go:#13875a;--adv:#1f6feb;--cau:#a66f00;--stale:#7a45d6;--warn:#c62828}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 -apple-system,system-ui,sans-serif}
+header{padding:14px 16px;border-bottom:1px solid var(--bd);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+#verdict{font-weight:700;font-size:20px;letter-spacing:.04em;padding:6px 14px;border-radius:6px;border:2px solid var(--bd)}
+.GO{color:var(--go)}.ADVISORY{color:var(--adv)}.CAUTION{color:var(--cau)}.STALE{color:var(--stale)}.WARNING,.NO-GO{color:var(--warn)}
+#verdict.GO{border-color:var(--go)}#verdict.NO-GO{border-color:var(--warn)}#verdict.STALE{border-color:var(--stale)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chip{padding:3px 9px;border:1px solid var(--bd);border-radius:12px;background:var(--s1);font-variant-numeric:tabular-nums}
+#los{display:none;padding:10px 16px;background:var(--stale);color:#fff;font-weight:600}
+main{padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+section{background:var(--s1);border:1px solid var(--bd);border-radius:8px;padding:12px;min-width:0}
+h2{margin:0 0 8px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--tx2)}
+table{width:100%;border-collapse:collapse}td,th{padding:5px 6px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{font-size:11px;color:var(--tx2);font-weight:600}td.s{font-weight:700;white-space:nowrap}
+.dim{opacity:.45}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}small{color:var(--tx2)}
+#ev div{padding:4px 0;border-bottom:1px solid var(--bd)}
+</style></head><body>
+<header><div id=verdict class=STALE>CONNECTING</div><div class=chips id=counts></div><small id=age></small></header>
+<div id=los>LOSS OF SIGNAL: the watcher has not reported within its bound. Every value below is STALE, not GO.</div>
+<main>
+<div style="display:grid;gap:16px;min-width:0">
+<section><h2>Parameters (limits: GO, ADVISORY, CAUTION, WARNING; unreadable or old is STALE)</h2><div id=params></div></section>
+<section><h2>Guard files (sha256 against first-seen pin; no signed manifest yet)</h2><div id=guards></div></section>
+</div>
+<div style="display:grid;gap:16px;min-width:0">
+<section><h2>Meta: the monitor watching itself</h2><div id=meta></div></section>
+<section><h2>Anomaly log: transitions, attempted breaches, guard changes (hash-chained)</h2><div id=ev class=mono></div></section>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);let after=0,snap=null,lastOk=0;
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
+function table(rows,cols){const t=el('table');const h=el('tr');cols.forEach(c=>h.append(el('th','',c[0])));t.append(h);rows.forEach(r=>{const tr=el('tr',r._dim?'dim':'');cols.forEach(c=>{const td=el('td',c[2]?c[2](r):'',c[1](r));tr.append(td)});t.append(tr)});return t}
+function render(){
+  if(!snap||snap.error){$('verdict').className='STALE';$('verdict').textContent='NO SIGNAL';$('los').style.display='block';$('los').textContent=(snap&&snap.error)||'No snapshot yet.';return}
+  const stale=(snap.age_s===null)||(snap.age_s>snap.max_age_s)||(Date.now()-lastOk>10000);
+  $('los').style.display=stale?'block':'none';
+  const v=stale?'STALE':snap.verdict;$('verdict').className=v;$('verdict').textContent=stale?'LOSS OF SIGNAL':snap.verdict;
+  $('age').textContent='snapshot age '+(snap.age_s)+'s · ledger seq '+snap.ledger.seq+' · head '+snap.ledger.head.slice(0,12);
+  const c=$('counts');c.textContent='';Object.entries(snap.counts).forEach(([k,n])=>{const x=el('span','chip '+k,k+' '+n);c.append(x)});
+  const main=snap.params.filter(p=>p.console!=='META'),meta=snap.params.filter(p=>p.console==='META');
+  const cols=[['Console',p=>p.console],['Status',p=>p.status+(stale?' (STALE)':''),p=>'s '+(stale?'STALE':p.status)],['Parameter',p=>p.title],['Value',p=>String(p.value),()=>'mono'],['Detail',p=>p.detail]];
+  main.sort((a,b)=>({WARNING:0,STALE:1,CAUTION:2,ADVISORY:3,GO:4}[a.status]-{WARNING:0,STALE:1,CAUTION:2,ADVISORY:3,GO:4}[b.status]));
+  main.forEach(p=>p._dim=stale);meta.forEach(p=>p._dim=stale);
+  const P=$('params');P.textContent='';P.append(table(main,cols));
+  const M=$('meta');M.textContent='';M.append(table(meta,[['Status',p=>p.status,p=>'s '+p.status],['Item',p=>p.title],['Value',p=>String(p.value),()=>'mono'],['Detail',p=>p.detail]]));
+  const G=$('guards');G.textContent='';snap.guards.forEach(g=>g._dim=stale);
+  G.append(table(snap.guards,[['State',g=>g.state,g=>'s '+(g.state==='CHANGED'||g.state==='MISSING'?'WARNING':g.state==='PINNED-NOW'?'CAUTION':'GO')],['File',g=>g.file,()=>'mono'],['sha256',g=>g.sha,()=>'mono']]));
+}
+async function poll(){try{const r=await fetch('/invariants/console/data',{cache:'no-store'});snap=await r.json();lastOk=Date.now()}catch(e){}render()}
+async function evs(){try{const r=await fetch('/invariants/console/events?after='+after,{cache:'no-store'});const a=await r.json();const box=$('ev');a.forEach(e=>{after=Math.max(after,e.seq);const d=el('div',e.kind==='ATTEMPT'||e.kind==='BYPASS'||e.kind==='GUARD_CHANGED'?'WARNING':'');d.textContent=new Date(e.ts*1000).toISOString().slice(11,19)+' #'+e.seq+' '+e.kind+' '+e.param+' '+JSON.stringify(e.detail);box.prepend(d)});while(box.children.length>150)box.lastChild.remove()}catch(e){}}
+poll();evs();setInterval(poll,2000);setInterval(evs,2000);setInterval(render,1000);
+</script></body></html>
