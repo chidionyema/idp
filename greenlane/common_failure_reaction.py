@@ -17,6 +17,10 @@ from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 
 GATE = re.compile(r"(?:^|\s--\s)dof-gate\s*>")
+# A check name in a verdict: "... -- <check> > <step>". Names may hold spaces, slashes and
+# parentheses ("fast-gate / fast-gate", "bdd-suites (acceptance, 1/2)") but never ':', so the
+# "ci-success failure https://..." prefix can never be read as a check.
+CHECK_NAME = re.compile(r"([\w][\w .,/()-]*?)\s*>")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$")
 INCIDENT = 7800
@@ -31,6 +35,18 @@ class Finding:
     policy_sha: str = ""
     count: int = 0
     lanes: tuple[str, ...] = ()
+    check: str = ""
+
+
+def failing_checks(reason: str) -> set[str]:
+    """Every required check a verdict names as red."""
+    parts = re.split(r"\s--\s", reason)
+    names = set()
+    for part in parts[1:] if len(parts) > 1 else parts:
+        m = CHECK_NAME.match(part)
+        if m:
+            names.add(m.group(1).strip())
+    return names
 
 
 def classify(state: object, policy_sha: str) -> Finding:
@@ -53,42 +69,56 @@ def classify(state: object, policy_sha: str) -> Finding:
         ):
             break
         epoch.append(r)
-    hits = [
-        r
-        for r in epoch
-        if r.get("outcome") in ("red", "timeout")
-        and isinstance(r.get("reason"), str)
-        and GATE.search(r["reason"])
-        and isinstance(r.get("members"), list)
-    ]
-    independent = tuple(
-        sorted(
-            {
-                n
-                for r in hits
-                for n in r["members"]
-                if isinstance(n, str) and n.startswith("lane/")
-            }
+    # 2026-11-30: 19 red verdicts across 6 independent lanes, all `security-scan` on one base,
+    # graded INSUFFICIENT for 19 hours because only `dof-gate` was ever classified. Any required
+    # check failing on one base across independent lanes is common mode; dof-gate keeps priority
+    # and its original fingerprint, so its existing receipts still deduplicate.
+    by_check: dict[str, list] = {}
+    for r in epoch:
+        if (
+            r.get("outcome") in ("red", "timeout")
+            and isinstance(r.get("reason"), str)
+            and isinstance(r.get("members"), list)
+        ):
+            names = failing_checks(r["reason"])
+            if GATE.search(r["reason"]):
+                names.add("dof-gate")
+            for name in names:
+                by_check.setdefault(name, []).append(r)
+    ranked = []
+    for name, hits in by_check.items():
+        independent = tuple(
+            sorted(
+                {
+                    n
+                    for r in hits
+                    for n in r["members"]
+                    if isinstance(n, str) and n.startswith("lane/")
+                }
+            )
         )
-    )
-    if len(independent) < 2 or len(hits) < 2:
+        if len(independent) >= 2 and len(hits) >= 2:
+            ranked.append(
+                (name != "dof-gate", -len(independent), name, hits, independent)
+            )
+    if not ranked:
         return Finding(
             "INSUFFICIENT",
             "no repeated baseline policy veto across independent lanes",
             base=base,
             policy_sha=policy_sha,
         )
+    _, _, check, hits, independent = min(ranked)
     key = hashlib.sha256(
-        f"greenlane\0{base}\0{policy_sha}\0dof-gate".encode()
+        f"greenlane\0{base}\0{policy_sha}\0{check}".encode()
     ).hexdigest()
+    reason = (
+        "independent lanes repeatedly refused by identical trusted DoF base"
+        if check == "dof-gate"
+        else f"independent lanes repeatedly red on required check {check!r} at one base"
+    )
     return Finding(
-        "COMMON_MODE",
-        "independent lanes repeatedly refused by identical trusted DoF base",
-        key,
-        base,
-        policy_sha,
-        len(hits),
-        independent,
+        "COMMON_MODE", reason, key, base, policy_sha, len(hits), independent, check
     )
 
 
@@ -134,6 +164,7 @@ def react(finding: Finding, repo: str, call=gh) -> str:
         f"{marker}\n\n"
         f"Verified trusted base (12–40-char index): `{finding.base}`; "
         f"policy blob: `{finding.policy_sha}`. "
+        f"Common-mode check: `{finding.check or 'dof-gate'}`. "
         f"{finding.count} failed verdicts across {len(finding.lanes)} independent lanes.\n"
         "Affected branches: " + ", ".join(finding.lanes[:25]) + "\n\n"
         "Existing #7800 owner: resolve the exact trusted-base policy rejection via "
