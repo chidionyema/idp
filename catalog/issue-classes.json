@@ -750,6 +750,23 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "guard-fails-open-unnoticed",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "~/.estate/hooks/mitp-gate: a hand-edited 'Fleet release' branch returned ALLOW_GOVERNED_FLEET for any session without a lease from 2026-11-29; 5635 calls on 2026-11-30 (idp#8925)"
+      ],
+      "gap": "a guard that is unversioned, unsigned and judged healthy because it parses can be weakened by any agent, and nothing refuses or reports it",
+      "compensating_action": "policy/admission/estate_admission.rego: default deny, a falsifier measure, and nine tests that fail when the default is flipped",
+      "falsifier": "tests/estate_admission_policy.py prints 0 for the policy and 6 when its default is flipped to allow or the file is absent",
+      "owner": "security",
+      "surfaces": [
+        "mitp-gate",
+        "hooks",
+        "admission"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

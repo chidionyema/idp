@@ -756,6 +756,17 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "estate.admission_falsifier_cases_admitted",
+      "measure": [
+        "python3",
+        "tests/estate_admission_policy.py"
+      ],
+      "unit": "cases",
+      "better": "lower",
+      "owner": "security",
+      "description": "Known-bad tool calls (no lease, a lease for another session, an expired lease, empty input, an unsigned policy, low disk with a good lease) that policy/admission/estate_admission.rego would admit. A missing policy, a missing evaluator or an error counts all 6. 6 on main (no policy); 0 with idp#8925."
     }
   ]
 }

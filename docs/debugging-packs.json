@@ -413,6 +413,16 @@
       "remedy": "greenlane/engine.py calls the backend's format_fix when the pre-CI refusal starts with FORMAT_REFUSAL; GitHubBackend.format_fix formats in an isolated worktree with the pinned ruff, keeps the claim trailers, never fixes its own fix twice, and refuses unchanged when the pinned ruff is absent.",
       "status": "fixed",
       "law": "AGENTS.md law 6 (one of each layer: the estate's pinned ruff and bin/idp-ruff-format stay the only formatter; Greenlane applies it, it does not add a second one)"
+    },
+    {
+      "id": "DBG-044",
+      "title": "one hand-edited allow branch in one guard turned it off for the whole fleet, and nothing noticed because no guard had a falsifier or a versioned copy",
+      "symptom": "~/.estate/state/mitp-gate.jsonl: 2026-11-28 ALLOW_EXECUTE 960 and 34 no-lease refusals; 2026-11-30 ALLOW_EXECUTE 0 and ALLOW_GOVERNED_FLEET 5635. estate-gate-doctor still printed parses=yes in_sync=yes reason=ok",
+      "cause": "MEASURED 2026-11-30: ~/.estate/hooks/mitp-gate carries a 'Fleet release' branch (lines 231-262) added 2026-11-29. 12 of 19 live guard files have no versioned copy, 5 differ from their repo copy, the Stop hook is 'estate-protocol check || true', and the doctor calls a gate healthy when it parses",
+      "falsifier": "tests/estate_admission_policy.py prints optimus.estate.admission_falsifier_cases_admitted=0 for policy/admission/estate_admission.rego and 6 when its default is flipped to allow or the policy file is absent; tests/rego/estate_admission_test.rego passes 9 of 9 and 6 of 9 fail on the flipped default",
+      "remedy": "one default-deny Rego policy every harness asks; the founder signs the bundle; every enforcer is versioned and checked against a signed manifest at session start (idp#8925 steps 2-4 follow)",
+      "status": "partial",
+      "law": "AGENTS.md section 9 R1 (a gate that fails open) and R2 (no gate has a falsifier); founder Law 0, 2026-11-30: if one invariant is breached, assume all are breached"
     }
   ]
 }
