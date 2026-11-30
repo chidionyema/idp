@@ -208,76 +208,49 @@ class VerdictCLI(unittest.TestCase):
         self.assertEqual((out, rc), ("UNKNOWN", 2))
 
 
-class SurfaceLogic(unittest.TestCase):
-    def test_read_feed_missing(self):
-        payload, err = surface.read_feed("/nonexistent/pulse.json")
-        self.assertIsNone(payload)
-        self.assertIn("not found", err)
+class SurfaceShell(unittest.TestCase):
+    """v2 contract: the server is thin -- shell + raw feed. The page computes
+    the verdict in the browser with the SAME ladder the poller ships, so the
+    falsifiers live in the envelope, the config stamp, and the client source."""
 
-    def test_read_feed_wrong_schema(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "pulse.json")
-            Path(p).write_text(json.dumps({"schema": "other.v9", "ok": True}), encoding="utf-8")
-            payload, err = surface.read_feed(p)
-        self.assertIsNone(payload)
-        self.assertIn("schema", err)
+    def _shell(self, max_age=180.0):
+        return surface.SHELL.replace("__MAX_AGE__", repr(max_age))
 
-    def test_feed_age_malformed_timestamp(self):
-        self.assertIsNone(surface.feed_age({"generated_at": "not-a-time"}))
-        self.assertIsNone(surface.feed_age({}))
+    def test_shell_is_self_contained_app(self):
+        s = self._shell()
+        self.assertIn('<main id="app">', s)
+        self.assertIn("Estate Observatory", s)
+        self.assertIn("/pulse.json", s)
+        self.assertIn("<script>", s)  # client polls and renders; server does not
 
-    def test_verdict_of_ladder(self):
-        p = _fresh_payload()
-        self.assertEqual(surface.verdict_of(None, "gone", None, 180)[0], "UNKNOWN")
-        v, r = surface.verdict_of(pulse.failure_pulse("x"), "", 5, 180)
-        self.assertEqual((v, r), ("UNKNOWN", "x"))
-        self.assertEqual(surface.verdict_of(p, "", None, 180)[0], "UNKNOWN")
-        self.assertEqual(surface.verdict_of(p, "", 5, 180)[0], "LIVE")
-        self.assertEqual(surface.verdict_of(p, "", 300, 180)[0], "STALE")
-        self.assertEqual(surface.verdict_of(p, "", 3600, 180)[0], "UNKNOWN")
+    def test_max_age_stamped_no_placeholder_left(self):
+        s = self._shell(240.0)
+        self.assertIn("maxAge: 240.0", s)
+        self.assertNotIn("__MAX_AGE__", s)
 
+    def test_client_enforces_unknown_over_green(self):
+        s = self._shell()
+        self.assertIn("does not fabricate green", s)
+        # the browser-side verdict ladder mirrors pulse.verdict_for exactly
+        self.assertIn("ageS <= CFG.maxAge", s)
+        self.assertIn("3 * CFG.maxAge", s)
+        self.assertIn('["UNKNOWN", "feed missing or not estate-pulse.v1"]', s)
 
-class SurfaceRender(unittest.TestCase):
-    def _render(self, payload=None, seconds_ago=5.0):
-        with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "pulse.json")
-            if payload is not None:
-                if payload.get("ok"):
-                    payload["generated_at"] = _ts(seconds_ago)
-                pulse.write_atomic(p, payload)
-            return surface.render(p, 180.0)
+    def test_client_escapes_html(self):
+        s = self._shell()
+        self.assertIn("&amp;", s)  # esc() maps the five HTML-dangerous chars
+        self.assertIn("&#39;", s)
 
-    def test_missing_feed_renders_unknown_not_green(self):
-        html = self._render(payload=None)
-        self.assertIn("UNKNOWN", html)
-        self.assertIn("does not fabricate green", html)
-        self.assertNotIn('class="verdict LIVE"', html)
+    def test_noscript_degrades_to_unknown(self):
+        s = self._shell()
+        self.assertIn("<noscript>", s)
+        self.assertIn("unverified is UNKNOWN", s)
 
-    def test_fresh_feed_renders_live_numbers(self):
-        html = self._render(payload=_fresh_payload())
-        self.assertIn('class="verdict LIVE"', html)
-        self.assertIn("lane/gamma", html)
-        self.assertIn("1339", html)  # landed counter reaches the surface
-        self.assertIn("seq 6298", html)
-
-    def test_stale_feed_shows_stale_warning(self):
-        html = self._render(payload=_fresh_payload(), seconds_ago=300)
-        self.assertIn('class="verdict STALE"', html)
-        self.assertIn("do not act on them", html)
-
-    def test_ancient_feed_renders_unknown(self):
-        html = self._render(payload=_fresh_payload(), seconds_ago=3600)
-        self.assertIn("UNKNOWN", html)
-        self.assertIn("does not fabricate green", html)
-
-    def test_lane_names_html_escaped(self):
-        evil = dict(FIXTURE_STATE)
-        evil["lanes"] = {"lane/<script>alert(1)</script>": {
-            "status": "red", "head": "h", "attempts": 1, "reason": "x"}}
-        payload = pulse.build_pulse(evil)
-        html = self._render(payload=payload)
-        self.assertNotIn("<script>alert(1)</script>", html)
-        self.assertIn("&lt;script&gt;", html)
+    def test_no_external_assets(self):
+        s = self._shell()
+        self.assertNotIn("https://", s.split("<script>")[0].split("</style>")[0])
+        self.assertNotIn("src=", s)   # no external scripts
+        self.assertNotIn("href=", s)  # no external styles/fonts
 
 
 class SurfaceHTTP(unittest.TestCase):
@@ -296,14 +269,20 @@ class SurfaceHTTP(unittest.TestCase):
     def test_routes(self):
         with tempfile.TemporaryDirectory() as d:
             feed = os.path.join(d, "pulse.json")
-            pulse.write_atomic(feed, _fresh_payload())
+            payload = _fresh_payload()
+            pulse.write_atomic(feed, payload)
             base = self._serve(feed)
             with urllib.request.urlopen(base + "/") as r:
                 self.assertEqual(r.status, 200)
-                self.assertIn("LIVE", r.read().decode())
+                body = r.read().decode()
+                self.assertIn('<main id="app">', body)
+                self.assertNotIn("__MAX_AGE__", body)  # config stamped at serve time
+                self.assertEqual(r.headers.get("Cache-Control"), "no-store")
             with urllib.request.urlopen(base + "/pulse.json") as r:
                 self.assertEqual(r.status, 200)
-                self.assertEqual(json.load(r)["schema"], "estate-pulse.v1")
+                # the endpoint is a passthrough: bytes out are bytes on disk
+                self.assertEqual(json.load(r), payload)
+                self.assertEqual(r.headers.get("Cache-Control"), "no-store")
             with self.assertRaises(urllib.error.HTTPError) as cm:
                 urllib.request.urlopen(base + "/nope")
             self.assertEqual(cm.exception.code, 404)
