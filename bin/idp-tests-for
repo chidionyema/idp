@@ -169,6 +169,14 @@ rc=0
 # TESTS_FOR_WORKERS (default 4) workers. Overrides pyproject because the last -n wins.
 workers=""
 if [ -z "${CI:-}" ]; then workers="-n ${TESTS_FOR_WORKERS:-4}"; fi
+# A hung test must fail BY NAME, never hang the lane (2026-11-30, measured: lane-tests runs
+# 46441035397, 46442155277, 46432770104 and 46445242858 printed dots, then nothing for 12-25 min
+# until the job was cancelled -- "no pytest summary line | 0 failing test(s)", so no agent could
+# tell which test held it). pytest-timeout is pinned in sovereign/requirements-dev.txt; where it is
+# installed every test gets a ceiling and the thread method dumps the hung stack into the log.
+if "$py" -c 'import pytest_timeout' >/dev/null 2>&1; then
+  workers="$workers --timeout=${TESTS_FOR_TIMEOUT_S:-180} --timeout-method=thread"
+fi
 if [ -n "$root_sel" ]; then (cd "$IDP" && "$py" -m pytest -q $workers $root_sel) || rc=$?; fi
 # shellcheck disable=SC2086
 if [ -n "$sov_sel" ]; then (cd "$IDP/sovereign" && "$py" -m pytest -q $workers $sov_sel) || rc=$?; fi
