@@ -645,6 +645,25 @@
       "better": "lower",
       "owner": "estate",
       "description": "instructions in the kernel AGENTS.md that tell an agent to stop, wait or only propose (founder, 2026-11-28: rules are enforced in code, not files; agents begin at full throttle and never stop). 1 before this change (\"stop that action and verify the current authority\"), 0 after."
+    },
+    {
+      "name": "consult_plane.dream_proofs_passing",
+      "unit": "count",
+      "better": "higher",
+      "owner": "consult-plane",
+      "description": "The number of executable proofs for the compulsory offline Dream-Reflect-Optimize engine and the instant Telegram VIP briefing service: 16 in tests/test_dream_reflect_vip.py (the compulsory gate refusing a lane close without a reflection, the conservation of the dream cost inside the $200 ledger, the refusal of an unverified or Tier-3-only benchmark, the founder seal on a guarded path, the refusal of self-mutation, the deterministic PLATINUM/GOLD/SILVER tiers, the VIP card's expandable HTML and one-tap buttons, the silent digest below the threshold, the hourly anti-spam cap, the 1-tap decision and the rating) and 2 in tests/test_dream_gate_cli.py (the same gate as a process exit code, and the deterministic score). 0 before idp#8777; 18 with it.",
+      "measure": [
+        "python3",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        "addopts=",
+        "tests/test_dream_reflect_vip.py",
+        "tests/test_dream_gate_cli.py"
+      ]
     }
   ]
 }
