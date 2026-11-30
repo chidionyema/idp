@@ -1,0 +1,34 @@
+{
+  "packet_id": "MERIDIAN_NASA_GOOGLE_AUTONOMY_PROOF_GATE_V1",
+  "target_repository": "chidionyema/idp",
+  "base_branch": "main",
+  "target_branch": "submit/nasa-google-fund-release-gate-v1",
+  "harvester": "bin/gemini-outbox-pull",
+  "claim_header": "CLAIM agent=gemini-outbox-harvester paths=platform/estate/certification/,tests/test_nasa_google_fund_release_gate.py",
+  "ship_contract": "SHIP-CONTRACT: ./bin/estate-gate == PASS && python3 -m unittest tests/test_nasa_google_fund_release_gate.py == PASS",
+  "operational_yield": 0,
+  "delivery_state": "FLOW_STAGED_IN_DRIVE_OUTBOX",
+  "self_test_receipt": {
+    "runner": "unittest",
+    "tests_run": 4,
+    "failures": 0,
+    "errors": 0
+  },
+  "files": [
+    {
+      "path": "platform/estate/certification/fund_release_certifier.py",
+      "sha256": "ebf8a8389d5f096b7a9dc385888cdb125aebde84386fe88c9784ffb92d1be2e5",
+      "bytes": 5092
+    },
+    {
+      "path": "platform/estate/certification/nasa_google_benchmark.json",
+      "sha256": "94c2dd924608212a260024f4b81e154e9ee655b282c7a5d0cb6c51d7b9225939",
+      "bytes": 2333
+    },
+    {
+      "path": "tests/test_nasa_google_fund_release_gate.py",
+      "sha256": "4554df5acda94634d9263ab2b3e0d3123f6a70bb9c58ed770e38fc73f37a85d3",
+      "bytes": 4603
+    }
+  ]
+}
