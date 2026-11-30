@@ -677,6 +677,24 @@
       "description": "The number of executable proofs in the consultation plane that pass: 16 in tests/test_consult_plane.py (budget conservation, the local-browser transport ban, the Tier-0 digest cache, Class C injection quarantine, tier gating, blind challenger isolation, noise rejection, the asymmetric veto, founder-seal escalation and operational_yield enforcement) and 16 in tests/test_founder_firewall_and_poe.py (the AST discovery fallback, the three compulsory stuck triggers, zero-spend PoE rejection, the raw-dump cap, 3-strike reaping, cooldown demotion, spam, the four-class whitelist, the five-field card contract and the outage path). 0 before idp#8745; 32 with it."
     },
     {
+      "name": "consult_plane.dream_vip_proofs_passing",
+      "measure": [
+        "python3",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        "addopts=",
+        "tests/test_dream_reflect_vip.py"
+      ],
+      "unit": "count",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
+    },
+    {
       "name": "thin_client.unguarded_worktree_spawn",
       "measure": [
         "python3",
