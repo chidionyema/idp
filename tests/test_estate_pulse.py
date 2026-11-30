@@ -3,8 +3,11 @@
 
 Doctrine under test: UNKNOWN over green. Every missing, malformed, stale, or
 failed input MUST degrade to UNKNOWN with the reason named -- never a
-fabricated green, never a cached success. Pure functions are tested directly;
-the CLI verdict path and the HTTP handler are tested end-to-end.
+fabricated green, never a cached success. v3 adds the meta-level falsifiers:
+malformed CLAIM lines are skipped AND counted, a RELEASE closes a claim, the
+presence ladder honors the estate's 15-minute lapse law, and a v1 feed still
+renders with the agents projection honestly absent. Pure functions are tested
+directly; the CLI verdict path and the HTTP handler are tested end-to-end.
 
 Runs on stdlib unittest alone (zero-dependency, like the tools):
     python3 -m unittest tests.test_estate_pulse -v
@@ -54,22 +57,33 @@ FIXTURE_STATE = {
     "seq": 6298,
     "lanes": {
         "lane/alpha": {"status": "pending", "head": "abc123def4567890", "attempts": 1,
-                       "reason": "claim-gate: missing Claim trailer"},
+                       "reason": "claim-gate: missing Claim trailer", "seq": 101},
         "lane/beta": {"status": "pending", "head": "abc123def4567891", "attempts": 2,
-                      "reason": "claim-gate: missing Claim trailer"},
+                      "reason": "claim-gate: missing Claim trailer", "seq": 102},
         "lane/gamma": {"status": "red", "head": "999888777666555444333222", "attempts": 5,
-                       "reason": "guarded-paths: mutation blocked"},
-        "lane/delta": {"status": "testing", "head": "h0", "attempts": 0, "reason": ""},
+                       "reason": "guarded-paths: mutation blocked", "seq": 103},
+        "lane/delta": {"status": "testing", "head": "h0", "attempts": 0, "reason": "", "seq": 104},
         "lane/corrupt": "not-a-dict",
     },
     "candidates": ["x"] * 100,
     "conflicts": ["y"] * 7,
-    "verifying": ["z"] * 3,
+    "verifying": {"lane/v1": {"state": "recovery_required"}, "lane/v2": {"state": "recovery_required"}},
     "landed": ["l"] * 1339,
     "retired": 12,
     "timed": None,
     "queued": ["q"],
+    "history": [{"id": "b1", "outcome": "landed"}, {"id": "b2", "outcome": "failed"},
+                {"id": "b3", "outcome": "landed"}],
 }
+
+
+def _comment(body: str, issue: int = 8898, seconds_ago: float = 0.0) -> dict:
+    return {
+        "body": body,
+        "created_at": _ts(seconds_ago),
+        "updated_at": _ts(seconds_ago),
+        "issue_url": f"https://api.github.com/repos/chidionyema/idp/issues/{issue}",
+    }
 
 
 def _fresh_payload(ok: bool = True, seconds_ago: float = 5.0) -> dict:
@@ -105,7 +119,7 @@ class VerdictBoundaries(unittest.TestCase):
 class BuildPulse(unittest.TestCase):
     def test_counts_and_shape(self):
         p = pulse.build_pulse(FIXTURE_STATE)
-        self.assertEqual(p["schema"], "estate-pulse.v1")
+        self.assertEqual(p["schema"], "estate-pulse.v2")
         self.assertTrue(p["ok"])
         self.assertEqual(p["source"]["seq"], 6298)
         # 'lane/corrupt' is not a dict and must be skipped, not crash the feed.
@@ -126,6 +140,7 @@ class BuildPulse(unittest.TestCase):
         c = p["counters"]
         self.assertEqual(c["candidates"], 100)
         self.assertEqual(c["landed"], 1339)
+        self.assertEqual(c["verifying"], 2)  # real schema: dict, counted by len
         self.assertEqual(c["retired"], 12)
         self.assertIsNone(c["timed"])
         self.assertEqual(c["queued"], 1)
@@ -141,6 +156,149 @@ class BuildPulse(unittest.TestCase):
         self.assertEqual(p["lanes"]["red"], [])
 
 
+class EngineProjection(unittest.TestCase):
+    """Greenlane depth: pending lanes, verifying state buckets, batch outcomes."""
+
+    def test_engine_seq_and_pending(self):
+        e = pulse.build_engine(FIXTURE_STATE)
+        self.assertEqual(e["seq"], 6298)
+        self.assertEqual(e["pending_total"], 2)
+        lanes = [x["lane"] for x in e["pending"]]
+        self.assertEqual(set(lanes), {"lane/alpha", "lane/beta"})
+        # sorted by lane seq, newest first
+        self.assertEqual(e["pending"][0]["lane"], "lane/beta")
+        self.assertEqual(e["pending"][0]["head"], "abc123def456")  # 12 chars
+        self.assertIn("claim-gate", e["pending"][0]["reason"])
+
+    def test_verifying_states_bucketed(self):
+        e = pulse.build_engine(FIXTURE_STATE)
+        self.assertEqual(e["verifying_states"], {"recovery_required": 2})
+
+    def test_batch_outcomes_bucketed(self):
+        e = pulse.build_engine(FIXTURE_STATE)
+        self.assertEqual(e["batch_outcomes"], {"landed": 2, "failed": 1})
+
+    def test_empty_state_engine_is_honest(self):
+        e = pulse.build_engine({"lanes": {}})
+        self.assertEqual(e["pending"], [])
+        self.assertEqual(e["pending_total"], 0)
+        self.assertEqual(e["verifying_states"], {})
+        self.assertEqual(e["batch_outcomes"], {})
+
+    def test_build_pulse_carries_engine(self):
+        p = pulse.build_pulse(FIXTURE_STATE)
+        self.assertEqual(p["engine"]["seq"], 6298)
+        self.assertEqual(p["engine"]["pending_total"], 2)
+
+
+class AgentsParsing(unittest.TestCase):
+    """Meta-level: CLAIM/RELEASE comment lines -> presence. The estate's own
+    claim-lapse law is 15 minutes; LIVE means heartbeat within 900s."""
+
+    def test_real_claim_line_parses(self):
+        comments = [_comment(
+            "SHIP-CONTRACT\nCLAIM agent=kimi model=kimi-k3 "
+            "paths=platform/estate/bin/estate-pulse,tests/test_estate_pulse.py "
+            f"heartbeat={_ts(60)}\nsome other text")]
+        events, malformed = pulse.parse_claim_events(comments)
+        self.assertEqual(malformed, 0)
+        self.assertIn("kimi", events)
+        ev = events["kimi"]
+        self.assertEqual(ev["model"], "kimi-k3")
+        self.assertEqual(ev["event"], "CLAIM")
+        self.assertEqual(ev["issue"], 8898)
+        self.assertEqual(ev["paths"], ["platform/estate/bin/estate-pulse", "tests/test_estate_pulse.py"])
+
+    def test_malformed_claim_skipped_and_counted(self):
+        comments = [_comment(
+            f"CLAIM agent=kimi model=kimi-k3 paths=a,b heartbeat={_ts(30)}\n"
+            "CLAIM agent=borked model= paths=\n"          # missing heartbeat
+            "CLAIM agent=alsotokenless\n"                  # missing fields
+            "CLAIMX not-a-claim line at all")]
+        events, malformed = pulse.parse_claim_events(comments)
+        self.assertEqual(malformed, 2)  # CLAIMX does not even pretend; the two bad CLAIMs count
+        self.assertEqual(set(events), {"kimi"})
+
+    def test_release_closes_claim(self):
+        comments = [
+            _comment(f"CLAIM agent=kimi model=kimi-k3 paths=a heartbeat={_ts(120)}", seconds_ago=120),
+            _comment("RELEASE agent=kimi", seconds_ago=30),
+        ]
+        events, _ = pulse.parse_claim_events(comments)
+        self.assertEqual(events["kimi"]["event"], "RELEASE")
+
+    def test_latest_comment_wins(self):
+        comments = [
+            _comment(f"CLAIM agent=kimi model=old paths=a heartbeat={_ts(600)}", seconds_ago=600),
+            _comment(f"CLAIM agent=kimi model=new paths=b heartbeat={_ts(10)}", seconds_ago=10),
+        ]
+        events, _ = pulse.parse_claim_events(comments)
+        self.assertEqual(events["kimi"]["model"], "new")
+        self.assertEqual(events["kimi"]["paths"], ["b"])
+
+    def test_two_agents_independent(self):
+        comments = [
+            _comment(f"CLAIM agent=a model=m1 paths=x heartbeat={_ts(10)}"),
+            _comment(f"CLAIM agent=b model=m2 paths=y heartbeat={_ts(10)}"),
+        ]
+        events, malformed = pulse.parse_claim_events(comments)
+        self.assertEqual(malformed, 0)
+        self.assertEqual(set(events), {"a", "b"})
+
+
+class AgentsPresenceLadder(unittest.TestCase):
+    """Ladder: LIVE <= 900s (15m lapse law), STALE <= 3600s, else GONE."""
+
+    def _presence(self, seconds_ago: float) -> str:
+        comments = [_comment(f"CLAIM agent=k model=m paths=a heartbeat={_ts(seconds_ago)}")]
+        proj = pulse.build_agents_projection(comments, "")
+        return proj["agents"][0]["presence"]
+
+    def test_just_now_is_live(self):
+        self.assertEqual(self._presence(0), "LIVE")
+
+    def test_at_900_still_live(self):
+        self.assertEqual(self._presence(899), "LIVE")
+
+    def test_past_900_is_stale(self):
+        self.assertEqual(self._presence(901), "STALE")
+
+    def test_at_3600_still_stale(self):
+        self.assertEqual(self._presence(3599), "STALE")
+
+    def test_past_3600_is_gone(self):
+        self.assertEqual(self._presence(3601), "GONE")
+
+    def test_release_is_gone(self):
+        comments = [_comment("RELEASE agent=k", seconds_ago=5)]
+        proj = pulse.build_agents_projection(comments, "")
+        self.assertEqual(proj["agents"][0]["presence"], "GONE")
+
+    def test_unparseable_heartbeat_is_unknown(self):
+        comments = [_comment("CLAIM agent=k model=m paths=a heartbeat=not-a-time")]
+        proj = pulse.build_agents_projection(comments, "")
+        self.assertEqual(proj["agents"][0]["presence"], "UNKNOWN")
+
+
+class AgentsProjectionHonesty(unittest.TestCase):
+    def test_fetch_failure_says_unavailable_with_reason(self):
+        proj = pulse.build_agents_projection(None, "HTTP 403 from GitHub API")
+        self.assertFalse(proj["available"])
+        self.assertIn("HTTP 403", proj["reason"])
+        self.assertEqual(proj["agents"], [])
+
+    def test_empty_comments_is_available_with_zero_agents(self):
+        proj = pulse.build_agents_projection([], "")
+        self.assertTrue(proj["available"])
+        self.assertEqual(proj["agents"], [])
+        self.assertEqual(proj["malformed"], 0)
+
+    def test_truncation_warning_carried(self):
+        proj = pulse.build_agents_projection([], "comment pages truncated at bounded fetch")
+        self.assertTrue(proj["available"])
+        self.assertIn("truncated", proj["warning"])
+
+
 class FailureAndAtomicWrite(unittest.TestCase):
     def test_failure_pulse_invents_nothing(self):
         p = pulse.failure_pulse("HTTP 403 from GitHub API")
@@ -148,6 +306,7 @@ class FailureAndAtomicWrite(unittest.TestCase):
         self.assertEqual(p["error"], "HTTP 403 from GitHub API")
         self.assertIsNone(p["lanes"]["active"])
         self.assertEqual(p["counters"], {})
+        self.assertFalse(p["agents"]["available"])
 
     def test_write_atomic_roundtrip_no_leftovers(self):
         with tempfile.TemporaryDirectory() as d:
@@ -209,9 +368,9 @@ class VerdictCLI(unittest.TestCase):
 
 
 class SurfaceShell(unittest.TestCase):
-    """v2 contract: the server is thin -- shell + raw feed. The page computes
-    the verdict in the browser with the SAME ladder the poller ships, so the
-    falsifiers live in the envelope, the config stamp, and the client source."""
+    """v3 contract: the server is thin -- shell + raw feed. The page computes
+    the verdict in the browser with the SAME ladder the poller ships, renders
+    the meta sections from the feed, and degrades honestly on a v1 feed."""
 
     def _shell(self, max_age=180.0):
         return surface.SHELL.replace("__MAX_AGE__", repr(max_age))
@@ -234,7 +393,22 @@ class SurfaceShell(unittest.TestCase):
         # the browser-side verdict ladder mirrors pulse.verdict_for exactly
         self.assertIn("ageS <= CFG.maxAge", s)
         self.assertIn("3 * CFG.maxAge", s)
-        self.assertIn('["UNKNOWN", "feed missing or not estate-pulse.v1"]', s)
+        self.assertIn('["UNKNOWN", "feed missing or unknown schema"]', s)
+
+    def test_client_accepts_v1_and_v2(self):
+        s = self._shell()
+        self.assertIn('"estate-pulse.v1"', s)
+        self.assertIn('"estate-pulse.v2"', s)
+        # v1 feeds degrade honestly in the meta sections, not to UNKNOWN
+        self.assertIn("feed carries no agents projection", s)
+
+    def test_client_renders_agents_and_engine(self):
+        s = self._shell()
+        self.assertIn("renderAgents", s)
+        self.assertIn("renderEngine", s)
+        self.assertIn("agents projection unavailable", s)
+        self.assertIn("Pending lanes", s)
+        self.assertIn("malformed claim line(s) skipped", s)
 
     def test_client_escapes_html(self):
         s = self._shell()
