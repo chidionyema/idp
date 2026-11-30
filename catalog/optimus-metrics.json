@@ -756,6 +756,19 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "registry.repos_blind_on_manifest",
+      "measure": [
+        "python3",
+        "bin/capability-index",
+        "repos",
+        "--optimus"
+      ],
+      "unit": "repos",
+      "better": "lower",
+      "owner": "registry",
+      "description": "repositories of the owner that the capability registry lists but that carry no capability manifest, so their record is BLIND on manifest (idp#8907). The registry covered 1 of 88 repositories before the repos plane; the reading comes from the listing the Actions sweep writes, and is BLIND (exit 1) when there is none."
     }
   ]
 }
