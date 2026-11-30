@@ -44,7 +44,7 @@ jobs:
       TARGET: ${{ inputs.target }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Observe the production target and sign what was seen
         run: |
           set -euo pipefail
