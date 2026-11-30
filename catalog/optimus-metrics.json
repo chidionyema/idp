@@ -780,6 +780,30 @@
       "better": "lower",
       "owner": "estate",
       "description": "Recovery paths that share fate with what they recover, read from the repo: the DoF exit (recovery permit code, founder key) missing from main or frozen while red; a clock witness woken only by the scheduler it grades; schedule.yml rows that run on one host and log their misses only there. 44 on main 064bf0a04 (2 dof-exit, 1 witness, 41 same-host); 43 once the Cloudflare pacemaker home paces the drill; target 0. tests/test_recovery_independence.py holds the ceiling, so no change can raise it."
+    },
+    {
+      "name": "time.freeze_case_breaches",
+      "measure": [
+        "python3",
+        "tests/test_time_bound_law.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "The time law's own test case: of the five open states of the 2026-11-29/30 freeze (main frozen 97789 s, #8856 open, #8911 asked and unanswered, incident-loop starved 3 of 109 ticks), how many the evaluator calls a breach of their <=300 s SLA. Must stay 5: a lower number means the law stopped seeing the freeze."
+    },
+    {
+      "name": "dof.components_without_exit",
+      "measure": [
+        "python3",
+        "tests/test_time_bound_law.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "DoF components in catalog/dof-registry.json with no slaSeconds <= 300 or no exitCommands (the exact commands every refusal must print). 4 of 4 on main 064bf0a04; the test ratchets the ceiling down."
     }
   ]
 }
