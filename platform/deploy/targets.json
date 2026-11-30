@@ -35,6 +35,11 @@
       "name": "estate-live-state",
       "dir": "platform/estate-live-state",
       "url": "https://live.meridianlabs.cloud",
+      "extra_urls": [
+        "https://submit.meridianlabs.cloud",
+        "https://mcp.meridianlabs.cloud",
+        "https://beast.meridianlabs.cloud"
+      ],
       "probe_cmd": "npm run probe",
       "test_cmd": "npm test",
       "has_durable_objects": true,

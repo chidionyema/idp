@@ -14,6 +14,18 @@ DEPLOYMENT_ZONE = "zone-b-cloudflare-edge"
 pattern = "live.meridianlabs.cloud/*"
 zone_name = "meridianlabs.cloud"
 
+[[routes]]
+pattern = "submit.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[routes]]
+pattern = "mcp.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[routes]]
+pattern = "beast.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
 [[durable_objects.bindings]]
 name = "LIVE_STATE"
 class_name = "EstateLiveStateDO"
