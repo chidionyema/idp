@@ -76,6 +76,42 @@ HANDBACK = (
     ),
 )
 
+# A step named for the founder, or a report filed in place of a fix. Founder, 2026-11-30: "dont
+# report thats stupid we have 5 agents working and we are reporting issues; fix the root cause on
+# the fly, no reporting allowed in this estate ever; a rule that must be enforced
+# deterministically". That day a session ended turns with "the one thing waiting on you", "say do
+# it and I'll open the PR for you to merge" and "I reported it on #8866" -- none matched HANDBACK
+# above -- while the gate it named admitted a split of its own (bin/dof-gate safeWorkScope).
+# Unlike HANDBACK, an evidenced blocker never excuses these: the evidence is the start of the fix.
+FOUNDER_STEP = (
+    (
+        "waits for the founder",
+        re.compile(r"\bwaiting\s+(?:on|for)\s+(?:you|your|the founder)\b", re.I),
+    ),
+    (
+        "names a step for the founder",
+        re.compile(
+            r"\b(?:needs?|requires?)\s+(?:you|your|the founder(?:'s)?)\b"
+            r"|\bfor\s+you\s+to\s+(?:merge|approve|run|press|decide|review|confirm|sign)\b"
+            r"|\byour\s+(?:merge|approval|button|sign-?off|decision)\b"
+            r"|\b(?:please|can you|could you)\s+(?:merge|approve|run|press|confirm|decide)\b",
+            re.I,
+        ),
+    ),
+    (
+        "offers the founder a choice",
+        re.compile(r"\bif\s+you(?:'d|’d|\s+would)\s+(?:rather|prefer|like)\b", re.I),
+    ),
+    (
+        "reports instead of fixing",
+        re.compile(
+            r"\bI(?:'ve|’ve|\s+have)?\s+(?:reported|flagged|escalated)\s+(?:it|this|that)?\s*"
+            r"(?:on|in|to)\b",
+            re.I,
+        ),
+    ),
+)
+
 # AGENTS.md section 3: "a claim of blocked carries its evidence: the intent that was run, its exit
 # status, and the line it printed". Checked on the raw text; evidence usually sits in a code fence.
 _INTENT = re.compile(r"\bestate[-_]execute\b|\bestate_invoke\b")
@@ -104,11 +140,11 @@ def evidenced_blocker(text: str) -> bool:
     return bool(_BLOCKED.search(text) and _INTENT.search(text) and _EXIT.search(text))
 
 
-def found(text: str) -> list[str]:
+def found(text: str, rules: tuple = HANDBACK) -> list[str]:
     """Which hand-back phrasings the agent's own prose (not code, not quotes) contains."""
     prose = _QUOTED.sub(" ", _FENCED.sub(" ", text))
     out: list[str] = []
-    for name, rx in HANDBACK:
+    for name, rx in rules:
         m = rx.search(prose)
         if m:
             out.append(f"{name}: {' '.join(m.group(0).split())[:60]!r}")
@@ -141,8 +177,10 @@ def judge(text: str, stop_hook_active: bool = False) -> dict:
     """{"block": bool, "reason": str, "found": [...]}. Allows on anything it cannot judge."""
     if stop_hook_active or not isinstance(text, str) or not text.strip():
         return {"block": False, "reason": "", "found": []}
-    hits = found(prose_only(text))
-    if not hits or evidenced_blocker(text):
+    prose = prose_only(text)
+    steps = found(prose, FOUNDER_STEP)
+    hits = steps + found(prose)
+    if not steps and (not hits or evidenced_blocker(text)):
         return {"block": False, "reason": "", "found": hits}
     return {
         "block": True,
