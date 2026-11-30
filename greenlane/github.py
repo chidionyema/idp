@@ -578,6 +578,10 @@ class GitHubBackend:
     LAND_POLL_S = 15
     LAND_MERGE_TRIES = 4
     LAND_RETRY_S = 20
+    # Off unless the production entry (bin/idp-greenlane) turns it on: recording reads the real
+    # origin and the GitHub API, which a backend built by a test must never reach (lane tests
+    # 46480137606: 7 failures, then a hang past the 25 min job limit, with the recorder inline).
+    RECORD_LESSONS = False
 
     def __init__(
         self,
@@ -1783,6 +1787,8 @@ class GitHubBackend:
         (founder, 2026-11-30; greenlane/lessons.py). After the land, never before it: a lesson
         that cannot be recorded must not cost a proven landing, and it is printed, never
         swallowed."""
+        if not self.RECORD_LESSONS:
+            return
         landed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             added, duplicates = lessons.record(

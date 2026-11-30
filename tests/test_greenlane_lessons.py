@@ -165,6 +165,7 @@ def _backend(land_raises: bool, record_raises: bool = False):
 
     calls: list[str] = []
     backend = github.GitHubBackend.__new__(github.GitHubBackend)
+    backend.RECORD_LESSONS = True
 
     def fake_land(members, tip):
         calls.append("land")
@@ -218,3 +219,25 @@ def test_a_recorder_failure_never_undoes_a_landing() -> None:
     finally:
         github.lessons.record = real
     assert calls == ["land", "record"]
+
+
+def test_recording_is_off_unless_the_production_entry_turns_it_on() -> None:
+    # The default must be off: ~25 older tests call land() on a backend they built themselves, and
+    # a recorder that runs there reads the real origin and GitHub (it hung lane-tests past 25 min).
+    github, backend, calls, fake_record = _backend(land_raises=False)
+    del (
+        backend.RECORD_LESSONS
+    )  # back to the class default, as a test-built backend has it
+    assert github.GitHubBackend.RECORD_LESSONS is False
+    real = github.lessons.record
+    github.lessons.record = fake_record
+    try:
+        backend.land([("lane/x", "h", "r")], "tip")
+    finally:
+        github.lessons.record = real
+    assert calls == ["land"]
+
+
+def test_the_production_entry_turns_recording_on() -> None:
+    entry = (ROOT / "bin" / "idp-greenlane").read_text()
+    assert "b.RECORD_LESSONS = True" in entry

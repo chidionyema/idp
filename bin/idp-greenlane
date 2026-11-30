@@ -103,6 +103,7 @@ def _tick_once(judge_only: bool = False) -> int:
         image_only_diff=ROOT / "bin/idp-image-only-diff",
         status_token=os.environ.get("GREENLANE_STATUS_TOKEN", ""),
     )
+    b.RECORD_LESSONS = True  # the machine records what each landed lane learned (#6161)
     b.fetch()
     st = State.loads(b.load_state_text())
     eng = Engine(b, st, batch_policy=os.environ.get("GREENLANE_BATCH_POLICY", "adaptive-speed"))
