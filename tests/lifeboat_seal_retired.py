@@ -1,7 +1,7 @@
 """Optimus measure: how many paths still let an agent-reachable bearer mint a founder seal.
 
     python3 tests/lifeboat_seal_retired.py
-        -> optimus.lifeboat.agent_reachable_founder_seal_paths=<n>   (main: 4, idp#8025: 0)
+        -> optimus.lifeboat.agent_reachable_founder_seal_paths=<n>   (main 064bf0a0: 4, idp#8025: 0)
 
 Founder, 2026-11-30: "the fact you have ability to is a security issue and should be closed now".
 Read from the files, so it needs no network and no secret. Three kinds of path are counted:
