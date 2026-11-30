@@ -12,8 +12,11 @@ command) and one cron schedule. What the plists could not do lives here:
   skip_on_battery  the schedule skips while the Mac is discharging
   after            a run_status_sensor starts this job when the named job
                    succeeds; the cron on such a job is optional
-  circuit breaker  three consecutive failures open the circuit and the schedule
-                   skips until someone launches the job by hand and it passes
+  circuit breaker  three consecutive failures open the circuit; it is half-open, so
+                   one probe still runs after 1h, doubling per failure, cap 24h
+                   (idp#7799: no clock goes dark until a person relaunches it)
+  missed ticks     every skipped tick, for any reason, is one line in
+                   run/scheduler-missed.jsonl, so a dark clock is a counted fact
   concurrency      run/dagster.yaml queues runs, max 2 at once, so 30 jobs can
                    never fire in the same second again
   one log          every run's stdout/stderr is in the Dagster UI and
@@ -35,6 +38,12 @@ from pathlib import Path
 
 import yaml
 
+try:
+    from .breaker import TRIP as BREAKER_TRIP
+    from .breaker import breaker_verdict, record_skip
+except ImportError:  # loaded as a file, not as a package member
+    from breaker import TRIP as BREAKER_TRIP  # type: ignore[no-redef]
+    from breaker import breaker_verdict, record_skip  # type: ignore[no-redef]
 try:
     from .load_gate import CORES, load_ceiling, load_verdict
 except ImportError:  # loaded as a bare file, not a package (dagster -f definitions.py)
@@ -82,7 +91,8 @@ SCHEDULE_FILE = Path(
     os.environ.get("ESTATE_SCHEDULE", IDP / "scheduler" / "schedule.yml")
 )
 FAILURE_LOG = IDP / "run" / "scheduler-failures.jsonl"
-BREAKER_TRIP = 3
+MISSED_LOG = IDP / "run" / "scheduler-missed.jsonl"
+BREAKER_WINDOW = 20
 
 
 # $IDP is this checkout and $CODE is the directory that holds every checkout
@@ -167,19 +177,28 @@ def spec_hash(spec: dict) -> str:
     ).hexdigest()[:12]
 
 
-def _recent_statuses(
+def _recent_runs(
     instance, job_name: str, n: int, tags: dict | None = None
-) -> list[DagsterRunStatus]:
+) -> tuple[list[bool], float | None]:
+    """The row's last n runs, newest first, as failed flags, and when the newest started."""
     from dagster import RunsFilter
 
     records = instance.get_run_records(
         RunsFilter(job_name=job_name, tags=tags or None), limit=n
     )
-    return [r.dagster_run.status for r in records]
+    failed = [r.dagster_run.status == DagsterRunStatus.FAILURE for r in records]
+    last = records[0].create_timestamp.timestamp() if records else None
+    return failed, last
 
 
-def circuit_open(instance, job_name: str, current_hash: str | None = None) -> bool:
-    """Three consecutive failures of the row AS IT NOW STANDS open the breaker.
+def circuit_reason(
+    instance, job_name: str, current_hash: str | None = None
+) -> str | None:
+    """None when the row may run, else why its breaker holds this tick.
+
+    Three consecutive failures of the row AS IT NOW STANDS trip the breaker, and the
+    breaker is half-open (breaker.py): a probe still runs after the backoff, so the
+    row re-closes itself once its fix lands, with no person and no edit.
 
     crew#539 (2026-08-28, 09cd04a6 measured from run/dagster/schedules/schedules.db): 24 jobs
     sat circuit-open, some since 2026-08-25 02:30. com.estate.costsentinel tripped on exit 1
@@ -189,10 +208,17 @@ def circuit_open(instance, job_name: str, current_hash: str | None = None) -> bo
     longer exists and do not count. Editing the row in schedule.yml is the reset.
     """
     tags = {SPEC_HASH_TAG: current_hash} if current_hash else None
-    recent = _recent_statuses(instance, job_name, BREAKER_TRIP, tags)
-    return len(recent) == BREAKER_TRIP and all(
-        s == DagsterRunStatus.FAILURE for s in recent
-    )
+    failed, last = _recent_runs(instance, job_name, BREAKER_WINDOW, tags)
+    return breaker_verdict(failed, last, time.time())
+
+
+def _skip(label: str, reason: str) -> SkipReason:
+    """A skipped tick is a recorded disposition, never silence (idp#7799)."""
+    try:
+        record_skip(MISSED_LOG, label, reason)
+    except OSError as e:
+        reason = f"{reason} [missed-tick ledger unwritable: {e}]"
+    return SkipReason(reason)
 
 
 def exit_is_ok(spec: dict, returncode: int) -> bool:
@@ -269,7 +295,9 @@ def _skip_note(spec: dict) -> str:
     parts = [f"1-minute load average is above {load_ceiling(spec):.1f} ({CORES} cores)"]
     if spec.get("skip_on_battery"):
         parts.append("the laptop is on battery")
-    parts.append(f"the breaker is open after {BREAKER_TRIP} consecutive failures")
+    parts.append(
+        f"the breaker holds after {BREAKER_TRIP} consecutive failures, until its next probe"
+    )
     return "; ".join(parts)
 
 
@@ -364,13 +392,12 @@ def make_schedule(label: str, spec: dict, the_job):
     def _sched(context):
         skip = load_gate(label, spec, load1())
         if skip is not None:
-            return skip
+            return _skip(label, skip.skip_message or f"{label}: load gate")
         if battery and on_battery():
-            return SkipReason(f"{label}: on battery")
-        if circuit_open(context.instance, the_job.name, spec_hash(spec)):
-            return SkipReason(
-                f"{label}: circuit open after {BREAKER_TRIP} failures of this row; edit the row or run it by hand to reset"
-            )
+            return _skip(label, f"{label}: on battery")
+        why = circuit_reason(context.instance, the_job.name, spec_hash(spec))
+        if why:
+            return _skip(label, f"{label}: {why}")
         return RunRequest(run_key=None)
 
     return _sched
@@ -385,8 +412,9 @@ def make_dependency_sensor(label: str, spec: dict, the_job, upstream_job):
         default_status=DefaultSensorStatus.RUNNING,
     )
     def _after(context):
-        if circuit_open(context.instance, the_job.name, spec_hash(spec)):
-            return SkipReason(f"{label}: circuit open")
+        why = circuit_reason(context.instance, the_job.name, spec_hash(spec))
+        if why:
+            return _skip(label, f"{label}: {why}")
         return RunRequest(run_key=context.dagster_run.run_id)
 
     return _after

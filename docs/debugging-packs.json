@@ -413,6 +413,16 @@
       "remedy": "greenlane/engine.py calls the backend's format_fix when the pre-CI refusal starts with FORMAT_REFUSAL; GitHubBackend.format_fix formats in an isolated worktree with the pinned ruff, keeps the claim trailers, never fixes its own fix twice, and refuses unchanged when the pinned ruff is absent.",
       "status": "fixed",
       "law": "AGENTS.md law 6 (one of each layer: the estate's pinned ruff and bin/idp-ruff-format stay the only formatter; Greenlane applies it, it does not add a second one)"
+    },
+    {
+      "id": "DBG-042",
+      "title": "A clock went dark: the breaker shut it with no probe, and the skips were recorded nowhere",
+      "symptom": "a schedule.yml row stops producing runs; Dagster shows SkipReason 'circuit open' on every tick; nothing pages and no surface counts it",
+      "cause": "MEASURED: circuit_open() held a row after 3 consecutive failures until a hand launch or a row edit (crew#539: 18h dark after the fix landed); SkipReason lived only in Dagster's tick history",
+      "falsifier": "python3 -m pytest tests/test_chronos_breaker_half_open.py; python3 tests/test_chronos_breaker_half_open.py --optimus prints optimus.chronos.clocks_dark_until_hand_launch=0",
+      "remedy": "scheduler/estate_scheduler/breaker.py: half-open breaker (1h probe, doubling, 24h cap) and record_skip(); definitions.py routes every skip through _skip()",
+      "status": "diagnosed",
+      "law": "no clock stops without someone deciding it and a record counting it (idp#7799)"
     }
   ]
 }
