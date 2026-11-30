@@ -85,6 +85,10 @@ def test_main_moving_on_does_not_widen_the_grade(clone):
     # Someone else lands on main after this branch was cut; the diff is still b.txt alone.
     other = clone.parent / "other"
     git(clone.parent, "clone", "-q", str(clone.parent / "origin.git"), str(other))
+    # Its own identity, as the fixture's clone has: a runner has no global one (the Mac's
+    # global config is what made this green there and exit 128 on lane-tests, 2026-11-30).
+    git(other, "config", "user.email", "t@example.com")
+    git(other, "config", "user.name", "t")
     commit(other, "c.txt")
     git(other, "push", "-q", "origin", "HEAD:main")
     git(clone, "fetch", "-q", "origin")
