@@ -284,3 +284,12 @@ still_outside_dagster:
 - job: platform/unified-memory-server/oke-unified-memory.yaml
   kind: Kubernetes CronJob
   fold: 'pending: to be declared as a Dagster schedule'
+- job: .github/workflows/argon-guardian-relay.yml
+  kind: GitHub Actions cron
+  fold: 'pending: Dagster has no live home off the laptop (OKE retired); graded by Chronos (idp#8026)'
+- job: .github/workflows/chronos-weekly.yml
+  kind: GitHub Actions cron
+  fold: 'pending: Dagster has no live home off the laptop (OKE retired); graded by Chronos (idp#8026)'
+- job: .github/workflows/estate-pacemaker.yml
+  kind: GitHub Actions cron
+  fold: 'home 1 of 2 of the pacemaker (ADR 0037); it knocks, Dagster has no live home off the laptop (idp#8026)'
