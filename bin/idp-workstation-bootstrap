@@ -18,7 +18,8 @@
 #   Level 2 (estate credentials) `bin/idp-bootstrap-estate` — the existing orchestrator that mints
 #                              every estate-born credential and writes them to the sops-age vault.
 #   Level 3 (workstation authn) mint an installation token via `bin/idp-github-app token
-#                              platform-engineer`, `gh auth login --with-token` from it, and write
+#                              agent-session` (no pull_requests: only the Greenlane opens PRs,
+#                              idp#8331), `gh auth login --with-token` from it, and write
 #                              `~/.kube/config` via `bin/idp-cloud cluster kubeconfig`.
 #
 # States: OK = ran and verified; BLIND = tool or vendor absent and the estate does not
@@ -261,7 +262,7 @@ phase2() {
 # ---- Level 3: workstation authn --------------------------------------------
 # Two vendor-agnostic couplers the estate reaches through: (1) an OCI-compliant K8s cluster
 # accessed by an OCI CLI cluster-provider door (bin/idp-cloud), (2) a GitHub installation token
-# minted narrow to the platform-engineer lane. The estate does not require either to be present —
+# minted narrow to the agent-session lane (no pull_requests). The estate does not require either to be present —
 # a machine that only runs unit tests locally does not need cluster access — so both refuse BLIND
 #, not FAIL, when the vendor side is not reachable.
 phase3_kube() {
@@ -363,14 +364,14 @@ phase3_gh() {
     return 0
   fi
   if [ "$MODE" = "--preflight" ]; then
-    ok "level3 would mint a platform-engineer installation token and pipe it to gh auth login"
+    ok "level3 would mint an agent-session installation token (no pull_requests) and pipe it to gh auth login"
     return 0
   fi
   local tok
-  tok="$("$IDP/bin/idp-github-app" token platform-engineer 2>/dev/null || true)"
+  tok="$("$IDP/bin/idp-github-app" token agent-session 2>/dev/null || true)"
   [ -n "$tok" ] || { blind "level3 GH installation token unavailable (vault or App not seeded yet)"; return 0; }
   printf '%s' "$tok" | gh auth login --with-token >/dev/null 2>&1 \
-    && ok "level3 gh CLI authed via platform-engineer installation token" \
+    && ok "level3 gh CLI authed via agent-session installation token" \
     || fail "level3 gh auth login --with-token refused"
 }
 
