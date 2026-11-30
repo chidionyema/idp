@@ -756,6 +756,17 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "greenlane.effect_receipt_route_defects",
+      "measure": [
+        "python3",
+        "tests/greenlane_effect_receipt_route.py"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "greenlane",
+      "description": "Defects left in the route that turns a landed lane into an OPERATIONAL one through a signed effect receipt (idp#8759): the Greenlane never requested the receipt, the issuer wrote a legacy cosign bundle over the live body, and gh verify had no --repo and no effect predicate type. 3 on main 064bf0a04 (2026-11-30), when 69 lanes sat on ERR_NO_SIGNED_EFFECT_RECEIPT_FOR_EXACT_LANE; 0 with the fix."
     }
   ]
 }

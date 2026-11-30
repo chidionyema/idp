@@ -46,6 +46,45 @@ def test_it_signs_with_the_agreed_predicate_type_keylessly() -> None:
     assert "--key" not in script
 
 
+def test_it_writes_the_sigstore_bundle_the_verifier_parses() -> None:
+    """The legacy cosign bundle has no dsseEnvelope; greenlane/github.py refuses it."""
+    script = _script()
+    assert "--new-bundle-format" in script
+    assert "dsseEnvelope" in script
+
+
+def test_it_attests_the_canonical_predicate_not_the_live_body() -> None:
+    """A body with a timestamp never hashes the same twice, so the subject is the predicate."""
+    script = _script()
+    assert "jq -cS . predicate.json" in script
+    attest = next(
+        line for line in script.splitlines() if "--bundle effect.bundle.json" in line
+    )
+    assert attest.strip().endswith("subject.json")
+    assert "body.out" not in attest
+
+
+def test_its_subject_is_the_bytes_the_verifier_rebuilds() -> None:
+    import json
+    import sys
+
+    sys.path.insert(0, str(REPO))
+    from greenlane import github as G
+
+    predicate = {
+        "issue": "chidionyema/idp#8759",
+        "lane": "lane/x",
+        "head": "a" * 40,
+        "tip": "b" * 40,
+        "target": "https://live.meridianlabs.cloud/health",
+        "status": 200,
+        "body_sha256": "c" * 64,
+    }
+    # `jq -cS .` is sorted keys and "," ":" separators: what the verifier rebuilds.
+    jq_c_s = json.dumps(predicate, sort_keys=True, separators=(",", ":"))
+    assert G.effect_canonical_bytes(predicate) == jq_c_s.encode("utf-8")
+
+
 def test_it_refuses_every_source_plane_host_as_a_target() -> None:
     script = _script()
     for host in SOURCE_HOSTS:

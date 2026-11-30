@@ -718,3 +718,119 @@ def test_a_single_part_comment_settles_a_lane(monkeypatch):
     verdict, why = backend.verify_operational(LANE, {"head": HEAD, "tip": REV})
     assert verdict == "pass", why
     assert "sigstore bundles=1" in why
+
+
+# -- the route: Greenlane requests the receipt it waits for (idp#8759) -----------------------
+
+
+def test_gh_is_asked_for_the_effect_predicate_and_the_signer_repository():
+    """Without these gh refuses (no --repo) or checks SLSA provenance (default type)."""
+    identity = (
+        "https://github.com/chidionyema/idp/.github/workflows/"
+        "effect-receipt.yml@refs/heads/main"
+    )
+    argv = G.effect_verify_argv(
+        "b.json", "a", identity, "https://token.actions.githubusercontent.com"
+    )
+    assert argv[argv.index("--predicate-type") + 1] == G.EFFECT_PREDICATE_TYPE
+    assert argv[argv.index("--repo") + 1] == "chidionyema/idp"
+    cosign = G.effect_verify_cosign_argv("b.json", "a", identity, "ISSUER")
+    assert "--new-bundle-format" in cosign
+    assert cosign[cosign.index("--type") + 1] == G.EFFECT_PREDICATE_TYPE
+
+
+def test_a_non_github_identity_names_no_repository():
+    argv = G.effect_verify_argv(
+        "b.json", "a", "spiffe://idp.local/x", "spiffe://idp.local"
+    )
+    assert "--repo" not in argv
+
+
+def _unreceipted(monkeypatch, accept, dispatches, refuse=False):
+    def run(*argv, **_kwargs):
+        if argv[:4] == ("gh", "api", "-X", "POST"):
+            dispatches.append(argv)
+            if refuse:
+                raise RuntimeError("gh api -X: rc=1 HTTP 403")
+            return ""
+        endpoint = argv[2]
+        if endpoint.endswith("/issues/8415"):
+            return json.dumps({"comments": 1})
+        if "/issues/8415/comments?per_page=100&page=1" in endpoint:
+            return json.dumps([{"body": "not a receipt"}])
+        raise AssertionError(f"unexpected call: {argv}")
+
+    monkeypatch.setattr(G, "_run", run)
+    backend = G.GitHubBackend.__new__(G.GitHubBackend)
+    backend.repo = "chidionyema/idp"
+    backend.now = lambda: 1000.0
+    backend._claim_of = lambda _: ("chidionyema/idp", "8415")
+    backend._contract = lambda *_: {
+        "accept": accept,
+        "optimus": "claims.ship_contract_enforced baseline=UNKNOWN target=1",
+    }
+    backend._optimus_readings = lambda _: {"claims.ship_contract_enforced": 1.0}
+    monkeypatch.setattr(G, "_http_get", lambda *_: (200, BODY))
+    return backend
+
+
+ACCEPT = f'GET {URL} expect 200 contains "{NEEDLE}" within 180m'
+
+
+def test_a_missing_receipt_is_requested_from_the_independent_issuer(monkeypatch):
+    dispatches: list = []
+    backend = _unreceipted(monkeypatch, ACCEPT, dispatches)
+    rec = {"head": HEAD, "tip": REV}
+    verdict, why = backend.verify_operational(LANE, rec)
+    assert verdict == "pending", why
+    assert "ERR_NO_SIGNED_EFFECT_RECEIPT_FOR_EXACT_LANE" in why
+    assert "receipt requested from effect-receipt.yml" in why
+    (argv,) = dispatches
+    assert (
+        argv[4]
+        == "repos/chidionyema/idp/actions/workflows/effect-receipt.yml/dispatches"
+    )
+    sent = set(argv[5:])
+    for field in (
+        "ref=main",
+        f"inputs[issue]={ISSUE}",
+        f"inputs[lane]={LANE}",
+        f"inputs[head]={HEAD}",
+        f"inputs[tip]={REV}",
+        f"inputs[target]={URL}",
+    ):
+        assert field in sent, field
+    # The Greenlane requests; it never signs and never posts a receipt itself.
+    assert not any("EPISTEMIC-EFFECT" in str(a) for a in argv)
+
+
+def test_the_request_is_not_repeated_inside_its_window(monkeypatch):
+    dispatches: list = []
+    backend = _unreceipted(monkeypatch, ACCEPT, dispatches)
+    rec = {"head": HEAD, "tip": REV}
+    backend.verify_operational(LANE, rec)
+    verdict, why = backend.verify_operational(LANE, rec)
+    assert verdict == "pending" and "requested 0m ago" in why
+    assert len(dispatches) == 1
+    backend.now = lambda: 1000.0 + G.GitHubBackend.EFFECT_RECEIPT_RETRY_MIN
+    backend.verify_operational(LANE, rec)
+    assert len(dispatches) == 2
+
+
+def test_a_contract_with_no_body_invariant_requests_nothing(monkeypatch):
+    dispatches: list = []
+    backend = _unreceipted(monkeypatch, f"GET {URL} expect 200 within 180m", dispatches)
+    verdict, why = backend.verify_operational(LANE, {"head": HEAD, "tip": REV})
+    assert verdict == "pending"
+    assert "ERR_INVALID_OPERATIONAL_CONTRACT" in why
+    assert dispatches == []
+
+
+def test_a_refused_request_is_evidence_never_a_verdict(monkeypatch):
+    dispatches: list = []
+    backend = _unreceipted(monkeypatch, ACCEPT, dispatches, refuse=True)
+    rec = {"head": HEAD, "tip": REV}
+    verdict, why = backend.verify_operational(LANE, rec)
+    assert verdict == "pending"
+    assert "receipt request refused" in why and "403" in why
+    assert "effect_receipt_requested" not in rec

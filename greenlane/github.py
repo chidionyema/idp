@@ -455,8 +455,15 @@ def effect_canonical_bytes(obj: object) -> bytes:
 def effect_verify_argv(
     bundle_path: str, artifact_path: str, identity: str, issuer: str
 ) -> list[str]:
-    """`gh attestation verify` against one allowlisted identity and issuer."""
-    return [
+    """`gh attestation verify` against one allowlisted identity and issuer.
+
+    gh refuses to run without --repo or --owner, and it enforces the SLSA provenance
+    predicate type unless told otherwise, so without these two flags it could never accept
+    an effect bundle (idp#8759, measured 2026-11-30: `gh attestation verify --help`). The
+    repository is the one the allowlisted GitHub workflow identity names; a non-GitHub
+    identity has no repository, and gh cannot verify it (cosign's argv is the route there).
+    """
+    argv = [
         "gh",
         "attestation",
         "verify",
@@ -467,7 +474,13 @@ def effect_verify_argv(
         identity,
         "--cert-oidc-issuer",
         issuer,
+        "--predicate-type",
+        EFFECT_PREDICATE_TYPE,
     ]
+    m = re.match(r"https://github\.com/([^/]+/[^/]+)/", identity)
+    if m:
+        argv += ["--repo", m.group(1)]
+    return argv
 
 
 def effect_verify_cosign_argv(
@@ -477,6 +490,9 @@ def effect_verify_cosign_argv(
     return [
         "cosign",
         "verify-blob-attestation",
+        "--new-bundle-format",
+        "--type",
+        EFFECT_PREDICATE_TYPE,
         "--bundle",
         bundle_path,
         "--certificate-identity",
@@ -2651,6 +2667,82 @@ class GitHubBackend:
         ).hexdigest()
         return ""
 
+    EFFECT_RECEIPT_WORKFLOW = "effect-receipt.yml"
+    EFFECT_RECEIPT_RETRY_MIN = 60.0
+
+    def _request_effect_receipt(
+        self,
+        claim_repo: str,
+        number: str,
+        lane: str,
+        rec: dict,
+        url: str,
+        needle: str | None,
+    ) -> str:
+        """Ask the independent issuer to observe this lane's target and sign what it saw.
+
+        idp#8759: the verifier waited for a receipt that nothing ever requested. The issuer
+        (.github/workflows/effect-receipt.yml) is dispatch-only and had 0 runs in its first
+        two days, so 69 landed lanes sat on ERR_NO_SIGNED_EFFECT_RECEIPT_FOR_EXACT_LANE. The
+        Greenlane only REQUESTS here: the issuer is another workflow with its own OIDC
+        identity, it makes its own GET and signs it, and the verifier still checks the bundle
+        against sigstore. Greenlane never signs, so it still cannot certify its own
+        deployment. One request per binding per EFFECT_RECEIPT_RETRY_MIN; a refused dispatch
+        is reported in the evidence and never becomes a verdict.
+        """
+        if not needle:
+            return (
+                "receipt not requested: ERR_INVALID_OPERATIONAL_CONTRACT, the accept line "
+                'has no contains "..." body invariant, so no receipt can settle it'
+            )
+        home = getattr(self, "repo", None)
+        if not home or claim_repo != home:
+            return f"receipt not requested: the issuer posts only on {home or 'this repository'}"
+        head, tip = rec.get("head"), rec.get("tip")
+        sha = re.compile("[0-9a-f]{40}")
+        if not (
+            isinstance(head, str)
+            and isinstance(tip, str)
+            and sha.fullmatch(head)
+            and sha.fullmatch(tip)
+        ):
+            return "receipt not requested: lane head or landed tip is not a 40-hex sha"
+        binding = f"{claim_repo}#{number}|{lane}|{head}|{tip}|{url}"
+        now = self.now()
+        prior = rec.get("effect_receipt_requested")
+        if isinstance(prior, dict) and prior.get("binding") == binding:
+            try:
+                waited = now - float(prior.get("at"))
+            except (TypeError, ValueError):
+                waited = self.EFFECT_RECEIPT_RETRY_MIN
+            if waited < self.EFFECT_RECEIPT_RETRY_MIN:
+                return f"receipt requested {waited:.0f}m ago from {self.EFFECT_RECEIPT_WORKFLOW}"
+        try:
+            _run(
+                "gh",
+                "api",
+                "-X",
+                "POST",
+                f"repos/{self.repo}/actions/workflows/"
+                f"{self.EFFECT_RECEIPT_WORKFLOW}/dispatches",
+                "-f",
+                "ref=main",
+                "-f",
+                f"inputs[issue]={claim_repo}#{number}",
+                "-f",
+                f"inputs[lane]={lane}",
+                "-f",
+                f"inputs[head]={head}",
+                "-f",
+                f"inputs[tip]={tip}",
+                "-f",
+                f"inputs[target]={url}",
+            )
+        except Exception as exc:  # noqa: BLE001 -- a refused request is evidence, not a crash
+            return f"receipt request refused: {str(exc)[:200]}"
+        rec["effect_receipt_requested"] = {"binding": binding, "at": round(now, 2)}
+        return f"receipt requested from {self.EFFECT_RECEIPT_WORKFLOW}"
+
     def verify_operational(self, lane: str, rec: dict) -> tuple[str, str]:
         """(pass | pending | failed, evidence) for one landed lane, against the live estate.
 
@@ -2705,6 +2797,11 @@ class GitHubBackend:
         receipts, missing = self._epistemic_receipts_from_claim(
             claim_repo, number, lane, rec, m.group("url")
         )
+        if missing == "ERR_NO_SIGNED_EFFECT_RECEIPT_FOR_EXACT_LANE":
+            asked = self._request_effect_receipt(
+                claim_repo, number, lane, rec, m.group("url"), needle
+            )
+            return "pending", f"{missing}; {asked}"
         if missing:
             return "pending", missing
         ephemeral = dict(rec)
