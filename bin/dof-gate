@@ -195,6 +195,114 @@ def evaluate(registry: dict, incidents: list, message: str, changed: list) -> di
             "dedupe_key": key}
 
 
+# ---------------------------------------------------------------- recovery permit (#8856 class)
+# A repair refused ONLY for files outside its incident's repairScope can deadlock against another red
+# check (2026-11-30: the estate-doors lock refused the security-scan fix that every candidate needed,
+# and security-scan refused the doors repair). A recovery permit breaks such a cycle without a human
+# and without trusting whoever issued it: the permit is only a pointer, and this gate re-reads the CI
+# evidence it points to. It admits iff, for the exact base and tree being judged,
+#   (1) every refusal is "files outside <incident> repairScope" -- never frozen, never blind;
+#   (2) the FULL candidate (same tree, parent = base) is green on every required check;
+#   (3) the SCOPED candidate (base + only the in-scope files) is red on a required check that the
+#       full candidate turns green: the out-of-scope files are the cure for a red, not passengers;
+#   (4) the permit is a completed check run named in the BASE registry, created by the App the
+#       BASE registry names (never github-actions, which any workflow can act as), and unexpired.
+PERMIT_NAME = "dof-recovery-permit"
+
+
+def permit_eligible(decisions: list) -> bool:
+    refused = [d for d in decisions if not d["admitted"]]
+    return bool(refused) and all(
+        str(d.get("reason", "")).startswith("files outside ") and d.get("required_trailer")
+        for d in refused
+    )
+
+
+def judge_checks(required: list, runs: list) -> dict:
+    """name -> 'success' | other conclusion | 'missing' | 'pending'; latest run per name wins."""
+    latest: dict = {}
+    for r in runs:
+        if r.get("name") in required and (r.get("id") or 0) >= (latest.get(r["name"], {}).get("id") or 0):
+            latest[r["name"]] = r
+    out = {}
+    for name in required:
+        r = latest.get(name)
+        out[name] = "missing" if r is None else (r.get("conclusion") or "pending") if r.get("status") == "completed" else "pending"
+    return out
+
+
+def verify_permit(cfg: dict, base: str, tree: str, permit: dict, evidence) -> tuple[bool, str]:
+    """Pure: `evidence(sha)` returns {"tree":..., "parent":..., "changed":[...], "runs":[...]}."""
+    app = (permit.get("app") or {}).get("slug")
+    if not cfg.get("app") or cfg["app"] == "github-actions" or app != cfg["app"]:
+        return False, f"permit from untrusted app {app!r}"
+    if permit.get("status") != "completed" or permit.get("conclusion") != "success":
+        return False, "permit not completed success"
+    try:
+        claim = json.loads((permit.get("output") or {}).get("text") or "")
+    except ValueError:
+        return False, "permit carries no claim"
+    if claim.get("base") != base or claim.get("tree") != tree:
+        return False, "permit bound to another base or tree"
+    required = cfg.get("requiredChecks") or []
+    if not required:
+        return False, "registry names no required checks"
+    full, scoped = evidence(claim.get("full", "")), evidence(claim.get("scoped", ""))
+    if not full or full["tree"] != tree or full["parent"] != base:
+        return False, "full candidate is not this tree on this base"
+    if not scoped or scoped["parent"] != base:
+        return False, "scoped candidate is not built on this base"
+    fj, sj = judge_checks(required, full["runs"]), judge_checks(required, scoped["runs"])
+    not_green = sorted(k for k, v in fj.items() if v != "success")
+    if not_green:
+        return False, f"full candidate not green on {not_green}"
+    witness = sorted(k for k, v in sj.items() if v not in ("success", "pending", "missing"))
+    if not witness:
+        return False, "no cycle witness: the scoped repair is not red on any required check"
+    return True, f"cycle witness {witness} red on scoped {claim['scoped'][:12]}, green on full {claim['full'][:12]}"
+
+
+def _gh(path: str):
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/{path}", headers={
+        "Accept": "application/vnd.github+json", "User-Agent": "idp-dof-gate",
+        **({"Authorization": f"Bearer {token}"} if token else {})})
+    with urllib.request.urlopen(req, timeout=20) as r:  # noqa: S310 -- fixed https api host
+        return json.loads(r.read())
+
+
+def _evidence(sha: str):
+    try:
+        c = _gh(f"commits/{sha}")
+        runs, page = [], 1
+        while page <= 5:
+            batch = _gh(f"commits/{sha}/check-runs?per_page=100&page={page}").get("check_runs", [])
+            runs += batch
+            if len(batch) < 100:
+                break
+            page += 1
+        return {"tree": c["commit"]["tree"]["sha"], "parent": (c.get("parents") or [{}])[0].get("sha"),
+                "changed": [f["filename"] for f in c.get("files", [])], "runs": runs}
+    except Exception:  # noqa: BLE001 -- unreadable evidence is no evidence
+        return None
+
+
+def recovery_permit(registry: dict, base: str, head: str, decisions: list) -> tuple[bool, str]:
+    cfg = (registry.get("control") or {}).get("recoveryPermit")
+    if not cfg or not permit_eligible(decisions):
+        return False, "not eligible"
+    base_sha, tree = git("rev-parse", base), git("rev-parse", f"{head}^{{tree}}")
+    try:
+        runs = _gh(f"commits/{base_sha}/check-runs?check_name={PERMIT_NAME}&per_page=100").get("check_runs", [])
+    except Exception as exc:  # noqa: BLE001
+        return False, f"permits unreadable: {exc}"
+    for permit in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True):
+        ok, why = verify_permit(cfg, base_sha, tree, permit, _evidence)
+        if ok:
+            return True, f"recovery permit {permit.get('id')}: {why}"
+    return False, "no valid recovery permit"
+
+
 def clean_merge(sha: str) -> bool:
     parents = git("rev-list", "--parents", "-n", "1", sha).split()[1:]
     if len(parents) < 2:
@@ -270,13 +378,20 @@ def main(argv: list) -> int:
             d = evaluate(registry, incidents, git("log", "-1", "--format=%B", sha), changed)
         decisions.append({"sha": sha, **d})
     ok = all(d["admitted"] for d in decisions)
+    permit = None
+    if not ok and not bootstrap:
+        granted, permit = recovery_permit(registry, base, head, decisions)
+        if granted:
+            decisions = [d if d["admitted"] else {**d, "admitted": True, "reason": f"{permit} (was: {d['reason']})"}
+                         for d in decisions]
+            ok = True
     if control_mode(registry) == "observe":
         print(json.dumps({"gate": "dof", "mode": "observe", "enforcement": "OBSERVE_ONLY",
                           "would_admit": ok, "other_security_checks": "UNCHANGED",
                           "commits": decisions}, indent=2))
         return 0
     print(json.dumps({"gate": "dof", "ok": ok, "level": "L2" if incidents else "L0", "bootstrap": bootstrap,
-                      "open_incidents": incidents, "commits": decisions}, indent=2))
+                      "open_incidents": incidents, "recovery_permit": permit, "commits": decisions}, indent=2))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as fh:
