@@ -1,7 +1,7 @@
 """Optimus measure: 1 when the Greenlane records a lane's lesson with no agent involved.
 
     python3 tests/lessons_recorded_by_machine.py
-        -> optimus.greenlane.lessons_recorded_without_an_agent=<0|1>   (main: 0, idp#6161: 1)
+        -> optimus.greenlane.lessons_recorded_without_an_agent=<0|1>   (main 064bf0a0: 0, idp#6161: 1)
 
 Founder, 2026-11-30: "i dont want anything risked in agents to forget". Runs the real round trip of
 tests/test_greenlane_lessons.py against a throwaway bare origin: a lane whose first commit failed a
