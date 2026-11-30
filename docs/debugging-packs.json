@@ -413,6 +413,16 @@
       "remedy": "greenlane/engine.py calls the backend's format_fix when the pre-CI refusal starts with FORMAT_REFUSAL; GitHubBackend.format_fix formats in an isolated worktree with the pinned ruff, keeps the claim trailers, never fixes its own fix twice, and refuses unchanged when the pinned ruff is absent.",
       "status": "fixed",
       "law": "AGENTS.md law 6 (one of each layer: the estate's pinned ruff and bin/idp-ruff-format stay the only formatter; Greenlane applies it, it does not add a second one)"
+    },
+    {
+      "id": "DBG-043",
+      "title": "a lesson existed only if the agent that learned it chose to record it, so what failed and how it was fixed died with the session",
+      "symptom": "the next session starts without the failure its predecessor fixed: bin/estate-brief shows only what an agent chose to `remember` and graph nodes someone wrote; refs/greenlane/lessons does not exist",
+      "cause": "MEASURED 2026-11-30: estate-memory remember is optional, writes local-primary SQLite on one laptop, and the automatic path (#6161 events over NATS) died with OKE. Second defect found while landing the fix: the recorder ran inside ~25 older tests that call land() on a backend they built, which read the real origin and GitHub (lane-tests 46480137606: 7 failures, then a hang past the 25 min job limit)",
+      "falsifier": "tests/test_greenlane_lessons.py: test_recording_is_off_unless_the_production_entry_turns_it_on fails when the RECORD_LESSONS guard is deleted; tests/lessons_recorded_by_machine.py prints 0 without greenlane/lessons.py and 1 with it",
+      "remedy": "record from the Greenlane after a landing, opt-in per backend (GitHubBackend.RECORD_LESSONS, set only by bin/idp-greenlane), append by compare-and-swap, never undo a landing; read it back in bin/estate-brief",
+      "status": "fixed",
+      "law": "AGENTS.md section 0 (distillation is first class: what one agent discovers every agent knows) and section 9 R9 (fixes and rulings stay in one session)"
     }
   ]
 }

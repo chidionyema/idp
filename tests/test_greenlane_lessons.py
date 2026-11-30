@@ -241,3 +241,44 @@ def test_recording_is_off_unless_the_production_entry_turns_it_on() -> None:
 def test_the_production_entry_turns_recording_on() -> None:
     entry = (ROOT / "bin" / "idp-greenlane").read_text()
     assert "b.RECORD_LESSONS = True" in entry
+
+
+def test_an_all_green_landing_still_creates_the_ref_once(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # The ref's existence is the proof the recorder ran and may push; a landing with no red commit
+    # must create it empty, and a second landing must not move it.
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    for k, v in (
+        ("user.name", "t"),
+        ("user.email", "t@example.invalid"),
+        ("commit.gpgsign", "false"),
+        ("core.hooksPath", str(tmp_path / "no-hooks")),
+    ):
+        _git(work, "config", k, v)
+    _git(work, "remote", "add", "origin", str(origin))
+    (work / "f").write_text("0")
+    _git(work, "add", "f")
+    _git(work, "commit", "-qm", "main")
+    main = _git(work, "rev-parse", "HEAD")
+    (work / "f").write_text("1")
+    _git(work, "commit", "-qam", "green")
+    head = _git(work, "rev-parse", "HEAD")
+    monkeypatch.chdir(work)
+
+    def git(*args: str, check: bool = True) -> str:
+        return _run("git", *args, check=check)
+
+    def gh(path: str):
+        return {
+            "check_runs": [{"id": 1, "name": "lane-tests", "conclusion": "success"}]
+        }
+
+    members = [("lane/demo", head, main)]
+    assert lessons.record(git, _run, gh, members, "2026-11-30T00:00:00Z") == (0, 0)
+    first = _git(origin, "rev-parse", lessons.LESSONS_REF)
+    assert _git(origin, "show", f"{lessons.LESSONS_REF}:{lessons.LESSONS_FILE}") == ""
+    assert lessons.record(git, _run, gh, members, "2026-11-30T00:00:01Z") == (0, 0)
+    assert _git(origin, "rev-parse", lessons.LESSONS_REF) == first

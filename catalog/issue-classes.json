@@ -750,6 +750,23 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "lesson-recorded-only-if-an-agent-remembers",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "estate-memory `remember` is optional and wrote one local SQLite file on one laptop (door.py hardcodes storage local-primary); #6161 (events become memory automatically) was designed on NATS, which died with OKE, so a lesson reached the next session only if the agent that learned it chose to record it (idp#6161, founder 2026-11-30: 'i dont want anything risked in agents to forget', 'machine driven')"
+      ],
+      "gap": "the estate's memory of what failed and how it was fixed depended on each agent remembering to write it, in one harness, on one machine",
+      "compensating_action": "after every landing greenlane/lessons.py derives one lesson per lane commit that failed a check and was fixed later on the lane, from the check-run annotations, and appends it to refs/greenlane/lessons by compare-and-swap from GitHub Actions; bin/estate-brief prints the newest at every session start in every harness",
+      "falsifier": "tests/test_greenlane_lessons.py (a real bare-origin round trip, replay adds nothing, a test-built backend records nothing); python3 tests/lessons_recorded_by_machine.py prints optimus.greenlane.lessons_recorded_without_an_agent=0 on main and 1 with idp#6161",
+      "owner": "greenlane",
+      "surfaces": [
+        "memory",
+        "greenlane",
+        "brief"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

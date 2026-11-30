@@ -756,6 +756,17 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "greenlane.lessons_recorded_without_an_agent",
+      "measure": [
+        "python3",
+        "tests/lessons_recorded_by_machine.py"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when a lane whose first commit failed a check and whose second fixed it, landed through greenlane/lessons.py against a throwaway bare origin, leaves exactly one lesson on refs/greenlane/lessons, a replayed landing adds none, and an all-green landing still creates the ref. 0 on code without the recorder or when any step fails. Needs no network and no secret."
     }
   ]
 }

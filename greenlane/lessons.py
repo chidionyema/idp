@@ -196,9 +196,11 @@ def collect(
 
 
 def write(git: Callable, run: Callable, lessons: list[dict]) -> tuple[int, int]:
-    """Append lessons to LESSONS_REF on origin, compare-and-swap. Returns (added, duplicates)."""
-    if not lessons:
-        return 0, 0
+    """Append lessons to LESSONS_REF on origin, compare-and-swap. Returns (added, duplicates).
+
+    With nothing to add the ref is still created when it does not exist, empty: its existence is
+    the machine proof that the recorder ran and the App can push it, which an all-green landing
+    would otherwise never show (the ship contract's acceptance probe reads it)."""
     last: Optional[Exception] = None
     for _ in range(PUSH_TRIES):
         remote = git("ls-remote", "--refs", "origin", LESSONS_REF).split()
@@ -208,7 +210,7 @@ def write(git: Callable, run: Callable, lessons: list[dict]) -> tuple[int, int]:
             git("fetch", "-q", "origin", f"+{LESSONS_REF}:{LESSONS_REF}")
             existing = git("show", f"{LESSONS_REF}:{LESSONS_FILE}", check=False)
         text, added, duplicates = merge(existing, lessons)
-        if not added:
+        if not added and lease:
             return 0, duplicates
         blob = run("git", "hash-object", "-w", "--stdin", input=text)
         tree = run("git", "mktree", input=f"100644 blob {blob}\t{LESSONS_FILE}\n")
