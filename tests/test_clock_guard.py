@@ -132,8 +132,11 @@ def test_the_real_host_kernel_witness_tracks_the_real_wall_clock():
     within a couple of seconds. If it ever stops tracking it, the kernel witness has become a
     real witness and the guard should say so rather than assume."""
     kernel = guard.kernel_epoch()
-    assert kernel is not None
-    assert abs(kernel - time.time()) < 5.0
+    # The witness is macOS's kern.boottime: it must exist on macOS. A Linux runner has none and
+    # kernel_epoch() returns None by design (2026-11-30: asserting a witness there turned every
+    # lane that selects this file red on Linux CI). Wherever it exists, it must track the clock.
+    assert kernel is not None or not sys.platform.startswith("darwin")
+    assert kernel is None or abs(kernel - time.time()) < 5.0
 
 
 # --- witness A: the anchor ------------------------------------------------------------
