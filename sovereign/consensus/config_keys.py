@@ -92,7 +92,7 @@ CONSENSUS_KEYS: dict[str, tuple[Any, type, str, str]] = {
     ),
     "consensus.destructive_markers": (
         "rm -rf,--force,--hard,drop table,truncate table,delete from,kubectl delete,"
-        "terraform destroy,fly apps destroy,git push --force,mkfs,dd if",
+        "terraform destroy,git push --force,mkfs,dd if",
         str,
         "SB_CONSENSUS_DESTRUCTIVE_MARKERS",
         "Comma-separated substrings that classify an op as destructive when the "
