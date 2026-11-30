@@ -276,6 +276,13 @@ def enforce(monkeypatch, tmp_path):
     monkeypatch.setattr(
         mod, "git_root_if_idp", lambda p: "/repo" if p.startswith("/repo/") else None
     )
+    # The DoF repair lock reads the LIVE incident list (an open `[lane] <service> down` issue
+    # on GitHub). These tests grade the claim and briefing rules; with a critical incident open
+    # (2026-11-30) every case read "Refused by the DoF repair lock" instead, on any machine.
+    # The lock has its own suites (tests/test_dof_*); here it is held at L0, as a fixture.
+    monkeypatch.setattr(
+        mod, "dof_verdict", lambda path: (True, "L0: isolated by the fixture")
+    )
     return mod
 
 
@@ -511,7 +518,23 @@ def test_the_installer_writes_the_enforcement_hooks_once(tmp_path):
     assert run().returncode == 0
     hooks = json.loads((cfg / "settings.json").read_text())["hooks"]
     pre = [g for g in hooks["PreToolUse"] if "estate-memory-enforce" in json.dumps(g)]
-    assert len(pre) == 1 and pre[0]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit"
+    # platform/estate/memory/runtimes.json now declares TWO PreToolUse enforce hooks: `pre` on the
+    # edit tools and `plan` on every tool (plan gate, idp#7518). Each is written exactly once.
+    wanted = [
+        h
+        for h in json.loads(
+            open(
+                os.path.join(ROOT, "platform", "estate", "memory", "runtimes.json")
+            ).read()
+        )["enforce"]["hooks"]
+        if h["event"] == "PreToolUse"
+    ]
+    assert len(pre) == len(wanted) == 2
+    edit_hooks = [
+        g for g in pre if g.get("matcher") == "Edit|Write|MultiEdit|NotebookEdit"
+    ]
+    assert len(edit_hooks) == 1 and " pre" in json.dumps(edit_hooks[0])
+    assert any(" plan" in json.dumps(g) and "matcher" not in g for g in pre)
     assert any(
         "keep-me" in json.dumps(g) for g in hooks["PreToolUse"]
     )  # others untouched
