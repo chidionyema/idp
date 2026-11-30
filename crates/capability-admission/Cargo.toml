@@ -1,0 +1,11 @@
+[package]
+name = "capability-admission"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Continuous capability admission lifecycle: discovery never confers authority."
+
+# Deliberately zero dependencies. Cryptographic verification is injected through
+# `CertifierVerifier`; the production binding is `mitp_core::verify_ed25519_strict`.
+[dependencies]

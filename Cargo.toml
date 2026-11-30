@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/capability-admission",
     "crates/mitp-core",
     "crates/meridian-gate",
 ]
