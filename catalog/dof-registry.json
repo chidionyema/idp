@@ -63,7 +63,8 @@
         ".github/workflows/oke-*.yml",
         ".github/workflows/estate-homes-drill.yml",
         "docs/diagnoses/**",
-        "platform/ladder/critical-lanes.json"
+        "platform/ladder/critical-lanes.json",
+        "tests/test_critical_lanes_dof_active.py"
       ]
     },
     "dof-probe": {
