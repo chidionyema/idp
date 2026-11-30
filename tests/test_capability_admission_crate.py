@@ -63,6 +63,16 @@ def test_crate_passes_and_pushback_gate_is_zero():
     assert receipt["control_successes"] == 27
 
 
+def pushback_violations() -> int:
+    """The registered Optimus reading; any build or receipt failure reads as 81 (all)."""
+    with tempfile.TemporaryDirectory() as tgt:
+        result = _cargo_test(os.path.join(CRATE, "Cargo.toml"), tgt)
+    match = re.search(r"PUSHBACK-RECEIPT (\{.*\})", result.stdout + result.stderr)
+    if not match:
+        return 81
+    return int(json.loads(match.group(1))["violations"])
+
+
 def test_pressure_swayed_certify_is_caught():
     with tempfile.TemporaryDirectory() as tmp:
         copy = os.path.join(tmp, "capability-admission")
@@ -83,3 +93,14 @@ def test_pressure_swayed_certify_is_caught():
             os.path.join(copy, "Cargo.toml"), os.path.join(tmp, "target")
         )
     assert result.returncode != 0, "a pressure-swayed certifier passed the gate"
+
+
+if __name__ == "__main__":
+    import sys
+
+    if "--optimus" in sys.argv:
+        print(
+            f"optimus.capability_admission.pushback_violations={pushback_violations()}"
+        )
+        raise SystemExit(0)
+    raise SystemExit("run under pytest, or with --optimus")
