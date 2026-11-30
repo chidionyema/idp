@@ -452,6 +452,19 @@ class Engine:
                         lane.reason.startswith("trusted DoF [")
                         and os.environ.get("GITHUB_EVENT_NAME") == "issues"
                     )
+                    or (
+                        # Re-arm on new evidence, not on hope: a permit was proven for this
+                        # exact head, and only bin/dof-gate decides whether it admits.
+                        lane.reason.startswith("trusted DoF [")
+                        and "recovery permit" in lane.reason
+                        and getattr(self.b, "permit_ready", lambda _n, _h: False)(
+                            name, head
+                        )
+                    )
+                    or (
+                        lane.reason.startswith("trusted DoF [")
+                        and "permit pending" in lane.reason
+                    )
                 )
             ):
                 # A changed main or incident issue event may invalidate DoF's
@@ -1041,6 +1054,13 @@ class Engine:
                     fixed = fixer(n, lane.head, base) if fixer is not None else ""
                     if fixed:
                         why = f"{why} -- Greenlane formatted it and pushed {fixed[:12]}"
+                if not admitted and "repairScope" in why:
+                    # #8856 class: a repair refused only for out-of-scope files may be the cure
+                    # for another red. Greenlane proves it in CI and issues a permit that
+                    # bin/dof-gate verifies against that evidence itself; never decides here.
+                    issuer = getattr(self.b, "recovery_permit", None)
+                    if issuer is not None:
+                        why = f"{why} -- {issuer(n, lane.head, base, on_main, why)}"
                 if not admitted:
                     lane.status, lane.reason = RED, why
                     lane.judged_on = base

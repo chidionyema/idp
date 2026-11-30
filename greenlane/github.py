@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import fnmatch
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -565,6 +566,13 @@ def _verify_sigstore_bundle(
             if proc.returncode == 0:
                 return True, "sigstore bundle verified"
     return False, "sigstore bundle did not verify"
+
+
+def _glob(pattern: str, path: str) -> bool:
+    """bin/dof-gate's glob: `dir/**` is a prefix; otherwise fnmatch at the same depth."""
+    if pattern.endswith("/**"):
+        return path.startswith(pattern[:-2])
+    return fnmatch.fnmatchcase(path, pattern) and pattern.count("/") == path.count("/")
 
 
 class GitHubBackend:
@@ -1533,6 +1541,181 @@ class GitHubBackend:
             return False, verdict.reason
         source = source_assess(base, candidate, self.repo)
         return source.admissible, source.reason
+
+    # ---------------------------------------------------------- DoF recovery permit (#8856 class)
+    PERMIT_NAME = "dof-recovery-permit"
+
+    def _permit_cfg(self, base: str) -> dict:
+        reg = json.loads(self.git("show", f"{base}:catalog/dof-registry.json"))
+        return reg, (reg.get("control") or {}).get("recoveryPermit") or {}
+
+    def _permits_on(self, base: str) -> list:
+        runs = (
+            self.gh(
+                f"commits/{base}/check-runs?check_name={self.PERMIT_NAME}&per_page=100"
+            )
+            or {}
+        )
+        return runs.get("check_runs", [])
+
+    def _judge(self, sha: str, required: list) -> dict:
+        latest: dict = {}
+        page = 1
+        while page <= 5:
+            batch = (
+                self.gh(f"commits/{sha}/check-runs?per_page=100&page={page}") or {}
+            ).get("check_runs", [])
+            for r in batch:
+                if r.get("name") in required and (r.get("id") or 0) >= (
+                    latest.get(r["name"], {}).get("id") or 0
+                ):
+                    latest[r["name"]] = r
+            if len(batch) < 100:
+                break
+            page += 1
+        return {
+            n: "missing"
+            if n not in latest
+            else (latest[n].get("conclusion") or "pending")
+            if latest[n].get("status") == "completed"
+            else "pending"
+            for n in required
+        }
+
+    def permit_ready(self, lane: str, head: str) -> bool:
+        """A permit issued for this exact lane head re-arms a DoF hold (same base, new evidence)."""
+        try:
+            base = self.main()
+            for r in self._permits_on(base):
+                claim = json.loads((r.get("output") or {}).get("text") or "{}")
+                if (
+                    claim.get("lane") == lane
+                    and claim.get("lane_head") == head
+                    and r.get("conclusion") == "success"
+                ):
+                    return True
+        except Exception:  # noqa: BLE001 -- an unreadable permit is no permit
+            return False
+        return False
+
+    def recovery_permit(
+        self, lane: str, head: str, base: str, candidate: str, why: str
+    ) -> str:
+        """Idempotent, one step per tick: prove the cycle in CI, then issue the permit bin/dof-gate verifies.
+
+        Never decides admission. It builds two candidates on `base` -- FULL (the lane as rebased) and
+        SCOPED (only the files inside the refusing incident's repairScope) -- lets the trusted CI judge
+        both, and posts a permit pointing at that evidence only when FULL is green on every required
+        check and SCOPED is red on one of them. bin/dof-gate re-reads the same evidence itself.
+        """
+        m = re.search(r"files outside (\S+) repairScope", why)
+        if not m:
+            return "no permit: not a repairScope refusal"
+        incident = m.group(1)
+        try:
+            reg, cfg = self._permit_cfg(base)
+            required = cfg.get("requiredChecks") or []
+            if not cfg.get("app") or not required:
+                return "no permit: registry has no recoveryPermit"
+            tree = self.git("rev-parse", f"{candidate}^{{tree}}").strip()
+            for r in self._permits_on(base):
+                claim = json.loads((r.get("output") or {}).get("text") or "{}")
+                if claim.get("tree") == tree and r.get("conclusion") == "success":
+                    return f"recovery permit {r.get('id')} issued"
+            frozen = reg.get("immutableWhileRed") or []
+            changed = [
+                p
+                for p in self.git("diff", "--name-only", base, candidate).splitlines()
+                if p
+            ]
+            if any(_glob(g, p) for g in frozen for p in changed):
+                return "no permit: candidate touches a frozen control"
+            comp = (reg.get("components") or {}).get(incident) or {}
+            scope = []
+            for g in comp.get("repairScope") or []:
+                scope.extend(
+                    reg.get("substrateScope") or [] if g == "@substrate" else [g]
+                )
+            inside = [p for p in changed if any(_glob(g, p) for g in scope)]
+            tag = tree[:12]
+            self.push_candidate(f"permit-full-{tag}", candidate)
+            scoped = self._scoped_commit(base, candidate, inside, incident)
+            self.push_candidate(f"permit-scoped-{tag}", scoped)
+            full_j, scoped_j = (
+                self._judge(candidate, required),
+                self._judge(scoped, required),
+            )
+            if any(v in ("pending", "missing") for v in full_j.values()) or all(
+                v in ("pending", "missing") for v in scoped_j.values()
+            ):
+                return f"permit pending: CI judging full {candidate[:12]} and scoped {scoped[:12]}"
+            red_full = sorted(k for k, v in full_j.items() if v != "success")
+            if red_full:
+                return f"no permit: full candidate red on {red_full}"
+            witness = sorted(
+                k
+                for k, v in scoped_j.items()
+                if v not in ("success", "pending", "missing")
+            )
+            if not witness:
+                return "no permit: the in-scope repair is green alone; split the lane instead"
+            claim = {
+                "base": base,
+                "tree": tree,
+                "full": candidate,
+                "scoped": scoped,
+                "lane": lane,
+                "lane_head": head,
+                "incident": incident,
+                "witness": witness,
+            }
+            self.gh(
+                "check-runs",
+                "POST",
+                {
+                    "name": self.PERMIT_NAME,
+                    "head_sha": base,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "output": {
+                        "title": f"recovery permit: {lane}",
+                        "summary": f"{incident}: witness {witness} red on scoped {scoped[:12]}, every required check green on full {candidate[:12]}",
+                        "text": json.dumps(claim, sort_keys=True),
+                    },
+                },
+            )
+            return f"recovery permit issued: witness {witness}"
+        except Exception as exc:  # noqa: BLE001 -- a failed attempt leaves the hold exactly as it was
+            return f"no permit: {exc}"
+
+    def _scoped_commit(
+        self, base: str, candidate: str, inside: list, incident: str
+    ) -> str:
+        """base + only the in-scope files of candidate, as one commit on base (plumbing, no worktree)."""
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
+
+            def run(*a: str) -> str:
+                return _run("git", *a, env=env)
+
+            run("read-tree", base)
+            for path in inside:
+                entry = run("ls-tree", candidate, "--", path)
+                if entry:
+                    mode, _, rest = entry.split(" ", 2)
+                    blob = rest.split("\t", 1)[0]
+                    run("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+                else:
+                    run("update-index", "--force-remove", "--", path)
+            tree = run("write-tree")
+            return run(
+                "commit-tree",
+                tree,
+                "-p",
+                base,
+                "-m",
+                f"dof recovery permit: scoped repair for {incident} (in-scope files only)",
+            )
 
     AUTOFORMAT_TRAILER = "Greenlane-Autoformat"
 
