@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -87,12 +88,17 @@ SECRETS = [
                         ("litellm-upstream", "GEMINI_API_KEY")]),
     ("OPENROUTER_API_KEY", [("human-openrouter", "OPENROUTER_API_KEY"),
                             ("litellm-upstream", "OPENROUTER_API_KEY")]),
-    ("FOUNDER_SEAL_TOKEN", [("otto-lifeboat", "FOUNDER_SEAL_TOKEN")]),
-    ("FOUNDER_SEAL_KEY_PEM", [("otto-lifeboat", "FOUNDER_SEAL_KEY_PEM")]),
     ("AI_STUDIO_INGEST_SECRET", [("otto-lifeboat", "AI_STUDIO_INGEST_SECRET")]),
     ("AI_STUDIO_GH_BROKER_URL", [("otto-lifeboat", "AI_STUDIO_GH_BROKER_URL")]),
     ("AI_STUDIO_GH_BROKER_AUTH", [("otto-lifeboat", "AI_STUDIO_GH_BROKER_AUTH")]),
 ]
+
+# Worker secrets that must NOT exist (2026-11-30). FOUNDER_SEAL_KEY_PEM was the founder's signing key
+# and FOUNDER_SEAL_TOKEN the bearer that made /seal sign with it; the token sat in a vault entry every
+# agent on the founder's login can read, so any agent could forge a founder seal. /seal is retired
+# (platform/lifeboat/src/index.js answers 410) and every deploy deletes both, so a redeploy can never
+# put them back. Deleting a secret that is already gone is a 404, which counts as done.
+RETIRED_SECRETS = ("FOUNDER_SEAL_TOKEN", "FOUNDER_SEAL_KEY_PEM")
 
 
 def zone() -> str:
@@ -297,6 +303,35 @@ def wrangler(args: list[str], stdin: str | None = None) -> None:
                    stdout=subprocess.DEVNULL if stdin else None)
 
 
+def retire_secrets(account: str, token: str) -> None:
+    """Delete every RETIRED_SECRETS name from the deployed Worker. A 404 is already-gone and counts
+    as done; anything else stops the deploy red, because a deploy that left a founder-seal key in
+    place is not a deploy that closed the hole (fail closed, AGENTS.md section 9 R1)."""
+    toml = (LIFEBOAT / "wrangler.toml").read_text()
+    m = re.search(r'^name\s*=\s*"([^"]+)"', toml, re.M)
+    if not m:
+        sys.exit("wrangler.toml names no worker, so the retired secrets cannot be deleted")
+    script = m.group(1)
+    for name in RETIRED_SECRETS:
+        url = (f"https://api.cloudflare.com/client/v4/accounts/{account}/workers/scripts/"
+               f"{script}/secrets/{name}")
+        req = urllib.request.Request(url, method="DELETE",  # noqa: S310 - fixed https API URL
+                                     headers={"authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 - fixed https API URL
+                code = resp.status
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+        except (urllib.error.URLError, OSError) as exc:
+            sys.exit(f"retire {name}: Cloudflare unreachable ({exc}); the seal key may still be set")
+        if code in (200, 204):
+            print(f"  deleted {name}")
+        elif code == 404:
+            print(f"  absent {name}")
+        else:
+            sys.exit(f"retire {name}: Cloudflare answered {code}; the seal key may still be set")
+
+
 def deploy() -> int:
     z = zone()
     if not shutil.which("npx"):
@@ -334,6 +369,7 @@ def deploy() -> int:
     # The route is passed here rather than written in wrangler.toml, because a route in that
     # file would name the estate's DNS zone as a literal (LAW 46).
     wrangler(["deploy", "--route", f"lifeboat-llm.{z}/*"])
+    retire_secrets(account, token)
 
     # Home 2's secrets, piped on stdin so no value is ever an argument, an environment
     # variable or a line in this session's scrollback (LAW 21).

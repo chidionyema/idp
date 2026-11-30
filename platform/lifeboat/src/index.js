@@ -37,7 +37,6 @@
 // global network, the runtime, the secret store, the TLS, the routing, the inference
 // silicon, is all Cloudflare's.
 
-import { handleSeal, SEAL_OPTIONS } from "./seal.js";
 import { HOMES, ORIGIN_TIMEOUT_MS, keyMatches, think } from "./homes.js";
 import { DRIVE_PATH, INTAKE_PATH, handleIngest } from "./aistudio.js";
 
@@ -190,12 +189,21 @@ export default {
       });
     }
 
-    // I-8107 off-host founder seal. The signing key is a Cloudflare secret, never a file on a
-    // workstation, so a guarded path can be sealed from anywhere the estate already runs.
+    // RETIRED 2026-11-30 (founder: "the fact you have ability to is a security issue and should be
+    // closed now"). /seal signed the founder's X-Idp-Auth trailer for any holder of a bearer token
+    // that lived in the vault entry otto-lifeboat -- readable by every agent on the founder's login,
+    // so any agent could mint a founder seal. A seal is now only ever made by the founder's own
+    // hardware: the passkey at passkey.<zone>, verified by bin/idp-passkey-verify.mjs (#8025, #8340).
+    // The route refuses every method so an old caller learns its successor instead of a 404.
     if (url.pathname === "/seal") {
-      if (request.method === "OPTIONS") return SEAL_OPTIONS();
-      if (request.method === "POST") return handleSeal(request, env);
-      return new Response("method not allowed", { status: 405 });
+      return new Response(
+        JSON.stringify({
+          error: "retired",
+          reason: "an agent-reachable bearer could mint a founder seal",
+          successor: "founder passkey approval (passkey.<zone>, bin/idp-passkey-verify.mjs, idp#8025)",
+        }),
+        { status: 410, headers: { "content-type": "application/json" } },
+      );
     }
 
     if (url.pathname === "/webhook/telegram" && request.method === "POST") {
