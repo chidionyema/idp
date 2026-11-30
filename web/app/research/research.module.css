@@ -35,3 +35,26 @@
 .methods h3 { margin: 14px 0; }
 .methods a { display: inline-block; font-weight: 600; color: var(--accent-dk); text-decoration: underline; text-underline-offset: 4px; margin-top: 16px; padding-block: 8px; }
 @media (max-width: 760px) { .heroGrid, .evidenceGrid, .programmes, .methods { grid-template-columns: minmax(0,1fr); } .figure { max-width: 440px; margin-inline: auto; } .heroCopy h1 { font-size: clamp(3rem,11vw,5rem); } .actions > a { width: 100%; justify-content: space-between; } }
+
+/* Editorial depth: research figures and records remain explicitly non-telemetric. */
+.hero { background: radial-gradient(ellipse at 78% 42%,#162e45 0%,#0c1727 42%,#090e18 75%); }
+.lab .heroCopy h1 { letter-spacing: -.06em; text-wrap: wrap; }
+.figure { position:relative; padding:clamp(8px,2vw,28px); border:1px solid #93b0cf38; background:radial-gradient(ellipse,#1b374d 0%,#101e30 48%,#0b1422 80%); }
+.figure::before { content:""; pointer-events:none; position:absolute; inset:8px; border:1px solid #b5c7db1c; background-image:linear-gradient(#b5c7db09 1px,transparent 1px),linear-gradient(90deg,#b5c7db09 1px,transparent 1px); background-size:24px 24px; }
+.figure svg { position:relative; }
+.figure figcaption { position:relative; padding-block:10px 2px; border-top:1px solid #9fb4c63d; }
+.ring { stroke:#a9bed2; stroke-opacity:.4; }
+.orbit { stroke:#eac47e; stroke-opacity:.48; }
+.core { fill-opacity:.19; stroke-width:1.5; }
+.node { filter:drop-shadow(0 0 4px #eac47e66); }
+.evidenceGrid,.programmes { background:#cfd5d5; border-color:#cfd5d5; }
+.evidence,.programme { position:relative; }
+.evidence::before,.programme::before { content:""; position:absolute; top:0; left:0; right:0; height:2px; background:linear-gradient(90deg,#b48d50,#6286a4 45%,transparent 90%); }
+.metrics strong { color:#173247; }
+.recordMeta { color:#4c5e69; }
+.limit { background:#f2f4f3; padding:12px 14px; border-color:#b48d50; color:#43535d; }
+.methods article { border-top:2px solid #ad8a52; }
+.heroCopy a:focus-visible { outline:2px solid #eac47e; outline-offset:4px; }
+@media(max-width:760px) { .figure { width:100%; } .heroCopy h1 { font-size:clamp(2.65rem,10vw,5rem); } .actions > a { min-width:0; gap:12px; white-space:normal; } }
+
+.lab .heroCopy h1 > span { display:block; }

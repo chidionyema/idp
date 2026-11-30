@@ -24,7 +24,7 @@ export default function ResearchPage() {
       <div className={`mi-shell ${styles.heroGrid}`}>
         <div className={styles.heroCopy}>
           <span className="mi-eyebrow">MERIDIAN / RESEARCH LABORATORY</span>
-          <h1 id="research-title">Intelligence<br/>is an <em>open</em><br/>question.</h1>
+          <h1 id="research-title" aria-label="Intelligence is an open question."><span>Intelligence</span><span>is an <em>open</em></span><span>question.</span></h1>
           <p>We investigate how intelligence can accumulate, compose and act under real constraints. Our work connects mathematics with software engineering, from a hypothesis to a falsifiable experiment.</p>
           <div className={styles.actions}><a className="mi-button mi-button-gold" href="#programmes">Research programmes <span aria-hidden="true">&#8595;</span></a><Link className="mi-button mi-button-outline" href="/consulting">Work with the lab <span aria-hidden="true">&#8594;</span></Link></div>
         </div>

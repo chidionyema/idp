@@ -11,3 +11,33 @@
 @media (hover:hover) { .mi-service-card:hover, .mi-qa-source:hover { box-shadow: 0 8px 24px #0d0d0a0b; } }
 @media (max-width: 600px) { .mi-interior :is(.mi-page-hero-bottom,.mi-split-heading,.mi-close-bottom) { min-width: 0; } .mi-interior .mi-button { max-width: 100%; white-space: normal; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .mi-service-card, .mi-venture, .mi-qa-source, .mi-button, .mi-nav-cta { transition: none; } }
+
+/* Meridian launch refinement: a coherent, restrained scientific visual language. */
+.mi-hero { background: radial-gradient(ellipse at 78% 42%,#142c43 0%,#0c1727 36%,#090e18 70%); }
+.mi-hero .mi-hero-title { font-size: clamp(2.3rem,7.05vw,7.7rem); line-height: .96; letter-spacing: -.055em; text-wrap: wrap; }
+.mi-hero-overline { line-height: 1.7; }
+.mi-hero-outline { color: #d7e2e9; -webkit-text-stroke: 0; font-weight: 500; }
+.mi-hero-art { isolation: isolate; }
+.mi-hero-art::after { content: ""; position: absolute; inset: 9% 0; pointer-events: none; background: repeating-conic-gradient(from 15deg at 50% 50%, transparent 0deg 14.7deg, #aac3dd25 14.7deg 15deg); mask-image: radial-gradient(circle,transparent 0 41%,#000 42% 48%,transparent 49%); }
+.mi-orbit-outer { border-color: #9ab8d56b; }
+.mi-orbit-mid { border-color: #eac47e73; }
+.mi-orbit-inner { border-color: #9ab8d580; box-shadow: inset 0 0 50px #4888b21a; }
+.mi-orbit-axis { height: 37%; border-color: #98c4e87a; }
+.mi-orbit-axis-b { border-color: #eac47e8c; }
+.mi-orbit-center { background: radial-gradient(circle at 40% 35%,#eac47e22,#152e44 55%,#09121e); border-color:#eac47e90; box-shadow:0 0 80px #61a0d333,inset 0 0 32px #eac47e17; }
+.mi-art-label { line-height:1.6; max-width:100%; }
+.mi-service-card { position: relative; overflow: hidden; border-color:#cfd6d8; }
+.mi-service-card::before { content:""; position:absolute; inset:0 0 auto; height:2px; background:linear-gradient(90deg,#ae8747,#597e9b,transparent 75%); }
+.mi-service-card h3 { text-wrap: balance; }
+.mi-service-card p { color:#485966; font-size: .94rem; }
+.mi-lab-board { background: linear-gradient(155deg,#142a40,#0b1727 70%); border-color:#567086; }
+.mi-venture { border:1px solid #64748b44; }
+.mi-venture-mark { opacity:.28; }
+.mi-close h2 { text-wrap:balance; }
+.mi-button:focus-visible,.mi-text-action:focus-visible,.mi-interior a:focus-visible { outline:2px solid #b07a26; outline-offset:4px; }
+.mi-hero .mi-button:focus-visible,.mi-lab .mi-button:focus-visible,.mi-close .mi-button:focus-visible { outline-color:#eac47e; }
+@media(min-width:851px) { .mi-hero-composition { min-height: clamp(510px,52vw,680px); padding-block:48px 64px; } .mi-hero-art { height:clamp(360px,46vw,580px); transform:none; } }
+@media(max-width:850px) { .mi-hero .mi-hero-title { font-size:clamp(2.2rem,10vw,5.75rem); } .mi-hero-composition { padding-top:56px; } }
+@media(max-width:620px) { .mi-hero .mi-hero-title { font-size:clamp(2rem,9.5vw,3.7rem); white-space:normal; } .mi-hero-composition { padding-top:40px; } .mi-hero-actions > .mi-button { width:100%; min-width:0; white-space:normal; gap:12px; } .mi-hero-art { height:clamp(220px,66vw,320px); } .mi-art-label { font-size:8px; } .mi-close h2 { font-size:clamp(2.4rem,10.2vw,4.5rem); } }
+@media(prefers-reduced-motion:reduce) { .mi-orbit,.mi-service-card,.mi-button { animation:none!important; transition:none!important; } .mi-button:hover,.mi-service-card:hover { transform:none; } }
+@media(forced-colors:active) { .mi-hero-outline { color:CanvasText; } }
