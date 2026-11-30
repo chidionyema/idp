@@ -7,8 +7,19 @@ atomically. Doctrine: UNKNOWN over green -- any fetch/parse failure marks the
 feed with "ok": false and the reason; surfaces must render UNKNOWN when the
 feed is missing, malformed, or older than their max-age. Never fabricates.
 
+v2 schema adds two projections on top of v1:
+  - engine:   deeper Greenlane truth (seq, pending lanes, verifying states,
+              batch history outcomes) straight from state.json.
+  - agents:   meta-level presence. CLAIM/RELEASE comment lines on repo issues
+              are the only agent signal the estate already emits; we poll
+              /issues/comments at a decoupled cadence and project per-agent
+              presence (LIVE/STALE/GONE) off the heartbeat each agent stamps.
+              The estate's own claim-lapse law is 15 minutes, so LIVE means a
+              heartbeat within 900s. Malformed claim lines are skipped and
+              counted -- never silently dropped, never fabricated.
+
 Usage:
-  estate-pulse poll [--interval SECONDS] [--once] [--out PATH]
+  estate-pulse poll [--interval SECONDS] [--claims-interval SECONDS] [--once] [--out PATH]
   estate-pulse verdict [--file PATH] [--max-age SECONDS]   (exit 0 LIVE, 1 STALE, 2 UNKNOWN)
 
 Zero dependencies beyond Python 3.9+ stdlib. The feed file is volatile and
@@ -20,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -31,9 +43,20 @@ API = "https://api.github.com"
 REPO = "chidionyema/idp"
 STATE_PATH = "state.json"
 STATE_REF = "refs/greenlane/state"
-SCHEMA = "estate-pulse.v1"
+SCHEMA = "estate-pulse.v2"
 
 LANE_STATUSES = ("pending", "red", "testing", "conflict")
+
+# Estate claim-lapse law: a claim heartbeat older than 15 minutes is lapsed
+# (greenlane lane reason: "heartbeat is N m old (lapse is 15m)").
+AGENT_LIVE_S = 900.0
+AGENT_STALE_S = 3600.0
+
+CLAIM_RE = re.compile(
+    r"^CLAIM\s+agent=(?P<agent>\S+)\s+model=(?P<model>\S+)\s+paths=(?P<paths>\S+)\s+heartbeat=(?P<heartbeat>\S+)\s*$"
+)
+RELEASE_RE = re.compile(r"^RELEASE\s+agent=(?P<agent>\S+)(?:\s+paths=\S+)?\s*$")
+ISSUE_NUM_RE = re.compile(r"/issues/(?P<num>\d+)$")
 
 
 def _utcnow() -> str:
@@ -68,7 +91,209 @@ def fetch_state(token: str | None = None, timeout: float = 20.0) -> tuple[dict |
     return state, ""
 
 
-def build_pulse(state: dict) -> dict:
+def fetch_claim_comments(token: str | None = None, timeout: float = 20.0, pages: int = 3) -> tuple[list | None, str]:
+    """Bounded GET of recent issue comments (the CLAIM/RELEASE carriers).
+
+    Uses the repo-wide issues/comments endpoint sorted by updated desc so one
+    call sees every claim issue. Bounded to `pages` pages of 100; when the
+    bound cuts the stream short we say so in the projection's warning rather
+    than fabricating completeness.
+    """
+    comments: list = []
+    truncated = False
+    for page in range(1, pages + 1):
+        url = (
+            f"{API}/repos/{REPO}/issues/comments"
+            f"?sort=updated&direction=desc&per_page=100&page={page}"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "estate-pulse/0.1"})
+        if token:
+            req.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - fixed https URL
+                body = r.read(4_000_000)
+        except urllib.error.HTTPError as e:
+            if comments:
+                truncated = True
+                break
+            return None, f"HTTP {e.code} from GitHub API"
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if comments:
+                truncated = True
+                break
+            return None, f"fetch failed: {type(e).__name__}: {e}"
+        try:
+            batch = json.loads(body)
+        except ValueError:
+            return None, "comments payload is not valid JSON"
+        if not isinstance(batch, list):
+            return None, "comments payload is not a list"
+        comments.extend(batch)
+        if len(batch) < 100:
+            break
+    else:
+        truncated = True
+    if truncated:
+        return comments, "comment pages truncated at bounded fetch"
+    return comments, ""
+
+
+def parse_claim_events(comments: list) -> tuple[dict, int]:
+    """Reduce raw issue comments to the latest event per agent.
+
+    Returns (events, malformed) where events maps agent -> {agent, model,
+    paths, heartbeat, event ("CLAIM"|"RELEASE"), issue, commented_at} and
+    malformed counts CLAIM/RELEASE-looking lines that did not parse. Latest
+    comment per agent wins; a RELEASE after a CLAIM closes the claim.
+    """
+    events: dict = {}
+    malformed = 0
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        body = comment.get("body")
+        if not isinstance(body, str):
+            continue
+        commented_at = comment.get("updated_at") or comment.get("created_at") or ""
+        m = ISSUE_NUM_RE.search(comment.get("issue_url") or "")
+        issue = int(m.group("num")) if m else None
+        for line in body.splitlines():
+            line = line.strip()
+            if not (line.startswith("CLAIM ") or line.startswith("RELEASE ")):
+                continue
+            cm = CLAIM_RE.match(line)
+            rm = RELEASE_RE.match(line)
+            if cm:
+                agent = cm.group("agent")
+                event = {
+                    "agent": agent,
+                    "model": cm.group("model"),
+                    "paths": [p for p in cm.group("paths").split(",") if p],
+                    "heartbeat": cm.group("heartbeat"),
+                    "event": "CLAIM",
+                    "issue": issue,
+                    "commented_at": commented_at,
+                }
+            elif rm:
+                agent = rm.group("agent")
+                event = {
+                    "agent": agent,
+                    "model": None,
+                    "paths": [],
+                    "heartbeat": None,
+                    "event": "RELEASE",
+                    "issue": issue,
+                    "commented_at": commented_at,
+                }
+            else:
+                malformed += 1
+                continue
+            prev = events.get(agent)
+            if prev is None or str(commented_at) >= str(prev.get("commented_at") or ""):
+                events[agent] = event
+    return events, malformed
+
+
+def agent_presence(heartbeat: str | None, event: str, now: datetime) -> tuple[str, float | None]:
+    """Ladder: LIVE <= 900s (the estate's 15m lapse law), STALE <= 3600s, else
+    GONE. A RELEASE is always GONE -- the agent said so itself. An unparseable
+    heartbeat is UNKNOWN, never guessed."""
+    if event == "RELEASE":
+        return "GONE", None
+    try:
+        ts = datetime.strptime(heartbeat or "", "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return "UNKNOWN", None
+    age = max(0.0, (now - ts).total_seconds())
+    if age <= AGENT_LIVE_S:
+        return "LIVE", age
+    if age <= AGENT_STALE_S:
+        return "STALE", age
+    return "GONE", age
+
+
+def build_agents_projection(comments: list | None, fetch_err: str, now: datetime | None = None) -> dict:
+    """Meta-level agent block for the feed. Honest when there is no data."""
+    now = now or datetime.now(timezone.utc)
+    if comments is None:
+        return {
+            "available": False,
+            "reason": fetch_err or "claim comments not fetched",
+            "agents": [],
+            "malformed": 0,
+        }
+    events, malformed = parse_claim_events(comments)
+    agents = []
+    for agent in sorted(events):
+        ev = events[agent]
+        presence, age = agent_presence(ev.get("heartbeat"), ev["event"], now)
+        agents.append(
+            {
+                "agent": agent,
+                "model": ev.get("model"),
+                "presence": presence,
+                "heartbeat": ev.get("heartbeat"),
+                "age_seconds": age,
+                "event": ev["event"],
+                "paths": ev.get("paths") or [],
+                "issue": ev.get("issue"),
+            }
+        )
+    projection = {
+        "available": True,
+        "agents": agents,
+        "malformed": malformed,
+        "live_s": AGENT_LIVE_S,
+        "stale_s": AGENT_STALE_S,
+    }
+    if fetch_err:
+        projection["warning"] = fetch_err
+    return projection
+
+
+def build_engine(state: dict) -> dict:
+    """Deeper Greenlane truth: pending lanes, verifying states, batch outcomes."""
+    lanes = state.get("lanes") or {}
+    pending = []
+    for name, lane in lanes.items():
+        if not isinstance(lane, dict) or lane.get("status") != "pending":
+            continue
+        pending.append(
+            {
+                "lane": name,
+                "head": str(lane.get("head", ""))[:12],
+                "seq": lane.get("seq"),
+                "reason": str(lane.get("reason", ""))[:300],
+            }
+        )
+    pending.sort(key=lambda p: (p.get("seq") or 0), reverse=True)
+
+    verifying_states: dict = {}
+    verifying = state.get("verifying") or {}
+    if isinstance(verifying, dict):
+        for entry in verifying.values():
+            if isinstance(entry, dict):
+                s = str(entry.get("state") or "unknown")
+                verifying_states[s] = verifying_states.get(s, 0) + 1
+
+    outcomes: dict = {}
+    history = state.get("history") or []
+    if isinstance(history, list):
+        for batch in history:
+            if isinstance(batch, dict):
+                o = str(batch.get("outcome") or "unknown")
+                outcomes[o] = outcomes.get(o, 0) + 1
+
+    return {
+        "seq": state.get("seq"),
+        "pending": pending[:12],
+        "pending_total": len(pending),
+        "verifying_states": verifying_states,
+        "batch_outcomes": outcomes,
+    }
+
+
+def build_pulse(state: dict, agents: dict | None = None) -> dict:
     """Project the engine state into the surface contract. Pure function -- testable."""
     lanes = state.get("lanes") or {}
     by_status: dict[str, int] = {}
@@ -96,7 +321,7 @@ def build_pulse(state: dict) -> dict:
     for key in ("candidates", "conflicts", "verifying", "landed", "retired", "timed", "queued"):
         v = state.get(key)
         counters[key] = len(v) if hasattr(v, "__len__") else (v if isinstance(v, int) else None)
-    return {
+    pulse = {
         "schema": SCHEMA,
         "generated_at": _utcnow(),
         "ok": True,
@@ -110,7 +335,11 @@ def build_pulse(state: dict) -> dict:
         "top_pending_reasons": dict(
             sorted(reasons.items(), key=lambda kv: kv[1], reverse=True)[:8]
         ),
+        "engine": build_engine(state),
     }
+    if agents is not None:
+        pulse["agents"] = agents
+    return pulse
 
 
 def write_atomic(path: str, payload: dict) -> None:
@@ -141,14 +370,34 @@ def failure_pulse(reason: str) -> dict:
         "lanes": {"active": None, "by_status": {}, "red": []},
         "counters": {},
         "top_pending_reasons": {},
+        "engine": {"seq": None, "pending": [], "pending_total": 0, "verifying_states": {}, "batch_outcomes": {}},
+        "agents": {"available": False, "reason": f"feed failure: {reason}", "agents": [], "malformed": 0},
     }
 
 
 def poll(args: argparse.Namespace) -> int:
     token = os.environ.get("GH_TOKEN") or None
+    last_claims_fetch = 0.0
+    cached_comments: list | None = None
+    cached_claims_err = "claim comments not fetched yet"
     while True:
+        # Decoupled cadence: the comments endpoint costs ~1 call per
+        # claims-interval (~12/h at 300s) on top of the ~40/h state poll, so
+        # both fit the 60/h unauthenticated budget. GH_TOKEN raises the ceiling.
+        now_mono = time.monotonic()
+        if cached_comments is None or now_mono - last_claims_fetch >= args.claims_interval:
+            comments, cerr = fetch_claim_comments(token)
+            if comments is not None:
+                cached_comments = comments
+                cached_claims_err = cerr
+            else:
+                cached_claims_err = cerr or "claim comments fetch failed"
+            last_claims_fetch = now_mono
         state, err = fetch_state(token)
-        payload = build_pulse(state) if state is not None else failure_pulse(err)
+        if state is not None:
+            payload = build_pulse(state, build_agents_projection(cached_comments, cached_claims_err))
+        else:
+            payload = failure_pulse(err)
         try:
             write_atomic(args.out, payload)
         except OSError as e:
@@ -195,6 +444,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("poll", help="poll the state ref and write pulse.json")
     p.add_argument("--interval", type=float, default=90.0, help="seconds between polls (default 90; unauthenticated GitHub API allows ~60 req/h per IP)")
+    p.add_argument("--claims-interval", type=float, default=300.0, help="seconds between agent-claims polls (default 300; ~12 req/h)")
     p.add_argument("--once", action="store_true", help="single poll then exit (0=LIVE, 1=UNKNOWN)")
     p.add_argument("--out", default="estate-pulse.json", help="feed path (default ./estate-pulse.json)")
     v = sub.add_parser("verdict", help="print LIVE/STALE/UNKNOWN for a feed file")
