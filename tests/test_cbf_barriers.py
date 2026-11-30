@@ -21,6 +21,8 @@ check_cbf1_billing_isolation = _MOD.check_cbf1_billing_isolation
 check_cbf2_cockpit_bulkhead = _MOD.check_cbf2_cockpit_bulkhead
 check_cbf3_disk_quota = _MOD.check_cbf3_disk_quota
 check_cbf4_non_proxy_settlement = _MOD.check_cbf4_non_proxy_settlement
+check_cbf5_no_hardcoded_policy = _MOD.check_cbf5_no_hardcoded_policy
+check_cbf6_zero_spof_and_route_truth = _MOD.check_cbf6_zero_spof_and_route_truth
 enforce_ring_buffer = _MOD.enforce_ring_buffer
 run_selftest = _MOD.run_selftest
 
@@ -184,10 +186,97 @@ def test_cbf4_refuses_proxy_green_and_admits_direct_target() -> None:
     assert good_direct.status == "SAFE"
 
 
+def test_cbf5_refuses_hardcoded_literals_and_admits_policy_config() -> None:
+    bad = check_cbf5_no_hardcoded_policy(
+        {
+            "platform/orchestrator/run.py": [
+                'HOME = "/Users/alice/Documents/code/idp"',
+                'MODEL = "deepseek-flash"',
+                'URL = "http://127.0.0.1:4200/v1"',
+            ]
+        }
+    )
+    rules = {v.rule for v in bad.violations}
+    assert bad.status == "BREACH"
+    assert "CBF_HARDCODED_PERSONAL_PATH" in rules
+    assert "CBF_HARDCODED_MODEL_LITERAL" in rules
+    assert "CBF_HARDCODED_LOCAL_PORT" in rules
+
+    good = check_cbf5_no_hardcoded_policy(
+        {
+            "platform/orchestrator/run.py": [
+                'root = Path.home() / "Documents" / "code" / "idp"',
+                'url = os.environ.get("ROUTER_URL", "http://127.0.0.1:4200")',
+            ]
+        }
+    )
+    assert good.status == "SAFE"
+
+
+def test_cbf6_refuses_spof_unbound_525_door_and_dof_drift(tmp_path: Path) -> None:
+    (tmp_path / "platform" / "ladder").mkdir(parents=True)
+    (tmp_path / "platform" / "deploy").mkdir(parents=True)
+    (tmp_path / "platform" / "estate-live-state").mkdir(parents=True)
+    (tmp_path / "catalog").mkdir(parents=True)
+    (tmp_path / "platform" / "estate-live-state" / "wrangler.toml").write_text(
+        'name = "estate-live-state"\n[[routes]]\npattern = "live.example.test/*"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "platform" / "deploy" / "targets.json").write_text(
+        json.dumps(
+            {
+                "cloudflare_workers": [
+                    {
+                        "name": "estate-live-state",
+                        "dir": "platform/estate-live-state",
+                        "url": "https://live.example.test",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "catalog" / "dof-registry.json").write_text(
+        json.dumps(
+            {"components": {"estate-doors": {"repairScope": ["bin/idp-oke-*"]}}}
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "platform" / "ladder" / "critical-lanes.json").write_text(
+        json.dumps(
+            {
+                "zone_default": "mumchimp.com",
+                "services": [
+                    {
+                        "service": "estate-doors",
+                        "legs": [
+                            {
+                                "name": "unbound",
+                                "provider": "cloudflare",
+                                "role": "primary",
+                                "state": "active",
+                                "url": "https://unbound.{zone}/health",
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad = check_cbf6_zero_spof_and_route_truth(tmp_path, strict_dof_scope=True)
+    rules = {v.rule for v in bad.violations}
+    assert bad.status == "BREACH"
+    assert "CBF_ZERO_SPOF_RETIRED_ZONE" in rules
+    assert "CBF_ZERO_SPOF_SINGLE_PROVIDER" in rules
+    assert "CBF_ROUTE_TRUTH_UNBOUND_HOST" in rules
+    assert "CBF_DOF_REPAIR_SCOPE_DRIFT" in rules
+
+
 def test_selftest_and_optimus_cli() -> None:
     ok, notes = run_selftest()
     assert ok is True, notes
-    assert len(notes) == 8
+    assert len(notes) == 12
 
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), "--optimus"],
