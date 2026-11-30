@@ -237,6 +237,22 @@ touched() {
   for p in "$@"; do printf '%s\n' "$changed" | grep -q "^$p" && return 0; done
   return 1
 }
+# The landing gate judges exactly what main judges (founder 2026-11-30: main must never go red,
+# however many agents land in parallel). A queue/** ref is the candidate that BECOMES main, so it
+# never runs a diff-scoped subset. Measured: queue/b6565 ran with IDP_CI_BASE=origin/main, its
+# rust rung said "no Rust change against origin/main" and passed; main then ran the full sweep on
+# the IDENTICAL tree (209524ab) and went red on three Rust crates nobody had touched (#8864). A
+# scoped gate is a strictly smaller check set than main's, so any latent break reaches main first.
+# Scoping stays for lanes and pull requests, which only advise.
+case "${GITHUB_REF:-}" in
+  refs/heads/queue/*)
+    if [ -n "${IDP_CI_BASE:-}" ]; then
+      say "info  queue ref ${GITHUB_REF#refs/heads/}: IDP_CI_BASE=${IDP_CI_BASE} ignored -- the landing gate runs main's full sweep"
+      IDP_CI_BASE=""
+    fi
+    ;;
+esac
+if [ "${IDP_CI_PRINT_SCOPE:-0}" = 1 ]; then printf 'scope=%s\n' "${IDP_CI_BASE:-FULL}"; exit 0; fi
 # crew#584 CP-C (founder playbook Phase 2): IDP_CI_FAST=1 is the fast gate -- rungs 1, 1b, 1c and
 # ruff, under 60 s, no docker/conftest/helm. .github/workflows/fast-gate.yml runs it and every
 # heavy job (offline-gate, bdd, image builds, the drills) needs it green first.
