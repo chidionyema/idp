@@ -1,6 +1,7 @@
 """crew#227 CP4 (KINI spec 4.4): SPIRE runs on the estate cluster through Flux, not through a hand on a Mac.
 Rung 2 properties over the manifests, rung 4 for the Kyverno refusal the chaos-mesh row already paid for:
-  1. clusters/oke/platform.yaml carries a `spire` row that waits on the HelmRelease;
+  1. every Flux row that reconciles ./platform/spire waits on the HelmRelease, and with no row
+     platform/infra-budget.yaml records the directory as declared-only `reserved` (ADR 0048);
   2. the HelmRelease pins chart and version and reads its values from the one values.yaml through the
      generated ConfigMap (a value written twice drifts);
   3. SVIDs are short-lived (1h) and every pod is enrolled automatically (ClusterSPIFFEID default);
@@ -34,17 +35,87 @@ def _one(docs, kind, name):
     return hits[0]
 
 
+def spire_row_problems(cluster_docs, budget) -> list[str]:
+    """Why the estate's SPIRE rows disagree with what it declares, or [] when they agree.
+
+    c96359f4b1 (2026-09-26) cut the OKE Flux rows from ~80 to 7 and dropped the `spire` row,
+    and ADR 0048 then recorded platform/spire as declared-only, decision `reserved`. The old
+    test still demanded the row in clusters/oke/platform.yaml, so it went red for every lane
+    that touched platform/spire, whatever the lane did (idp#8876).
+
+    Both states are judged, so neither one passes by omission:
+      - every Flux row that reconciles ./platform/spire, in any cluster tree, waits on the
+        HelmRelease and does not set `wait` (Flux would ignore the health check and wait on
+        every object instead; bin/idp-flux-wait-brake, incident 2026-09-10);
+      - with no such row, platform/infra-budget.yaml must say platform/spire is declared-only
+        on purpose (`reserved`), never just absent.
+    """
+    rows = [
+        d
+        for d in cluster_docs
+        if d.get("kind") == "Kustomization"
+        and (d.get("spec") or {}).get("path") == "./platform/spire"
+    ]
+    problems = []
+    for ks in rows:
+        name = ks["metadata"]["name"]
+        if "wait" in ks["spec"]:
+            problems.append(f"row {name} sets wait, so Flux drops its health check")
+        hc = {
+            (h.get("kind"), h.get("name"), h.get("namespace"))
+            for h in ks["spec"].get("healthChecks") or []
+        }
+        if hc != {("HelmRelease", "spire", "spire-mgmt")}:
+            problems.append(f"row {name} does not wait on HelmRelease spire-mgmt/spire")
+    if not rows:
+        entry = [
+            d
+            for d in (budget or {}).get("orphans") or []
+            if d.get("path") == "platform/spire"
+        ]
+        if [e.get("decision") for e in entry] != ["reserved"]:
+            problems.append(
+                "no Flux row reconciles ./platform/spire and platform/infra-budget.yaml does "
+                "not record it as declared-only `reserved` (ADR 0048)"
+            )
+    return problems
+
+
+def _cluster_docs():
+    return [d for p in sorted(ROOT.glob("clusters/*/**/*.yaml")) for d in _docs(p)]
+
+
+def _row(**spec):
+    return {"kind": "Kustomization", "metadata": {"name": "spire"}, "spec": spec}
+
+
+GOOD_ROW = _row(
+    path="./platform/spire",
+    healthChecks=[{"kind": "HelmRelease", "name": "spire", "namespace": "spire-mgmt"}],
+)
+RESERVED = {"orphans": [{"path": "platform/spire", "decision": "reserved"}]}
+
+
 def test_spire_row_waits_on_the_helmrelease():
-    ks = _one(_docs(ROOT / "clusters/oke/platform.yaml"), "Kustomization", "spire")
-    # The HelmRelease below is what this row waits on. `wait: true` is not a second way of
-    # saying that -- Flux treats the two as mutually exclusive and wait wins, which would
-    # throw this health check away and wait on every object under ./platform/spire instead
-    # (bin/idp-flux-wait-brake, incident 2026-09-10).
-    assert ks["spec"]["path"] == "./platform/spire" and "wait" not in ks["spec"]
-    hc = ks["spec"]["healthChecks"]
-    assert {(h["kind"], h["name"], h["namespace"]) for h in hc} == {
-        ("HelmRelease", "spire", "spire-mgmt")
-    }
+    """The live tree and the admission list agree on SPIRE, whichever state they are in."""
+    budget = yaml.safe_load((ROOT / "platform/infra-budget.yaml").read_text())
+    assert spire_row_problems(_cluster_docs(), budget) == []
+
+
+def test_the_spire_judge_refuses_each_disagreement_it_exists_to_catch():
+    assert spire_row_problems([GOOD_ROW], {}) == []
+    assert spire_row_problems([], RESERVED) == []
+    waits = _row(**{**GOOD_ROW["spec"], "wait": True})
+    assert spire_row_problems([waits], {}) == [
+        "row spire sets wait, so Flux drops its health check"
+    ]
+    blind = _row(path="./platform/spire")
+    assert spire_row_problems([blind], {}) == [
+        "row spire does not wait on HelmRelease spire-mgmt/spire"
+    ]
+    cut = {"orphans": [{"path": "platform/spire", "decision": "cut"}]}
+    for budget in ({}, cut):
+        assert len(spire_row_problems([], budget)) == 1
 
 
 def test_helmrelease_is_pinned_and_reads_the_one_values_file():
