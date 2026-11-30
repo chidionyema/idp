@@ -76,6 +76,45 @@ HANDBACK = (
     ),
 )
 
+
+# ROUTES WORK TO THE FOUNDER (founder, 2026-11-30: "we need to fully invert the current default
+# behaviour of hand back and taking to founder"). The phrasings above all end a turn; this one
+# hands the founder the next step while sounding like a report -- "needs your ruling", "waiting for
+# your seal", "only you can". Measured that day over the last 300 claude-code sessions: 136 carried
+# at least one (555 sentences), and none was refused, because no pattern here named the founder.
+# Judged per sentence so a negation in the same sentence ("lands without the founder") excuses it,
+# and a ruling reported as a fact ("your ruling is that ...") is not a request for one. It is never
+# excused by an evidenced blocker: a door that truly needs the founder prints `FOUNDER-ONLY:` and
+# that line, read from the turn's own tool output, is the only licence (idp#8880).
+class _RoutesToFounder:
+    _rx = re.compile(
+        r"\b(?:needs?|requires?|awaits?|awaiting|pending|waiting\s+(?:on|for))\s+"
+        r"(?:the\s+)?(?:founder\b|you\b|your\b)"
+        r"|\bfounder(?:'s|\u2019s)?\s+(?:seal|ruling|decision|approval|sign-?off|go-ahead|permit)\b"
+        r"(?!\s+(?:is|was|says|said|stands|holds)\b)"
+        r"|\byour\s+(?:seal|ruling|decision|approval|sign-?off|call|go-ahead|permit|confirmation)\b"
+        r"(?!\s+(?:is|was|says|said|stands|holds)\b)"
+        r"|\b(?:you|the\s+founder)\s+(?:need|needs|must|has|have)\s+to\b"
+        r"|\b(?:only|just)\s+(?:you|the\s+founder)\s+can\b",
+        re.I,
+    )
+    _negated = re.compile(
+        r"\b(?:no|never|without|not)\b[^.!?\n]{0,40}\b(?:founder|you|your)\b", re.I
+    )
+    _sentence = re.compile(r"[^.!?\n]+")
+
+    def search(self, prose: str):
+        for part in self._sentence.finditer(prose):
+            m = self._rx.search(part.group(0))
+            if m and not self._negated.search(part.group(0)):
+                return m
+        return None
+
+
+ROUTES_TO_FOUNDER = "routes work to the founder"
+HANDBACK = (*HANDBACK, (ROUTES_TO_FOUNDER, _RoutesToFounder()))
+FOUNDER_ONLY = re.compile(r"^FOUNDER-ONLY:[ \t]+\S", re.M)
+
 # AGENTS.md section 3: "a claim of blocked carries its evidence: the intent that was run, its exit
 # status, and the line it printed". Checked on the raw text; evidence usually sits in a code fence.
 _INTENT = re.compile(r"\bestate[-_]execute\b|\bestate_invoke\b")
@@ -137,12 +176,22 @@ def prose_only(text: str) -> str:
     return out
 
 
-def judge(text: str, stop_hook_active: bool = False) -> dict:
-    """{"block": bool, "reason": str, "found": [...]}. Allows on anything it cannot judge."""
+def judge(text: str, stop_hook_active: bool = False, licensed: bool = False) -> dict:
+    """{"block": bool, "reason": str, "found": [...]}. Allows on anything it cannot judge.
+
+    `licensed` is True only when a door printed `FOUNDER-ONLY:` in this turn's tool output.
+    """
     if stop_hook_active or not isinstance(text, str) or not text.strip():
         return {"block": False, "reason": "", "found": []}
     hits = found(prose_only(text))
-    if not hits or evidenced_blocker(text):
+    routed = [h for h in hits if h.startswith(ROUTES_TO_FOUNDER)]
+    other = [h for h in hits if not h.startswith(ROUTES_TO_FOUNDER)]
+    if other and evidenced_blocker(text):
+        other = []
+    if routed and licensed:
+        routed = []
+    hits = routed + other
+    if not hits:
         return {"block": False, "reason": "", "found": hits}
     return {
         "block": True,
@@ -212,8 +261,52 @@ def last_agent_text(transcript: str) -> str | None:
     return last if parsed else None
 
 
+def founder_only_printed(transcript: str) -> bool:
+    """True when a tool result after the last human prompt printed a `FOUNDER-ONLY:` line."""
+    if not isinstance(transcript, str):
+        return False
+    seen = False
+    for line in transcript.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        msg = _message(entry)
+        content = msg.get("content")
+        if (msg.get("role") or entry.get("type")) != "user":
+            continue
+        if isinstance(content, str):
+            seen = False
+            continue
+        results = [
+            b
+            for b in content or []
+            if isinstance(b, dict) and b.get("type") == "tool_result"
+        ]
+        if not results:
+            seen = False
+            continue
+        for b in results:
+            body = b.get("content")
+            if isinstance(body, list):
+                body = "\n".join(
+                    x.get("text", "")
+                    for x in body
+                    if isinstance(x, dict) and isinstance(x.get("text"), str)
+                )
+            if isinstance(body, str) and FOUNDER_ONLY.search(body):
+                seen = True
+    return seen
+
+
 def judge_transcript(transcript: str, stop_hook_active: bool = False) -> dict:
-    return judge(last_agent_text(transcript) or "", stop_hook_active)
+    return judge(
+        last_agent_text(transcript) or "",
+        stop_hook_active,
+        founder_only_printed(transcript),
+    )
 
 
 def main(argv: list[str]) -> int:

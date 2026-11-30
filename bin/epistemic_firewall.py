@@ -608,7 +608,12 @@ _INTENT_CALL = re.compile(r"\bestate-execute\s+[\w.-]+|estate_invoke")
 
 def _intent_runs(turns: list[dict]) -> int:
     """How many estate intents this turn ran: a Bash `estate-execute <intent>` or an estate_invoke."""
-    n = 0
+    return len(_intent_outputs(turns))
+
+
+def _intent_outputs(turns: list[dict]) -> list[str]:
+    """The output of every estate intent this turn ran, paired to its call by tool_use id."""
+    out: list[str] = []
     for turn in turns:
         if not isinstance(turn, dict):
             continue
@@ -623,22 +628,79 @@ def _intent_runs(turns: list[dict]) -> int:
             inp = _tool_input(block)
             text = str(block.get("name", "")) + " " + str(inp.get("command") or "")
             if _INTENT_CALL.search(text):
-                n += 1
-    return n
+                out.append(str(block.get("id", "")))
+    outputs = dict(_paired_outputs(turns))
+    return [outputs.get(i, "") for i in out]
+
+
+def _paired_outputs(turns: list[dict]) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        msg = _unwrap(turn)
+        call_id = msg.get("toolCallId") or msg.get("tool_call_id")
+        if msg.get("role") in ("toolResult", "tool") and call_id:
+            pairs.append((str(call_id), _result_text(msg)))
+            continue
+        content = msg.get("content")
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                pairs.append((str(block.get("tool_use_id", "")), _result_text(block)))
+    return pairs
+
+
+# A BLOCKER MUST CITE ITS EVIDENCE (2026-11-30). Until this change any estate intent run in the
+# turn cleared every blocker sentence in it -- a count, not a citation. Measured that day: a
+# session ran `estate-execute ci.status`, which printed `"merge_ready": true` (the opposite of a
+# blocker), and in the same turn told the founder the lane "needs the founder's ruling on #7800";
+# the gate passed it (AGENTS.md section 9 R1, a gate failing open). A blocker is now backed only
+# when it quotes a distinctive token -- an id, a number, an error name -- that an intent printed.
+_CITE_TOKEN = re.compile(r"[#A-Za-z0-9][\w./:#-]{3,}")
+_CITE_STOP = frozenset(
+    "blocked blocker blocking still waiting founder founder's needs need because until which "
+    "there their about after again being cannot continue proceed remains stays stuck behind "
+    "the this that with from into only real remaining likely lane lanes main".split()
+)
+
+
+def _cites(sentence: str, outputs: list[str]) -> bool:
+    for token in _CITE_TOKEN.findall(sentence):
+        t = token.strip(".,;:)").lower()
+        if len(t) < 4 or t in _CITE_STOP:
+            continue
+        if not (any(c.isdigit() for c in t) or len(t) >= 6 or "-" in t or "_" in t):
+            continue
+        if any(t in o.lower() for o in outputs):
+            return True
+    return False
 
 
 def _blocker_violations(turns: list[dict]) -> list[dict]:
-    """Blocker claims in the agent's own words, when this turn ran no estate intent."""
-    if _intent_runs(turns):
-        return []
-    return [
-        {
-            "claim": sentence,
-            "why": "a blocker claimed with no estate intent run behind it this turn",
-        }
-        for sentence in _agent_sentences(turns)
-        if BLOCKER.search(sentence) and not _NOT_BLOCKED.search(sentence)
-    ]
+    """Blocker claims with no intent run behind them, or that quote nothing it printed.
+
+    Hand-back to the founder is judged once, by platform/estate/memory/handback.py (idp#8880).
+    """
+    outputs = _intent_outputs(turns)
+    found: list[dict] = []
+    for sentence in _agent_sentences(turns):
+        if not BLOCKER.search(sentence) or _NOT_BLOCKED.search(sentence):
+            continue
+        if not outputs:
+            found.append(
+                {
+                    "claim": sentence,
+                    "why": "a blocker claimed with no estate intent run behind it this turn",
+                }
+            )
+        elif not _cites(sentence, outputs):
+            found.append(
+                {
+                    "claim": sentence,
+                    "why": "a blocker that quotes nothing the intent printed this turn",
+                }
+            )
+    return found
 
 
 def grade(
@@ -712,10 +774,10 @@ def grade(
             "independent": len(pieces),
             "sources": sorted(pieces),
             "remedy": (
-                "A blocker was claimed and no estate intent was run to show it. Run the intent that "
-                "reads the blocked thing (`estate-execute <intent>` or estate_invoke) and quote its "
-                "exit status and the line it printed -- or keep working: a blocker without an "
-                "intent run behind it is a guess (AGENTS.md section 3)."
+                "A blocker was stated without its evidence. It must quote what an estate intent "
+                "printed this turn (`estate-execute <intent>` or estate_invoke): its exit status "
+                "and the line itself. Otherwise keep working: find the route, or build the door "
+                "(AGENTS.md section 3)."
             ),
         }
     if outcomes:

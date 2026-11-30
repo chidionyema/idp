@@ -255,6 +255,18 @@
       "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
     },
     {
+      "name": "handback.founder_routes_admitted",
+      "measure": [
+        "python3",
+        "tests/test_handback_routes_to_founder.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of six turns that route work to the founder (needs your ruling, waiting for your seal, only you can, an evidenced blocker asking approval), how many the Stop hook's hand-back judge admits with no FOUNDER-ONLY line from a door (idp#8880)"
+    },
+    {
       "name": "brief.unclean_endings_unreported",
       "measure": [
         "python3",
