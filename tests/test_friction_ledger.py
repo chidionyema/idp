@@ -23,6 +23,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -40,7 +41,29 @@ def _door():
     # declare a volume with room and the floor is out of the way; the floor has its own suite in
     # tests/test_door_refuses_a_full_volume.py.
     module._free_mb = lambda path="/": 500_000
+    # Three more gates that are not this suite's subject, isolated the same way (2026-11-30). The
+    # plan gate (idp#7518) refused here whenever the session running the suite had declared no
+    # plan, and a door with no executor daemon refuses `no_daemon` (lane-tests: "the executor
+    # daemon is not reachable, so nothing was started") -- so these tests passed only on a Mac
+    # with a planned session and a live daemon, which then really ran `nohup ...; sleep 30`.
+    # The ledger is graded on what the door records; the plan gate and the daemon have their
+    # own suites.
+    module._plan_gate = lambda command, session_id="": None
+    # The zero-worktree spawn verdict shells out to bin/estate-zero-worktree, whose answer depends
+    # on the machine (BLIND records `refuse-spawn-blind` into this very ledger); it has its own
+    # suite (tests/test_estate_zero_worktree.py).
+    module._spawn_verdict = lambda command: (module._ZERO_ALLOW, "")
+    module._plan_ledger_write = lambda command, session_id="": None
+    module._thin_client = lambda: None
+    module._REGISTRY = _AcceptingExecutor()
     return module
+
+
+class _AcceptingExecutor:
+    """Accepts a job and runs nothing: the door's answer, without a daemon behind it."""
+
+    def submit(self, command, cwd=None, ceiling_sec=None):
+        return types.SimpleNamespace(job_id="job-friction-test")
 
 
 @pytest.fixture(name="ledger")

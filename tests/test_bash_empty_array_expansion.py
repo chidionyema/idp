@@ -63,10 +63,23 @@ class TestTheIdiomItself:
     def test_unguarded_empty_array_fails_this_is_the_falsifier(self):
         """The bug still reproduces: if it did not, this whole change proves nothing."""
         out = _run('set -u\na=()\nprintf "[%s]\\n" "${a[@]}"')
-        assert out.returncode != 0, (
-            "expected the unguarded empty expansion to fail on this bash"
-        )
-        assert "unbound variable" in out.stderr
+        ver = _run(
+            'printf "%s %s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'
+        ).stdout.split()
+        # The defect is bash < 4.4 (macOS /bin/bash 3.2.57, where the estate's scripts run);
+        # bash 4.4 made an empty "${a[@]}" legal under set -u, which is why a Linux runner
+        # (bash 5.2) passed the unguarded form and this falsifier read as a failure there
+        # (lane-tests, 2026-11-30). On each bash it asserts that bash's real behaviour.
+        if (int(ver[0]), int(ver[1])) < (4, 4):
+            assert out.returncode != 0, (
+                "expected the unguarded empty expansion to fail on this bash"
+            )
+            assert "unbound variable" in out.stderr
+        else:
+            assert out.returncode == 0 and out.stdout == "[]\n", (
+                out.returncode,
+                out.stderr,
+            )
 
     def test_guarded_empty_array_expands_to_nothing(self):
         # Count the WORDS the expansion contributes, not printf's output: `printf '[%s]'` with no

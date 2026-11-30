@@ -197,8 +197,19 @@ _CONTRACTS_INDEX = (
 # first version of this file created only `action_contracts`, so the signal insert raised
 # `sqlite3.OperationalError: no such table: fleetview_signals` on a fresh database -- the test that
 # drives a real SQLite file is what found it, and it would have found the founder instead.
+# 2026-11-30: fleetview-backend became a package (src/fleetview_backend/), and this path still
+# named src/signals.py -- every Observer load raised FileNotFoundError, and the half-made module it
+# left in sys.modules answered the next caller "has no attribute '_connect'" (test_contract_exec,
+# 12 red on lane-tests run 46456746375). signals.py has no package-relative import, so loading it
+# by path stays valid at its new home.
 _SIGNALS_MODULE = (
-    REPO / "backstage" / "plugins" / "fleetview-backend" / "src" / "signals.py"
+    REPO
+    / "backstage"
+    / "plugins"
+    / "fleetview-backend"
+    / "src"
+    / "fleetview_backend"
+    / "signals.py"
 )
 
 
@@ -220,7 +231,13 @@ def _signals_impl():
         raise Blind(f"cannot load {_SIGNALS_MODULE}")
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
-    spec.loader.exec_module(mod)
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        # A module that failed to load must not stay registered: the next caller would get the
+        # half-made module and a misleading AttributeError instead of this real cause.
+        sys.modules.pop(name, None)
+        raise
     return mod
 
 
@@ -234,7 +251,11 @@ def _migrate(con: sqlite3.Connection) -> None:
     # runs inside its own `_connect()`. Call it so the fleetview_signals table is created in the
     # same ESTATE_DB file the Observer writes, then close the scratch connection -- the DDL is
     # idempotent and file-visible, so the caller's `con` sees it immediately.
-    _signals_impl()._connect().close()
+    # signals.py's `_connect()` is now a context manager that commits and closes (its "TWO DEFECTS
+    # FIXED HERE"); `.close()` on it raised AttributeError on every migration. Entering it runs
+    # the schema; leaving it closes the scratch connection.
+    with _signals_impl()._connect():
+        pass
     con.execute(_MIGRATION)
     con.execute(_CONTRACTS_INDEX)
     con.commit()

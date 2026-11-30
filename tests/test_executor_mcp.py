@@ -276,7 +276,7 @@ def test_report_failure_never_touches_the_network_on_a_clean_exit(monkeypatch):
         "redis.from_url",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not connect")),
     )
-    ex._report_failure("job-ok", "pytest -q", "/tmp", 0, "3 passed")
+    ex._report_failure("job-ok", "pytest -q", "/tmp", 0, "3 passed")  # noqa: S108 - a cwd label in the report, nothing is written there
 
 
 def test_report_failure_fails_open_when_redis_is_unreachable():
@@ -288,11 +288,36 @@ def test_report_failure_fails_open_when_redis_is_unreachable():
     )
     try:
         start = time.monotonic()
-        ex._report_failure("job-down", "false", "/tmp", 1, "boom")
+        ex._report_failure("job-down", "false", "/tmp", 1, "boom")  # noqa: S108 - a cwd label in the report, nothing is written there
         elapsed = time.monotonic() - start
     finally:
         _restore_env("REDIS_URL", old)
     assert elapsed < 2.0
+
+
+def _resp_command_names(chunk: bytes) -> list[bytes]:
+    """The command name of every RESP array in a chunk, in order (upper-cased)."""
+    names, i = [], 0
+    while i < len(chunk) and chunk[i : i + 1] == b"*":
+        end = chunk.index(b"\r\n", i)
+        n = int(chunk[i + 1 : end])
+        i = end + 2
+        for k in range(n):
+            end = chunk.index(b"\r\n", i)
+            size = int(chunk[i + 1 : end])
+            word = chunk[end + 2 : end + 2 + size]
+            if k == 0:
+                names.append(word.upper())
+            i = end + 2 + size + 2
+    return names
+
+
+def test_resp_parser_splits_a_pipelined_handshake():
+    chunk = (
+        b"*2\r\n$5\r\nHELLO\r\n$1\r\n3\r\n"
+        b"*3\r\n$6\r\nCLIENT\r\n$19\r\nMAINT_NOTIFICATIONS\r\n$2\r\nON\r\n"
+    )
+    assert _resp_command_names(chunk) == [b"HELLO", b"CLIENT"]
 
 
 def test_report_failure_sends_a_real_xadd_over_the_wire_on_a_real_failure():
@@ -312,31 +337,37 @@ def test_report_failure_sends_a_real_xadd_over_the_wire_on_a_real_failure():
             conn, _ = srv.accept()
             conn.settimeout(2)
             buf = b""
-            # redis-py negotiates (HELLO, maybe SELECT/PING) before the real command, so this
-            # acks whatever comes first and keeps reading until XADD itself shows up on the wire.
-            for _ in range(6):
+            # redis-py negotiates (HELLO, then e.g. CLIENT MAINT_NOTIFICATIONS on redis-py 7,
+            # maybe SELECT/PING) before the real command, and PIPELINES the handshake: several
+            # commands arrive in one chunk. Each gets its own reply, or the client waits for the
+            # missing one and this test reads a handshake with no XADD in it (lane-tests,
+            # 2026-11-30: "assert b'XADD' in b'*2..HELLO..*5..CLIENT..MAINT_NOTIFICATIONS'").
+            for _ in range(12):
                 chunk = conn.recv(65536)
                 if not chunk:
                     break
                 buf += chunk
-                if b"XADD" in chunk:
-                    conn.sendall(b"$15\r\n1700000000-0\r\n")
+                names = _resp_command_names(chunk)
+                for name in names:
+                    if name == b"XADD":
+                        conn.sendall(b"$15\r\n1700000000-0\r\n")
+                    elif name == b"HELLO":
+                        # A real (if minimal) RESP3 HELLO reply, so the handshake succeeds and
+                        # redis-py goes on to send the command this test cares about.
+                        conn.sendall(
+                            b"%7\r\n"
+                            b"$6\r\nserver\r\n$5\r\nredis\r\n"
+                            b"$7\r\nversion\r\n$5\r\n7.4.0\r\n"
+                            b"$5\r\nproto\r\n:3\r\n"
+                            b"$2\r\nid\r\n:1\r\n"
+                            b"$4\r\nmode\r\n$10\r\nstandalone\r\n"
+                            b"$4\r\nrole\r\n$6\r\nmaster\r\n"
+                            b"$7\r\nmodules\r\n*0\r\n"
+                        )
+                    else:
+                        conn.sendall(b"+OK\r\n")
+                if b"XADD" in names:
                     break
-                if b"HELLO" in chunk:
-                    # A real (if minimal) RESP3 HELLO reply, so redis-py's handshake succeeds and
-                    # it goes on to send the command this test actually cares about.
-                    conn.sendall(
-                        b"%7\r\n"
-                        b"$6\r\nserver\r\n$5\r\nredis\r\n"
-                        b"$7\r\nversion\r\n$5\r\n7.4.0\r\n"
-                        b"$5\r\nproto\r\n:3\r\n"
-                        b"$2\r\nid\r\n:1\r\n"
-                        b"$4\r\nmode\r\n$10\r\nstandalone\r\n"
-                        b"$4\r\nrole\r\n$6\r\nmaster\r\n"
-                        b"$7\r\nmodules\r\n*0\r\n"
-                    )
-                else:
-                    conn.sendall(b"+OK\r\n")
             captured["raw"] = buf
         except OSError:
             pass
@@ -349,7 +380,7 @@ def test_report_failure_sends_a_real_xadd_over_the_wire_on_a_real_failure():
     old = os.environ.get("REDIS_URL")
     os.environ["REDIS_URL"] = f"redis://127.0.0.1:{port}"
     try:
-        ex._report_failure("job-x", "pytest -q", "/tmp", 1, "AssertionError: boom")
+        ex._report_failure("job-x", "pytest -q", "/tmp", 1, "AssertionError: boom")  # noqa: S108 - a cwd label in the report, nothing is written there
     finally:
         _restore_env("REDIS_URL", old)
     t.join(timeout=3)
