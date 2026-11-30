@@ -17,6 +17,14 @@ v2 schema adds two projections on top of v1:
               The estate's own claim-lapse law is 15 minutes, so LIVE means a
               heartbeat within 900s. Malformed claim lines are skipped and
               counted -- never silently dropped, never fabricated.
+  - topology: the estate as a flow -- work counts per stage (candidates,
+              pending, testing, red, verifying, landed) and blocked lanes
+              bucketed by the gate their reason points at (inference, labeled).
+  - journey:  the agent's-eye view -- per agent, a six-stage gauntlet
+              (declare, claim, push, pickup, gates, land) evaluated from
+              their CLAIM heartbeat and their attributable lanes. Lane
+              attribution is a labeled heuristic; land is always UNKNOWN
+              because the state ref records no per-lane landings.
 
 Usage:
   estate-pulse poll [--interval SECONDS] [--claims-interval SECONDS] [--once] [--out PATH]
@@ -293,6 +301,142 @@ def build_engine(state: dict) -> dict:
     }
 
 
+# Gate taxonomy: lane reasons are classified, never parsed as gospel -- the
+# class is an inference from the reason string and the surface says so.
+GATE_RULES = (
+    ("claim-gate", ("no live claim", "claim-gate")),
+    ("guarded-paths", ("guarded-paths",)),
+    ("ci-success", ("ci-success",)),
+    ("dof-genesis", ("trusted dof", "genesis-resolves")),
+)
+
+JOURNEY_STAGES = ("declare", "claim", "push", "pickup", "gates", "land")
+
+
+def classify_gate(reason: str) -> str:
+    """Which gate a lane's reason points at. 'other' when no rule matches --
+    an honest bucket, not a forced fit."""
+    r = reason.lower()
+    for gate, needles in GATE_RULES:
+        if any(n in r for n in needles):
+            return gate
+    return "other"
+
+
+def _count(value) -> int:
+    """Flow stages may be recorded as a count-int (live state) or a
+    list/dict (fixtures, older refs). Honest either way."""
+    if isinstance(value, int):
+        return value
+    if isinstance(value, (list, dict)):
+        return len(value)
+    return 0
+
+
+def build_topology(state: dict) -> dict:
+    """The estate as a flow: how much work sits at each stage, and which gate
+    is holding the blocked lanes. Pure projection of state.json."""
+    lanes = state.get("lanes") or {}
+    flow = {
+        "candidates": _count(state.get("candidates")),
+        "pending": 0,
+        "testing": 0,
+        "red": 0,
+        "conflicts": _count(state.get("conflicts")),
+        "verifying": _count(state.get("verifying")),
+        "landed": _count(state.get("landed")),
+    }
+    gates: dict = {}
+    for lane in lanes.values():
+        if not isinstance(lane, dict):
+            continue
+        status = str(lane.get("status", "unknown"))
+        if status in ("pending", "testing", "red"):
+            flow[status] += 1
+        if status in ("pending", "red"):
+            g = classify_gate(str(lane.get("reason") or ""))
+            gates[g] = gates.get(g, 0) + 1
+    return {"flow": flow, "gates": gates}
+
+
+def build_journey(state: dict, agents: dict) -> dict:
+    """The agent's-eye view: for each agent seen, where they stand in the
+    end-to-end delivery gauntlet (declare -> claim -> push -> pickup ->
+    gates -> land), and which of their lanes is stuck where.
+
+    Attribution is a labeled heuristic: a lane belongs to an agent when its
+    name starts with lane/<agent>- or its reason mentions the agent's claim
+    issue. 'land' is always UNKNOWN -- the state ref does not record
+    per-lane landings, and the estate does not fabricate green."""
+    available = agents.get("available") is True
+    journeys = []
+    for a in agents.get("agents") or []:
+        agent = a.get("agent")
+        issue = a.get("issue")
+        prefix = f"lane/{agent}-"
+        tag = f"#{issue}" if issue else None
+        mine = []
+        lanes = state.get("lanes") or {}
+        for name, lane in lanes.items():
+            if not isinstance(lane, dict):
+                continue
+            reason = str(lane.get("reason") or "")
+            if not (name.startswith(prefix) or (tag and tag in reason)):
+                continue
+            status = str(lane.get("status", "unknown"))
+            mine.append({
+                "lane": name,
+                "status": status,
+                "gate": classify_gate(reason) if status in ("pending", "red") else None,
+                "reason": reason[:200],
+            })
+        verifying = state.get("verifying") or {}
+        if isinstance(verifying, dict):
+            for name, entry in verifying.items():
+                if isinstance(name, str) and name.startswith(prefix) and name not in lanes:
+                    vstate = entry.get("state") if isinstance(entry, dict) else None
+                    mine.append({"lane": name, "status": "verifying",
+                                 "gate": None, "reason": str(vstate or "")[:200]})
+        mine.sort(key=lambda m: m["lane"])
+        claim_ok = a.get("presence") == "LIVE"
+        pushed = len(mine) > 0
+        picked = any(m["status"] in ("testing", "verifying") for m in mine)
+        blocked = [m for m in mine if m["status"] in ("pending", "red")]
+        journeys.append({
+            "agent": agent,
+            "presence": a.get("presence"),
+            "issue": issue,
+            "stages": {
+                "declare": {"state": "pass",
+                            "note": f"CLAIM seen on #{issue}" if issue else "CLAIM seen"},
+                "claim": {"state": "pass" if claim_ok else "fail",
+                          "note": "heartbeat inside the 15m lapse law" if claim_ok
+                                  else f"presence {a.get('presence', '?')} -- heartbeat outside the 15m lapse law"},
+                "push": {"state": "pass" if pushed else "wait",
+                         "note": f"{len(mine)} attributable lane(s)" if pushed
+                                 else "no attributable lanes (lane/<agent>- prefix or #issue in reason)"},
+                "pickup": {"state": "pass" if picked else ("wait" if pushed else "unknown"),
+                           "note": "lane left the pending queue" if picked
+                                   else ("lane(s) still in the pending queue" if pushed
+                                         else "nothing to pick up")},
+                "gates": {"state": "fail" if blocked else ("pass" if picked else "unknown"),
+                          "note": (f"held at {blocked[0]['gate']}: {blocked[0]['lane']}" if blocked
+                                   else ("no gate holding an attributable lane" if picked
+                                         else "no lane at the gates"))},
+                "land": {"state": "unknown",
+                         "note": "state ref does not record per-lane landings"},
+            },
+            "lanes": mine[:12],
+            "lanes_total": len(mine),
+        })
+    return {
+        "available": available,
+        "stages": list(JOURNEY_STAGES),
+        "journeys": journeys,
+        "attribution": "lane name prefix lane/<agent>- or claim #issue in lane reason",
+    }
+
+
 def build_pulse(state: dict, agents: dict | None = None) -> dict:
     """Project the engine state into the surface contract. Pure function -- testable."""
     lanes = state.get("lanes") or {}
@@ -336,9 +480,11 @@ def build_pulse(state: dict, agents: dict | None = None) -> dict:
             sorted(reasons.items(), key=lambda kv: kv[1], reverse=True)[:8]
         ),
         "engine": build_engine(state),
+        "topology": build_topology(state),
     }
     if agents is not None:
         pulse["agents"] = agents
+        pulse["journey"] = build_journey(state, agents)
     return pulse
 
 
@@ -371,7 +517,10 @@ def failure_pulse(reason: str) -> dict:
         "counters": {},
         "top_pending_reasons": {},
         "engine": {"seq": None, "pending": [], "pending_total": 0, "verifying_states": {}, "batch_outcomes": {}},
+        "topology": {"flow": {}, "gates": {}},
         "agents": {"available": False, "reason": f"feed failure: {reason}", "agents": [], "malformed": 0},
+        "journey": {"available": False, "stages": list(JOURNEY_STAGES), "journeys": [],
+                    "attribution": "lane name prefix lane/<agent>- or claim #issue in lane reason"},
     }
 
 
