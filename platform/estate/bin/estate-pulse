@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""estate-pulse -- one truth feed for every estate surface.
+
+Polls the Greenlane state ref (refs/greenlane/state) through the GitHub API
+(read-only; GH_TOKEN optional but raises rate limits) and writes pulse.json
+atomically. Doctrine: UNKNOWN over green -- any fetch/parse failure marks the
+feed with "ok": false and the reason; surfaces must render UNKNOWN when the
+feed is missing, malformed, or older than their max-age. Never fabricates.
+
+Usage:
+  estate-pulse poll [--interval SECONDS] [--once] [--out PATH]
+  estate-pulse verdict [--file PATH] [--max-age SECONDS]   (exit 0 LIVE, 1 STALE, 2 UNKNOWN)
+
+Zero dependencies beyond Python 3.9+ stdlib. The feed file is volatile and
+regenerable: it is never a source of truth, only a projection of one.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+API = "https://api.github.com"
+REPO = "chidionyema/idp"
+STATE_PATH = "state.json"
+STATE_REF = "refs/greenlane/state"
+SCHEMA = "estate-pulse.v1"
+
+LANE_STATUSES = ("pending", "red", "testing", "conflict")
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fetch_state(token: str | None = None, timeout: float = 20.0) -> tuple[dict | None, str]:
+    """One bounded GET of the Greenlane state ref. Returns (state, error)."""
+    url = f"{API}/repos/{REPO}/contents/{STATE_PATH}?ref={STATE_REF}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github.raw",
+            "User-Agent": "estate-pulse/0.1",
+        },
+    )
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - fixed https URL
+            body = r.read(4_000_000)
+    except urllib.error.HTTPError as e:
+        return None, f"HTTP {e.code} from GitHub API"
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return None, f"fetch failed: {type(e).__name__}: {e}"
+    try:
+        state = json.loads(body)
+    except ValueError:
+        return None, "state.json is not valid JSON"
+    if not isinstance(state, dict) or "lanes" not in state:
+        return None, "state.json missing 'lanes' object"
+    return state, ""
+
+
+def build_pulse(state: dict) -> dict:
+    """Project the engine state into the surface contract. Pure function -- testable."""
+    lanes = state.get("lanes") or {}
+    by_status: dict[str, int] = {}
+    red_lanes: list[dict] = []
+    reasons: dict[str, int] = {}
+    for name, lane in lanes.items():
+        if not isinstance(lane, dict):
+            continue
+        status = str(lane.get("status", "unknown"))
+        by_status[status] = by_status.get(status, 0) + 1
+        reason = str(lane.get("reason") or "")
+        if reason:
+            key = reason.split(":")[0][:80]
+            reasons[key] = reasons.get(key, 0) + 1
+        if status == "red":
+            red_lanes.append(
+                {
+                    "lane": name,
+                    "head": str(lane.get("head", ""))[:12],
+                    "attempts": lane.get("attempts", 0),
+                    "reason": reason[:300],
+                }
+            )
+    counters = {}
+    for key in ("candidates", "conflicts", "verifying", "landed", "retired", "timed", "queued"):
+        v = state.get(key)
+        counters[key] = len(v) if hasattr(v, "__len__") else (v if isinstance(v, int) else None)
+    return {
+        "schema": SCHEMA,
+        "generated_at": _utcnow(),
+        "ok": True,
+        "source": {"repo": REPO, "ref": STATE_REF, "seq": state.get("seq")},
+        "lanes": {
+            "active": sum(by_status.values()),
+            "by_status": by_status,
+            "red": red_lanes,
+        },
+        "counters": counters,
+        "top_pending_reasons": dict(
+            sorted(reasons.items(), key=lambda kv: kv[1], reverse=True)[:8]
+        ),
+    }
+
+
+def write_atomic(path: str, payload: dict) -> None:
+    """Atomic write: tmp file + rename. A reader never sees a partial feed."""
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".pulse-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def failure_pulse(reason: str) -> dict:
+    """The honest feed when there is no feed: ok=false, reason named, nothing invented."""
+    return {
+        "schema": SCHEMA,
+        "generated_at": _utcnow(),
+        "ok": False,
+        "error": reason,
+        "source": {"repo": REPO, "ref": STATE_REF},
+        "lanes": {"active": None, "by_status": {}, "red": []},
+        "counters": {},
+        "top_pending_reasons": {},
+    }
+
+
+def poll(args: argparse.Namespace) -> int:
+    token = os.environ.get("GH_TOKEN") or None
+    while True:
+        state, err = fetch_state(token)
+        payload = build_pulse(state) if state is not None else failure_pulse(err)
+        try:
+            write_atomic(args.out, payload)
+        except OSError as e:
+            print(f"estate-pulse: cannot write {args.out}: {e}", file=sys.stderr)
+            return 2
+        stamp = "LIVE" if state is not None else f"UNKNOWN ({err})"
+        print(f"estate-pulse {payload['generated_at']} -> {args.out} [{stamp}]")
+        if args.once:
+            return 0 if state is not None else 1
+        time.sleep(args.interval)
+
+
+def verdict_for(age_seconds: float | None, max_age: float) -> tuple[str, int]:
+    """(verdict, exit_code). age None = feed missing/malformed -> UNKNOWN."""
+    if age_seconds is None:
+        return "UNKNOWN", 2
+    if age_seconds <= max_age:
+        return "LIVE", 0
+    if age_seconds <= 3 * max_age:
+        return "STALE", 1
+    return "UNKNOWN", 2
+
+
+def verdict(args: argparse.Namespace) -> int:
+    try:
+        with open(args.file, encoding="utf-8") as f:
+            payload = json.load(f)
+        generated = payload.get("generated_at", "")
+        ok = payload.get("ok") is True
+        ts = datetime.strptime(generated, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - ts).total_seconds()
+        if not ok:
+            v, rc = "UNKNOWN", 2
+        else:
+            v, rc = verdict_for(age, args.max_age)
+    except (OSError, ValueError, KeyError):
+        v, rc = verdict_for(None, args.max_age)
+    print(v)
+    return rc
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="estate-pulse: one truth feed for estate surfaces")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("poll", help="poll the state ref and write pulse.json")
+    p.add_argument("--interval", type=float, default=90.0, help="seconds between polls (default 90; unauthenticated GitHub API allows ~60 req/h per IP)")
+    p.add_argument("--once", action="store_true", help="single poll then exit (0=LIVE, 1=UNKNOWN)")
+    p.add_argument("--out", default="estate-pulse.json", help="feed path (default ./estate-pulse.json)")
+    v = sub.add_parser("verdict", help="print LIVE/STALE/UNKNOWN for a feed file")
+    v.add_argument("--file", default="estate-pulse.json")
+    v.add_argument("--max-age", type=float, default=180.0, help="seconds before a feed is STALE")
+    args = ap.parse_args(argv)
+    if args.cmd == "poll":
+        return poll(args)
+    return verdict(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
