@@ -385,10 +385,17 @@ def prune_releases() -> None:
         entries.append((meta.get("created_at", ""), d))
 
     entries.sort(key=lambda t: t[0], reverse=True)
+    # AT MOST KEEP_RELEASES, CURRENT ALWAYS ONE OF THEM. created_at has one-second resolution, so
+    # releases cut in the same second tie and their order is iterdir's; the old "newest five, plus
+    # current" kept SIX whenever current lost such a tie (lane-tests 2026-11-30:
+    # test_prune_keeps_at_most_five_releases_and_current, "assert 6 == 5" on a fast runner).
+    # Current is counted first; the newest others fill the remaining slots.
     keep = set()
     if cur_target is not None:
         keep.add(cur_target)
-    for _created, d in entries[:KEEP_RELEASES]:
+    for _created, d in entries:
+        if len(keep) >= KEEP_RELEASES:
+            break
         keep.add(d.resolve())
 
     for _created, d in entries:
