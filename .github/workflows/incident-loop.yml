@@ -78,12 +78,21 @@ jobs:
         run: |
           set -uo pipefail
           rc=0; : > "$RUNNER_TEMP/opened.txt"
+          # Exit 3 is BLIND with a summary: a failure the cap dropped or a sensor that could not
+          # read (idp#8856: "sensed 4, opened 0" passed as success for 19 hours). Its tickets are
+          # still recorded and its reason goes to Telegram, never just to this log.
           for repo in $(jq -r '.cloud_repos[]' catalog/incident-policy.json); do
-            if out=$(timeout 90 python3 platform/estate/libexec/incident-loop.py tick --repo "$repo" --json 2>&1); then
-              echo "$out" | jq -c --arg r "$repo" '{repo:$r, sensed, opened, notes}' || echo "$out"
+            out=$(timeout 90 python3 platform/estate/libexec/incident-loop.py tick --repo "$repo" --json 2>&1); code=$?
+            if [ "$code" = 0 ] || [ "$code" = 3 ]; then
+              echo "$out" | jq -c --arg r "$repo" '{repo:$r, sensed, opened, unticketed, blind, notes}' || echo "$out"
               echo "$out" | jq -r --arg r "$repo" '.notes[] | select(startswith("ticket #")) | "\($r) \(.)"' >> "$RUNNER_TEMP/opened.txt" || true
-            else
-              echo "BLIND   incident-loop  $repo: $(printf '%s' "$out" | tail -3)"; rc=1
+            fi
+            if [ "$code" = 3 ]; then
+              why=$(printf '%s' "$out" | jq -r '.blind | join("; ")' 2>/dev/null || printf 'unreadable summary')
+              echo "BLIND   incident-loop  $repo: $why"
+              printf 'BLIND %s: %s\n' "$repo" "$why" >> "$RUNNER_TEMP/opened.txt"; rc=1
+            elif [ "$code" != 0 ]; then
+              echo "BLIND   incident-loop  $repo: exit $code: $(printf '%s' "$out" | tail -3)"; rc=1
             fi
           done
           echo "rc=$rc" >> "$GITHUB_OUTPUT"

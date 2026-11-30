@@ -1430,6 +1430,11 @@ def write_lesson(policy: dict, lesson: str) -> str:
 # --------------------------------------------------------------------------------------
 
 
+def tick_exit(summary: dict) -> int:
+    """0 only when every sensed failure is ticketed and every sensor read; 3 is BLIND."""
+    return 3 if summary.get("blind") else 0
+
+
 def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
     """One pass of the whole loop."""
     conn = open_ledger()
@@ -1439,6 +1444,8 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
         "dispatched": 0,
         "verified": 0,
         "closure_pending": 0,
+        "unticketed": 0,
+        "blind": [],
         "notes": [],
     }
     sensed: list[dict] = []
@@ -1478,7 +1485,9 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
         sensed.extend(sense_identity(repo, policy))
         sensed.extend(sense_doors(policy))
     except LoopError as exc:
+        # A sensor that cannot read is health unproven, not health (AGENTS.md section 9 R1).
         summary["notes"].append(f"sensor: {exc}")
+        summary["blind"].append(f"sensor: {exc}")
     max_new = int(policy["sense"].get("max_new_per_tick", 3))
     max_open = int(policy["sense"].get("max_open_incidents", 50))
     open_now = len(list_incidents(conn, state="open", limit=1000))
@@ -1490,11 +1499,11 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             if new_count >= max_new:
                 continue
             if open_now + new_count >= max_open:
-                summary["notes"].append(
-                    f"the ledger holds {open_now} open incidents; the policy's cap "
-                    f"({max_open}) stops new ones"
-                )
-                break
+                # The cap bounds the ledger; it never silences an outage. A dropped failure
+                # is counted and the tick is BLIND, so the founder is paged (idp#8856: 4 sensed,
+                # 0 opened, exit 0, 19 hours of silence). Known rows below are still refreshed.
+                summary["unticketed"] += 1
+                continue
             new_count += 1
         if dry_run:
             score, label = score_incident(
@@ -1517,6 +1526,13 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             if leg:
                 summary["dispatched"] += 1
                 summary["notes"].append(f"{row['id']} -> {leg} {ref}")
+    if summary["unticketed"]:
+        note = (
+            f"the ledger holds {open_now} open incidents; the policy's cap ({max_open}) "
+            f"stopped new ones: {summary['unticketed']} sensed failure(s) have no ticket"
+        )
+        summary["notes"].append(note)
+        summary["blind"].append(note)
     # A cap on NEW incidents must never freeze an existing P0. Retry unfinished rows
     # on every tick, highest score first, with a bounded recovery budget.
     recovery_budget = max(1, int(policy["sense"].get("recover_per_tick", 1)))
@@ -1829,7 +1845,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             for note in summary["notes"]:
                 print(f"  - {note}")
-        return 0
+        return tick_exit(summary)
 
     print(f"unknown action {args.action!r}")
     return 2
