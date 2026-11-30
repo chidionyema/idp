@@ -21,6 +21,8 @@ check_cbf1_billing_isolation = _MOD.check_cbf1_billing_isolation
 check_cbf2_cockpit_bulkhead = _MOD.check_cbf2_cockpit_bulkhead
 check_cbf3_disk_quota = _MOD.check_cbf3_disk_quota
 check_cbf4_non_proxy_settlement = _MOD.check_cbf4_non_proxy_settlement
+check_cbf5_no_hardcoded_policy = _MOD.check_cbf5_no_hardcoded_policy
+load_founder_config = _MOD.load_founder_config
 enforce_ring_buffer = _MOD.enforce_ring_buffer
 run_selftest = _MOD.run_selftest
 
@@ -184,10 +186,52 @@ def test_cbf4_refuses_proxy_green_and_admits_direct_target() -> None:
     assert good_direct.status == "SAFE"
 
 
+def test_cbf5_refuses_hardcoded_paths_ports_models_and_reads_founder_config(
+    tmp_path: Path,
+) -> None:
+    bad = check_cbf5_no_hardcoded_policy(
+        {
+            "platform/orchestrator/worker.py": [
+                'REPO = "/Users/founder/Documents/code/idp"',
+                'ROUTER = "http://127.0.0.1:4200/v1/chat"',
+                'MODEL = "MiniMax-M3"',
+            ]
+        }
+    )
+    rules = {v.rule for v in bad.violations}
+    assert bad.status == "BREACH"
+    assert bad.margin == -3.0
+    assert "CBF_HARDCODED_PERSONAL_PATH" in rules
+    assert "CBF_HARDCODED_LOCAL_PORT" in rules
+    assert "CBF_HARDCODED_MODEL_LITERAL" in rules
+
+    good = check_cbf5_no_hardcoded_policy(
+        {
+            "platform/orchestrator/worker.py": [
+                'router = os.environ.get("ESTATE_ROUTER_URL", "http://127.0.0.1:4200")',
+                'model = os.environ.get("ESTATE_MODEL", cfg["model"])',
+            ],
+            "tests/test_demo.py": ['REPO = "/Users/founder/demo"'],
+        }
+    )
+    assert good.status == "SAFE"
+    assert good.margin == 0.0
+
+    (tmp_path / "policy").mkdir()
+    (tmp_path / "policy" / "founder-config.v1.json").write_text(
+        json.dumps(
+            {"schema": "founder_config_v1", "disk_barrier": {"ceiling_pct": 75.0}}
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_founder_config(tmp_path)
+    assert loaded["disk_barrier"]["ceiling_pct"] == 75.0
+
+
 def test_selftest_and_optimus_cli() -> None:
     ok, notes = run_selftest()
     assert ok is True, notes
-    assert len(notes) == 8
+    assert len(notes) == 10
 
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), "--optimus"],

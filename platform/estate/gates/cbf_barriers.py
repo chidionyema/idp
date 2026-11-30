@@ -74,6 +74,115 @@ ACCEPT_RE = re.compile(
     r"^GET (?P<url>https?://\S+) expect (?P<code>[1-5]\d\d)"
     r'(?: contains "(?P<needle>[^"]+)")? within (?P<mins>\d{1,4})m$'
 )
+PERSONAL_PATH_RE = re.compile(r"/Users/[A-Za-z0-9._-]+/")
+LOCAL_PORT_URL_RE = re.compile(r"https?://(?:127\.0\.0\.1|localhost):\d+")
+HARDCODED_MODEL_RE = re.compile(
+    r'["\'](?:deepseek-flash|deepseek-v4-pro|MiniMax-M3(?:\.1-Flash)?|MiniMax-M2\.7|glm-5\.3(?:-flash)?)["\']'
+)
+CBF5_CODE_SUFFIXES = (".py", ".ts", ".js", ".mjs", ".rs", ".sh")
+CBF5_EXEMPT_PREFIXES = ("tests/", "policy/", "catalog/", "docs/")
+
+DEFAULT_FOUNDER_CONFIG: dict[str, Any] = {
+    "schema": "founder_config_v1",
+    "schema_version": 1,
+    "disk_barrier": {
+        "ceiling_pct": 80.0,
+        "min_free_mb": 4096,
+        "enospc_hard_floor_mb": 2048,
+        "log_caps_bytes": {
+            "dsh_logs": 16 * 1024 * 1024,
+            "estate_logs": 64 * 1024 * 1024,
+        },
+    },
+    "lease_bounds": {
+        "default_max_turns": 6,
+        "hard_max_turns": 12,
+        "default_ttl_sec": 1200,
+        "max_delivery_minutes": 30,
+        "max_files_per_change": 5,
+    },
+}
+
+
+def load_founder_config(repo_root: Path) -> dict[str, Any]:
+    """Load canonical policy/founder-config.v1.json, falling back to safe defaults."""
+    cfg_path = repo_root / "policy" / "founder-config.v1.json"
+    if not cfg_path.is_file():
+        return dict(DEFAULT_FOUNDER_CONFIG)
+    try:
+        loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            return loaded
+    except (OSError, ValueError):
+        pass
+    return dict(DEFAULT_FOUNDER_CONFIG)
+
+
+def check_cbf5_no_hardcoded_policy(
+    added_lines_by_file: dict[str, list[str]],
+) -> BarrierReport:
+    """CBF-5: Build-time anti-hardcoding barrier enforcing Founder configurability."""
+    violations: list[Violation] = []
+    files_scanned = 0
+    for rel_path, lines in sorted(added_lines_by_file.items()):
+        norm = rel_path.strip("/")
+        if any(norm.startswith(pref) for pref in CBF5_EXEMPT_PREFIXES):
+            continue
+        if not norm.endswith(CBF5_CODE_SUFFIXES):
+            continue
+        files_scanned += 1
+        for idx, raw_line in enumerate(lines, 1):
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith(("#", "//", "/*", "*", '"""')):
+                continue
+            if PERSONAL_PATH_RE.search(stripped):
+                violations.append(
+                    Violation(
+                        "CBF-5",
+                        "CBF_HARDCODED_PERSONAL_PATH",
+                        f"{norm}:{idx}",
+                        "personal /Users/<name>/ path hardcoded in repo code; read Path.home() or env/policy instead",
+                    )
+                )
+            if LOCAL_PORT_URL_RE.search(stripped) and not any(
+                tok in stripped
+                for tok in (
+                    "os.environ",
+                    "process.env",
+                    "getenv",
+                    "default",
+                    "fallback",
+                )
+            ):
+                violations.append(
+                    Violation(
+                        "CBF-5",
+                        "CBF_HARDCODED_LOCAL_PORT",
+                        f"{norm}:{idx}",
+                        "literal loopback port URL hardcoded without env/policy indirection",
+                    )
+                )
+            if HARDCODED_MODEL_RE.search(stripped) and not any(
+                tok in stripped for tok in ("os.environ", "process.env", "getenv")
+            ):
+                violations.append(
+                    Violation(
+                        "CBF-5",
+                        "CBF_HARDCODED_MODEL_LITERAL",
+                        f"{norm}:{idx}",
+                        "vendor model ID hardcoded in code; read from provider TOML or policy/founder-config.v1.json",
+                    )
+                )
+
+    return BarrierReport(
+        barrier="CBF-5",
+        name="founder_configurability",
+        margin=float(-len(violations)),
+        unit="violations_inverted",
+        status="SAFE" if not violations else "BREACH",
+        violations=tuple(violations),
+        metrics={"files_scanned": files_scanned},
+    )
 
 
 @dataclass(frozen=True)
@@ -943,6 +1052,43 @@ def run_selftest() -> tuple[bool, list[str]]:
         else:
             notes.append("OK   CBF-4 GREEN admitted direct non-proxy target probe")
 
+        # CBF-5 RED: hardcoded personal path + model literal in new code
+        r5_bad = check_cbf5_no_hardcoded_policy(
+            {
+                "platform/orchestrator/run.py": [
+                    'HOME_DIR = "/Users/alice/Documents/code/idp"',
+                    'MODEL = "deepseek-flash"',
+                ]
+            }
+        )
+        r5_rules = {v.rule for v in r5_bad.violations}
+        if (
+            r5_bad.status != "BREACH"
+            or "CBF_HARDCODED_PERSONAL_PATH" not in r5_rules
+            or "CBF_HARDCODED_MODEL_LITERAL" not in r5_rules
+        ):
+            ok = False
+            notes.append("FAIL CBF-5 RED did not refuse hardcoded path/model literals")
+        else:
+            notes.append("OK   CBF-5 RED refused hardcoded path and model literals")
+
+        # CBF-5 GREEN: config-driven code using policy/env
+        r5_good = check_cbf5_no_hardcoded_policy(
+            {
+                "platform/orchestrator/run.py": [
+                    'model = os.environ.get("ESTATE_MODEL", cfg["default_model"])',
+                    'root = Path.home() / "Documents" / "code" / "idp"',
+                ]
+            }
+        )
+        if r5_good.status != "SAFE":
+            ok = False
+            notes.append(
+                f"FAIL CBF-5 GREEN rejected config-driven code: {r5_good.violations}"
+            )
+        else:
+            notes.append("OK   CBF-5 GREEN admitted config-driven code")
+
     return ok, notes
 
 
@@ -1011,15 +1157,25 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
 
+        fcfg = load_founder_config(repo_root)
+        disk_cfg = fcfg.get("disk_barrier") or {}
+        log_caps = disk_cfg.get("log_caps_bytes") or {}
         sub_caps = {
-            home / ".dsh" / "logs": 16 * 1024 * 1024,
-            home / ".estate" / "logs": 64 * 1024 * 1024,
+            home / ".dsh" / "logs": int(log_caps.get("dsh_logs", 16 * 1024 * 1024)),
+            home / ".estate" / "logs": int(
+                log_caps.get("estate_logs", 64 * 1024 * 1024)
+            ),
         }
+        ceiling_pct = float(
+            args.ceiling_pct
+            if args.ceiling_pct is not None
+            else disk_cfg.get("ceiling_pct", 80.0)
+        )
         reports.append(
             check_cbf3_disk_quota(
                 Path("/System/Volumes/Data"),
-                ceiling_pct=args.ceiling_pct,
-                min_free_mb=4096,
+                ceiling_pct=ceiling_pct,
+                min_free_mb=int(disk_cfg.get("min_free_mb", 4096)),
                 subsystem_caps=sub_caps,
             )
         )
