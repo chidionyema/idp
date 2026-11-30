@@ -14,7 +14,6 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, asdict
-from datetime import datetime, timezone
 
 GATE = re.compile(r"(?:^|\s--\s)dof-gate\s*>")
 # A check name in a verdict: "... -- <check> > <step>". Names may hold spaces, slashes and
@@ -123,8 +122,12 @@ def classify(state: object, policy_sha: str) -> Finding:
 
 
 def gh(repo: str, *args: str):
-    result = subprocess.run(
-        ["gh", "api", *args], capture_output=True, text=True, timeout=40, check=False
+    result = subprocess.run(  # noqa: S603 -- fixed argv, no shell; args are API paths built here
+        ["gh", "api", *args],  # noqa: S607 -- `gh` resolved on PATH by design
+        capture_output=True,
+        text=True,
+        timeout=40,
+        check=False,
     )
     if result.returncode:
         raise RuntimeError(
