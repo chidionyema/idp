@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """estate-surface -- the founder's one window, served from versioned source.
 
-v2: a live observatory. The server is deliberately thin -- it serves the app
-shell and the raw feed; the page itself polls /pulse.json, computes the
-verdict, and renders. Doctrine unchanged and now enforced in the browser as
-well as in the envelope: UNKNOWN over green -- a missing, malformed, stale,
-or failed feed renders an UNKNOWN board with the reason named, never a
-fabricated green and never a cached success presented as live.
+v3: meta-level truth, not just lane counters. On top of the v2 observatory
+this surface renders the two projections the estate actually emits:
+  - agents:   who is inside the estate right now -- presence (LIVE/STALE/GONE)
+              off the heartbeat each agent stamps in its CLAIM line, keyed to
+              the estate's own 15-minute claim-lapse law. A RELEASE reads GONE.
+  - engine:   Greenlane depth -- seq, pending lanes with reasons, verifying
+              state buckets, batch-history outcomes.
+An older v1 feed still renders fully; the meta sections then say plainly that
+the feed carries no agents/engine projection rather than implying zero agents.
+Doctrine unchanged and enforced in the browser: UNKNOWN over green -- a
+missing, malformed, stale, or failed feed renders UNKNOWN with the reason
+named, never a fabricated green and never a cached success presented as live.
 
 Usage:
   estate-surface [--port 8799] [--feed estate-pulse.json] [--max-age 180]
@@ -21,7 +27,8 @@ import argparse
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SCHEMA = "estate-pulse.v1"
+SCHEMA = "estate-pulse.v2"
+ACCEPTED = ("estate-pulse.v1", "estate-pulse.v2")
 
 # The shell is one self-contained page: markup, styles and the live client.
 # __MAX_AGE__ is stamped from the CLI at serve time so the browser applies the
@@ -51,7 +58,7 @@ h1 { font-size:13px; margin:0; letter-spacing:.18em; text-transform:uppercase; f
 .pill.LIVE { color:var(--live); border-color:rgba(74,222,128,.35); background:rgba(74,222,128,.07); }
 .pill.LIVE .dot { animation:pulse 2s infinite; }
 .pill.STALE { color:var(--stale); border-color:rgba(251,191,36,.35); background:rgba(251,191,36,.07); }
-.pill.UNKNOWN { color:var(--unk); border-color:#3a3f46; background:rgba(154,163,173,.06); }
+.pill.UNKNOWN, .pill.GONE { color:var(--unk); border-color:#3a3f46; background:rgba(154,163,173,.06); }
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.25} }
 main { padding:18px 20px 30px; max-width:1240px; margin:0 auto; }
 .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:8px; margin-bottom:16px; }
@@ -71,9 +78,20 @@ table { width:100%; border-collapse:collapse; font-size:12px; }
 th,td { text-align:left; padding:6px 9px; border-bottom:1px solid #141a21; vertical-align:top; }
 th { color:var(--faint); font-weight:500; text-transform:uppercase; font-size:10px; letter-spacing:.07em; }
 td.lane { color:var(--red); white-space:nowrap; }
+td.agent { color:var(--ink); white-space:nowrap; font-weight:600; }
+td.model { color:var(--dim); white-space:nowrap; }
+td.paths { color:var(--faint); overflow:hidden; text-overflow:ellipsis; max-width:380px; white-space:nowrap; }
+td.paths:hover { white-space:normal; }
 td.reason { color:var(--dim); overflow:hidden; text-overflow:ellipsis; max-width:520px; white-space:nowrap; }
 td.reason:hover { white-space:normal; }
 tbody tr:hover { background:var(--redbg); }
+.presence { display:inline-flex; align-items:center; gap:6px; font-size:10px; font-weight:600;
+  letter-spacing:.1em; padding:2px 9px; border-radius:99px; border:1px solid var(--line); white-space:nowrap; }
+.presence .dot { width:6px; height:6px; }
+.presence.LIVE { color:var(--live); border-color:rgba(74,222,128,.35); background:rgba(74,222,128,.07); }
+.presence.LIVE .dot { animation:pulse 2s infinite; }
+.presence.STALE { color:var(--stale); border-color:rgba(251,191,36,.35); background:rgba(251,191,36,.07); }
+.presence.GONE, .presence.UNKNOWN { color:var(--unk); border-color:#3a3f46; background:rgba(154,163,173,.06); }
 .bars { display:grid; gap:5px; }
 .bar-row { display:grid; grid-template-columns:minmax(120px,320px) 1fr 42px; gap:10px; align-items:center; font-size:11.5px; }
 .bar-row .name { color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -97,10 +115,12 @@ tbody tr:hover { background:var(--redbg); }
 .unknown-box .creed { color:var(--faint); font-size:12px; }
 .banner { border:1px solid rgba(251,191,36,.35); background:rgba(251,191,36,.06); color:var(--stale);
   border-radius:8px; padding:9px 13px; font-size:12px; margin-bottom:16px; }
+.note { color:var(--faint); font-size:11.5px; padding:8px 2px; }
 footer { padding:12px 20px; color:var(--faint); font-size:10.5px; border-top:1px solid var(--line);
   display:flex; gap:8px 20px; flex-wrap:wrap; }
 @media (max-width:560px){
   td.reason { max-width:140px; }
+  td.paths { max-width:150px; }
   .bar-row { grid-template-columns:minmax(80px,140px) 1fr 34px; }
   main { padding:12px 12px 22px; }
 }
@@ -120,7 +140,7 @@ footer { padding:12px 20px; color:var(--faint); font-size:10.5px; border-top:1px
   <span>seq <b id="f-seq">--</b></span>
   <span>generated <b id="f-gen">--</b></span>
   <span>poll <b id="f-poll">--</b></span>
-  <span>estate-surface v2 &middot; no data, no claim</span>
+  <span>estate-surface v3 &middot; no data, no claim</span>
 </footer>
 <noscript><main><div class="unknown-box"><div class="big">UNKNOWN</div>
 <div class="why">JavaScript is disabled; the observatory cannot verify the feed, and unverified is UNKNOWN.</div>
@@ -128,6 +148,7 @@ footer { padding:12px 20px; color:var(--faint); font-size:10.5px; border-top:1px
 <script>
 "use strict";
 const CFG = { feed: "/pulse.json", pollMs: 5000, maxAge: __MAX_AGE__ };
+const SCHEMAS = ["estate-pulse.v1", "estate-pulse.v2"];
 const hist = [];                 // ring buffer of samples for sparklines + deltas
 const HIST_MAX = 240;            // ~20 min at 5s
 const $ = id => document.getElementById(id);
@@ -136,8 +157,8 @@ const esc = s => String(s ?? "?").replace(/[&<>"']/g,
 
 function verdictOf(payload, fetchErr, ageS) {
   if (fetchErr)   return ["UNKNOWN", fetchErr];
-  if (!payload || payload.schema !== "estate-pulse.v1")
-                  return ["UNKNOWN", "feed missing or not estate-pulse.v1"];
+  if (!payload || SCHEMAS.indexOf(payload.schema) < 0)
+                  return ["UNKNOWN", "feed missing or unknown schema"];
   if (payload.ok !== true)
                   return ["UNKNOWN", payload.error || "feed producer reported failure"];
   if (ageS == null || !isFinite(ageS))
@@ -148,8 +169,15 @@ function verdictOf(payload, fetchErr, ageS) {
 }
 
 function ageOf(p) {
-  const t = Date.parse((p.generated_at || "").replace("Z", "Z"));
+  const t = Date.parse(p.generated_at || "");
   return isNaN(t) ? null : (Date.now() - t) / 1000;
+}
+
+function fmtAge(sec) {
+  if (sec == null || !isFinite(sec)) return "--";
+  if (sec < 60) return Math.floor(sec) + "s";
+  if (sec < 3600) return Math.floor(sec / 60) + "m";
+  return Math.floor(sec / 3600) + "h" + Math.floor((sec % 3600) / 60) + "m";
 }
 
 function sample(p) {
@@ -176,7 +204,7 @@ function spark(id, key, color) {
   ctx.clearRect(0, 0, W, H);
   const pts = hist.map(h => h[key]).filter(v => v != null);
   if (pts.length < 2) { ctx.fillStyle = "#4c545e"; ctx.font = "20px monospace";
-    ctx.fillText("gathering\u2026", 8, H / 2 + 6); return; }
+    ctx.fillText("gathering…", 8, H / 2 + 6); return; }
   const min = Math.min(...pts), max = Math.max(...pts), span = (max - min) || 1;
   ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath();
   pts.forEach((v, i) => {
@@ -190,6 +218,56 @@ function spark(id, key, color) {
 function card(label, val, key, warn) {
   return `<div class="card"><div class="num${warn ? " warn" : ""}">${esc(val ?? "?")}</div>` +
          `<div class="lbl">${esc(label)}</div>${delta(key, typeof val === "number" ? val : null)}</div>`;
+}
+
+function renderAgents(p) {
+  const a = p.agents;
+  if (!a)  // v1 feed: no projection carried at all -- say so, never imply zero.
+    return `<section><h2>Agents</h2><div class="note">feed carries no agents projection (estate-pulse v1); ` +
+           `run the v2 poller for meta-level presence.</div></section>`;
+  if (a.available !== true)
+    return `<section><h2>Agents</h2><div class="note">agents projection unavailable: ${esc(a.reason || "no reason given")}</div></section>`;
+  const agents = a.agents || [];
+  const live = agents.filter(x => x.presence === "LIVE").length;
+  const rows = agents.map(x => {
+    const hb = x.presence === "GONE" && x.event === "RELEASE"
+      ? "released" : (x.heartbeat ? fmtAge(x.age_seconds) + " ago" : "--");
+    return `<tr><td class="agent">${esc(x.agent)}</td><td class="model">${esc(x.model || "--")}</td>` +
+      `<td><span class="presence ${esc(x.presence)}"><span class="dot"></span>${esc(x.presence)}</span></td>` +
+      `<td>${esc(hb)}</td>` +
+      `<td>${x.issue ? esc("#" + x.issue) : "--"}</td>` +
+      `<td class="paths" title="${esc((x.paths || []).join(", "))}">${esc((x.paths || []).join(", ") || "--")}</td></tr>`;
+  }).join("");
+  const note = a.malformed ? `<div class="note">${a.malformed} malformed claim line(s) skipped</div>` : "";
+  const body = agents.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Agent</th><th>Model</th><th>Presence</th>` +
+      `<th>Heartbeat</th><th>Issue</th><th>Claimed paths</th></tr></thead><tbody>${rows}</tbody></table></div>${note}`
+    : `<div class="note">no CLAIM/RELEASE lines on any recent issue -- no agent has announced itself.</div>`;
+  return `<section><h2>Agents <span class="n">${live} live / ${agents.length} seen</span></h2>${body}</section>`;
+}
+
+function renderEngine(p) {
+  const e = p.engine;
+  if (!e)  // v1 feed has no engine projection.
+    return "";
+  const vs = Object.entries(e.verifying_states || {});
+  const vsTxt = vs.length ? vs.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" &middot; ") : "none";
+  const bo = Object.entries(e.batch_outcomes || {});
+  const boTxt = bo.length ? bo.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" &middot; ") : "none";
+  const strip = `<div class="strip"><span>engine seq <b>${esc(e.seq ?? "?")}</b></span>` +
+    `<span>pending lanes <b>${esc(e.pending_total ?? 0)}</b></span>` +
+    `<span>verifying <b>${vsTxt}</b></span>` +
+    `<span>batch outcomes <b>${boTxt}</b></span></div>`;
+  const pend = e.pending || [];
+  const pendRows = pend.map(x =>
+    `<tr><td class="lane" style="color:var(--stale)">${esc(x.lane)}</td><td>${esc(x.head)}</td>` +
+    `<td>${esc(x.seq ?? "--")}</td><td class="reason" title="${esc(x.reason)}">${esc(x.reason || "--")}</td></tr>`).join("");
+  const pendSec = pend.length
+    ? `<section><h2>Pending lanes <span class="n">${e.pending_total ?? pend.length}</span></h2>` +
+      `<div class="table-wrap"><table><thead><tr><th>Lane</th><th>Head</th><th>Seq</th><th>Why pending</th></tr></thead>` +
+      `<tbody>${pendRows}</tbody></table></div></section>`
+    : "";
+  return strip + pendSec;
 }
 
 function renderLive(p, verdict, vreason, ageS) {
@@ -238,7 +316,9 @@ function renderLive(p, verdict, vreason, ageS) {
   $("app").innerHTML = banner +
     `<div class="strip"><span>feed <b>${esc(p.generated_at)}</b></span>` +
     `<span>age <b>${Math.floor(ageS)}s</b></span>` +
+    `<span>schema <b>${esc(p.schema)}</b></span>` +
     `<span>next poll <b id="f-next">${CFG.pollMs / 1000}s</b></span></div>` +
+    renderAgents(p) + renderEngine(p) +
     `<div class="grid">${cards}</div>` + sparkSec + redSec + reasonSec;
 
   spark("sp-a", "active", "#4ade80");
