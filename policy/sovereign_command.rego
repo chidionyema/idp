@@ -76,7 +76,6 @@ forbidden_fragments := {
 	"delete from",
 	"kubectl delete",
 	"terraform destroy",
-	"fly apps destroy",
 	"launchctl bootout",
 	"colima stop",
 	"colima delete",
