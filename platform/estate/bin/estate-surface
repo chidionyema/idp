@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """estate-surface -- the founder's one window, served from versioned source.
 
-v3: meta-level truth, not just lane counters. On top of the v2 observatory
-this surface renders the two projections the estate actually emits:
+v4: topology and the agent's-eye journey, on top of v3's meta-level truth.
+This surface renders the projections the estate actually emits:
+  - topology: the estate as a flow -- candidates, pending, testing, verifying,
+              landed, red, conflicts -- with blocked lanes bucketed by the
+              gate their reason points at (labeled inference).
+  - journey:  the delivery gauntlet through an agent's eyes -- declare,
+              claim, push, pickup, gates, land -- with each agent's real
+              position and the lanes holding them. Land is always UNKNOWN.
   - agents:   who is inside the estate right now -- presence (LIVE/STALE/GONE)
               off the heartbeat each agent stamps in its CLAIM line, keyed to
               the estate's own 15-minute claim-lapse law. A RELEASE reads GONE.
@@ -116,6 +122,37 @@ tbody tr:hover { background:var(--redbg); }
 .banner { border:1px solid rgba(251,191,36,.35); background:rgba(251,191,36,.06); color:var(--stale);
   border-radius:8px; padding:9px 13px; font-size:12px; margin-bottom:16px; }
 .note { color:var(--faint); font-size:11.5px; padding:8px 2px; }
+.topo { display:flex; flex-wrap:wrap; align-items:stretch; gap:6px; margin-bottom:14px; }
+.tnode { background:var(--panel); border:1px solid var(--line); border-radius:8px;
+  padding:8px 12px; min-width:96px; text-align:center; }
+.tnode .num { font-size:18px; font-weight:600; }
+.tnode .lbl { font-size:9.5px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; }
+.tnode.hot { border-color:rgba(248,113,113,.45); }
+.tnode.hot .num { color:var(--red); }
+.tnode.warm { border-color:rgba(251,191,36,.4); }
+.tnode.warm .num { color:var(--stale); }
+.tnode.cool .num { color:var(--live); }
+.tarrow { align-self:center; color:var(--faint); font-size:14px; }
+.gate-row { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+.gate-chip { font-size:10.5px; padding:4px 10px; border-radius:99px; border:1px solid var(--line);
+  color:var(--dim); }
+.gate-chip.hot { color:var(--red); border-color:rgba(248,113,113,.45); background:rgba(248,113,113,.07); }
+.stepper { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; margin:8px 0 10px; }
+.step { border:1px solid var(--line); border-radius:8px; padding:7px 9px; font-size:10px;
+  text-transform:uppercase; letter-spacing:.08em; color:var(--faint); }
+.step .st { display:block; font-size:9px; margin-top:3px; letter-spacing:.05em; }
+.step.pass { color:var(--live); border-color:rgba(74,222,128,.35); }
+.step.fail { color:var(--red); border-color:rgba(248,113,113,.45); background:rgba(248,113,113,.06); }
+.step.wait { color:var(--stale); border-color:rgba(251,191,36,.35); }
+.step.unknown { color:var(--unk); border-style:dashed; }
+.jcard { background:var(--panel); border:1px solid var(--line); border-radius:8px;
+  padding:10px 12px; margin-bottom:10px; }
+.jhead { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.jhead .agent { font-weight:600; }
+.jhead .note { padding:0; }
+@media (max-width:560px){
+  .stepper { grid-template-columns:repeat(3,1fr); }
+}
 footer { padding:12px 20px; color:var(--faint); font-size:10.5px; border-top:1px solid var(--line);
   display:flex; gap:8px 20px; flex-wrap:wrap; }
 @media (max-width:560px){
@@ -140,7 +177,7 @@ footer { padding:12px 20px; color:var(--faint); font-size:10.5px; border-top:1px
   <span>seq <b id="f-seq">--</b></span>
   <span>generated <b id="f-gen">--</b></span>
   <span>poll <b id="f-poll">--</b></span>
-  <span>estate-surface v3 &middot; no data, no claim</span>
+  <span>estate-surface v4 &middot; no data, no claim</span>
 </footer>
 <noscript><main><div class="unknown-box"><div class="big">UNKNOWN</div>
 <div class="why">JavaScript is disabled; the observatory cannot verify the feed, and unverified is UNKNOWN.</div>
@@ -270,6 +307,58 @@ function renderEngine(p) {
   return strip + pendSec;
 }
 
+function renderTopology(p) {
+  const t = p.topology;
+  if (!t || !t.flow)  // older feed: no topology projection -- say so.
+    return `<section><h2>Topology</h2><div class="note">feed carries no topology projection; run the v2 poller.</div></section>`;
+  const f = t.flow, g = t.gates || {};
+  const node = (label, val, cls) =>
+    `<div class="tnode ${cls}"><div class="num">${esc(val ?? "--")}</div><div class="lbl">${esc(label)}</div></div>`;
+  const gates = ["claim-gate", "guarded-paths", "ci-success", "dof-genesis", "other"]
+    .map(k => `<span class="gate-chip ${g[k] ? "hot" : ""}" title="inferred from lane reason strings">${esc(k)} ${esc(g[k] || 0)}</span>`).join("");
+  return `<section><h2>Topology <span class="n">gate classes inferred from reasons</span></h2>` +
+    `<div class="topo">` +
+    node("candidates", f.candidates, "") + `<span class="tarrow">&rarr;</span>` +
+    node("pending", f.pending, f.pending ? "warm" : "") + `<span class="tarrow">&rarr;</span>` +
+    node("testing", f.testing, "") + `<span class="tarrow">&rarr;</span>` +
+    node("verifying", f.verifying, "") + `<span class="tarrow">&rarr;</span>` +
+    node("landed", f.landed, "cool") +
+    node("red", f.red, f.red ? "hot" : "") +
+    node("conflicts", f.conflicts, f.conflicts ? "hot" : "") +
+    `</div><div class="gate-row">${gates}</div></section>`;
+}
+
+function renderJourney(p) {
+  const j = p.journey;
+  if (!j)  // older feed: no journey projection at all.
+    return `<section><h2>Agent journey</h2><div class="note">feed carries no journey projection; run the v2 poller.</div></section>`;
+  if (j.available !== true)
+    return `<section><h2>Agent journey</h2><div class="note">journey unavailable: agents projection missing -- no agent positions can be drawn.</div></section>`;
+  const stages = j.stages || [];
+  const cards = (j.journeys || []).map(w => {
+    const steps = stages.map(s => {
+      const st = (w.stages && w.stages[s]) || { state: "unknown", note: "no data" };
+      return `<div class="step ${esc(st.state)}" title="${esc(st.note)}">${esc(s)}<span class="st">${esc(st.state)}</span></div>`;
+    }).join("");
+    const laneRows = (w.lanes || []).map(m =>
+      `<tr><td class="lane" style="color:${m.status === "red" ? "var(--red)" : "var(--stale)"}">${esc(m.lane)}</td>` +
+      `<td>${esc(m.status)}</td><td>${esc(m.gate || "--")}</td>` +
+      `<td class="reason" title="${esc(m.reason)}">${esc(m.reason || "--")}</td></tr>`).join("");
+    const laneTbl = w.lanes && w.lanes.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Lane</th><th>Status</th><th>Gate</th><th>Why</th></tr></thead>` +
+        `<tbody>${laneRows}</tbody></table></div>`
+      : "";
+    return `<div class="jcard"><div class="jhead"><span class="agent">${esc(w.agent)}</span>` +
+      `<span class="presence ${esc(w.presence)}"><span class="dot"></span>${esc(w.presence)}</span>` +
+      `${w.issue ? `<span class="note">#${esc(w.issue)}</span>` : ""}</div>` +
+      `<div class="stepper">${steps}</div>${laneTbl}</div>`;
+  }).join("");
+  const body = (j.journeys || []).length
+    ? cards
+    : `<div class="note">no agents seen -- nobody has announced themselves with a CLAIM line.</div>`;
+  return `<section><h2>Agent journey <span class="n">${esc(j.attribution || "")}</span></h2>${body}</section>`;
+}
+
 function renderLive(p, verdict, vreason, ageS) {
   const lanes = p.lanes || {}, bs = lanes.by_status || {}, c = p.counters || {};
   const s = sample(p);
@@ -318,7 +407,7 @@ function renderLive(p, verdict, vreason, ageS) {
     `<span>age <b>${Math.floor(ageS)}s</b></span>` +
     `<span>schema <b>${esc(p.schema)}</b></span>` +
     `<span>next poll <b id="f-next">${CFG.pollMs / 1000}s</b></span></div>` +
-    renderAgents(p) + renderEngine(p) +
+    renderTopology(p) + renderJourney(p) + renderAgents(p) + renderEngine(p) +
     `<div class="grid">${cards}</div>` + sparkSec + redSec + reasonSec;
 
   spark("sp-a", "active", "#4ade80");
