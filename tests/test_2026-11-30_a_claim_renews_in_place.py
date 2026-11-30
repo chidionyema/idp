@@ -113,10 +113,11 @@ FAKE_GH = textwrap.dedent(
     with open(os.environ["FAKE_GH_LOG"], "a") as f:
         f.write(json.dumps(a) + "\\n")
     comments = json.load(open(state))
-    if a[:2] == ["repo", "view"]:
-        print("o/idp")
-    elif a[:2] == ["issue", "view"]:
-        print(json.dumps({"state": "OPEN"}))
+    if a[:2] in (["repo", "view"], ["issue", "view"]) or a[:1] == ["graphql"]:
+        # the stamp is REST only: GraphQL is refused here as it is in some sessions
+        sys.exit("HTTP 403: GitHub GraphQL is not available")
+    elif len(a) == 4 and a[0] == "api" and a[2:] == ["--jq", ".state"]:
+        print("open")
     elif a[:2] == ["api", "--paginate"]:
         for c in comments:
             print(json.dumps({"id": c["id"], "body": c["body"]}))
