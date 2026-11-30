@@ -75,6 +75,55 @@ jobs:
           path: drill.txt
           retention-days: 14
 
+  # 2026-11-30 (idp#8856): submit, beast, mcp and the apex answered HTTP 525 for 19+ hours, and
+  # no surface could say WHY -- DNS target, proxy flag, Worker route, custom domain or SSL mode --
+  # because nothing in the estate could READ the zone (zone-bind and router-recovery only write).
+  # Agents inferred the origin from GitHub instead of measuring it. This job measures it: for
+  # every door in platform/ladder/critical-lanes.json that answers 52x, it prints what Cloudflare
+  # holds for that host. GET only; the root token lives in this job alone, which has no OIDC
+  # session and no issue rights (the drill job above keeps those).
+  zone-read:
+    needs: drill
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: read the zone behind every door that answers 52x
+        env:
+          API: https://api.cloudflare.com/client/v4
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          ZONE_VAR: ${{ vars.ESTATE_ZONE }}
+        run: |
+          set -euo pipefail
+          zone_name=${ZONE_VAR:-$(jq -r '.zone_default' platform/ladder/critical-lanes.json)}
+          hosts=$(jq -r --arg z "$zone_name" '.. | strings | select(test("^https://[a-z0-9-]+\\.\\{zone\\}/")) | sub("\\{zone\\}"; $z) | capture("^https://(?<h>[^/]+)").h' platform/ladder/critical-lanes.json | sort -u)
+          hosts="$hosts $zone_name"
+          bad=""
+          for h in $hosts; do
+            code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "https://$h/health" || true)
+            echo "probe   $h  HTTP $code"
+            case "$code" in 52*) bad="$bad $h" ;; esac
+          done
+          [ -n "$bad" ] || { echo "ok      zone-read  no door answers 52x"; exit 0; }
+          [ -n "$ROOT" ] || { echo "BLIND   zone-read  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          cf() { curl -sS -m 20 -H "Authorization: Bearer $ROOT" "$API$1"; }
+          zj=$(cf "/zones?name=$zone_name")
+          zone=$(jq -r '.result[0].id // empty' <<<"$zj")
+          acct=$(jq -r '.result[0].account.id // empty' <<<"$zj")
+          [ -n "$zone" ] || { echo "BLIND   zone-read  no zone named $zone_name: $(jq -c '.errors' <<<"$zj")"; exit 2; }
+          echo "zone    $zone_name  ssl=$(cf "/zones/$zone/settings/ssl" | jq -r '.result.value // "unreadable"')"
+          routes=$(cf "/zones/$zone/workers/routes")
+          domains=$(cf "/accounts/$acct/workers/domains?zone_id=$zone")
+          for h in $bad; do
+            cf "/zones/$zone/dns_records?name=$h" \
+              | jq -r --arg h "$h" '.result as $r | if ($r|length)==0 then "dns     \($h)  NO RECORD" else ($r[] | "dns     \($h)  \(.type) -> \(.content)  proxied=\(.proxied)") end'
+            jq -r --arg h "$h" '[.result[]? | select(.pattern | startswith($h))] as $m | if ($m|length)==0 then "route   \($h)  NO WORKER ROUTE" else ($m[] | "route   \($h)  \(.pattern) -> \(.script // "none")") end' <<<"$routes"
+            jq -r --arg h "$h" '[.result[]? | select(.hostname == $h)] as $m | if ($m|length)==0 then "domain  \($h)  NO WORKER CUSTOM DOMAIN" else ($m[] | "domain  \($h)  -> \(.service) (\(.environment))") end' <<<"$domains"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+
   # Independent read-only observer of delivered cadence. Recovered from historical
   # candidate c817327dd/4207642d7; separate job because the existing homes drill
   # owns OCI credentials and must not gain contents:write or an unneeded token.
