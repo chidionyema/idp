@@ -1,0 +1,42 @@
+{
+  "what": "The time law (founder, 2026-11-30 20:26-20:28Z): every open state is bound by a deadline in seconds, SLA 300 s at most, across the board; a state with no bound is a defect; a breach escalates inside its bound. Every DoF component carries slaSeconds <= 300 and exitCommands: the exact commands that resolve its incident, printed in every refusal. Measured by tests/test_time_bound_law.py, which holds the 2026-11-29/30 freeze as its test case.",
+  "unit": "seconds",
+  "bounds": {
+    "main_frozen": {
+      "bound_s": 300,
+      "since": "the last commit on main while a lane incident is open",
+      "on_breach": "page the founder on Telegram with the decision that unfreezes main, as one tap"
+    },
+    "lane_incident_open": {
+      "bound_s": 300,
+      "since": "the incident issue opened",
+      "on_breach": "page the founder; the incident owner states the exit and its deadline"
+    },
+    "decision_asked": {
+      "bound_s": 60,
+      "since": "the DECISION issue opened with status asked",
+      "on_breach": "deliver it to the founder on Telegram as one tap within 60 s; re-page every 300 s until chosen"
+    },
+    "decision_unanswered": {
+      "bound_s": 300,
+      "since": "the DECISION issue opened",
+      "on_breach": "re-page; when the record declares a reversible on_timeout option, the estate takes it"
+    },
+    "clock_starved": {
+      "bound_s": 300,
+      "since": "the window start; a clock that delivered under half its declared ticks in a 300 s window",
+      "on_breach": "the pacemaker runs it from a home outside the starved scheduler"
+    },
+    "agent_pr_open": {
+      "bound_s": 0,
+      "since": "a PR opened by an agent identity",
+      "on_breach": "refused before it opens (plan gate, identity lanes)"
+    },
+    "dof_refusal_without_exit": {
+      "bound_s": 0,
+      "since": "a DoF component with no slaSeconds <= 300 or no exitCommands",
+      "on_breach": "the refusal names no exact commands, so it is a dead end: refused at registry-gate"
+    }
+  },
+  "sla_max_s": 300
+}

@@ -750,6 +750,26 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "state-without-a-deadline",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "main frozen 2026-11-29T17:17:11Z to past 2026-11-30T20:27Z (97789 s) with no bound and no escalation; incident #8856 open 94244 s; decision #8911 asked 9935 s on surface chat, never delivered; incident-loop declared 109 ticks and GitHub ran 3"
+      ],
+      "gap": "no open state in the estate carried a deadline, and the clocks that would have counted time ran on a scheduler that delivered 3% of their ticks",
+      "compensating_action": "catalog/time-bounds.json: every state bound in seconds, SLA <= 300 s; a DoF component must carry slaSeconds and exitCommands; the evaluator runs live from the pacemaker's off-GitHub home",
+      "falsifier": "tests/test_time_bound_law.py: the freeze is five breaches; inside the bound is none; an unbounded kind is a defect",
+      "owner": "governance",
+      "surfaces": [
+        "dof",
+        "chronos",
+        "decisions"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-11-30"
+      ]
     }
   ]
 }
