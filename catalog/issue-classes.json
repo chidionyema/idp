@@ -750,6 +750,27 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "agent-opens-pr-as-founder",
+      "first_seen": "2026-11-19",
+      "instances": [
+        "idp#8331 2026-11-19: adopted hand-raised PRs stayed red and reached the founder",
+        "2026-11-29/30: 10 PRs opened as chidionyema (#8865..#8919), three for claim #8910 in 12 minutes; each ran pull_request CI red under his identity before the Greenlane closed it"
+      ],
+      "gap": "the control ran after the PR existed (adopt and close), and agents hold a token that acts as the founder",
+      "compensating_action": "the plan gate refuses every PR-opening call before it runs; the pr.create intent refuses Greenlane repos; root: no agent credential may open PRs as the founder",
+      "falsifier": "tests/test_plan_refuses_opening_a_pr.py: five opening shapes refused, searches and lane pushes pass",
+      "owner": "governance",
+      "surfaces": [
+        "hooks",
+        "intents",
+        "identity"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-11-30"
+      ]
     }
   ]
 }

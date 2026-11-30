@@ -756,6 +756,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "plan.pr_open_calls_admitted",
+      "measure": [
+        "python3",
+        "tests/test_plan_refuses_opening_a_pr.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "Of five pull-request-opening calls an agent can make (gh pr create, gh api pulls -f head=, curl POST /pulls, with env and cd prefixes), how many the plan gate on every hooked tool call does not refuse as opening a PR (idp#8331). 5 on main 064bf0a04; 0 with the PR rule."
     }
   ]
 }

@@ -26,4 +26,6 @@ steps:
       # template for it is literal text, not an argument.
       case {{branch}} in ''|main|master) echo "refused: head branch {{branch}}" >&2; exit 1;; esac
       cd {{repo}}
+      # idp#8331: a Greenlane repo never takes an agent-opened PR; its CI runs as the founder.
+      if [ -e bin/claim-gate ]; then echo "refused: {{repo}} is served by the Greenlane; push lane/<name> with bin/lane-push-api, the Greenlane App opens the PR" >&2; exit 1; fi
       gh pr create --repo chidionyema/$(basename {{repo}}) --base {{base}} --head {{branch}} --title {{title}} --body-file {{body_file}}
