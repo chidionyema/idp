@@ -3,7 +3,7 @@
 # this namespace, key CF_API_TOKEN), scoped to Zone:DNS:Edit on the estate zone (clusters/<cluster>/estate-config.yaml, ESTATE_ZONE).
 #
 # Policy is upsert-only with a TXT registry: it creates and updates only records it owns and
-# never deletes. Records that predate it (the Fly CNAMEs) are foreign to it and are removed once
+# never deletes. Records that predate it (a retired host's CNAMEs) are foreign to it and are removed once
 # by hand; docs/how-to/onboarding/oci.md has the step.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository

@@ -25,7 +25,7 @@ data:
         app: prospector-store-web
         url: https://${ESTATE_ZONE}/
         expect: "2xx"
-        note: "The store runs on the OKE cluster (idp/clusters) behind ${ESTATE_ZONE} since the Fly exit (R1, crew#78). Measured 200 on 2026-08-26."
+        note: "The store runs on the OKE cluster (idp/clusters) behind ${ESTATE_ZONE} since R1 (crew#78). Measured 200 on 2026-08-26."
 
       - key: store-api
         app: prospector-store-api
