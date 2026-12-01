@@ -24,19 +24,17 @@ edit would break.
 
 from __future__ import annotations
 
-import importlib.util
 import re
 import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
 
-_spec = importlib.util.spec_from_file_location(
-    "greenlane_engine", _ROOT / "greenlane" / "engine.py"
-)
-engine = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = engine  # dataclasses resolve their module through sys.modules
-_spec.loader.exec_module(engine)
+sys.path.insert(0, str(_ROOT))
+# engine.py imports its siblings relatively (`from .learning import ...` since 047213ff73,
+# 2026-11-11), so it loads only as part of the greenlane package. Loaded as a bare file it
+# failed at collection on every lane that touched greenlane/ (idp#8969).
+from greenlane import engine  # noqa: E402
 
 
 def _runner_budget_minutes() -> float:
