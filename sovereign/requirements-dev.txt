@@ -58,3 +58,12 @@ langchain-core>=0.2
 pgserver==0.1.4; platform_machine == "x86_64" or sys_platform == "darwin"
 psycopg[binary]>=3.2
 psycopg-pool>=3.2
+
+
+# The strict-lint proofs (tests that run `ruff check --select E9,F,B,S` and `ruff format --check`)
+# assert ruff is installed and never skip: "ruff is not installed: this proof never skips the
+# formatter". lane-tests installs only this file, ci.yml installs ruff separately, so a lane whose
+# change selected one of those proofs was red on lane-tests for want of the tool, never for its own
+# code (measured 2026-11-30, lane-tests runs 46460998256 and 46574439909: 35 and 2 failures of this
+# one cause). One pin, the version ci.yml and the pre-push hook run, so the lane judges what CI judges.
+ruff==0.15.18
