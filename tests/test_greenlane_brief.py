@@ -112,6 +112,42 @@ def test_the_engines_alarm_and_a_red_main_are_loud():
     assert "main is red on ci-success" in b["summary"]
 
 
+def test_a_check_the_reader_cannot_see_is_unknown_not_red():
+    """idp#8966: `absent`, running and unreadable checks were reported as "main is red"."""
+    s = status(
+        main={
+            "required": {
+                "bdd": "absent",
+                "ci-success": "in_progress",
+                "test": "unreadable: HTTP 502",
+                "guarded-paths": "success",
+            }
+        }
+    )
+    b = brief(s)
+    assert b["main_red"] == []
+    assert b["main_unknown"] == ["bdd", "ci-success", "test"]
+    assert "main is red" not in b["summary"]
+    assert (
+        "main unknown on bdd (absent), ci-success (in_progress), test (unreadable)"
+        in b["summary"]
+    )
+    assert b["loud"] is True and "all clear" not in b["summary"]
+
+
+def test_every_failing_conclusion_is_red():
+    for v in (
+        "failure",
+        "cancelled",
+        "timed_out",
+        "action_required",
+        "startup_failure",
+    ):
+        b = brief(status(main={"required": {"ci-success": v}}))
+        assert b["main_red"] == ["ci-success"], v
+        assert b["main_unknown"] == [], v
+
+
 def test_waiting_lanes_alone_are_not_news():
     s = status(state={"lanes": {"lane/w": {"status": "pending"}}})
     b = brief(s)

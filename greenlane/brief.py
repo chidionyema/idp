@@ -16,6 +16,9 @@ LONG_TESTING_MIN = (
     30  # a batch under test longer than this is worth a look (p90 cycle is ~25)
 )
 GREEN = ("success", "skipped", "neutral")
+# GitHub conclusions that mean the check ran and did not pass. `stale` is not here: GitHub sets it
+# on a check nobody completed, which is an unknown, not a failure.
+FAILED = ("failure", "cancelled", "timed_out", "action_required", "startup_failure")
 
 
 def _mins(now: float | None, since: float | None) -> int | None:
@@ -135,12 +138,20 @@ def brief(status: dict[str, Any]) -> dict[str, Any]:
     )
 
     required = (status.get("main") or {}).get("required") or {}
-    main_red = [k for k, v in required.items() if v not in GREEN]
+    # Red is a check that ran and failed. `absent`, a check still running and `unreadable: ...`
+    # are unknown: never green, still loud, but not "main is red" (idp#8966: six checks that
+    # were success or skipped were reported red because the reader could not see them, and
+    # agents went to repair checks that had nothing wrong with them).
+    main_red = [k for k, v in required.items() if v in FAILED]
+    main_unknown = [
+        k for k, v in required.items() if v not in GREEN and v not in FAILED
+    ]
     lost = (status.get("invariants") or {}).get("work_lost") or 0
     loud = bool(
         not state_known
         or status.get("alarm")
         or main_red
+        or main_unknown
         or lost
         or red
         or stuck
@@ -221,6 +232,11 @@ def brief(status: dict[str, Any]) -> dict[str, Any]:
         parts.append("Greenlane state unreadable: no operational all-clear")
     if main_red:
         parts.append(f"main is red on {', '.join(main_red)}")
+    if main_unknown:
+        parts.append(
+            "main unknown on "
+            + ", ".join(f"{k} ({required[k].split(':')[0]})" for k in main_unknown)
+        )
     if blocking_checks and landing:
         names = ", ".join(b["name"] for b in blocking_checks[:3])
         parts.append(f"candidate outstanding on {names}")
@@ -241,7 +257,9 @@ def brief(status: dict[str, Any]) -> dict[str, Any]:
             f"{len(common_blockers)} affected by trusted DoF; "
             "Operations Reaction owns existing incident idp#7800"
         )
-    if state_known and not (main_red or lost or stuck or red or blocking_checks):
+    if state_known and not (
+        main_red or main_unknown or lost or stuck or red or blocking_checks
+    ):
         parts.append("all clear")
 
     return {
@@ -251,6 +269,7 @@ def brief(status: dict[str, Any]) -> dict[str, Any]:
         "stuck": stuck,
         "red": red,
         "main_red": main_red,
+        "main_unknown": main_unknown,
         "work_lost": lost,
         "assurance": {
             "state": service_state,

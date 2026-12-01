@@ -49,6 +49,75 @@ def required_contexts() -> list[str]:
     raise SystemExit(f"BLIND   greenlane  {RULESET} declares no required_status_checks")
 
 
+def _when(run: dict) -> str:
+    return run.get("completed_at") or run.get("started_at") or ""
+
+
+def _push_jobs(sha: str, read) -> tuple[dict[str, str] | None, str]:
+    """Every job of the push runs on `sha`, by name, newest attempt first. None + why if unread."""
+    d, why = read(f"actions/runs?head_sha={sha}&event=push&per_page=100")
+    if d is None:
+        return None, why
+    newest: dict[str, dict] = {}
+    for run in d.get("workflow_runs") or []:
+        j, why = read(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
+        if j is None:
+            return None, why
+        for job in j.get("jobs") or []:
+            name = job.get("name") or ""
+            if name not in newest or _when(job) > _when(newest[name]):
+                newest[name] = job
+    return {
+        n: job.get("conclusion") or job.get("status") or "absent"
+        for n, job in newest.items()
+    }, ""
+
+
+def read_required(sha: str, contexts: list[str], read) -> dict[str, str]:
+    """The newest result of each required check on `sha`. `read(path)` returns (json | None, why).
+
+    2026-10-11: this read one page of every check on main's tip
+    (`commits/main/check-runs?per_page=100&filter=latest`) and keyed it by name. The Greenlane's
+    own `tick` reports a check on main's sha every ~80s, so that page filled with `tick` before
+    the checks that ran when main landed: main e47ab313e carried 249 check-runs, 132 of them
+    `tick`, and all eight required contexts read `absent` while they were `success`. Asking by
+    name fixed the page.
+
+    2026-12-01, idp#8966: asking by name is not enough either. GitHub's check-runs endpoints
+    search only a commit's newest 1000 check suites, and the tick adds one every ~80s, so about
+    22 h after a merge the suites CI wrote fall out of reach. Measured on 064bf0a04:
+    `check-suites` total_count=1633, `check-runs?check_name=ci-success` total_count=0, while
+    check run 141429179533 read `ci-success 064bf0a04 failure`. Every required context read
+    `absent`, and the brief told agents main was red on six checks that were `success` or
+    `skipped`. A context the by-name read cannot find is therefore read from the Actions jobs
+    of the push runs on that sha: a job's name is its check-run name, and the jobs API has no
+    suite window.
+    """
+    out: dict[str, str] = {}
+    for context in contexts:
+        d, why = read(
+            f"commits/{sha}/check-runs?check_name={quote(context, safe='')}&per_page=100"
+        )
+        if d is None:
+            # Never green, and never a silent `absent`: the founder can tell "I could not read
+            # this" from "this did not run".
+            out[context] = f"unreadable: {why}"
+            continue
+        runs = [c for c in (d.get("check_runs") or []) if c.get("name") == context]
+        if runs:
+            newest = max(runs, key=_when)
+            out[context] = newest.get("conclusion") or newest.get("status") or "absent"
+    missing = [c for c in contexts if c not in out]
+    if missing:
+        jobs, why = _push_jobs(sha, read)
+        for context in missing:
+            if jobs is None:
+                out[context] = f"unreadable: {why}"
+            else:
+                out[context] = jobs.get(context, "absent")
+    return {c: out[c] for c in contexts}
+
+
 def repo() -> str:
     return (
         os.environ.get("GH_REPO")
@@ -285,35 +354,6 @@ def status() -> int:
         for p in prs
     ]
 
-    def required_read(context: str) -> str:
-        """The newest check run with this exact name on main's tip (2026-10-11).
-
-        This read one page of every check on main's tip
-        (`commits/main/check-runs?per_page=100&filter=latest`) and keyed it by name. The
-        Greenlane's own `tick` reports a check on main's sha every ~80s, so that one page fills
-        with `tick` long before the checks that ran when main landed: measured 2026-10-11
-        main e47ab313e carried 249 check-runs, 132 of them `tick`, and not one of the eight
-        required contexts was in the first hundred. All eight read `absent`, `main.green` was
-        false and /fleet raised its alarm, while bdd, ci-success, fast-gate / fast-gate,
-        guarded-paths, test and portal-app were all `success` on that commit. Asking for the
-        name is bounded -- each required context has one or two runs against those 132 ticks --
-        so the tick stream cannot bury it.
-        """
-        d, why = gh_or_why(
-            f"commits/main/check-runs?check_name={quote(context, safe='')}&per_page=100"
-        )
-        if d is None:
-            # Never green, and never a silent `absent`: the founder can tell "I could not read
-            # this" from "this did not run".
-            return f"unreadable: {why}"
-        runs = [c for c in (d.get("check_runs") or []) if c.get("name") == context]
-        if not runs:
-            return "absent"
-        newest = max(
-            runs, key=lambda c: c.get("completed_at") or c.get("started_at") or ""
-        )
-        return newest.get("conclusion") or newest.get("status") or "absent"
-
     required = required_contexts()
     # One read for the candidate's 8 required checks (not one network call
     # per required check). A truncated response is UNKNOWN, never a false green.
@@ -324,9 +364,16 @@ def status() -> int:
         out["candidate_checks"] = candidate_check_index(checks, required, why)
     else:
         out["candidate_checks"] = {}
+    # One sha for every read: `commits/main` moves, and a merge between two reads would mix
+    # checks from two commits into one verdict.
+    main_sha = (gh("commits/main") or {}).get("sha", "")
     out["main"] = {
-        "sha": (gh("commits/main") or {}).get("sha", "")[:12],
-        "required": {c: required_read(c) for c in required},
+        "sha": main_sha[:12],
+        "required": (
+            read_required(main_sha, required, gh_or_why)
+            if main_sha
+            else {c: "unreadable: main's sha could not be read" for c in required}
+        ),
     }
     out["main"]["green"] = all(
         v in ("success", "skipped", "neutral") for v in out["main"]["required"].values()
