@@ -78,8 +78,18 @@ def test_a_clean_report_is_allowed(tmp_path):
     assert not [r for r in ledger(tmp_path) if r["decision"] == "refuse"]
 
 
-def test_stop_hook_active_allows_so_a_session_never_loops(tmp_path):
+def test_a_retry_is_graded_and_the_breaker_releases_and_ledgers(tmp_path):
+    # 2026-11-30: "one retry, never a loop" passed every second answer ungraded. A retry is
+    # graded now; the loop is bounded by handback.BREAKER consecutive refusals, then released.
+    assert stop(tmp_path, "Want me to ship it?")["decision"] == "block"
+    assert stop(tmp_path, "Want me to ship it?", active=True)["decision"] == "block"
+    assert stop(tmp_path, "Want me to ship it?", active=True)["decision"] == "block"
     assert stop(tmp_path, "Want me to ship it?", active=True) is None
+    rows = ledger(tmp_path)
+    assert [r["decision"] for r in rows] == ["refuse", "refuse", "refuse", "release"]
+    assert rows[-1]["reason"].startswith("breaker")
+    # the release resets the counter: the next turn is graded from zero
+    assert stop(tmp_path, "Want me to ship it?")["decision"] == "block"
 
 
 def test_an_evidenced_blocker_is_allowed(tmp_path):

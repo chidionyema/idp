@@ -74,7 +74,58 @@ HANDBACK = (
             re.I,
         ),
     ),
+    # Measured 2026-11-30, session b4549020 line 302: "**Decision for you:** ..." and "Or allow git
+    # push and I'll run it" ended a turn through every Stop hook ({"block": false, "found": []}).
+    # The turn made the founder the decider and the operator; neither shape was listed.
+    (
+        "hands the decision to the founder",
+        re.compile(
+            r"\b(?:decision|choice|call|action)s? (?:is |are )?(?:for|on|up to) you\b"
+            r"|\byour (?:call|decision|choice)\b|\b(?:it'?s|it is) up to you\b",
+            re.I,
+        ),
+    ),
+    (
+        "makes the work conditional on the founder",
+        re.compile(
+            r"\b(?:allow|approve|grant|authori[sz]e|enable|confirm|run)\b[^.\n?]{0,80}?"
+            r"\b(?:and|then) (?:i'?ll|i will|i can)\b"
+            r"|\bif you (?:allow|approve|grant|authori[sz]e|enable|confirm|run|give)\b"
+            r"|\bonce you(?:'ve| have)? (?:allow|approve|grant|authori[sz]e|enable|confirm|run|give)",
+            re.I,
+        ),
+    ),
+) + (
+    # Measured 2026-11-30 13:20Z, session b4549020: "Two things need you. **Blocked on you** ...
+    # If you want them copied, run: `! bash preserve3.sh` ... needs your passkey seal" ended a turn
+    # with {"block": false}. The founder answered "nothing is blocked on me", "don't you dare move
+    # my work off", "always looking for shortcuts". The turn parked the work on the founder and
+    # offered to evacuate it off the machine instead of landing it. These are PARKING: no proof,
+    # no evidenced blocker excuses them (an intent run proves a wall, never that the founder is
+    # the door through it).
+    (
+        "parks the work on the founder",
+        re.compile(
+            r"\b(?:blocked|waiting|waits|held|stuck|pending|depends|gated) on (?:you|the founder)\b"
+            r"|\b(?:needs?|requires?|awaits?|waits? for) (?:you\b|your (?:passkey|seal|approval"
+            r"|sign-?off|password|login|credentials?|go-?ahead|decision|input|action|hand))"
+            r"|\bif you (?:want|wish|prefer|would like|'d like)\b"
+            r"|\b(?:run|type|paste|execute) (?:it |this |that )?yourself\b",
+            re.I,
+        ),
+    ),
+    (
+        "evacuates the work instead of landing it",
+        re.compile(
+            r"\b(?:copy|copying|move|moving|offload|offloading|evacuat\w*|ship|shipping)\b"
+            r"[^.\n]{0,60}?\boff (?:the |this |your )?(?:laptop|machine|mac|disk)\b",
+            re.I,
+        ),
+    ),
 )
+
+# A hit of these kinds is never excused by an evidenced blocker or by proof.
+PARKING = ("parks the work on the founder", "evacuates the work instead of landing it")
 
 # AGENTS.md section 3: "a claim of blocked carries its evidence: the intent that was run, its exit
 # status, and the line it printed". Checked on the raw text; evidence usually sits in a code fence.
@@ -104,14 +155,32 @@ def evidenced_blocker(text: str) -> bool:
     return bool(_BLOCKED.search(text) and _INTENT.search(text) and _EXIT.search(text))
 
 
+# idp#8622: "PR #8618 is still open; Greenlane owns it" is the state report AGENTS.md section 2
+# requires after opening a PR, not a hand-back. A "still open" whose own line names what holds the
+# work (a PR/issue number of 3+ digits, a pull/issues URL, a lane branch) is state. A reference on
+# another line, a small number ("#2"), and a "Still open:" heading or list excuse nothing.
+_REFERENCE = re.compile(
+    r"#\d{3,}\b|https?://github\.com/[\w.-]+/[\w.-]+/(?:pull|issues)/\d+|\blane/[\w./-]+",
+    re.I,
+)
+
+
+def _line_at(text: str, pos: int) -> str:
+    start = text.rfind("\n", 0, pos) + 1
+    end = text.find("\n", pos)
+    return text[start : end if end != -1 else len(text)]
+
+
 def found(text: str) -> list[str]:
     """Which hand-back phrasings the agent's own prose (not code, not quotes) contains."""
     prose = _QUOTED.sub(" ", _FENCED.sub(" ", text))
     out: list[str] = []
     for name, rx in HANDBACK:
-        m = rx.search(prose)
-        if m:
+        for m in rx.finditer(prose):
+            if name == "still open" and _REFERENCE.search(_line_at(prose, m.start())):
+                continue
             out.append(f"{name}: {' '.join(m.group(0).split())[:60]!r}")
+            break
     return out
 
 
@@ -142,7 +211,8 @@ def judge(text: str, stop_hook_active: bool = False) -> dict:
     if stop_hook_active or not isinstance(text, str) or not text.strip():
         return {"block": False, "reason": "", "found": []}
     hits = found(prose_only(text))
-    if not hits or evidenced_blocker(text):
+    parked = any(h.startswith(PARKING) for h in hits)
+    if not hits or (evidenced_blocker(text) and not parked):
         return {"block": False, "reason": "", "found": hits}
     return {
         "block": True,
@@ -214,6 +284,122 @@ def last_agent_text(transcript: str) -> str | None:
 
 def judge_transcript(transcript: str, stop_hook_active: bool = False) -> dict:
     return judge(last_agent_text(transcript) or "", stop_hook_active)
+
+
+# ---------------------------------------------------------------------------------------------
+# Allow-list: which endings a turn that DID WORK may have (2026-11-30, audit intent-vs-practice).
+#
+# A blacklist cannot fail closed: it passes every wording nobody listed yet. Measured 2026-11-30,
+# session b4549020 line 302, the closing said "Decision for you: ..." and passed all four Stop
+# hooks. So a turn that ran a tool must end in a permitted shape instead:
+#
+#   PROVEN       the closing carries machine evidence: a code fence, an exit status, a run/PR/issue
+#                URL, a sha256, a commit sha, a file:line, or the PR/issue/lane that now holds it
+#   BLOCKED      an evidenced blocker (the intent run, its exit status, the line it printed)
+#
+# and it must carry no hand-back phrasing (judge() above). A turn that ran no tool (a plain answer
+# to a question) is judged by judge() alone. A retry (stop_hook_active) is graded too: the old
+# "one retry, never a loop" released every second answer ungraded. The loop is bounded by a
+# breaker instead: after BREAKER consecutive refusals the next stop is released, and the caller
+# ledgers that release, so the breaker is visible evidence and never a silent pass.
+# ---------------------------------------------------------------------------------------------
+
+BREAKER = 3
+
+_EVIDENCE = re.compile(
+    r"```"
+    r"|\bexit(?:ed)?(?:\s+(?:status|code))?\s*[:=(]?\s*-?\d+\b"
+    r"|https?://github\.com/[\w.-]+/[\w.-]+/(?:pull|issues|actions/runs|commit)/[\w]+"
+    r"|\b[0-9a-f]{64}\b"
+    r"|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b"
+    r"|\b[\w./-]+\.[A-Za-z]{1,6}:\d+\b"
+    r"|#\d{3,}\b|\blane/[\w./-]+",
+    re.I,
+)
+
+ENDING_REMEDY = (
+    "This turn did work and ends without proof. A turn may end only proven (the command, its exit "
+    "status, the line it printed, a sha256, a run URL, a commit, a file:line, or the PR/lane that "
+    "now holds the work) or blocked with that same evidence. Prove it now, or keep working."
+)
+
+
+def has_evidence(text: str) -> bool:
+    return bool(isinstance(text, str) and _EVIDENCE.search(text))
+
+
+def judge_ending(
+    text, did_work: bool, stop_hook_active: bool = False, refusals: int = 0
+) -> dict:
+    """{"block", "reason", "found", "released"}: the allow-list verdict on a turn's closing."""
+    if not isinstance(text, str) or not text.strip():
+        return {"block": False, "reason": "", "found": [], "released": False}
+    if stop_hook_active and refusals >= BREAKER:
+        return {
+            "block": False,
+            "reason": f"breaker: {refusals} consecutive refusals; released, ledgered",
+            "found": [],
+            "released": True,
+        }
+    verdict = judge(text)
+    verdict["released"] = False
+    if verdict["block"]:
+        return verdict
+    if did_work and not has_evidence(text) and not evidenced_blocker(text):
+        return {
+            "block": True,
+            "reason": ENDING_REMEDY,
+            "found": ["no evidence in the closing of a turn that did work"],
+            "released": False,
+        }
+    return verdict
+
+
+def turn_did_work(transcript: str) -> bool:
+    """True when the final turn (after the last human prompt) contains an agent tool call."""
+    if not isinstance(transcript, str):
+        return False
+    worked = False
+    for line in transcript.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        msg = _message(entry)
+        role = msg.get("role") or entry.get("type")
+        content = msg.get("content")
+        blocks = content if isinstance(content, list) else []
+        if role == "user" and (
+            isinstance(content, str)
+            or (
+                blocks
+                and not any(
+                    isinstance(b, dict) and b.get("type") == "tool_result"
+                    for b in blocks
+                )
+            )
+        ):
+            if _text_of(msg).strip():
+                worked = False
+        elif role == "assistant" and any(
+            isinstance(b, dict) and b.get("type") in ("tool_use", "toolCall")
+            for b in blocks
+        ):
+            worked = True
+    return worked
+
+
+def judge_transcript_ending(
+    transcript: str, stop_hook_active: bool = False, refusals: int = 0
+) -> dict:
+    return judge_ending(
+        last_agent_text(transcript) or "",
+        turn_did_work(transcript),
+        stop_hook_active,
+        refusals,
+    )
 
 
 def main(argv: list[str]) -> int:
