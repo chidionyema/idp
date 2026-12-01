@@ -40,6 +40,8 @@ shell file over 100 lines, and the first draft of this was 248.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -354,6 +356,24 @@ def deploy() -> int:
             where = ", ".join(f"{e}/{f}" for e, f in candidates)
             print(f"  SKIP {name} (the vault holds none of: {where})")
 
+    # The founder's reply door (idp#8914). Three values that are not in the OCI vault: the
+    # notification bot (estate-notify-done's bot, not Otto's) and his chat come from repository
+    # secrets the workflow hands this step; the live-state ingest token is derived from the one
+    # root exactly as estate-live-state-release.yml derives it, so the two can never drift.
+    root = os.environ.get("CLOUDFLARE_ROOT_TOKEN", "")
+    replies = {
+        "NOTIFY_BOT_TOKEN": os.environ.get("NOTIFY_TELEGRAM_BOT_TOKEN", ""),
+        "NOTIFY_CHAT_ID": os.environ.get("NOTIFY_TELEGRAM_CHAT_ID", ""),
+        "LIVE_STATE_INGEST_TOKEN": live_state_token(root, "ingest") if root else "",
+        "LIVE_STATE_READ_TOKEN": live_state_token(root, "read") if root else "",
+    }
+    for name, value in replies.items():
+        if value:
+            wrangler(["secret", "put", name], stdin=value)
+            print(f"  set {name}")
+        else:
+            print(f"  SKIP {name} (not handed to this step)")
+
     # Home 1's address, so the edge knows where to send a turn it should not be answering
     # itself. otto-origin is a second name for the same cluster ingress; it exists so that
     # otto.<zone> can move to the edge without the edge losing its way back.
@@ -362,6 +382,51 @@ def deploy() -> int:
     print("  set ORIGIN_WEBHOOK_URL\n")
     print("Home 2 deployed. Grade it with: bin/idp-otto-homes")
     return 0
+
+
+def live_state_token(root: str, role: str) -> str:
+    """The same derivation as estate-live-state-release.yml: HMAC-SHA256(root, label), hex."""
+    return hmac.new(root.encode(), f"estate-live-state:{role}:v1".encode(), hashlib.sha256).hexdigest()
+
+
+def notify_secret(bot_token: str) -> str:
+    """The reply door's webhook secret, derived from the bot token as platform/lifeboat/src/replies.js
+    derives it, so registration and door never disagree and nothing extra is stored."""
+    return hmac.new(bot_token.encode(), b"estate-notify-reply:webhook:v1", hashlib.sha256).hexdigest()
+
+
+def tg(token: str, method: str, body: dict | None = None) -> dict:
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}",
+                                 data=json.dumps(body or {}).encode(),
+                                 headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 - fixed https host
+            return json.load(resp)
+    except urllib.error.HTTPError as e:
+        return json.load(e)
+
+
+def register_notify() -> int:
+    """Point the notification bot's webhook at the edge reply door (idp#8914; founder's yes in
+    chat, 2026-11-30: "Yes, edge webhook"). This is the notification bot, not Otto's bot: Otto's
+    webhook stays with its owner (platform/otto-gateway/OWNER.yaml). Prints the bot's username
+    and the registered URL, never the token or the secret."""
+    token = os.environ.get("NOTIFY_TELEGRAM_BOT_TOKEN", "")
+    if not token:
+        sys.exit("BLIND   no NOTIFY_TELEGRAM_BOT_TOKEN handed to this step")
+    url = f"https://lifeboat-llm.{zone()}/webhook/notify"
+    health = urllib.request.urlopen(f"https://lifeboat-llm.{zone()}/health", timeout=15)
+    if not json.load(health).get("replies"):
+        sys.exit("FAIL    the edge door is not wired (health replies=false); deploy first, register after")
+    me = tg(token, "getMe").get("result", {}).get("username", "?")
+    out = tg(token, "setWebhook", {"url": url, "secret_token": notify_secret(token),
+                                   "allowed_updates": ["message"], "drop_pending_updates": False})
+    if not out.get("ok"):
+        sys.exit(f"FAIL    setWebhook refused for @{me}: {out.get('description', '')}")
+    info = tg(token, "getWebhookInfo").get("result", {})
+    print(f"ok      @{me} webhook -> {info.get('url')} pending={info.get('pending_update_count')} "
+          f"last_error={info.get('last_error_message', 'none')}")
+    return 0 if info.get("url") == url else 1
 
 
 def cutover() -> int:
@@ -386,7 +451,8 @@ Nothing here is done by this command.""")
 
 if __name__ == "__main__":
     verb = sys.argv[1] if len(sys.argv) > 1 else "status"
-    handler = {"status": status, "deploy": deploy, "cutover": cutover}.get(verb)
+    handler = {"status": status, "deploy": deploy, "cutover": cutover,
+               "register-notify": register_notify}.get(verb)
     if not handler:
         print(__doc__.split("\n\nTHE FOUNDER")[0], file=sys.stderr)
         sys.exit(2)
