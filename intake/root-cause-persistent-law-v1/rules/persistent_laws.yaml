@@ -1,0 +1,46 @@
+version: "1.0.0"
+policy_name: "meridian-root-cause-persistent-laws"
+principle: "Solve every root-cause class once as a mechanical, non-bypassable persistent law."
+laws:
+  - id: LAW-RC-01
+    code: ERR_EXCUSE_OR_FOUNDER_HANDBACK
+    title: Zero Excuses and Zero Founder Chores
+    rule: >
+      Agents must never output capability excuses in place of executable artifacts or
+      assign remediation steps to the Founder. Every block must emit a persisted artifact
+      or a bound BLOCKED_CAPABILITY_ROUTING contract.
+    enforced_by: gate/persistent_law_gate.py::check_no_excuse_or_handback
+
+  - id: LAW-RC-02
+    code: ERR_INVALID_OUTBOX_CLAIM_BINDING
+    title: Valid Issue Binding on Outbox Packets
+    rule: >
+      Every meridian.gemini-packet.v1 manifest dropped into Meridian-Submit-Outbox must bind
+      claim_issue to an existing repository issue (^chidionyema/[a-zA-Z0-9_.-]+#[0-9]+$)
+      and match artifact SHA-256 digests verbatim. UNCLAIMED_CREATE_ON_INGEST is refused.
+    enforced_by: gate/persistent_law_gate.py::check_outbox_packet
+
+  - id: LAW-RC-03
+    code: ERR_OUT_OF_REPAIR_SCOPE
+    title: Preflight Repair-Scope Enforcement During Critical Outages
+    rule: >
+      When any critical lane is down, candidate branches must touch only paths inside the
+      declared repairScope and carry Genesis-Resolves matching the active outage issue.
+    enforced_by: gate/persistent_law_gate.py::check_repair_scope
+
+  - id: LAW-RC-04
+    code: ERR_WAIVER_TIME_BOMB
+    title: Pre-Expiry Security Waiver Ratchet (7-Day Lead)
+    rule: >
+      Security waivers (.trivyignore.yaml) expiring within 7 days fail preflight with an
+      actionable renewal alert so midnight UTC rollovers never lock the entire repository.
+    enforced_by: gate/persistent_law_gate.py::check_waiver_horizons
+
+  - id: LAW-RC-05
+    code: ERR_INCOMPLETE_CLASS_CLOSURE
+    title: Five-Part Root-Cause Class Closure
+    rule: >
+      A root-cause failure class cannot be marked closed unless it ships: (1) instance fix,
+      (2) failing-before/passing-after test, (3) generalized gate rule, (4) issue-class
+      catalog registration, and (5) non-proxy external receipt.
+    enforced_by: gate/persistent_law_gate.py::check_class_closure

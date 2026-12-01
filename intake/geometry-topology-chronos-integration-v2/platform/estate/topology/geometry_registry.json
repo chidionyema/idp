@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.1.0",
+  "architecture_id": "MERIDIAN-GEOM-TOPO-CHRONOS-V2",
+  "generated_at_utc": "2026-11-30T14:26:00Z",
+  "zone_a_quarantine": {
+    "status": "PERMANENTLY_FROZEN",
+    "law": "DARWIN_THIN_CLIENT / LAW_HISTORY_QUARANTINE",
+    "forbidden_endpoints_and_paths": [
+      "http://127.0.0.1:8799/",
+      "http://127.0.0.1:4200/",
+      "http://127.0.0.1:8099/",
+      "~/.estate",
+      "/var/lib/estate/estate.db",
+      "launchd",
+      "trycloudflare.com"
+    ]
+  },
+  "geburah_rings": {
+    "Ring_0": {
+      "name": "Holding & Research Apex",
+      "entities": [
+        "833 Labs",
+        "Meridian Intelligence"
+      ],
+      "surfaces": [
+        "meridianlabs.cloud",
+        "meridian-intelligence-uk.vercel.app",
+        "/investors/room"
+      ],
+      "mutation_authority": "NONE_GET_ONLY"
+    },
+    "Ring_1": {
+      "name": "Sovereign Execution Spine",
+      "entities": [
+        "Genesis",
+        "Argon",
+        "Greenlane"
+      ],
+      "surfaces": [
+        "genesis-kernel:4001",
+        "sovereign-router:ROUTE-01",
+        "pennyd",
+        "platform/brain-hub",
+        "platform/lifeboat/src/seal.js",
+        "genesis-founder-surface.pages.dev",
+        "./bin/estate-gate",
+        "genesis-certifier"
+      ],
+      "mutation_authority": "CLASS_A_DETERMINISTIC_AND_FOUNDER_SEAL"
+    },
+    "Ring_2": {
+      "name": "Commercial Ventures & R&D",
+      "entities": [
+        "Mumchimp",
+        "AskVerdict",
+        "The Intro Exchange",
+        "Chronos"
+      ],
+      "surfaces": [
+        "mumchimp.com",
+        "askverdict.com",
+        "theintroexchange.com",
+        "web/app/products/chronos/page.tsx",
+        "web/components/ChronosWalkthrough.tsx"
+      ],
+      "chronos_badge": "DEVELOPMENT_STAGE_CONCEPT \u2014 NOT PRODUCTION DEPLOYED",
+      "mutation_authority": "CLASS_B_SCOPED_ESCROW"
+    },
+    "Ring_3": {
+      "name": "Private Sovereign Sanctum",
+      "entities": [
+        "Otto Founder Control Plane",
+        "Mama WhatsApp Companion"
+      ],
+      "surfaces": [
+        "telegram:msg-3327",
+        "bin/otto_real_core.py",
+        "mum_sovereign_unified_gateway.py"
+      ],
+      "taint_policy": "DENNING_STRICT_NO_EGRESS_TO_RINGS_0_1_2"
+    }
+  },
+  "mitp_planes": {
+    "Plane_1_Contact": {
+      "responsibility": "Principal identity, (domain_id, role_id, principal_id) lens, modality handoff",
+      "operational_authority": false
+    },
+    "Plane_2_Conception": {
+      "responsibility": "Event-sourced Incremental Unit (IU) DAG",
+      "stores": [
+        "ephemeral_discourse_buffer",
+        "conception_vault",
+        "commitment_staging_tray"
+      ],
+      "operational_authority": false
+    },
+    "Plane_3_Commitment": {
+      "responsibility": "Single logical AuthoritySequencer per domain (H -> M -> E), integer escrow, revocation_epoch",
+      "owner": "platform/brain-hub",
+      "operational_authority": true
+    }
+  },
+  "zone_b_lanes": {
+    "Lane_1_Cloudflare_Edge": {
+      "substrate": "Cloudflare Workers Paid, Durable Objects, D1, Pages, Queues",
+      "components": [
+        "platform/brain-hub",
+        "platform/lifeboat/src/seal.js",
+        "genesis-founder-surface.pages.dev",
+        "otto.mumchimp.com"
+      ],
+      "realtime_budget_ms": 15
+    },
+    "Lane_2_OCI_ARM_A1": {
+      "substrate": "OCI Always Free ARM A1 (/var/lib/genesis/genesis.db SQLite WAL)",
+      "components": [
+        "genesis-kernel:4001",
+        "sovereign-router",
+        "pennyd",
+        "mum_sovereign_unified_gateway.py"
+      ],
+      "known_drift_remediation": {
+        "drifted_nodes": [
+          "genesis-runner-micro",
+          "estate-recovery"
+        ],
+        "drifted_shape": "VM.Standard.E2.1.Micro",
+        "required_action": "Reconcile runtime_service_binding_verified=true onto ARM A1 before production dispatch"
+      }
+    },
+    "Lane_3_GitHub_Greenlane": {
+      "substrate": "GitHub Actions ubuntu-latest + SEED App",
+      "components": [
+        "greenlane/engine.py",
+        "bin/estate-gate",
+        "bin/gemini-outbox-pull",
+        "genesis-certifier"
+      ],
+      "promotion_rule": "FAST_FORWARD_ONLY_FORCE_PUSH_BLOCKED"
+    }
+  }
+}

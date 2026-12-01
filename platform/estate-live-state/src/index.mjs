@@ -1,7 +1,15 @@
 import { SCHEMA } from "./fold.mjs";
 import { EstateLiveStateDO } from "./live-state-do.mjs";
+import { REGISTRY_PAGE } from "./registry-page.mjs";
 
 export { EstateLiveStateDO };
+
+// The only kinds readable without the read token. The capability registry is
+// catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
+// is not already public. Every other kind (Optimus metrics and the rest) stays behind
+// LIVE_STATE_READ_TOKEN on /snapshot and /ws; test/registry.test.mjs proves nothing else leaks.
+export const PUBLIC_KINDS = Object.freeze(["capability", "capability-registry"]);
+const isPublic = (key) => PUBLIC_KINDS.includes(key.slice(0, key.indexOf(":")));
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -46,6 +54,15 @@ export default {
     if ((pathname === "/snapshot" && request.method === "GET") || pathname === "/ws") {
       const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
       return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
+    }
+    if (pathname === "/registry.json" && request.method === "GET") {
+      const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
+      const subjects = Object.fromEntries(Object.entries(snap.subjects).filter(([k]) => isPublic(k)));
+      const body = { schema: snap.schema, seq: snap.seq, as_of: snap.as_of, subjects, blind: snap.blind.filter(isPublic) };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    if (pathname === "/registry" && request.method === "GET") {
+      return new Response(REGISTRY_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     return json({ error: "not found" }, 404);
   },
