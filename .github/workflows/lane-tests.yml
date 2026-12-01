@@ -143,11 +143,13 @@ jobs:
         if: steps.selected.outcome != 'success'
         continue-on-error: true
         run: |
-          python3 bin/lane-tests-verdict --nodes "$RUNNER_TEMP/tests.log" > "$RUNNER_TEMP/nodes.txt"
-          [ -s "$RUNNER_TEMP/nodes.txt" ] || exit 0
+          # FILES that exist on main, not node ids: pytest aborts the whole run on one argument
+          # it cannot find (measured 2026-12-01, run 46564696085: "no tests ran in 1.12s").
           git worktree add --detach "$RUNNER_TEMP/main" origin/main
+          python3 bin/lane-tests-verdict --nodes "$RUNNER_TEMP/tests.log" --root "$RUNNER_TEMP/main" > "$RUNNER_TEMP/files.txt"
+          [ -s "$RUNNER_TEMP/files.txt" ] || exit 0
           cd "$RUNNER_TEMP/main"
-          xargs -a "$RUNNER_TEMP/nodes.txt" python3 -m pytest -q -p no:cacheprovider --timeout=120 -n 4 2>&1 | tee "$RUNNER_TEMP/main.log"
+          xargs -a "$RUNNER_TEMP/files.txt" python3 -m pytest -q -p no:cacheprovider --timeout=120 -n 4 2>&1 | tee "$RUNNER_TEMP/main.log"
       - name: the lane's verdict
         if: steps.selected.outcome != 'success'
         # Fails closed: a failing test main passes, lacks or did not judge is the lane's, and a

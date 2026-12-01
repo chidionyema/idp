@@ -26,6 +26,10 @@ import sys
 from pathlib import Path
 
 LINE = re.compile(r"^(?:FAILED|ERROR)\s+(\S+)")
+# A pytest node id is a file path, optionally ::name. A log line such as
+# `ERROR nats.aio.client:client.py:293 ...` starts with ERROR too and is not one (measured
+# 2026-12-01, run 46564696085: it was handed to pytest, which aborted with "no tests ran").
+NODE = re.compile(r"^[\w./-]+\.py(?:::\S+)?$")
 
 
 def failing_nodes(text: str) -> list[str]:
@@ -33,9 +37,23 @@ def failing_nodes(text: str) -> list[str]:
     seen: dict[str, None] = {}
     for line in text.splitlines():
         m = LINE.match(line.strip())
-        if m:
+        if m and NODE.match(m.group(1)):
             seen.setdefault(m.group(1), None)
     return list(seen)
+
+
+def files_on_root(text: str, root: str) -> list[str]:
+    """The test FILES of the lane's failing nodes that exist under root (a checkout of main).
+
+    Files, not node ids: pytest aborts the whole run on one argument it cannot find, and a lane's
+    new test, or a renamed one, is exactly that. A file main lacks is simply not re-run, so its
+    nodes stay the lane's."""
+    files: dict[str, None] = {}
+    for n in failing_nodes(text):
+        f = n.split("::", 1)[0]
+        if (Path(root) / f).is_file():
+            files.setdefault(f, None)
+    return list(files)
 
 
 def grade(outcome: str, lane_log: str, main_log: str | None):
@@ -49,6 +67,14 @@ def grade(outcome: str, lane_log: str, main_log: str | None):
             [],
             [],
             "the selected tests failed but the log names no failing test: unjudgeable",
+        )
+    # Main that ran nothing is not "main passes": say so, as its own red, and excuse nothing.
+    if main_log is not None and not re.search(r"\b\d+ (passed|failed|error)", main_log):
+        return (
+            1,
+            lane,
+            [],
+            "main re-run judged nothing (no pytest summary line): unjudgeable, nothing excused",
         )
     # Only a test node (path::name) counts as red on main; a file-level collection error on main
     # does not excuse the lane's node.
@@ -79,12 +105,16 @@ def _read(path: str | None) -> str | None:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodes", metavar="LANE_LOG")
+    ap.add_argument(
+        "--root", help="with --nodes: print test files that exist under ROOT"
+    )
     ap.add_argument("--outcome")
     ap.add_argument("--lane-log")
     ap.add_argument("--main-log")
     a = ap.parse_args(argv)
     if a.nodes:
-        for n in failing_nodes(_read(a.nodes) or ""):
+        text = _read(a.nodes) or ""
+        for n in files_on_root(text, a.root) if a.root else failing_nodes(text):
             print(n)
         return 0
     code, introduced, on_main, reason = grade(

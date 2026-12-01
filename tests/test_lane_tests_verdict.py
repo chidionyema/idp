@@ -29,7 +29,7 @@ def _load():
 
 V = _load()
 LANE = "FAILED tests/test_a.py::test_x - boom\nFAILED tests/test_b.py::test_y - Failed: Timeout >300.0s\n"
-MAIN_BOTH = "FAILED tests/test_a.py::test_x - boom\nFAILED tests/test_b.py::test_y - Failed: Timeout >120.0s\n"
+MAIN_BOTH = "FAILED tests/test_a.py::test_x - boom\nFAILED tests/test_b.py::test_y - Failed: Timeout >120.0s\n2 failed in 3.0s\n"
 
 
 def test_a_lane_whose_only_failures_are_red_on_main_is_not_red():
@@ -38,7 +38,7 @@ def test_a_lane_whose_only_failures_are_red_on_main_is_not_red():
 
 
 def test_a_failure_main_passes_is_the_lanes_and_red():
-    main = "FAILED tests/test_a.py::test_x - boom\n"
+    main = "FAILED tests/test_a.py::test_x - boom\n1 failed, 1 passed in 3.0s\n"
     code, introduced, _, _ = V.grade("failure", LANE, main)
     assert code == 1 and introduced == ["tests/test_b.py::test_y"]
 
@@ -56,6 +56,38 @@ def test_a_collection_error_on_main_does_not_excuse_a_lane_node():
 def test_a_failed_job_naming_no_test_is_unjudgeable_and_red():
     code, _, _, why = V.grade("failure", "Traceback ...\n", MAIN_BOTH)
     assert code == 1 and "unjudgeable" in why
+
+
+def test_a_log_line_that_starts_with_error_is_not_a_test_node():
+    log = "ERROR nats.aio.client:client.py:293 Error: boom\n" + LANE
+    assert V.failing_nodes(log) == [
+        "tests/test_a.py::test_x",
+        "tests/test_b.py::test_y",
+    ]
+
+
+def test_only_files_main_has_are_rerun(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("")
+    log = LANE + "FAILED tests/test_new.py::test_z - boom\n"
+    assert V.files_on_root(log, str(tmp_path)) == ["tests/test_a.py"]
+
+
+def test_main_that_ran_nothing_is_its_own_red_and_excuses_nothing():
+    code, introduced, on_main, why = V.grade(
+        "failure", LANE, "bringing up nodes...\n\nno tests ran in 1.12s\n"
+    )
+    assert code == 1 and on_main == [] and len(introduced) == 2
+    assert "judged nothing" in why
+
+
+def test_an_error_log_line_beside_a_real_node_main_also_fails_still_excuses_it():
+    lane = (
+        "ERROR nats.aio.client:client.py:293 boom\nFAILED tests/test_a.py::test_x - e\n"
+    )
+    main = "FAILED tests/test_a.py::test_x - e\n1 failed in 2.0s\n"
+    code, introduced, on_main, _ = V.grade("failure", lane, main)
+    assert code == 0 and introduced == [] and on_main == ["tests/test_a.py::test_x"]
 
 
 def test_a_green_selection_is_green():
