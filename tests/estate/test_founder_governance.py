@@ -79,8 +79,21 @@ def test_a_cosmetic_change_is_refused():
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
+        # A runner has no git identity of its own: without one both commits fail, the repository
+        # has no history, and the check under test is graded against nothing.
+        who = {
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+        }
         run = lambda *a: subprocess.run(  # noqa: E731
-            ["git", *a], cwd=tmp, capture_output=True, text=True, check=False
+            ["git", *a],
+            cwd=tmp,
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, **who},
         )
         run("init", "-q", "-b", "main")
         pathlib.Path(tmp, "app.py").write_text("x = 1\n")
@@ -102,8 +115,21 @@ def test_a_behaviour_change_passes_the_cosmetic_gate():
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
+        # A runner has no git identity of its own: without one both commits fail, the repository
+        # has no history, and the check under test is graded against nothing.
+        who = {
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+        }
         run = lambda *a: subprocess.run(  # noqa: E731
-            ["git", *a], cwd=tmp, capture_output=True, text=True, check=False
+            ["git", *a],
+            cwd=tmp,
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, **who},
         )
         run("init", "-q", "-b", "main")
         pathlib.Path(tmp, "app.py").write_text("x = 1\n")

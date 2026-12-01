@@ -47,8 +47,14 @@ def clone(tmp_path):
     gate = work / "bin" / "claim-gate"
     gate.write_text(STUB)
     gate.chmod(0o755)
+    # The hook also runs the lane's production-readiness smoke before it lets a push out (#8852).
+    # That is its own proof with its own tests; this suite grades the CLAIM judgement, so the
+    # smoke is a stub that passes and the hook never dies on a file the fixture did not copy.
+    smoke = work / "bin" / "idp-production-readiness"
+    smoke.write_text("#!/bin/sh\nexit 0\n")
+    smoke.chmod(0o755)
     (work / "a.txt").write_text("a\n")
-    git(work, "add", "a.txt", "bin/claim-gate")
+    git(work, "add", "a.txt", "bin/claim-gate", "bin/idp-production-readiness")
     git(work, "commit", "-q", "-m", "base")
     git(work, "push", "-q", "origin", "HEAD:main")
     git(work, "fetch", "-q", "origin")
