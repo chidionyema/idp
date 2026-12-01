@@ -11,15 +11,38 @@ their own card, and those go through the approval inbox, not this sender.
 It marks nothing delivered that it did not send, so a failed send is retried whole -- a digest that
 half-sends would double-count and confuse the very thing it exists to clarify.
 """
+
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import json
 import os
 import sys
 import time
 import urllib.parse
 import urllib.request
+
+
+def _founder_gate_admits(kind: str, text: str, gate_path) -> tuple:
+    """idp#7771 (founder rule 6, 2026-11-30): nothing reaches the founder unless
+    bin/estate-founder-gate admits it. Returns (admitted, reasons); a gate that cannot judge
+    admits nothing."""
+    import importlib.machinery
+    import importlib.util
+
+    try:
+        loader = importlib.machinery.SourceFileLoader(
+            "estate_founder_gate", str(gate_path)
+        )
+        module = importlib.util.module_from_spec(
+            importlib.util.spec_from_loader(loader.name, loader)
+        )
+        loader.exec_module(module)
+        verdict, reasons = module.judge(kind, text)
+    except Exception as exc:  # noqa: BLE001 -- blind is refused, never admitted
+        return False, [f"GATE_BLIND:{type(exc).__name__}"]
+    return verdict == "ADMIT", reasons
 
 
 def load(path: str) -> list[str]:
@@ -46,13 +69,28 @@ def summarise(lines: list[str]) -> str:
             kind = "event"
         classes[kind] = classes.get(kind, 0) + 1
     parts = [f"{n} {k}" for k, n in sorted(classes.items(), key=lambda kv: -kv[1])]
-    return f"{len(lines)} update(s): " + ", ".join(parts[:6]) + (" …" if len(parts) > 6 else "")
+    return (
+        f"{len(lines)} update(s): "
+        + ", ".join(parts[:6])
+        + (" \u2026" if len(parts) > 6 else "")
+    )
 
 
 def send(token: str, chat: str, text: str) -> bool:
-    data = urllib.parse.urlencode({"chat_id": chat, "text": text[:3900],
-                                   "disable_notification": "false"}).encode()
-    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
+    gate = Path(__file__).resolve().parents[2] / "bin" / "estate-founder-gate"
+    admitted, reasons = _founder_gate_admits("DIGEST", text, gate)
+    if not admitted:
+        print(
+            f"REFUSED telegram-digest  bin/estate-founder-gate: {', '.join(reasons)}",
+            file=sys.stderr,
+        )
+        return False
+    data = urllib.parse.urlencode(
+        {"chat_id": chat, "text": text[:3900], "disable_notification": "false"}
+    ).encode()
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendMessage", data=data
+    )
     try:
         with urllib.request.urlopen(req, timeout=20) as r:  # noqa: S310 - fixed https host
             return json.loads(r.read().decode()).get("ok") is True
@@ -87,7 +125,13 @@ def main(argv: list[str]) -> int:
         return 1
     os.makedirs(os.path.dirname(a.cursor) or ".", exist_ok=True)
     with open(a.cursor, "w") as fh:
-        json.dump({"delivered": len(lines), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, fh)
+        json.dump(
+            {
+                "delivered": len(lines),
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            },
+            fh,
+        )
     print(text)
     return 0
 
