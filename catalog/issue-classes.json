@@ -750,6 +750,22 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "gate-reads-cancelled-as-ready",
+      "first_seen": "2026-12-01",
+      "instances": [
+        "estate-execute ci.status sha=b4fb8eb1 printed passed 2, failed 0, merge_ready true while lane-tests on that head was completed/cancelled (run 46542255948)"
+      ],
+      "gap": "ci-status counted only the conclusion 'failure' as failed, so cancelled, timed_out, action_required, stale and startup_failure checks left merge_ready true: a gate that cannot judge answered ready",
+      "compensating_action": "any check conclusion other than success, skipped or neutral counts as failed and the failure carries its conclusion",
+      "falsifier": "tests/test_ci_status_libexec.py: a cancelled, timed_out, action_required, stale or startup_failure check makes merge_ready false; --optimus prints 1 against main's ci-status.py and 0 against the fix",
+      "owner": "claude-7b5fa85a",
+      "surfaces": [
+        "ci.status",
+        "estate-intents"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

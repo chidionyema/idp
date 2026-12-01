@@ -47,13 +47,22 @@ else:
 # per_page=100: the default page is 30, and a PR here carries more checks than that
 runs = gh_json(f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
 pending = [r for r in runs if r.get("conclusion") is None]
-failed = [r for r in runs if r.get("conclusion") == "failure"]
+# Only these conclusions are not a defect. A CANCELLED, timed_out, action_required, stale or
+# startup_failure check never judged the commit, so it is a failure here, never merge_ready:
+# a gate that cannot judge must refuse (AGENTS.md section 9 R1; measured 2026-12-01, lane-tests
+# CANCELLED at its 25-minute limit printed passed 2 / failed 0 / merge_ready true).
+OK = ("success", "skipped", "neutral")
+failed = [r for r in runs if r.get("conclusion") not in (None, *OK)]
 skipped = [r for r in runs if r.get("conclusion") == "skipped"]
 passed = [r for r in runs if r.get("conclusion") == "success"]
 
 where = f"PR {pr_num}" if pr_num else ("main" if branch == "main" else sha[:8])
 if failed:
-    verdict = f"{len(failed)} failed: " + ", ".join(r["name"] for r in failed[:3])
+    verdict = f"{len(failed)} failed: " + ", ".join(
+        r["name"]
+        + ("" if r.get("conclusion") == "failure" else f" ({r['conclusion']})")
+        for r in failed[:3]
+    )
 elif pending:
     verdict = f"no failures, {len(pending)} still running"
 else:
@@ -73,7 +82,14 @@ result = {
     "failed": len(failed),
     "skipped": len(skipped),
     "running": len(pending),
-    "failures": [{"name": r["name"], "url": r.get("html_url", "")} for r in failed],
+    "failures": [
+        {
+            "name": r["name"],
+            "conclusion": r.get("conclusion"),
+            "url": r.get("html_url", ""),
+        }
+        for r in failed
+    ],
     "running_names": [r["name"] for r in pending],
     "merge_ready": len(failed) == 0 and len(pending) == 0,
 }

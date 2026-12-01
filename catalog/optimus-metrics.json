@@ -756,6 +756,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "ci.status_cancelled_reads_merge_ready",
+      "measure": [
+        "python3",
+        "tests/test_ci_status_libexec.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "idp-ci",
+      "description": "1 when platform/estate/libexec/ci-status.py reports merge_ready for a commit whose required check was CANCELLED; the gate answered 'ready' for a check that never judged the commit"
     }
   ]
 }
