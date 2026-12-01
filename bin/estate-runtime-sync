@@ -132,6 +132,8 @@ LAUNCHERS = [
     "voice-router-launchd",
     "voice-watch",
     "estate-runtime-sync",
+    # The client of the edge reply door (idp#8914): founder replies to agent notifications.
+    "estate-founder-replies",
     # The launchd wrapper that runs a gated job only if the machine can take it. It was
     # hand-installed by the fleet conversion, so the estate could not see what it did:
     # a skip became exit 0, launchd reported success, and the job had not run at all

@@ -42,6 +42,11 @@ STATE_DIR = NOTIFY_DIR / "telegram-done"
 OUTBOX_DIR = NOTIFY_DIR / "telegram-outbox"
 API = os.environ.get("ESTATE_TELEGRAM_API", "https://api.telegram.org").rstrip("/")
 MAX_CHARS = 3800
+# Every message ends with the key it was sent under, so the founder can answer it: a Telegram
+# reply to it reaches the edge door (platform/lifeboat/src/replies.js, idp#8914), which reads
+# this exact line off the message he replied to and routes his answer to that session.
+REPLY_HINT = "\n\n↩ Reply to this message to answer the agent.\nref: "
+REF_UNSAFE = re.compile(r"[^A-Za-z0-9._:/-]")
 ATTEMPTS = (
     3  # per call; 3 x 4 s timeout + 1 s + 2 s backoff stays under the 20 s ceiling
 )
@@ -86,12 +91,21 @@ def redact(text: str) -> str:
     return clean
 
 
-def chunks(text: str) -> list[str]:
+def ref_of(key: str) -> str:
+    """The key as the edge's REF_RE accepts it: safe characters only, 120 at most."""
+    ref = REF_UNSAFE.sub(":", key.strip()).strip(":")[:120]
+    return ref if len(ref) >= 3 and ref[0].isalnum() else ""
+
+
+def chunks(text: str, ref: str = "") -> list[str]:
     clean = redact(text).strip()
     if not clean:
         return []
+    footer = f"{REPLY_HINT}{ref}" if ref else ""
+    size = MAX_CHARS - len(footer)
+    # Each chunk carries the footer: whichever one he replies to, the answer finds its agent.
     return [
-        clean[index : index + MAX_CHARS] for index in range(0, len(clean), MAX_CHARS)
+        clean[index : index + size] + footer for index in range(0, len(clean), size)
     ]
 
 
@@ -118,10 +132,10 @@ def _retry_after(exc: urllib.error.HTTPError) -> float:
         return 1.0
 
 
-def send(text: str) -> None:
+def send(text: str, ref: str = "") -> None:
     """Deliver every chunk, retrying transient failures; raise the last error when all fail."""
     token, chat = env_values()
-    for chunk in chunks(text):
+    for chunk in chunks(text, ref):
         for attempt in range(ATTEMPTS):
             if _DEADLINE - time.monotonic() < 1:
                 raise RuntimeError("notify budget spent before Telegram answered")
@@ -158,7 +172,7 @@ def send_once(key: str, text: str) -> bool:
     except FileExistsError:
         return False
     try:
-        send(text)
+        send(text, ref_of(key))
         record = {
             "key": key,
             "sent_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
