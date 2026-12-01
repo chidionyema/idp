@@ -79,3 +79,18 @@ if "GIT_CONFIG_GLOBAL" not in os.environ:
 # `decision` issues, bin/estate-decision). A test must never write to the real log: every test
 # process and its children point the log at a closed port unless the test serves its own.
 os.environ.setdefault("ESTATE_DECISION_API", "http://127.0.0.1:9")
+
+# idp#7771 (2026-12-01): lane-tests hung in COLLECTION for 24.5 minutes on CI (pytest printed its
+# header and never "collected N items"; this node collects the same 1455 tests in 7 s). Pytest
+# captures fd 2 while it collects, so a stack dump written there is swallowed. bin/idp-tests-for
+# opens a spare descriptor onto the real stderr before pytest starts and names it here; every
+# thread's stack is written to it every 2 minutes, collection included.
+_HANG_FD = os.environ.get("IDP_HANG_FD")
+if _HANG_FD and _HANG_FD.isdigit():
+    import faulthandler
+
+    try:
+        _HANG_FILE = os.fdopen(int(_HANG_FD), "w", closefd=False)
+        faulthandler.dump_traceback_later(120, repeat=True, file=_HANG_FILE)
+    except OSError:
+        pass
