@@ -79,13 +79,3 @@ if "GIT_CONFIG_GLOBAL" not in os.environ:
 # `decision` issues, bin/estate-decision). A test must never write to the real log: every test
 # process and its children point the log at a closed port unless the test serves its own.
 os.environ.setdefault("ESTATE_DECISION_API", "http://127.0.0.1:9")
-
-# idp#7771 (2026-12-01): lane-tests was cancelled at its 25-minute limit on 10 of its last 40 runs
-# with not one line of pytest output, so nobody could name the test that hung. On a CI runner every
-# thread's stack is now written to stderr every 5 minutes while the session runs (collection
-# included); a hang names its own file and line in the job log instead of being cancelled silently.
-if os.environ.get("CI"):
-    import faulthandler
-    import sys as _sys
-
-    faulthandler.dump_traceback_later(300, repeat=True, file=_sys.stderr)
