@@ -19,6 +19,27 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _provision_ruff() -> None:
+    """idp#7771: lane-tests installs no ruff, so these proofs asserted "ruff is not installed" on
+    CI (32 failures on run 46680048863). The estate's own provisioner fetches the pinned ruff by
+    checksum (bin/estate-tool); its directory goes on PATH before any subprocess env is built."""
+    if shutil.which("ruff"):
+        return
+    got = subprocess.run(
+        [str(ROOT / "bin" / "estate-tool"), "ruff"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if got.returncode == 0 and got.stdout.strip():
+        os.environ["PATH"] = (
+            f"{Path(got.stdout.strip()).parent}:{os.environ.get('PATH', '')}"
+        )
+
+
+_provision_ruff()
 PREFLIGHT = ROOT / "bin" / "lane-preflight"
 HOOK = ROOT / ".githooks" / "pre-push"
 FORMATTED = "def add(a, b):\n    return a + b\n"
