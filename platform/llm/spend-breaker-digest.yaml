@@ -126,6 +126,7 @@ spec:
                   mountPath: /shared
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true   # it writes only /shared, an emptyDir (KSV-0014, idp#8876)
                 capabilities: { drop: [ALL] }
               resources:
                 requests: { cpu: 10m, memory: 16Mi }
