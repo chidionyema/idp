@@ -174,6 +174,79 @@ def validate_receipt(receipt: Any, *, commit: str | None = None) -> dict:
     return receipt
 
 
+#: A criterion result that counts as a pass. Everything else -- FAIL, SKIPPED, BLIND, a missing
+#: row, a status nobody defined -- is a refusal: unknown = refuse (AGENTS.md section 9, principle 1).
+CRITERION_MET = "PASS"
+
+
+def contract_digest(criterion_ids: list[str]) -> str:
+    """sha256 over the sorted criterion ids a candidate must prove (idp#8369, #8455).
+
+    The contract is frozen BEFORE the build, so the receipt binds the contract it answers to:
+    a builder that relaxes the list changes this digest, and the receipt no longer matches.
+    """
+    digest = hashlib.sha256()
+    for cid in sorted(criterion_ids):
+        digest.update(cid.encode())
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def admission_refusals(
+    receipt: Any, *, candidate_commit: str, criterion_ids: list[str]
+) -> list[str]:
+    """Why this candidate may NOT have a pull request raised for it; an empty list admits it.
+
+    "No proof, no PR": a receipt that is merely VERIFIED says the tree passed, not that each
+    criterion the contract names was executed against THIS candidate. Every reason is returned
+    (not the first), so a refused agent fixes them in one round. Pure and deterministic -- no
+    network, no model, no clock -- so the same bytes always give the same verdict.
+
+    A receipt admits only when all of these hold:
+      * it is a well-formed VERIFIED receipt for exactly `candidate_commit`;
+      * it names `contract_digest`, equal to the digest of `criterion_ids`;
+      * `criteria` has one row per required id, each with status PASS and a 64-hex
+        `evidence_digest`; a missing, duplicated, failed, skipped or BLIND row refuses;
+      * the contract is not empty (an empty selection proves nothing).
+    """
+    if not criterion_ids or any(not str(c).strip() for c in criterion_ids):
+        return ["the contract names no criteria: an empty selection proves nothing"]
+    try:
+        validate_receipt(receipt, commit=candidate_commit)
+    except ReceiptError as exc:
+        return [str(exc)]
+    reasons: list[str] = []
+    if receipt.get("contract_digest") != contract_digest(criterion_ids):
+        reasons.append(
+            "contract_digest does not match the frozen contract: the receipt answers a "
+            "different list of criteria"
+        )
+    rows = receipt.get("criteria")
+    if not isinstance(rows, list) or not rows:
+        reasons.append("the receipt carries no per-criterion results")
+        return reasons
+    seen: dict[str, dict] = {}
+    for row in rows:
+        cid = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(cid, str):
+            reasons.append("a criterion row has no id")
+        elif cid in seen:
+            reasons.append(f"criterion {cid} appears twice")
+        else:
+            seen[cid] = row
+    for cid in sorted(set(criterion_ids)):
+        row = seen.get(cid)
+        if row is None:
+            reasons.append(f"criterion {cid} has no result")
+        elif row.get("status") != CRITERION_MET:
+            reasons.append(
+                f"criterion {cid} is {row.get('status')!r}, not {CRITERION_MET}"
+            )
+        elif not _HEX64.match(str(row.get("evidence_digest", ""))):
+            reasons.append(f"criterion {cid} passes without a 64-hex evidence_digest")
+    return reasons
+
+
 def receipt_paths(receipt: Any) -> list[str] | None:
     """The paths a receipt binds, or None when it binds the whole tree.
 
