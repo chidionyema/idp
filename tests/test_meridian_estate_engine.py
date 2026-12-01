@@ -31,8 +31,17 @@ def _cargo() -> str:
     pytest.skip("cargo is not installed on this machine")
 
 
-def _run(args: list[str], tmp_path: Path) -> subprocess.CompletedProcess:
-    env = {**os.environ, "CARGO_TARGET_DIR": str(tmp_path / "target")}
+# ONE build directory for every test in this file (idp#7771, 2026-12-01). Each test used to get its
+# own CARGO_TARGET_DIR under tmp_path, so one run compiled the whole workspace three times from cold
+# (workspace tests, the sentinel run, the live fixture), in parallel on a 4-core runner under xdist.
+# lane-tests was cancelled at its 25-minute limit on 10 of its last 40 runs, every one with no
+# pytest output. Cargo locks a shared target directory itself, so xdist workers wait for and then
+# reuse one build instead of racing three.
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR") or ENGINE / "target")
+
+
+def _run(args: list[str], _tmp_path: Path | None = None) -> subprocess.CompletedProcess:
+    env = {**os.environ, "CARGO_TARGET_DIR": str(TARGET)}
     return subprocess.run(
         [_cargo(), *args],
         cwd=ENGINE,
@@ -72,17 +81,12 @@ ARMY_PRESENT = (ENGINE / "crates" / "meridian-army" / "src" / "main.rs").exists(
 
 
 def _live(args: list[str], target: Path) -> subprocess.CompletedProcess:
-    # _run puts the target dir under its first argument's "target"; reuse one build for all tests.
-    return _run(
-        ["run", "-q", "--locked", "-p", "meridian-army", "--", *args], target.parent
-    )
+    return _run(["run", "-q", "--locked", "-p", "meridian-army", "--", *args])
 
 
 @pytest.fixture(scope="module")
-def live_target(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    base = tmp_path_factory.mktemp("engine-live")
-    (base / "target").mkdir()
-    return base / "target"
+def live_target() -> Path:
+    return TARGET
 
 
 def _decide(intent: str, registry: Path, live_target: Path) -> dict:
@@ -146,3 +150,14 @@ def test_army_fails_closed_on_untrusted_input(
         json.loads(done.stdout.strip().splitlines()[-1])["event"]
         == "meridian.flow.refused"
     )
+
+
+def test_every_cargo_call_in_this_file_shares_one_build_directory():
+    """The falsifier for the three-cold-builds cancellation: no per-test target directory."""
+    src = Path(__file__).read_text()
+    src = src[
+        : src.index("def test_every_cargo_call_in_this_file_shares_one_build_directory")
+    ]
+    assert '"CARGO_TARGET_DIR": str(TARGET)' in src
+    assert 'tmp_path / "target"' not in src and "mktemp(" not in src
+    assert TARGET == Path(os.environ.get("CARGO_TARGET_DIR") or ENGINE / "target")
