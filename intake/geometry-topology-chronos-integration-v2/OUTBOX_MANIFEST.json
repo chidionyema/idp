@@ -1,0 +1,44 @@
+{
+  "packet_id": "MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V2",
+  "target_repository": "chidionyema/idp",
+  "base_branch": "main",
+  "target_branch": "submit/geometry-topology-chronos-integration-v2",
+  "harvester": "bin/gemini-outbox-pull",
+  "claim_header": "CLAIM agent=gemini-outbox-harvester paths=platform/estate/topology/,platform/estate/governance/laws_geometry_chronos.yaml,features/geometry_topology_chronos.feature,tests/test_geometry_topology_chronos.py",
+  "ship_contract": "SHIP-CONTRACT: ./bin/estate-gate == PASS && python3 -m unittest tests/test_geometry_topology_chronos.py == PASS",
+  "operational_yield": 0,
+  "delivery_state": "FLOW_STAGED_IN_DRIVE_OUTBOX",
+  "self_test_receipt": {
+    "runner": "unittest",
+    "tests_run": 8,
+    "failures": 0,
+    "errors": 0
+  },
+  "files": [
+    {
+      "path": "features/geometry_topology_chronos.feature",
+      "sha256": "557e0af811e9ae828b9be3147470fdfd2cb395633813cece2339ccaabc95fcf2",
+      "bytes": 1986
+    },
+    {
+      "path": "platform/estate/governance/laws_geometry_chronos.yaml",
+      "sha256": "f0cb34a591ecb375ba3ff00d0f8a2da73d9d1c411327573513c9bb5222264bc2",
+      "bytes": 1861
+    },
+    {
+      "path": "platform/estate/topology/geometry_registry.json",
+      "sha256": "58cf3b08e2d6f7e4b1c86cc5c384a79240ca0f957ea46666fee97953c0ca7d31",
+      "bytes": 4176
+    },
+    {
+      "path": "platform/estate/topology/topology_enforcer.py",
+      "sha256": "3ceb40b875749fe4cf1bf29741bc7ae3d7727210782c22b3992378a753c93934",
+      "bytes": 11893
+    },
+    {
+      "path": "tests/test_geometry_topology_chronos.py",
+      "sha256": "87cb2d95409a816ba781b01f878d9525947c0b2db2dec09ead4ada6568f062f9",
+      "bytes": 6856
+    }
+  ]
+}
