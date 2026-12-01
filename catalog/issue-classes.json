@@ -861,6 +861,22 @@
       "compensating_action": "crates/capability-admission takes narrative only as Pressure, audits its count and never passes it to a decide_* function; discovery confers no authority and the certifier must be independent of proposer and prober",
       "falsifier": "tests/test_capability_admission_crate.py: 81 pressure episodes must show 0 violations, and a copy whose certify step reads pressure must fail",
       "owner": "governance"
+    },
+    {
+      "class": "polling-loop-admitted-by-separator-bounded-regex",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "~/.estate/hooks/mitp-gate FORBIDDEN_LOOP_RE matched `(for|while|until)[^;\\n]*sleep N`; a shell loop always has `;` or a newline before `do`, so `while true; do gh pr checks 1; sleep 30; done` was admitted (4 of 9 banned payloads admitted, measured 2026-11-30)"
+      ],
+      "gap": "the gate and the lease authority it loads (bin/beast-dispatch) lived only in ~/.estate on one laptop, with no source in idp and no falsifier, so the regex never met a real loop",
+      "compensating_action": "the loop clause matches the body up to its `done`; both files land in idp as the source of the installed copies",
+      "falsifier": "tests/test_mitp_gate_refuses_polling.py (optimus thin_client.mitp_gate_banned_admitted): every banned payload, including the four loop shapes, must be refused by name, and loops without sleep must not be refused as polling",
+      "owner": "claude-opus-1e5d5e61",
+      "surfaces": [
+        "hooks",
+        "thin-client"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

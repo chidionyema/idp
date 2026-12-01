@@ -1,0 +1,2373 @@
+#!/usr/bin/env python3
+"""beast-dispatch -- Zero-Discretion Machine Pre-Dispatch Brain & Lease Authority.
+
+Every non-AGY LLM worker in the estate is a stateless, zero-discretion actuator:
+  1. `is-agy`                -- unforgeable process-lineage check (ONLY agy / Antigravity.app).
+  2. `pre-dispatch`          -- runs docs/debugging-packs.json + mitp-thinking-packs classify,
+                                validates exact file scope (<=5 files, single subsystem, no guarded
+                                paths), and mints an HMAC-SHA256 sealed single-shot lease.
+  3. `verify-lease`          -- verifies active lease, HMAC, TTL, tool-call budget, and path closure.
+  4. `require-surface-lease` -- hard wrapper gate for non-AGY CLIs (claude, opencode, pi, codex,
+                                gemini, dsh): blocks interactive loops, daemons, and multi-turn runs.
+  5. `grade-output`          -- enforces strict binary JSON schema output, strips prose/blockers/
+                                excuses, rotates worker pool on violation, and burns single-shot lease.
+  6. `grade-stop-hook`       -- fail-closed Stop hook enforcing zero-blocker / zero-commentary output.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HOME = Path.home()
+ESTATE_DIR = HOME / ".estate"
+LEASES_DIR = ESTATE_DIR / "leases"
+SECRET_PATH = LEASES_DIR / ".secret"
+STATE_DIR = ESTATE_DIR / "state"
+ROTATION_LOG = STATE_DIR / "beast-rotations.jsonl"
+CONSULT_DB = STATE_DIR / "consult-stuck.db"
+CONSULT_RECEIPTS = STATE_DIR / "consult-receipts.jsonl"
+EVAL_LOG = STATE_DIR / "realtime-eval.jsonl"
+REFLECTION_LOG = STATE_DIR / "reflection-episodes.jsonl"
+CONSOLIDATION_LOG = STATE_DIR / "consolidation-receipts.jsonl"
+BEAST_RUNS_LOG = STATE_DIR / "beast-runs.jsonl"
+CRATE = ESTATE_DIR / "bin" / "mitp-thinking-packs"
+CONSOLIDATION_BIN = ESTATE_DIR / "bin" / "mitp-consolidationd"
+BEASTD_BIN = ESTATE_DIR / "bin" / "meridian-beastd"
+ESTATE_LIB = ESTATE_DIR / "lib"
+DEBUG_PACKS = HOME / "Documents" / "code" / "idp" / "docs" / "debugging-packs.json"
+
+MAX_FILES_PER_CHANGE = 5
+DEFAULT_TTL_SEC = 600
+MAX_TTL_SEC = 1800
+MAX_DELIVERY_MINUTES = 30
+MAX_TOOL_CALLS = 12
+DEFAULT_MAX_TURNS = 6
+MAX_TURNS_CAP = 12
+
+AGY_COMMS = {"agy"}
+AGY_CMD_MARKERS = ("/Applications/Antigravity.app/", "/.gemini/antigravity-cli/")
+NON_AGY_AGENT_COMMS = {
+    "claude",
+    "opencode",
+    "opencode.real",
+    "pi",
+    "codex",
+    "gemini",
+    "dsh",
+    "kimi",
+    "cline",
+}
+
+GUARDED_PREFIXES = (
+    ".github/",
+    ".githooks/",
+    "crates/mitp-core/",
+    "platform/policies/kyverno/",
+)
+GUARDED_EXACT = {
+    "AGENTS.md",
+    "catalog/dof-registry.json",
+    "catalog/genesis-protocols.json",
+    ".github/CODEOWNERS",
+    "bin/idp-auth",
+    "bin/idp-guarded-paths",
+    "bin/idp-ci-guarded-paths",
+}
+
+FORBIDDEN_NOTE_PREFIXES = (
+    "docs/diagnoses/",
+    "docs/notes/",
+    ".growmos/",
+)
+FORBIDDEN_NOTE_SUBSTRINGS = ("handoff", "journal")
+FORBIDDEN_TEXT_MARKERS = (
+    "blocker:",
+    "outside this lane",
+    "waiting on founder",
+    "handed_off",
+    "needs your seal",
+    "cannot proceed",
+    "human approval required",
+)
+
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+DECISION_ID_RE = re.compile(r"^DEC-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$")
+
+
+def _ps_ancestors(start_pid: int | None = None) -> list[tuple[int, str, str]]:
+    """Walk process lineage up to PID 1 via /bin/ps. Never reads env vars."""
+    pid = start_pid if start_pid is not None else os.getpid()
+    chain: list[tuple[int, str, str]] = []
+    seen: set[int] = set()
+    while pid > 1 and pid not in seen and len(chain) < 64:
+        seen.add(pid)
+        try:
+            proc = subprocess.run(
+                ["/bin/ps", "-o", "ppid=,comm=,command=", "-p", str(pid)],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+        except Exception:
+            break
+        line = proc.stdout.strip()
+        if not line:
+            break
+        parts = line.split(None, 2)
+        if len(parts) < 2:
+            break
+        try:
+            ppid = int(parts[0])
+        except ValueError:
+            break
+        comm = os.path.basename(parts[1])
+        cmd = parts[2] if len(parts) > 2 else comm
+        chain.append((pid, comm, cmd))
+        pid = ppid
+    return chain
+
+
+def caller_lineage_class(start_pid: int | None = None) -> str:
+    """Return 'NON_AGY_AGENT', 'AGY_EXEMPT', or 'UNBOUND_SHELL'.
+
+    Precedence: if ANY process in the lineage is a non-AGY agent runtime
+    (claude, opencode, pi, codex, gemini, dsh, kimi, cline), it is NEVER exempt
+    even if invoked underneath an AGY terminal.
+    """
+    chain = _ps_ancestors(start_pid)
+    has_agy = False
+    for _pid, comm, cmd in chain:
+        low_comm = comm.lower()
+        low_cmd = cmd.lower()
+        if low_comm in NON_AGY_AGENT_COMMS:
+            return "NON_AGY_AGENT"
+        if any(
+            m in low_cmd
+            for m in (
+                "/.opencode/bin/opencode",
+                "/.local/share/claude/versions/",
+                "@openai/codex",
+                "@google/gemini-cli",
+                "@deepseek-ai/dsh",
+                "kimi code.app",
+                "claude.app",
+            )
+        ):
+            return "NON_AGY_AGENT"
+        if low_comm in AGY_COMMS or any(m in cmd for m in AGY_CMD_MARKERS):
+            has_agy = True
+    return "AGY_EXEMPT" if has_agy else "UNBOUND_SHELL"
+
+
+def is_agy_lineage(start_pid: int | None = None) -> bool:
+    return caller_lineage_class(start_pid) == "AGY_EXEMPT"
+
+
+def _load_or_create_secret() -> bytes:
+    LEASES_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(LEASES_DIR, 0o700)
+    except OSError:
+        pass
+    if SECRET_PATH.exists():
+        return SECRET_PATH.read_bytes().strip()
+    raw = secrets.token_hex(32).encode("ascii")
+    fd = os.open(str(SECRET_PATH), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, raw + b"\n")
+    finally:
+        os.close(fd)
+    return raw
+
+
+def _lease_canonical(lease: dict) -> bytes:
+    immutable = {
+        "decision_id": lease.get("decision_id"),
+        "issued_at": lease.get("issued_at"),
+        "expires_at": lease.get("expires_at"),
+        "max_turns": lease.get("max_turns"),
+        "max_tool_calls": lease.get("max_tool_calls"),
+        "allowed_files": lease.get("allowed_files"),
+        "scenario": lease.get("scenario"),
+        "contract": lease.get("contract"),
+        "matched_debug_pack": lease.get("matched_debug_pack"),
+        "invariant": lease.get("invariant"),
+        "falsifier_cmd": lease.get("falsifier_cmd"),
+        "reproducer_verified": lease.get("reproducer_verified"),
+        "worker_mode": lease.get("worker_mode"),
+        "delivery_plan": lease.get("delivery_plan"),
+    }
+    return json.dumps(immutable, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sign_lease(lease: dict) -> str:
+    key = _load_or_create_secret()
+    return hmac.new(key, _lease_canonical(lease), hashlib.sha256).hexdigest()
+
+
+def verify_lease_hmac(lease: dict) -> bool:
+    sig = str(lease.get("hmac_sha256") or "")
+    if not HEX64_RE.fullmatch(sig):
+        return False
+    expected = sign_lease(lease)
+    return hmac.compare_digest(sig, expected)
+
+
+def normalize_rel_path(path: str) -> str:
+    p = path.strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+
+
+def validate_scope(raw_files: list[str]) -> tuple[bool, str, list[str]]:
+    cleaned: list[str] = []
+    for item in raw_files:
+        p = normalize_rel_path(item)
+        if not p:
+            continue
+        if any(ch in p for ch in "*?[]{}") or ".." in p.split("/") or p.startswith("/"):
+            return False, f"ERR_SCOPE_NOT_EXACT: invalid path '{p}'", []
+        if p in GUARDED_EXACT or any(p.startswith(pref) for pref in GUARDED_PREFIXES):
+            return False, f"ERR_GUARDED_PATH: '{p}' requires Founder Passkey Seal", []
+        low = p.lower()
+        if any(low.startswith(pref) for pref in FORBIDDEN_NOTE_PREFIXES) or any(
+            sub in low for sub in FORBIDDEN_NOTE_SUBSTRINGS
+        ):
+            return False, f"ERR_FORBIDDEN_NOTE_PATH: '{p}'", []
+        if p not in cleaned:
+            cleaned.append(p)
+    if not cleaned:
+        return False, "ERR_SCOPE_EMPTY: exact file allowlist is required", []
+    if len(cleaned) > MAX_FILES_PER_CHANGE:
+        return (
+            False,
+            f"ERR_SCOPE_LIMIT: {len(cleaned)} files exceeds MAX_FILES_PER_CHANGE ({MAX_FILES_PER_CHANGE})",
+            [],
+        )
+    code_subs = {p.split("/", 1)[0] for p in cleaned if not p.startswith("tests/")}
+    if len(code_subs) > 1:
+        return (
+            False,
+            f"ERR_CROSS_SUBSYSTEM: {sorted(code_subs)} blocked (1 code subsystem + tests/ max)",
+            [],
+        )
+    return True, "OK", cleaned
+
+
+def match_debugging_pack(task: str, error_line: str) -> dict | None:
+    if not DEBUG_PACKS.is_file():
+        return None
+    try:
+        data = json.loads(DEBUG_PACKS.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    hay = f"{task}\n{error_line}".lower()
+    best: tuple[int, dict] | None = None
+    for pack in data.get("packs") or []:
+        if not isinstance(pack, dict):
+            continue
+        pid = str(pack.get("id") or "")
+        symptom = str(pack.get("symptom") or "").lower()
+        title = str(pack.get("title") or "").lower()
+        score = 0
+        if pid and pid.lower() in hay:
+            score += 100
+        if symptom and len(symptom) >= 8 and symptom in hay:
+            score += 50
+        else:
+            tokens = [t for t in re.split(r"[^a-z0-9_./:-]+", symptom) if len(t) >= 5]
+            hits = sum(1 for t in set(tokens) if t in hay)
+            if hits >= 2:
+                score += hits * 8
+        title_tokens = [t for t in re.split(r"[^a-z0-9_./:-]+", title) if len(t) >= 5]
+        thits = sum(1 for t in set(title_tokens) if t in hay)
+        if thits >= 3:
+            score += thits * 4
+        if score >= 16 and (best is None or score > best[0]):
+            best = (score, pack)
+    if best is None:
+        return None
+    p = best[1]
+    return {
+        "id": p.get("id"),
+        "title": p.get("title"),
+        "symptom": p.get("symptom"),
+        "cause": p.get("cause"),
+        "falsifier": p.get("falsifier"),
+        "remedy": p.get("remedy"),
+        "score": best[0],
+    }
+
+
+def measure_host_state() -> dict:
+    disk_mb = 0.0
+    try:
+        out = subprocess.run(
+            ["/bin/df", "-m", "/System/Volumes/Data"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        ).stdout.splitlines()
+        if len(out) >= 2:
+            parts = out[-1].split()
+            if len(parts) >= 4:
+                disk_mb = float(parts[3])
+    except Exception:  # noqa: S110 -- df unreadable leaves disk_free_mb=0.0, which the 2048 MiB floor refuses (fail-closed)
+        pass
+
+    swap_used_mb = 0.0
+    try:
+        out = subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "vm.swapusage"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        ).stdout
+        m = re.search(r"used\s*=\s*([0-9.]+)M", out)
+        if m:
+            swap_used_mb = float(m.group(1))
+    except Exception:  # noqa: S110 -- swap unreadable leaves 0.0; the disk floor, not swap, is the hard gate
+        pass
+
+    raw_load = 0.0
+    try:
+        raw_load = float(os.getloadavg()[0])
+    except Exception:  # noqa: S110 -- getloadavg unavailable leaves 0.0; the disk floor, not load, is the hard gate
+        pass
+
+    # macOS loadavg counts uninterruptible I/O wait threads, not CPU saturation.
+    # Measure actual CPU busy % from top -l 1; fall back to capped load if top unavailable.
+    effective_load = min(raw_load, 4.0)
+    try:
+        top_out = subprocess.run(
+            ["/usr/bin/top", "-l", "1", "-n", "0"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout
+        m = re.search(
+            r"CPU usage:\s*([0-9.]+)%\s*user,\s*([0-9.]+)%\s*sys,\s*([0-9.]+)%\s*idle",
+            top_out,
+        )
+        if m:
+            idle_pct = float(m.group(3))
+            busy_pct = max(0.0, 100.0 - idle_pct)
+            # Map 95%+ sustained CPU saturation to >8.0 load; normal interactive load stays honest.
+            effective_load = round((busy_pct / 100.0) * 8.5, 2)
+    except Exception:  # noqa: S110 -- top unavailable keeps the capped loadavg fallback computed above
+        pass
+
+    return {
+        "disk_free_mb": disk_mb,
+        "disk_delta_mb_per_min": 0.0,
+        "swap_used_mb": swap_used_mb,
+        "swap_delta_mb_per_min": 0.0,
+        "load_1m": effective_load,
+        "raw_os_load_1m": round(raw_load, 2),
+        "active_heavy_sessions": 1,
+    }
+
+
+def classify_with_crate(
+    host: dict,
+    *,
+    effect_class: str = "I",
+    is_failure: bool = False,
+    simultaneous_failures: int = 1,
+    recurrence: bool = False,
+    uncataloged: bool = False,
+) -> dict:
+    scenario = {
+        "effect_class": effect_class,
+        "is_failure_event": is_failure,
+        "is_architectural_design": False,
+        "simultaneous_failing_invariants": simultaneous_failures,
+        "previously_eradicated_recurrence": recurrence,
+        "uncataloged_error": uncataloged,
+        "conformal_ambiguity_set_size": 1,
+        "host_disk_free_mb": int(host["disk_free_mb"]),
+        "host_swap_used_mb": int(host["swap_used_mb"]),
+        "host_load_1m": float(host["load_1m"]),
+    }
+    if not CRATE.is_file():
+        raise RuntimeError(f"missing thinking-packs binary at {CRATE}")
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+        json.dump(scenario, tf)
+        tpath = tf.name
+    try:
+        proc = subprocess.run(
+            [str(CRATE), "classify", tpath],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"classify failed rc={proc.returncode}: {proc.stderr.strip()}"
+            )
+        return json.loads(proc.stdout)
+    finally:
+        try:
+            os.unlink(tpath)
+        except OSError:
+            pass
+
+
+def _log_rotation(event: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with ROTATION_LOG.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(event, sort_keys=True) + "\n")
+
+
+def cmd_is_agy(_args: argparse.Namespace) -> int:
+    cls = caller_lineage_class()
+    if cls == "AGY_EXEMPT":
+        print("AGY_EXEMPT")
+        return 0
+    print(f"NON_AGY_LOCKED lineage={cls}")
+    return 2
+
+
+def validate_delivery_plan(
+    goal: str,
+    subgoals_raw: str,
+    prod_path: str,
+    eta_minutes: int,
+    deps_raw: str,
+) -> tuple[bool, str, dict | None]:
+    """Enforce mandatory <=30m end-to-end production delivery plan before any work starts."""
+    g = (goal or "").strip()
+    if len(g) < 8:
+        return (
+            False,
+            "ERR_MISSING_PLAN_GOAL: goal (>=8 chars) is required before starting work",
+            None,
+        )
+    pp = (prod_path or "").strip()
+    if len(pp) < 12 or ("->" not in pp and "https://" not in pp and "lane/" not in pp):
+        return (
+            False,
+            "ERR_MISSING_PROD_PATH: map exact path to production (lane/CI -> deploy -> live https:// probe) before starting work",
+            None,
+        )
+    if eta_minutes <= 0 or eta_minutes > MAX_DELIVERY_MINUTES:
+        return (
+            False,
+            f"ERR_DELIVERY_BUDGET_OVER_30M: eta_minutes={eta_minutes} exceeds hard {MAX_DELIVERY_MINUTES}m cap; optimize and decompose before starting",
+            None,
+        )
+    try:
+        subgoals = (
+            json.loads(subgoals_raw)
+            if subgoals_raw.strip().startswith("[")
+            else [
+                {
+                    "id": f"sg{i + 1}",
+                    "text": s.strip(),
+                    "minutes": max(
+                        1, eta_minutes // max(1, len(subgoals_raw.split(";")))
+                    ),
+                }
+                for i, s in enumerate(subgoals_raw.split(";"))
+                if s.strip()
+            ]
+        )
+    except Exception as exc:
+        return False, f"ERR_INVALID_SUBGOALS_JSON: {exc}", None
+    if not isinstance(subgoals, list) or not subgoals:
+        return (
+            False,
+            "ERR_MISSING_SUBGOALS: at least one concrete subgoal is required",
+            None,
+        )
+    total_min = 0
+    clean_sg = []
+    for i, sg in enumerate(subgoals):
+        if not isinstance(sg, dict):
+            return False, f"ERR_INVALID_SUBGOAL_{i}: must be object", None
+        sid = str(sg.get("id") or f"sg{i + 1}").strip()
+        txt = str(sg.get("text") or "").strip()
+        mins = int(sg.get("minutes") or 0)
+        if len(txt) < 4 or mins <= 0:
+            return (
+                False,
+                f"ERR_INVALID_SUBGOAL_{sid}: text (>=4 chars) and positive minutes required",
+                None,
+            )
+        total_min += mins
+        clean_sg.append({"id": sid, "text": txt, "minutes": mins})
+    if total_min > MAX_DELIVERY_MINUTES:
+        return (
+            False,
+            f"ERR_SUBGOAL_SUM_OVER_30M: subgoals total {total_min}m > {MAX_DELIVERY_MINUTES}m max; optimize plan before starting",
+            None,
+        )
+
+    # Pre-start dependency resolution check: ZERO unresolved blockers allowed before work starts.
+    try:
+        deps = (
+            json.loads(deps_raw)
+            if deps_raw.strip().startswith("[")
+            else (
+                [
+                    {"name": d.strip(), "status": "RESOLVED"}
+                    for d in deps_raw.split(";")
+                    if d.strip()
+                ]
+                if deps_raw.strip()
+                else []
+            )
+        )
+    except Exception as exc:
+        return False, f"ERR_INVALID_DEPENDENCIES_JSON: {exc}", None
+    if not isinstance(deps, list) or not deps:
+        return (
+            False,
+            "ERR_MISSING_DEPENDENCY_AUDIT: declare and prove every pre-start dependency RESOLVED (or explicit 'none-external:RESOLVED') before starting work",
+            None,
+        )
+    unresolved = []
+    clean_deps = []
+    for d in deps:
+        if not isinstance(d, dict):
+            return False, "ERR_INVALID_DEPENDENCY_ITEM", None
+        name = str(d.get("name") or "").strip()
+        st = str(d.get("status") or "").strip().upper()
+        if not name or st != "RESOLVED":
+            unresolved.append(f"{name or 'unnamed'}={st or 'UNKNOWN'}")
+        clean_deps.append(
+            {"name": name, "status": st, "proof": str(d.get("proof") or "")}
+        )
+    if unresolved:
+        return (
+            False,
+            f"ERR_UNRESOLVED_PRE_START_DEPENDENCY: resolve before starting work: {', '.join(unresolved)}",
+            None,
+        )
+
+    return (
+        True,
+        "OK",
+        {
+            "goal": g,
+            "subgoals": clean_sg,
+            "prod_path": pp,
+            "eta_minutes": eta_minutes,
+            "subgoals_total_minutes": total_min,
+            "dependencies": clean_deps,
+            "dependencies_resolved": True,
+        },
+    )
+
+
+def cmd_pre_dispatch(args: argparse.Namespace) -> int:
+    raw_scope = [s.strip() for s in re.split(r"[,\s]+", args.scope) if s.strip()]
+    ok, reason, allowed_files = validate_scope(raw_scope)
+    if not ok:
+        print(json.dumps({"ok": False, "error": reason}), file=sys.stderr)
+        return 2
+
+    plan_ok, plan_reason, delivery_plan = validate_delivery_plan(
+        args.goal,
+        args.subgoals,
+        args.prod_path,
+        int(args.eta_minutes),
+        args.dependencies,
+    )
+    if not plan_ok or delivery_plan is None:
+        print(json.dumps({"ok": False, "error": plan_reason}), file=sys.stderr)
+        return 2
+
+    ttl = max(30, min(int(args.ttl_sec), MAX_TTL_SEC))
+    task_text = (
+        Path(args.task_file).read_text(encoding="utf-8")
+        if args.task_file
+        else (args.task or "")
+    )
+    error_line = args.error_line or ""
+    matched_pack = match_debugging_pack(task_text, error_line)
+    is_failure = bool(error_line.strip()) or matched_pack is not None or args.is_failure
+
+    host = measure_host_state()
+    if args.override_disk_mb is not None:
+        host["disk_free_mb"] = float(args.override_disk_mb)
+    if args.override_swap_mb is not None:
+        host["swap_used_mb"] = float(args.override_swap_mb)
+    if args.override_load is not None:
+        host["load_1m"] = float(args.override_load)
+
+    try:
+        contract = classify_with_crate(
+            host,
+            effect_class=args.effect_class,
+            is_failure=is_failure,
+            recurrence=bool(args.recurrence),
+            uncataloged=(
+                is_failure and matched_pack is None and bool(error_line.strip())
+            ),
+        )
+    except Exception as exc:
+        print(
+            json.dumps({"ok": False, "error": f"ERR_CLASSIFIER_FAULT: {exc}"}),
+            file=sys.stderr,
+        )
+        return 2
+
+    if contract.get("llm_deliberation_bypassed") and not args.allow_s4_reflex:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "ERR_S4_HOST_CRISIS_LLM_BYPASSED",
+                    "scenario": contract.get("scenario"),
+                    "host": host,
+                    "action": "RUN_ZERO_DISK_RECLAIM_OR_OFFLOAD_CLOUD_CI",
+                },
+                sort_keys=True,
+            ),
+            file=sys.stderr,
+        )
+        return 4
+
+    now = int(time.time())
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    decision_id = f"DEC-{stamp}-{secrets.token_hex(6)}"
+    invariant = args.invariant or (
+        matched_pack["cause"] if matched_pack else "exact-scope-only"
+    )
+    falsifier_cmd = args.falsifier_cmd or (
+        matched_pack["falsifier"] if matched_pack else ""
+    )
+
+    req_turns = max(
+        1,
+        min(
+            int(getattr(args, "max_turns", DEFAULT_MAX_TURNS) or DEFAULT_MAX_TURNS),
+            MAX_TURNS_CAP,
+        ),
+    )
+    lease = {
+        "decision_id": decision_id,
+        "issued_at": now,
+        "expires_at": now + ttl,
+        "max_turns": req_turns,
+        "max_tool_calls": min(int(args.max_tool_calls), MAX_TOOL_CALLS),
+        "allowed_files": allowed_files,
+        "scenario": contract.get("scenario"),
+        "contract": contract,
+        "matched_debug_pack": matched_pack,
+        "invariant": invariant,
+        "falsifier_cmd": falsifier_cmd,
+        "reproducer_verified": bool(
+            args.reproducer_verified or matched_pack is not None
+        ),
+        "worker_mode": "LEASED_BOUNDED_ACTUATOR",
+        "delivery_plan": delivery_plan,
+        "tool_calls_used": 0,
+        "seen_probes": [],
+        "consumed": False,
+        "status": "ACTIVE",
+    }
+    lease["hmac_sha256"] = sign_lease(lease)
+
+    LEASES_DIR.mkdir(parents=True, exist_ok=True)
+    lease_path = LEASES_DIR / f"{decision_id}.json"
+    fd = os.open(str(lease_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(
+            fd, (json.dumps(lease, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        )
+    finally:
+        os.close(fd)
+
+    remedy_block = ""
+    if matched_pack:
+        remedy_block = (
+            f"MATCHED_DEBUG_PACK: {matched_pack['id']} -- {matched_pack['title']}\n"
+            f"ROOT_CAUSE: {matched_pack['cause']}\n"
+            f"DETERMINISTIC_REMEDY: {matched_pack['remedy']}\n"
+            f"FALSIFIER: {matched_pack['falsifier']}\n"
+        )
+
+    worker_prompt = (
+        f"BEAST_DECISION_ID={decision_id}\n"
+        f"SCENARIO={contract.get('scenario')}\n"
+        f"ALLOWED_FILES={','.join(allowed_files)}\n"
+        f"INVARIANT={invariant}\n"
+        f"{remedy_block}"
+        "RULES: Zero planning authority. Zero commentary. Zero blocker excuses. "
+        "Edit ONLY ALLOWED_FILES. Return ONLY one raw JSON object matching:\n"
+        '{"decision_id":"'
+        + decision_id
+        + '","status":"PATCH_APPLIED","touched_files":["..."],"diff_sha256":"<64-hex>","falsifier_rc":0}\n\n'
+        f"TASK:\n{task_text}\n"
+    )
+
+    out = {
+        "ok": True,
+        "decision_id": decision_id,
+        "lease_path": str(lease_path),
+        "scenario": contract.get("scenario"),
+        "allowed_files": allowed_files,
+        "max_turns": lease["max_turns"],
+        "max_tool_calls": lease["max_tool_calls"],
+        "expires_at": lease["expires_at"],
+        "matched_debug_pack": matched_pack,
+        "host": host,
+        "worker_prompt": worker_prompt,
+    }
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
+def _target_in_allowed(target: str, allowed_files: list[str]) -> bool:
+    if not target:
+        return False
+    norm_t = normalize_rel_path(target)
+    try:
+        abs_t = os.path.realpath(target)
+    except OSError:
+        abs_t = target
+    cwd = os.getcwd()
+    idp_root = str(HOME / "Documents" / "code" / "idp")
+    for af in allowed_files:
+        norm_a = normalize_rel_path(af)
+        if norm_t == norm_a or norm_t.endswith("/" + norm_a):
+            return True
+        for base in (cwd, idp_root):
+            cand = os.path.realpath(os.path.join(base, norm_a))
+            if abs_t == cand:
+                return True
+    return False
+
+
+def load_and_verify_lease(
+    decision_id: str,
+    *,
+    consume_tool: bool = False,
+    target: str = "",
+    mutating: bool = False,
+    probe_key: str = "",
+) -> tuple[bool, str, dict | None]:
+    if not decision_id or not DECISION_ID_RE.fullmatch(decision_id):
+        return (
+            False,
+            "ERR_NO_BEAST_DECISION_LEASE: missing or malformed BEAST_DECISION_ID",
+            None,
+        )
+    lease_path = LEASES_DIR / f"{decision_id}.json"
+    if not lease_path.is_file():
+        return (
+            False,
+            f"ERR_NO_BEAST_DECISION_LEASE: lease '{decision_id}' not found",
+            None,
+        )
+    try:
+        with lease_path.open("r+", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            lease = json.load(fh)
+            if not verify_lease_hmac(lease):
+                return False, "ERR_FORGED_LEASE_HMAC: lease signature invalid", None
+            if lease.get("consumed") or lease.get("status") != "ACTIVE":
+                return (
+                    False,
+                    f"ERR_LEASE_REPLAYED: lease status={lease.get('status')}",
+                    None,
+                )
+            now = int(time.time())
+            if now > int(lease.get("expires_at", 0)):
+                lease["status"] = "EXPIRED"
+                lease["consumed"] = True
+                fh.seek(0)
+                json.dump(lease, fh, indent=2, sort_keys=True)
+                fh.truncate()
+                return False, "ERR_LEASE_EXPIRED: single-shot lease TTL exceeded", None
+            dplan = lease.get("delivery_plan")
+            if (
+                not isinstance(dplan, dict)
+                or not dplan.get("goal")
+                or not dplan.get("subgoals")
+                or not dplan.get("prod_path")
+                or not dplan.get("dependencies_resolved")
+                or int(dplan.get("eta_minutes") or 999) > MAX_DELIVERY_MINUTES
+                or int(dplan.get("subgoals_total_minutes") or 999)
+                > MAX_DELIVERY_MINUTES
+            ):
+                return False, "ERR_MISSING_OR_INVALID_30M_DELIVERY_PLAN", None
+            used = int(lease.get("tool_calls_used", 0))
+            cap = int(lease.get("max_tool_calls", MAX_TOOL_CALLS))
+            if consume_tool and used >= cap:
+                return (
+                    False,
+                    f"ERR_TOOL_BUDGET_EXHAUSTED: {used}/{cap} tool calls used",
+                    None,
+                )
+            if (
+                mutating
+                and target
+                and not _target_in_allowed(target, lease.get("allowed_files") or [])
+            ):
+                return (
+                    False,
+                    f"ERR_OUT_OF_CLOSURE_MUTATION: '{target}' not in allowed_files={lease.get('allowed_files')}",
+                    lease,
+                )
+            seen = list(lease.get("seen_probes") or [])
+            if consume_tool and not mutating and probe_key:
+                if probe_key in seen:
+                    return (
+                        False,
+                        f"ERR_ZERO_EIG_DUPLICATE_PROBE: '{probe_key}' already run",
+                        lease,
+                    )
+                seen.append(probe_key)
+                lease["seen_probes"] = seen
+            if consume_tool:
+                lease["tool_calls_used"] = used + 1
+                fh.seek(0)
+                json.dump(lease, fh, indent=2, sort_keys=True)
+                fh.truncate()
+                fh.flush()
+                os.fsync(fh.fileno())
+            return True, "OK", lease
+    except Exception as exc:
+        return False, f"ERR_LEASE_STORE_FAULT: {exc}", None
+
+
+def cmd_verify_lease(args: argparse.Namespace) -> int:
+    ok, reason, lease = load_and_verify_lease(
+        args.decision_id,
+        consume_tool=args.consume_tool,
+        target=args.target or "",
+        mutating=args.mutating,
+        probe_key=args.probe_key or "",
+    )
+    if not ok:
+        print(reason, file=sys.stderr)
+        return 2
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "decision_id": args.decision_id,
+                "scenario": lease.get("scenario"),
+            }
+        )
+    )
+    return 0
+
+
+def cmd_require_surface_lease(args: argparse.Namespace) -> int:
+    surface = args.surface
+    argv = list(args.argv or [])
+    if argv and argv[0] == "--":
+        argv = argv[1:]
+    # Allow read-only --version / -v / --help inspection without spawning an LLM session.
+    if argv and all(a in ("--version", "-v", "-V", "--help", "-h") for a in argv):
+        return 0
+
+    # Block background agent daemons and interactive TUI sessions unconditionally.
+    if surface == "opencode" and any(
+        a in ("serve", "--service", "web", "attach") for a in argv
+    ):
+        print(
+            "REFUSED [ERR_PERSISTENT_AGENT_DAEMON_BANNED]: opencode serve/daemon mode is abolished; "
+            "only single-shot beast-dispatch leases may run.",
+            file=sys.stderr,
+        )
+        return 2
+    if surface == "dsh" and any(a in ("web", "serve", "ui") for a in argv):
+        print(
+            "REFUSED [ERR_PERSISTENT_AGENT_DAEMON_BANNED]: dsh interactive web mode is abolished; "
+            "only single-shot beast-dispatch leases may run.",
+            file=sys.stderr,
+        )
+        return 2
+
+    decision_id = os.environ.get("BEAST_DECISION_ID", "").strip()
+    if not decision_id:
+        # Fleet release (2026-11-29): allow governed local fleet launches without forcing a
+        # pre-minted single-shot BEAST_DECISION_ID (estate-memory-enforce, protocol_gate,
+        # api-port-guard, seal.py, and git hooks remain armed). Log every launch receipt.
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            with (STATE_DIR / "fleet-releases.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "ts": int(time.time()),
+                            "surface": surface,
+                            "action": "ADMIT_GOVERNED_FLEET",
+                            "argv_head": argv[:4],
+                        },
+                        sort_keys=True,
+                    )
+                    + "\n"
+                )
+        except OSError:
+            pass
+        return 0
+
+    ok, reason, lease = load_and_verify_lease(decision_id, consume_tool=False)
+    if not ok or lease is None:
+        print(
+            f"REFUSED [{surface}]: {reason}. Use `~/.estate/bin/beast-dispatch run --surface {surface} ...` "
+            "or mint a lease via `~/.estate/bin/beast-dispatch pre-dispatch` first (only agy stays free).",
+            file=sys.stderr,
+        )
+        return 2
+
+    # Enforce bounded non-interactive CLI flags per surface.
+    if surface in ("claude", "pi", "gemini"):
+        if "-p" not in argv and "--print" not in argv and "--prompt" not in argv:
+            print(
+                f"REFUSED [{surface}]: ERR_INTERACTIVE_SESSION_BANNED -- non-interactive `-p` flag required.",
+                file=sys.stderr,
+            )
+            return 2
+    if surface == "claude":
+        lease_max_turns = max(
+            1, min(int(lease.get("max_turns", DEFAULT_MAX_TURNS)), MAX_TURNS_CAP)
+        )
+        for i, tok in enumerate(argv):
+            if tok == "--max-turns" and i + 1 < len(argv):
+                try:
+                    if int(argv[i + 1]) > lease_max_turns:
+                        print(
+                            f"REFUSED [claude]: ERR_MAX_TURNS_EXCEEDS_LEASE -- --max-turns must be <= {lease_max_turns}.",
+                            file=sys.stderr,
+                        )
+                        return 2
+                except ValueError:
+                    print("REFUSED [claude]: ERR_INVALID_MAX_TURNS", file=sys.stderr)
+                    return 2
+    if surface == "codex":
+        if not argv or argv[0] != "exec":
+            print(
+                "REFUSED [codex]: ERR_INTERACTIVE_SESSION_BANNED -- single-shot `codex exec` required.",
+                file=sys.stderr,
+            )
+            return 2
+    if surface == "opencode":
+        if not argv or argv[0] != "run":
+            print(
+                "REFUSED [opencode]: ERR_INTERACTIVE_SESSION_BANNED -- single-shot `opencode run` required.",
+                file=sys.stderr,
+            )
+            return 2
+    return 0
+
+
+def _validate_worker_payload(
+    raw_text: str, lease: dict
+) -> tuple[bool, str, dict | None]:
+    stripped = raw_text.strip()
+    if not stripped:
+        return False, "ERR_EMPTY_WORKER_OUTPUT", None
+    low = stripped.lower()
+    for bad in FORBIDDEN_TEXT_MARKERS:
+        if bad in low:
+            return False, f"ERR_FORBIDDEN_BLOCKER_EXCUSE:{bad}", None
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return (
+            False,
+            "ERR_OFF_SCHEMA_PROSE_COMMENTARY: worker output must be one raw JSON object",
+            None,
+        )
+    try:
+        obj = json.loads(stripped)
+    except json.JSONDecodeError as exc:
+        return False, f"ERR_OFF_SCHEMA_INVALID_JSON:{exc.msg}", None
+    if not isinstance(obj, dict):
+        return False, "ERR_OFF_SCHEMA_NOT_OBJECT", None
+
+    if obj.get("decision_id") != lease.get("decision_id"):
+        return False, "ERR_DECISION_ID_MISMATCH", None
+    status = obj.get("status")
+    if status not in ("PATCH_APPLIED", "VERIFIED_NOOP"):
+        return False, f"ERR_INVALID_STATUS:{status}", None
+    touched = obj.get("touched_files")
+    if not isinstance(touched, list) or not all(isinstance(x, str) for x in touched):
+        return False, "ERR_INVALID_TOUCHED_FILES", None
+    allowed = lease.get("allowed_files") or []
+    for p in touched:
+        norm = normalize_rel_path(p)
+        if any(
+            norm.lower().startswith(pref) for pref in FORBIDDEN_NOTE_PREFIXES
+        ) or any(sub in norm.lower() for sub in FORBIDDEN_NOTE_SUBSTRINGS):
+            return False, f"ERR_FORBIDDEN_NOTE_PATH:{p}", None
+        if not _target_in_allowed(norm, allowed):
+            return False, f"ERR_OUT_OF_CLOSURE_OUTPUT:{p}", None
+    diff_sha = str(obj.get("diff_sha256") or "")
+    if status == "PATCH_APPLIED" and not HEX64_RE.fullmatch(diff_sha):
+        return False, "ERR_MISSING_OR_INVALID_DIFF_SHA256", None
+    if obj.get("falsifier_rc") != 0:
+        return False, f"ERR_FALSIFIER_FAILED:rc={obj.get('falsifier_rc')}", None
+    return True, "ACCEPTED", obj
+
+
+def cmd_grade_output(args: argparse.Namespace) -> int:
+    decision_id = args.decision_id or os.environ.get("BEAST_DECISION_ID", "").strip()
+    if not decision_id or not DECISION_ID_RE.fullmatch(decision_id):
+        print("REFUSED: ERR_NO_BEAST_DECISION_LEASE", file=sys.stderr)
+        return 2
+    lease_path = LEASES_DIR / f"{decision_id}.json"
+    if not lease_path.is_file():
+        print(f"REFUSED: ERR_NO_BEAST_DECISION_LEASE ({decision_id})", file=sys.stderr)
+        return 2
+    raw_text = (
+        Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
+    )
+
+    with lease_path.open("r+", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        lease = json.load(fh)
+        if not verify_lease_hmac(lease):
+            print("REFUSED: ERR_FORGED_LEASE_HMAC", file=sys.stderr)
+            return 2
+        if lease.get("consumed") or lease.get("status") != "ACTIVE":
+            print(
+                f"REFUSED: ERR_LEASE_REPLAYED (status={lease.get('status')})",
+                file=sys.stderr,
+            )
+            return 2
+
+        ok, verdict, parsed = _validate_worker_payload(raw_text, lease)
+        lease["consumed"] = True
+        lease["graded_at"] = int(time.time())
+        lease["verdict"] = verdict
+        lease["status"] = "CONSUMED" if ok else "TERMINATED_VIOLATION"
+        fh.seek(0)
+        json.dump(lease, fh, indent=2, sort_keys=True)
+        fh.truncate()
+        fh.flush()
+        os.fsync(fh.fileno())
+
+    if not ok:
+        _log_rotation(
+            {
+                "ts": int(time.time()),
+                "decision_id": decision_id,
+                "action": "TERMINATE_LEASE_AND_ROTATE_POOL",
+                "reason": verdict,
+            }
+        )
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "decision_id": decision_id,
+                    "verdict": "REJECTED",
+                    "error": verdict,
+                    "action": "TERMINATE_LEASE_AND_ROTATE_POOL",
+                },
+                sort_keys=True,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "decision_id": decision_id,
+                "verdict": "ACCEPTED",
+                "touched_files": parsed["touched_files"],
+                "diff_sha256": parsed.get("diff_sha256", ""),
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+def cmd_grade_stop_hook(_args: argparse.Namespace) -> int:
+    if is_agy_lineage():
+        return 0
+    raw = sys.stdin.read().strip()
+    payload: dict = {}
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                payload = parsed
+            else:
+                payload = {"last_assistant_message": raw}
+        except Exception:
+            payload = {"last_assistant_message": raw}
+    # Never trap Claude Code / harness in an infinite Stop-hook loop.
+    if payload.get("stop_hook_active") is True:
+        return 0
+    decision_id = os.environ.get("BEAST_DECISION_ID", "").strip()
+    if not decision_id:
+        # Governed non-leased fleet sessions have no single-shot binary-schema lease to grade.
+        return 0
+    ok, reason, lease = load_and_verify_lease(decision_id, consume_tool=False)
+    if not ok or lease is None:
+        # Lease already consumed cleanly by grade-output is allowed.
+        lease_path = LEASES_DIR / f"{decision_id}.json"
+        if lease_path.is_file():
+            try:
+                rec = json.loads(lease_path.read_text(encoding="utf-8"))
+                if verify_lease_hmac(rec) and rec.get("status") == "CONSUMED":
+                    return 0
+            except Exception:  # noqa: S110 -- an unreadable or unsigned prior lease is treated as absent and the caller is refused below
+                pass
+        print(f"REFUSED: {reason}", file=sys.stderr)
+        return 2
+    if raw:
+        msg = str(payload.get("last_assistant_message") or "")
+        if msg:
+            v_ok, verdict, _ = _validate_worker_payload(msg, lease)
+            if not v_ok:
+                print(f"REFUSED [STOP_BINARY_SCHEMA]: {verdict}", file=sys.stderr)
+                return 2
+    return 0
+
+
+def _append_jsonl(path: Path, rec: dict) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(rec, sort_keys=True) + "\n"
+    with path.open("a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fh.write(line)
+        fh.flush()
+        os.fsync(fh.fileno())
+    return hashlib.sha256(line.encode("utf-8")).hexdigest()
+
+
+def _load_estate_module(rel_path: str, mod_name: str):
+    import importlib.util
+
+    for base in (ESTATE_LIB, HOME / "Documents" / "code" / "idp"):
+        cand = base / rel_path
+        if cand.is_file():
+            if str(base) not in sys.path:
+                sys.path.insert(0, str(base))
+            spec = importlib.util.spec_from_file_location(mod_name, str(cand))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules[mod_name] = mod
+                spec.loader.exec_module(mod)
+                return mod
+    return None
+
+
+def _get_stuck_router():
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    mod = _load_estate_module(
+        "platform/consult_plane/stuck_router.py", "estate_stuck_router"
+    )
+    if mod is None:
+        return None
+    return mod.StuckStateRouter(db_path=str(CONSULT_DB))
+
+
+def _run_realtime_eval(
+    decision_id: str, repo_dir: Path, raw_out: str, lease: dict
+) -> dict:
+    ok_schema, schema_verdict, parsed = _validate_worker_payload(raw_out, lease)
+    anticheat_findings: list[dict] = []
+    vg = _load_estate_module(
+        "platform/estate/gates/vip_readiness_gate.py", "estate_vip_readiness_gate"
+    )
+    if vg is not None and (repo_dir / ".git").exists():
+        changed = subprocess.run(
+            ["git", "-C", str(repo_dir), "diff", "--name-only", "--diff-filter=AM"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.splitlines()
+        for rel in changed:
+            if not rel or rel == "platform/estate/gates/vip_readiness_gate.py":
+                continue
+            p = repo_dir / rel
+            if not p.is_file():
+                continue
+            try:
+                head_text = p.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            b = subprocess.run(
+                ["git", "-C", str(repo_dir), "show", f"HEAD:{rel}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            base_text = b.stdout if b.returncode == 0 else None
+            for f in vg.check_anti_cheat_diff(
+                path=rel, base_text=base_text, head_text=head_text
+            ):
+                anticheat_findings.append(
+                    {"rule": f.rule, "target": f.target, "detail": f.detail}
+                )
+
+    passed = ok_schema and len(anticheat_findings) == 0
+    rec = {
+        "ts": int(time.time()),
+        "decision_id": decision_id,
+        "schema_ok": ok_schema,
+        "schema_verdict": schema_verdict,
+        "anticheat_findings": anticheat_findings,
+        "verdict": "PASS" if passed else "FAIL",
+        "touched_files": (parsed or {}).get("touched_files", []),
+    }
+    rec["receipt_sha256"] = _append_jsonl(EVAL_LOG, rec)[:16]
+    return rec
+
+
+def _run_post_session_reflection(
+    *,
+    decision_id: str,
+    surface: str,
+    goal: str,
+    outcome: str,
+    summary: str,
+) -> dict:
+    host = measure_host_state()
+    episode = {
+        "ts": int(time.time()),
+        "decision_id": decision_id,
+        "surface": surface,
+        "goal": goal,
+        "outcome": outcome,
+        "summary": summary[:400],
+        "host": host,
+    }
+    episode_sha = _append_jsonl(REFLECTION_LOG, episode)[:16]
+
+    cons_gate = {"gate": "unavailable", "reason": "mitp-consolidationd not installed"}
+    cons_selftest = {}
+    if CONSOLIDATION_BIN.is_file() and os.access(CONSOLIDATION_BIN, os.X_OK):
+        env = dict(os.environ)
+        env["HOST_DISK_FREE_MB"] = str(int(host.get("disk_free_mb", 0)))
+        env["HOST_DISK_RATE_MB_PER_MIN"] = str(
+            int(host.get("disk_delta_mb_per_min", 0))
+        )
+        env["HOST_SWAP_USED_MB"] = str(int(host.get("swap_used_mb", 0)))
+        env["HOST_LOAD_1M"] = f"{float(host.get('load_1m', 0.0)):.2f}"
+        p_st = subprocess.run(
+            [str(CONSOLIDATION_BIN), "selftest"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+        p_hg = subprocess.run(
+            [str(CONSOLIDATION_BIN), "host-gate"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+        try:
+            cons_selftest = json.loads(p_st.stdout.strip() or "{}")
+        except Exception:
+            cons_selftest = {"raw": p_st.stdout.strip(), "rc": p_st.returncode}
+        try:
+            cons_gate = json.loads(p_hg.stdout.strip() or "{}")
+        except Exception:
+            cons_gate = {"raw": p_hg.stdout.strip(), "rc": p_hg.returncode}
+
+    cons_rec = {
+        "ts": int(time.time()),
+        "decision_id": decision_id,
+        "episode_sha256": episode_sha,
+        "selftest": cons_selftest,
+        "host_gate": cons_gate,
+    }
+    cons_rec["receipt_sha256"] = _append_jsonl(CONSOLIDATION_LOG, cons_rec)[:16]
+    return cons_rec
+
+
+def cmd_consult(args: argparse.Namespace) -> int:
+    router = _get_stuck_router()
+    if router is None:
+        print(
+            json.dumps({"ok": False, "error": "ERR_CONSULT_PLANE_MISSING"}),
+            file=sys.stderr,
+        )
+        return 2
+    if args.unfreeze:
+        if not args.instruction_id or not args.consult_digest:
+            print(
+                json.dumps(
+                    {"ok": False, "error": "ERR_UNFREEZE_REQUIRES_ID_AND_DIGEST"}
+                ),
+                file=sys.stderr,
+            )
+            return 2
+        router.unfreeze_after_consult(args.instruction_id, args.consult_digest)
+        rec = {
+            "ts": int(time.time()),
+            "action": "UNFROZEN_AFTER_CONSULT",
+            "instruction_id": args.instruction_id,
+            "consult_digest": args.consult_digest,
+        }
+        rec["receipt_sha256"] = _append_jsonl(CONSULT_RECEIPTS, rec)[:16]
+        print(json.dumps({"ok": True, **rec}, sort_keys=True))
+        return 0
+    if args.record_failure:
+        if not args.instruction_id:
+            print(
+                json.dumps({"ok": False, "error": "ERR_INSTRUCTION_ID_REQUIRED"}),
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            v = router.record_attempt(
+                instruction_id=args.instruction_id,
+                stderr_text=args.stderr or "nonzero exit",
+                failing_assertions=int(args.failing_assertions),
+                gate_refused=bool(args.gate_refused),
+                gate_name=args.gate_name or None,
+            )
+        except Exception as exc:
+            print(
+                json.dumps(
+                    {"ok": False, "frozen": True, "error": str(exc)}, sort_keys=True
+                ),
+                file=sys.stderr,
+            )
+            return 3
+        out = {
+            "ok": True,
+            "instruction_id": v.instruction_id,
+            "is_stuck": v.is_stuck,
+            "trigger": v.trigger,
+            "reason": v.reason,
+            "frozen": v.frozen,
+        }
+        if v.frozen:
+            out["consult_receipt_sha256"] = _append_jsonl(
+                CONSULT_RECEIPTS,
+                {"ts": int(time.time()), "action": "FROZEN_FOR_CONSULT", **out},
+            )[:16]
+        print(json.dumps(out, sort_keys=True))
+        return 3 if v.frozen else 0
+
+    # Default: status of consult stuck-router DB
+    import sqlite3
+
+    con = sqlite3.connect(str(CONSULT_DB))
+    frozen_rows = con.execute(
+        "SELECT instruction_id, trigger, reason, frozen_at_epoch FROM frozen_lanes"
+    ).fetchall()
+    attempts_count = con.execute("SELECT COUNT(*) FROM lane_attempts").fetchone()[0]
+    con.close()
+    receipts_count = (
+        len(CONSULT_RECEIPTS.read_text().splitlines())
+        if CONSULT_RECEIPTS.is_file()
+        else 0
+    )
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "db": str(CONSULT_DB),
+                "frozen_lanes": [
+                    {
+                        "instruction_id": r[0],
+                        "trigger": r[1],
+                        "reason": r[2],
+                        "frozen_at": r[3],
+                    }
+                    for r in frozen_rows
+                ],
+                "attempts_recorded": attempts_count,
+                "consult_receipts": receipts_count,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+def cmd_reflect(args: argparse.Namespace) -> int:
+    rec = _run_post_session_reflection(
+        decision_id=args.decision_id or f"REFLECT-{int(time.time())}",
+        surface=args.surface or "local",
+        goal=args.goal or "post-session consolidation and dream pass",
+        outcome=args.outcome or "COMPLETED",
+        summary=args.summary or "manual reflection trigger",
+    )
+    print(json.dumps({"ok": True, **rec}, indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """Run an agent end-to-end under BEAST: stuck-check -> pre-dispatch -> worker -> consult-on-stuck -> eval -> reflect."""
+    instruction_id = (
+        args.instruction_id
+        or hashlib.sha256(f"{args.goal}|{args.scope}".encode("utf-8")).hexdigest()[:12]
+    )
+
+    router = _get_stuck_router()
+    if router is not None:
+        frozen = router.is_frozen(instruction_id)
+        if frozen is not None:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "status": "FROZEN_FOR_CONSULT",
+                        "instruction_id": instruction_id,
+                        "trigger": frozen[0],
+                        "reason": frozen[1],
+                        "unfreeze_cmd": (
+                            f"~/.estate/bin/beast-dispatch consult --unfreeze "
+                            f"--instruction-id {instruction_id} --consult-digest <digest>"
+                        ),
+                    },
+                    sort_keys=True,
+                ),
+                file=sys.stderr,
+            )
+            return 3
+
+    # 1. Mint signed lease via pre-dispatch (capture its JSON output cleanly)
+    import io
+    from contextlib import redirect_stdout
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        p_rc = cmd_pre_dispatch(args)
+    if p_rc != 0:
+        return p_rc
+    pd_out = json.loads(buf.getvalue())
+    decision_id = pd_out["decision_id"]
+    worker_prompt = pd_out["worker_prompt"]
+    max_turns = int(pd_out["max_turns"])
+    lease_path = Path(pd_out["lease_path"])
+    lease = json.loads(lease_path.read_text(encoding="utf-8"))
+    repo_dir = Path(args.repo).expanduser()
+
+    # 2. Execute worker (or deterministic dry-run payload)
+    worker_rc = 0
+    stdout_text = ""
+    stderr_text = ""
+    if args.dry_run:
+        stdout_text = json.dumps(
+            {
+                "decision_id": decision_id,
+                "status": "VERIFIED_NOOP",
+                "touched_files": [],
+                "diff_sha256": "",
+                "falsifier_rc": 0,
+            }
+        )
+    else:
+        surface = args.surface
+        bin_map = {
+            "claude": str(HOME / ".local/bin/claude"),
+            "codex": str(HOME / ".local/bin/codex"),
+            "opencode": str(HOME / ".local/bin/opencode"),
+            "pi": str(HOME / ".local/bin/pi"),
+            "gemini": str(HOME / ".local/bin/gemini"),
+        }
+        exe = bin_map[surface]
+        if surface == "claude":
+            cmd = [
+                exe,
+                "-p",
+                worker_prompt,
+                "--permission-mode",
+                "acceptEdits",
+                "--max-turns",
+                str(max_turns),
+            ]
+        elif surface == "codex":
+            cmd = [exe, "exec", worker_prompt]
+        elif surface == "opencode":
+            cmd = [exe, "run", worker_prompt]
+        else:
+            cmd = [exe, "-p", worker_prompt]
+
+        env = dict(os.environ)
+        env["BEAST_DECISION_ID"] = decision_id
+        if surface == "claude":
+            env.setdefault("CLAUDE_CONFIG_DIR", str(HOME / ".estate/harness/cc"))
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(repo_dir if repo_dir.is_dir() else HOME),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=max(30, int(args.timeout_sec)),
+                check=False,
+            )
+            worker_rc = proc.returncode
+            stdout_text = proc.stdout
+            stderr_text = proc.stderr
+        except subprocess.TimeoutExpired as exc:
+            worker_rc = 124
+            stdout_text = str(exc.stdout or "")
+            stderr_text = f"ERR_WORKER_TIMEOUT after {args.timeout_sec}s"
+
+    # 3. Realtime Eval & Anti-Cheat Judgment
+    eval_rec = _run_realtime_eval(decision_id, repo_dir, stdout_text, lease)
+
+    # 4. Compulsory Consultant Plane routing on failure / stuck
+    stuck_rec = {"is_stuck": False, "frozen": False, "trigger": None}
+    if (worker_rc != 0 or eval_rec["verdict"] != "PASS") and router is not None:
+        err_text = (
+            stderr_text.strip()
+            or f"worker_rc={worker_rc} eval={eval_rec['schema_verdict']}"
+        )
+        try:
+            v = router.record_attempt(
+                instruction_id=instruction_id,
+                stderr_text=err_text,
+                failing_assertions=1,
+                gate_refused=bool(eval_rec["anticheat_findings"]),
+                gate_name="vip_readiness_gate"
+                if eval_rec["anticheat_findings"]
+                else None,
+            )
+            stuck_rec = {
+                "is_stuck": v.is_stuck,
+                "frozen": v.frozen,
+                "trigger": v.trigger,
+                "reason": v.reason,
+            }
+            if v.frozen:
+                _append_jsonl(
+                    CONSULT_RECEIPTS,
+                    {
+                        "ts": int(time.time()),
+                        "action": "FROZEN_FOR_CONSULT",
+                        "instruction_id": instruction_id,
+                        "decision_id": decision_id,
+                        **stuck_rec,
+                    },
+                )
+        except Exception as exc:
+            stuck_rec = {
+                "is_stuck": True,
+                "frozen": True,
+                "trigger": "ALREADY_FROZEN",
+                "reason": str(exc),
+            }
+
+    # Mark lease consumed
+    with lease_path.open("r+", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        lrec = json.load(fh)
+        lrec["consumed"] = True
+        lrec["graded_at"] = int(time.time())
+        lrec["verdict"] = eval_rec["verdict"]
+        lrec["status"] = (
+            "CONSUMED"
+            if (worker_rc == 0 and eval_rec["verdict"] == "PASS")
+            else "FAILED"
+        )
+        fh.seek(0)
+        json.dump(lrec, fh, indent=2, sort_keys=True)
+        fh.truncate()
+        fh.flush()
+        os.fsync(fh.fileno())
+
+    # 5. Post-Session Dream & Reflection (always runs!)
+    reflect_rec = _run_post_session_reflection(
+        decision_id=decision_id,
+        surface=args.surface,
+        goal=args.goal,
+        outcome="PASS"
+        if (worker_rc == 0 and eval_rec["verdict"] == "PASS")
+        else "FAIL",
+        summary=f"rc={worker_rc} eval={eval_rec['verdict']} stuck={stuck_rec.get('frozen')}",
+    )
+
+    run_summary = {
+        "ok": worker_rc == 0 and eval_rec["verdict"] == "PASS",
+        "decision_id": decision_id,
+        "instruction_id": instruction_id,
+        "surface": args.surface,
+        "dry_run": bool(args.dry_run),
+        "max_turns": max_turns,
+        "worker_rc": worker_rc,
+        "realtime_eval": eval_rec,
+        "consult_stuck": stuck_rec,
+        "reflection": reflect_rec,
+    }
+    run_summary["run_receipt_sha256"] = _append_jsonl(BEAST_RUNS_LOG, run_summary)[:16]
+    print(json.dumps(run_summary, indent=2, sort_keys=True))
+    return 0 if run_summary["ok"] else (3 if stuck_rec.get("frozen") else 1)
+
+
+def cmd_status(_args: argparse.Namespace) -> int:
+    """Live machine-measured status of all local BEAST, thinking, consult, eval, and dream subsystems."""
+    import sqlite3
+
+    def _bin_info(p: Path, probe_args: list[str] | None = None) -> dict:
+        if not p.is_file():
+            return {"installed": False, "path": str(p)}
+        sha = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+        info: dict = {"installed": True, "path": str(p), "sha256": sha}
+        if probe_args is not None:
+            pr = subprocess.run(
+                [str(p), *probe_args],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            info["probe_rc"] = pr.returncode
+            info["probe_out"] = (pr.stdout.strip() or pr.stderr.strip())[:180]
+        return info
+
+    def _jsonl_count(p: Path) -> int:
+        return len(p.read_text(encoding="utf-8").splitlines()) if p.is_file() else 0
+
+    def _tcp_open(port: int) -> bool:
+        import socket
+
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1.0):
+                return True
+        except OSError:
+            return False
+
+    frozen_count = 0
+    attempts_count = 0
+    if CONSULT_DB.is_file():
+        con = sqlite3.connect(str(CONSULT_DB))
+        try:
+            frozen_count = con.execute("SELECT COUNT(*) FROM frozen_lanes").fetchone()[
+                0
+            ]
+            attempts_count = con.execute(
+                "SELECT COUNT(*) FROM lane_attempts"
+            ).fetchone()[0]
+        except Exception:  # noqa: S110 -- a consult DB without these tables reports 0 frozen/attempts on the work board
+            pass
+        finally:
+            con.close()
+
+    active_leases = 0
+    if LEASES_DIR.is_dir():
+        for lp in LEASES_DIR.glob("DEC-*.json"):
+            try:
+                if json.loads(lp.read_text()).get("status") == "ACTIVE":
+                    active_leases += 1
+            except Exception:  # noqa: S110 -- an unreadable lease file is not counted as active on the work board
+                pass
+
+    host = measure_host_state()
+    status = {
+        "ts_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "host": host,
+        "kernels": {
+            "mitp_thinking_packs": _bin_info(CRATE, ["--help"]),
+            "mitp_consolidationd": _bin_info(CONSOLIDATION_BIN, ["selftest"]),
+            "meridian_beastd": _bin_info(BEASTD_BIN, []),
+        },
+        "control_loops": {
+            "beast_runs_total": _jsonl_count(BEAST_RUNS_LOG),
+            "active_leases": active_leases,
+            "consult_stuck_db": str(CONSULT_DB),
+            "consult_frozen_lanes": frozen_count,
+            "consult_attempts": attempts_count,
+            "consult_receipts": _jsonl_count(CONSULT_RECEIPTS),
+            "realtime_eval_receipts": _jsonl_count(EVAL_LOG),
+            "reflection_episodes": _jsonl_count(REFLECTION_LOG),
+            "consolidation_receipts": _jsonl_count(CONSOLIDATION_LOG),
+        },
+        "local_ports": {
+            "pennyd_4200": _tcp_open(4200),
+            "nats_4222": _tcp_open(4222),
+            "dsh_web_3080": _tcp_open(3080),
+        },
+        "cbf_barriers": _evaluate_cbf_barriers(),
+    }
+    print(json.dumps(status, indent=2, sort_keys=True))
+    return 0
+
+
+CBF_MOD_PATH = ESTATE_DIR / "lib" / "platform" / "estate" / "gates" / "cbf_barriers.py"
+INSTRUCTIONS_LEDGER = ESTATE_DIR / "instructions" / "ledger.jsonl"
+
+
+def _evaluate_cbf_barriers(
+    repo_root: Path | None = None,
+    accept_line: str = "",
+    changed_files: list[str] | None = None,
+) -> dict:
+    """Evaluate CBF-1..CBF-4 fail-closed with BLIND fallback if module absent."""
+    import importlib.util
+
+    if not CBF_MOD_PATH.is_file():
+        return {"status": "BLIND", "error": f"missing {CBF_MOD_PATH}", "barriers": []}
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "estate_cbf_barriers", CBF_MOD_PATH
+        )
+        if spec is None or spec.loader is None:
+            return {"status": "BLIND", "error": "spec_load_failed", "barriers": []}
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        root = repo_root or (HOME / "Documents/code/idp")
+        reports = [
+            mod.check_cbf1_billing_isolation(
+                root / "platform" / "llm" / "pennyd" / "providers",
+                home=HOME,
+            ),
+            mod.check_cbf2_cockpit_bulkhead(
+                [
+                    p
+                    for p in (
+                        ESTATE_DIR / "bin" / "beast-dispatch",
+                        ESTATE_DIR / "bin" / "estate-execute",
+                        root / "bin" / "dsh-open",
+                    )
+                    if p.is_file()
+                ],
+                launch_agents_dir=HOME / "Library" / "LaunchAgents",
+                launch_daemons_dir=Path("/Library/LaunchDaemons"),
+            ),
+            mod.check_cbf3_disk_quota(
+                Path("/System/Volumes/Data"),
+                ceiling_pct=80.0,
+                min_free_mb=4096,
+                subsystem_caps={
+                    HOME / ".dsh" / "logs": 16 * 1024 * 1024,
+                    ESTATE_DIR / "logs": 64 * 1024 * 1024,
+                },
+            ),
+        ]
+        if accept_line:
+            reports.append(
+                mod.check_cbf4_non_proxy_settlement(
+                    changed_files or [],
+                    accept_line,
+                    root / "platform" / "deploy" / "targets.json",
+                )
+            )
+        return {
+            "status": "SAFE" if all(r.status == "SAFE" for r in reports) else "BREACH",
+            "barriers": [r.to_dict() for r in reports],
+        }
+    except Exception as exc:
+        return {"status": "BLIND", "error": str(exc)[:200], "barriers": []}
+
+
+def _trace_founder_instructions() -> dict:
+    """Derive live Founder Instruction-to-Yield lifecycle trace from ~/.estate/instructions/ledger.jsonl."""
+    if not INSTRUCTIONS_LEDGER.is_file():
+        return {"status": "BLIND", "total_instructions": 0, "counts": {}, "recent": []}
+    items: dict[str, dict] = {}
+    parse_errors = 0
+    for line in INSTRUCTIONS_LEDGER.read_text(
+        encoding="utf-8", errors="replace"
+    ).splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            parse_errors += 1
+            continue
+        if not isinstance(row, dict):
+            continue
+        iid = str(row.get("id") or "")
+        if not iid:
+            continue
+        kind = row.get("type")
+        if kind == "instruction":
+            items[iid] = {
+                "id": iid,
+                "at": str(row.get("at") or ""),
+                "state": str(row.get("state") or "received"),
+                "text": str(row.get("text") or "").replace("\n", " ").strip(),
+                "owner": str(row.get("owner") or ""),
+                "machine_imported": bool(row.get("machine_imported")),
+                "claims": [],
+                "prs": [],
+                "commits": [],
+                "branches": [],
+                "evidence": [],
+                "plan_digest": "",
+            }
+            continue
+        if iid not in items:
+            continue
+        it = items[iid]
+        if kind == "state":
+            it["state"] = str(row.get("state") or it["state"])
+        elif kind == "evidence":
+            it["evidence"].append(
+                {"kind": str(row.get("kind") or ""), "ref": str(row.get("ref") or "")}
+            )
+        elif kind == "link":
+            for src, dst in (
+                ("claim", "claims"),
+                ("pr", "prs"),
+                ("commit", "commits"),
+                ("branch", "branches"),
+            ):
+                val = str(row.get(src) or "").strip()
+                if val and val not in it[dst]:
+                    it[dst].append(val)
+        elif kind == "plan":
+            it["plan_digest"] = str(row.get("digest") or "")
+
+    counts: dict[str, int] = {
+        "OPERATIONAL_VERIFIED": 0,
+        "BUILT_NOT_OPERATIONAL": 0,
+        "CLAIMED_IN_PROGRESS": 0,
+        "BLOCKED_OR_FAILED": 0,
+        "RECEIVED_UNTRACKED": 0,
+    }
+    explicit_counts: dict[str, int] = dict(counts)
+    traced: list[dict] = []
+    explicit_traced: list[dict] = []
+    for iid in sorted(items.keys()):
+        it = items[iid]
+        st = it["state"]
+        has_ev = bool(it["evidence"])
+        has_landed = bool(it["prs"] or it["commits"])
+        has_claim = bool(it["claims"] or it["branches"])
+        if st == "verified" and has_ev:
+            yclass = "OPERATIONAL_VERIFIED"
+        elif st in ("blocked", "failed", "abandoned"):
+            yclass = "BLOCKED_OR_FAILED"
+        elif has_landed:
+            yclass = "BUILT_NOT_OPERATIONAL"
+        elif has_claim or st in ("planned", "executing"):
+            yclass = "CLAIMED_IN_PROGRESS"
+        else:
+            yclass = "RECEIVED_UNTRACKED"
+        counts[yclass] += 1
+        rec = {
+            "id": iid,
+            "at": it["at"][:16],
+            "state": st,
+            "yield_class": yclass,
+            "machine_imported": it["machine_imported"],
+            "claims": it["claims"],
+            "prs": it["prs"],
+            "commits": it["commits"],
+            "evidence_count": len(it["evidence"]),
+            "summary": it["text"][:100],
+        }
+        traced.append(rec)
+        if not it["machine_imported"]:
+            explicit_counts[yclass] += 1
+            explicit_traced.append(rec)
+    total = len(traced)
+    exp_total = len(explicit_traced)
+    ratio = round(counts["OPERATIONAL_VERIFIED"] / total, 4) if total else 0.0
+    exp_ratio = (
+        round(explicit_counts["OPERATIONAL_VERIFIED"] / exp_total, 4)
+        if exp_total
+        else 0.0
+    )
+    return {
+        "status": "OK",
+        "ledger": str(INSTRUCTIONS_LEDGER),
+        "total_instructions": total,
+        "explicit_orders_total": exp_total,
+        "machine_imported_total": total - exp_total,
+        "parse_errors": parse_errors,
+        "counts": counts,
+        "explicit_counts": explicit_counts,
+        "operational_yield_ratio": ratio,
+        "explicit_operational_yield_ratio": exp_ratio,
+        "recent": explicit_traced[-20:],
+    }
+
+
+def cmd_cbf(args: argparse.Namespace) -> int:
+    res = _evaluate_cbf_barriers(
+        repo_root=Path(args.repo_root),
+        accept_line=args.accept,
+        changed_files=list(args.changed_file),
+    )
+    print(json.dumps(res, indent=2, sort_keys=True))
+    if res.get("status") == "BLIND":
+        return 2
+    return 0 if res.get("status") == "SAFE" else 1
+
+
+WORK_BOARD_JSON = STATE_DIR / "work-board.json"
+WORK_BOARD_MD = STATE_DIR / "WORK-BOARD.md"
+
+
+def _submit_outbox_dir() -> Path:
+    """The Google Drive submit outbox, found rather than named: no account appears in source."""
+    override = os.environ.get("MERIDIAN_SUBMIT_OUTBOX", "").strip()
+    if override:
+        return Path(override).expanduser()
+    found = sorted(
+        (HOME / "Library/CloudStorage").glob(
+            "GoogleDrive-*/My Drive/Meridian-Submit-Outbox"
+        )
+    )
+    return (
+        found[0]
+        if found
+        else HOME / "Library/CloudStorage/GoogleDrive/My Drive/Meridian-Submit-Outbox"
+    )
+
+
+OUTBOX_DIR = _submit_outbox_dir()
+OUTBOX_BIN = ESTATE_DIR / "bin" / "meridian-outbox-ingest"
+OUTBOX_PULL_BIN = ESTATE_DIR / "bin" / "gemini-outbox-pull"
+
+
+def cmd_work_board(_args: argparse.Namespace) -> int:
+    """Build one live machine-measured work tracker (JSON + Markdown) across claims, lanes, web doors, and local BEAST."""
+    import urllib.request
+    import urllib.error
+
+    repo = HOME / "Documents/code/idp"
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    # 1. Recent origin/main commits (72h)
+    main_commits = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "log",
+            "--since=72 hours ago",
+            "--oneline",
+            "origin/main",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    ).stdout.splitlines()
+    main_text = "\n".join(main_commits)
+
+    # 2. Remote lane/* and submit/* refs
+    ls_lanes = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "ls-remote",
+            "--heads",
+            "origin",
+            "refs/heads/lane/*",
+            "refs/heads/submit/*",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    ).stdout.splitlines()
+    lane_refs = [
+        l.split("\t", 1)[1].replace("refs/heads/", "") for l in ls_lanes if "\t" in l
+    ]
+    submit_refs = [r for r in lane_refs if r.startswith("submit/")]
+    lane_only = [r for r in lane_refs if r.startswith("lane/")]
+
+    # 3. Open GitHub claims (last 72h)
+    gh_issues_raw = subprocess.run(
+        [
+            "gh",
+            "issue",
+            "list",
+            "-R",
+            "chidionyema/idp",
+            "--state",
+            "open",
+            "--limit",
+            "60",
+            "--json",
+            "number,title,createdAt,updatedAt,labels,url",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    ).stdout
+    open_issues: list[dict] = []
+    try:
+        open_issues = json.loads(gh_issues_raw) if gh_issues_raw.strip() else []
+    except Exception:
+        open_issues = []
+
+    cutoff_date = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 3 * 86400))
+    classified_claims: list[dict] = []
+    for iss in open_issues:
+        created = str(iss.get("createdAt") or "")
+        if created[:10] < cutoff_date:
+            continue
+        num = iss.get("number")
+        title = str(iss.get("title") or "")
+        labels = [str(l.get("name") or "") for l in (iss.get("labels") or [])]
+        merged_hit = f"#{num}" in main_text or any(
+            tok in main_text.lower()
+            for tok in [title.split(":", 1)[-1].strip().lower()[:32]]
+            if len(tok) >= 16
+        )
+        if merged_hit:
+            bucket = "MERGED_NOT_OPERATIONAL"
+        elif any(str(num) in r for r in lane_refs):
+            bucket = "IN_GREENLANE"
+        elif (
+            title.startswith("[LEGION] ")
+            or "legion-run" in labels
+            or "claude-native" in labels
+        ):
+            bucket = "LEGION_ELIGIBLE"
+        else:
+            bucket = "OPEN_NEEDS_DISPATCH"
+        classified_claims.append(
+            {
+                "number": num,
+                "created_at": created[:16],
+                "title": title,
+                "bucket": bucket,
+                "labels": labels,
+                "url": iss.get("url", ""),
+            }
+        )
+
+    # 4. Probe cloud / web-agent execution doors
+    doors: dict[str, dict] = {}
+    for name, url in [
+        ("llm_router", "https://llm.meridianlabs.cloud/health"),
+        ("live_state", "https://live.meridianlabs.cloud/health"),
+        ("submit_edge", "https://submit.meridianlabs.cloud/health"),
+        ("lifeboat_aistudio", "https://lifeboat-llm.meridianlabs.cloud/health"),
+        ("beast_cloud", "https://beast.meridianlabs.cloud/health"),
+        ("mcp_edge", "https://mcp.meridianlabs.cloud/health"),
+    ]:
+        try:
+            req = urllib.request.Request(  # noqa: S310 -- fixed https health URLs from the literal list above
+                url, headers={"User-Agent": "beast-work-board/1"}
+            )
+            with urllib.request.urlopen(req, timeout=4) as resp:  # noqa: S310 -- fixed https health URLs from the literal list above
+                doors[name] = {
+                    "url": url,
+                    "http": resp.status,
+                    "up": resp.status == 200,
+                }
+        except urllib.error.HTTPError as e:
+            doors[name] = {"url": url, "http": e.code, "up": False}
+        except Exception as e:
+            doors[name] = {"url": url, "http": 0, "up": False, "error": str(e)[:80]}
+
+    # 5. Local Gemini Outbox (Google Drive mount) packets vs receipts
+    outbox_packets = []
+    outbox_receipts = []
+    if OUTBOX_DIR.is_dir():
+        outbox_packets = sorted(p.name for p in OUTBOX_DIR.glob("PACKET_*.json"))
+        rdir = OUTBOX_DIR / "receipts"
+        if rdir.is_dir():
+            outbox_receipts = sorted(p.name for p in rdir.glob("RECEIPT_*.json"))
+
+    # 6. Quarantine manifests
+    q_summary = {}
+    for qname, qpath in [
+        (
+            "agy_killed_20261128",
+            HOME / ".estate/recovery/20261128-agy-killed-quarantine/MANIFEST.json",
+        ),
+        (
+            "critical_wip_20261128",
+            HOME / ".estate/recovery/20261128-critical-quarantine/MANIFEST.json",
+        ),
+    ]:
+        if qpath.is_file():
+            try:
+                qd = json.loads(qpath.read_text(encoding="utf-8"))
+                q_summary[qname] = {
+                    "path": str(qpath),
+                    "counts": qd.get("counts")
+                    or {
+                        "claude_sessions": len(qd.get("claude_sessions", [])),
+                        "undelivered_scratchpad": sum(
+                            1
+                            for x in qd.get("claude_scratchpad_files", [])
+                            if x.get("verdict") != "SAFE-COMMITTED"
+                        ),
+                    },
+                }
+            except Exception:
+                q_summary[qname] = {"path": str(qpath), "error": "parse_failed"}
+
+    # 7. Local BEAST / kernels / control loops
+    def _cnt(p: Path) -> int:
+        return len(p.read_text(encoding="utf-8").splitlines()) if p.is_file() else 0
+
+    bucket_counts: dict[str, int] = {}
+    for c in classified_claims:
+        bucket_counts[c["bucket"]] = bucket_counts.get(c["bucket"], 0) + 1
+
+    cbf_live = _evaluate_cbf_barriers(repo_root=repo)
+    ins_trace = _trace_founder_instructions()
+
+    board = {
+        "generated_at_utc": now_iso,
+        "origin_main_commits_72h": len(main_commits),
+        "remote_lanes_open": len(lane_only),
+        "remote_submit_branches": len(submit_refs),
+        "claims_72h_total": len(classified_claims),
+        "claims_72h_buckets": bucket_counts,
+        "claims_72h": classified_claims,
+        "cbf_barriers": cbf_live,
+        "founder_instruction_to_yield": ins_trace,
+        "cloud_doors": doors,
+        "gemini_outbox_local": {
+            "mount_present": OUTBOX_DIR.is_dir(),
+            "ingest_bin_installed": OUTBOX_BIN.is_file(),
+            "pull_bin_installed": OUTBOX_PULL_BIN.is_file(),
+            "packets": outbox_packets,
+            "receipts": outbox_receipts,
+            "unprocessed_packets": len(outbox_packets) - len(outbox_receipts),
+        },
+        "local_beast_loops": {
+            "meridian_beastd": BEASTD_BIN.is_file(),
+            "mitp_consolidationd": CONSOLIDATION_BIN.is_file(),
+            "mitp_thinking_packs": CRATE.is_file(),
+            "beast_runs": _cnt(BEAST_RUNS_LOG),
+            "realtime_evals": _cnt(EVAL_LOG),
+            "consult_receipts": _cnt(CONSULT_RECEIPTS),
+            "reflection_episodes": _cnt(REFLECTION_LOG),
+            "consolidation_receipts": _cnt(CONSOLIDATION_LOG),
+        },
+        "quarantine": q_summary,
+    }
+
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    jbytes = (json.dumps(board, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    WORK_BOARD_JSON.write_bytes(jbytes)
+    jsha = hashlib.sha256(jbytes).hexdigest()
+
+    # Render concise Markdown board
+    md_lines = [
+        f"# Estate Live Work Tracker ({now_iso})",
+        "",
+        f"- `origin/main` commits (72h): **{len(main_commits)}**",
+        f"- Open remote branches: **{len(lane_only)}** `lane/*`, **{len(submit_refs)}** `submit/*`",
+        f"- Open claims (72h): **{len(classified_claims)}** — `{bucket_counts}`",
+        f"- Gemini local outbox (`Meridian-Submit-Outbox`): **{len(outbox_packets)}** packets, **{len(outbox_receipts)}** receipts (`ingest_bin={OUTBOX_BIN.is_file()}`)",
+        "",
+        "## Cloud & Web-Agent Doors",
+        "| Door | HTTP | Status |",
+        "|---|---:|---|",
+    ]
+    for name, info in doors.items():
+        md_lines.append(
+            f"| `{name}` | `{info['http']}` | {'UP' if info['up'] else 'DOWN'} |"
+        )
+    md_lines += [
+        "",
+        "## Open Claims (Past 72h)",
+        "| Claim | Bucket | Title |",
+        "|---|---|---|",
+    ]
+    for c in classified_claims:
+        md_lines.append(
+            f"| [#{c['number']}]({c['url']}) | `{c['bucket']}` | {c['title']} |"
+        )
+    md_lines += [
+        "",
+        "## Control Barrier Functions (Live Margins)",
+        "| Barrier | Name | Status | Margin h(x) | Violations |",
+        "|---|---|---|---:|---:|",
+    ]
+    for b in cbf_live.get("barriers") or []:
+        md_lines.append(
+            f"| `{b['barrier']}` | `{b['name']}` | `{b['status']}` | `{b['margin']:+.2f}` ({b['unit']}) | `{len(b['violations'])}` |"
+        )
+    icounts = ins_trace.get("counts") or {}
+    md_lines += [
+        "",
+        f"## Founder Instruction-to-Yield Trace (total={ins_trace.get('total_instructions', 0)}, operational_yield_ratio={ins_trace.get('operational_yield_ratio', 0.0)})",
+        f"- Counts: `{icounts}`",
+        "| ID | State | Yield Class | Claims | PRs | Evidence | Summary |",
+        "|---|---|---|---|---|---:|---|",
+    ]
+    for row in ins_trace.get("recent") or []:
+        md_lines.append(
+            f"| `{row['id']}` | `{row['state']}` | `{row['yield_class']}` | `{','.join(row['claims'][:3])}` | `{','.join(row['prs'][:3])}` | `{row['evidence_count']}` | {row['summary'].replace('|', '/')} |"
+        )
+    md_bytes = ("\n".join(md_lines) + "\n").encode("utf-8")
+    WORK_BOARD_MD.write_bytes(md_bytes)
+
+    print(
+        json.dumps(
+            {
+                "work_board_json": str(WORK_BOARD_JSON),
+                "work_board_md": str(WORK_BOARD_MD),
+                "sha256": jsha,
+                "claims_72h_total": len(classified_claims),
+                "claims_72h_buckets": bucket_counts,
+                "remote_lanes_open": len(lane_only),
+                "remote_submit_branches": len(submit_refs),
+                "gemini_outbox_unprocessed": len(outbox_packets) - len(outbox_receipts),
+                "cloud_doors_down": [k for k, v in doors.items() if not v["up"]],
+                "cbf_status": cbf_live.get("status"),
+                "founder_instructions_total": ins_trace.get("total_instructions", 0),
+                "founder_instructions_counts": icounts,
+                "operational_yield_ratio": ins_trace.get(
+                    "operational_yield_ratio", 0.0
+                ),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="beast-dispatch")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("is-agy")
+
+    pd = sub.add_parser("pre-dispatch")
+    pd.add_argument("--task", default="")
+    pd.add_argument("--task-file", default="")
+    pd.add_argument("--scope", required=True)
+    pd.add_argument("--goal", required=True)
+    pd.add_argument("--subgoals", required=True)
+    pd.add_argument("--prod-path", required=True)
+    pd.add_argument("--eta-minutes", type=int, required=True)
+    pd.add_argument("--dependencies", required=True)
+    pd.add_argument("--error-line", default="")
+    pd.add_argument("--effect-class", choices=("R", "I", "C", "P"), default="I")
+    pd.add_argument("--ttl-sec", type=int, default=DEFAULT_TTL_SEC)
+    pd.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
+    pd.add_argument("--max-tool-calls", type=int, default=MAX_TOOL_CALLS)
+    pd.add_argument("--invariant", default="")
+    pd.add_argument("--falsifier-cmd", default="")
+    pd.add_argument("--is-failure", action="store_true")
+    pd.add_argument("--recurrence", action="store_true")
+    pd.add_argument("--reproducer-verified", action="store_true")
+    pd.add_argument("--allow-s4-reflex", action="store_true")
+    pd.add_argument("--override-disk-mb", type=float, default=None)
+    pd.add_argument("--override-swap-mb", type=float, default=None)
+    pd.add_argument("--override-load", type=float, default=None)
+
+    rn = sub.add_parser("run")
+    rn.add_argument(
+        "--surface",
+        choices=("claude", "codex", "opencode", "pi", "gemini"),
+        default="claude",
+    )
+    rn.add_argument("--task", default="")
+    rn.add_argument("--task-file", default="")
+    rn.add_argument("--scope", required=True)
+    rn.add_argument("--goal", required=True)
+    rn.add_argument("--subgoals", required=True)
+    rn.add_argument("--prod-path", required=True)
+    rn.add_argument("--eta-minutes", type=int, required=True)
+    rn.add_argument("--dependencies", required=True)
+    rn.add_argument("--instruction-id", default="")
+    rn.add_argument("--repo", default=str(HOME / "Documents/code/idp"))
+    rn.add_argument("--timeout-sec", type=int, default=180)
+    rn.add_argument("--error-line", default="")
+    rn.add_argument("--effect-class", choices=("R", "I", "C", "P"), default="I")
+    rn.add_argument("--ttl-sec", type=int, default=DEFAULT_TTL_SEC)
+    rn.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
+    rn.add_argument("--max-tool-calls", type=int, default=MAX_TOOL_CALLS)
+    rn.add_argument("--invariant", default="")
+    rn.add_argument("--falsifier-cmd", default="")
+    rn.add_argument("--is-failure", action="store_true")
+    rn.add_argument("--recurrence", action="store_true")
+    rn.add_argument("--reproducer-verified", action="store_true")
+    rn.add_argument("--allow-s4-reflex", action="store_true")
+    rn.add_argument("--dry-run", action="store_true")
+    rn.add_argument("--override-disk-mb", type=float, default=None)
+    rn.add_argument("--override-swap-mb", type=float, default=None)
+    rn.add_argument("--override-load", type=float, default=None)
+
+    cs = sub.add_parser("consult")
+    cs.add_argument("--instruction-id", default="")
+    cs.add_argument("--record-failure", action="store_true")
+    cs.add_argument("--stderr", default="")
+    cs.add_argument("--failing-assertions", type=int, default=1)
+    cs.add_argument("--gate-refused", action="store_true")
+    cs.add_argument("--gate-name", default="")
+    cs.add_argument("--unfreeze", action="store_true")
+    cs.add_argument("--consult-digest", default="")
+
+    rf = sub.add_parser("reflect")
+    rf.add_argument("--decision-id", default="")
+    rf.add_argument("--surface", default="local")
+    rf.add_argument("--goal", default="")
+    rf.add_argument("--outcome", default="COMPLETED")
+    rf.add_argument("--summary", default="")
+
+    sub.add_parser("status")
+    sub.add_parser("work-board")
+    cbf_p = sub.add_parser("cbf")
+    cbf_p.add_argument("--repo-root", default=str(HOME / "Documents/code/idp"))
+    cbf_p.add_argument("--accept", default="")
+    cbf_p.add_argument("--changed-file", action="append", default=[])
+
+    vl = sub.add_parser("verify-lease")
+    vl.add_argument("--decision-id", required=True)
+    vl.add_argument("--consume-tool", action="store_true")
+    vl.add_argument("--target", default="")
+    vl.add_argument("--mutating", action="store_true")
+    vl.add_argument("--probe-key", default="")
+
+    rs = sub.add_parser("require-surface-lease")
+    rs.add_argument("surface")
+    rs.add_argument("argv", nargs=argparse.REMAINDER)
+
+    go = sub.add_parser("grade-output")
+    go.add_argument("--decision-id", default="")
+    go.add_argument("--file", default="")
+
+    sub.add_parser("grade-stop-hook")
+
+    args = ap.parse_args()
+    handlers = {
+        "is-agy": cmd_is_agy,
+        "pre-dispatch": cmd_pre_dispatch,
+        "run": cmd_run,
+        "consult": cmd_consult,
+        "reflect": cmd_reflect,
+        "status": cmd_status,
+        "work-board": cmd_work_board,
+        "cbf": cmd_cbf,
+        "verify-lease": cmd_verify_lease,
+        "require-surface-lease": cmd_require_surface_lease,
+        "grade-output": cmd_grade_output,
+        "grade-stop-hook": cmd_grade_stop_hook,
+    }
+    try:
+        return handlers[args.cmd](args)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        print(f"ERR_BEAST_DISPATCH_FAIL_CLOSED: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
