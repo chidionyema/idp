@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at_utc": "2026-11-30T15:21:00Z",
+  "policy": "TOMBSTONED_ASSETS_HARD_REJECT_IN_ACTIVE_DECISIONS",
+  "entries": [
+    {
+      "id": "TOMB-003",
+      "pattern": "127.0.0.1:8799",
+      "status": "QUARANTINED_ZONE_A",
+      "superseded_by": "Zone B Cloudflare Edge / OCI ARM A1 / Greenlane",
+      "reason": "DARWIN_THIN_CLIENT / LAW_HISTORY_QUARANTINE."
+    },
+    {
+      "id": "TOMB-004",
+      "pattern": "127.0.0.1:4200",
+      "status": "QUARANTINED_ZONE_A",
+      "superseded_by": "Zone B sovereign-router ROUTE-01",
+      "reason": "Local pennyd loopback forbidden."
+    },
+    {
+      "id": "TOMB-005",
+      "pattern": "~/.estate",
+      "status": "QUARANTINED_ZONE_A",
+      "superseded_by": "/var/lib/genesis/genesis.db (Lane 2) & chidionyema/idp",
+      "reason": "Zone A local Mac state permanently frozen."
+    },
+    {
+      "id": "TOMB-006",
+      "pattern": "gmail_inbox_scraping",
+      "status": "RETIRED",
+      "superseded_by": "Zone B deterministic telemetry (brain_hub_d1, genesis_kernel_ws, beast_receipt, drive_outbox_receipt)",
+      "reason": "Inbox heuristic scraping retired as an outdated short-term workaround."
+    }
+  ]
+}

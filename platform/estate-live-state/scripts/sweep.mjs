@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Runs every Optimus metric once and appends one event per metric to the live-state worker.
+// Runs every Optimus metric once and appends one event per metric to the live-state worker, then
+// appends the capability registry (one event per record plus a summary, scripts/registry-lib.mjs).
 //   node scripts/sweep.mjs [--dry-run] [--catalog catalog/optimus-metrics.json]
+//                          [--registry catalog/estate-capability-registry.json]
 //   LIVE_STATE_URL           default https://live.meridianlabs.cloud
 //   LIVE_STATE_INGEST_TOKEN  by name, from the vault; never printed, and stripped from the measures' env
 // Exit: 0 every event posted (a BLIND metric is data, not a failure) or --dry-run, 1 a read or post
@@ -8,11 +10,14 @@
 // Runs where the repo is checked out, from the repo root (CI), not on the laptop.
 import { readFileSync } from "node:fs";
 import { metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
+import { registryBlind, registryEvents } from "./registry-lib.mjs";
 
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
 const at = args.indexOf("--catalog");
 const catalogPath = at >= 0 ? args[at + 1] : "catalog/optimus-metrics.json";
+const rat = args.indexOf("--registry");
+const registryPath = rat >= 0 ? args[rat + 1] : "catalog/estate-capability-registry.json";
 const base = process.env.LIVE_STATE_URL ?? "https://live.meridianlabs.cloud";
 
 let metrics;
@@ -25,6 +30,18 @@ try {
 const events = await sweep({ metrics, run: (argv) => runMeasure(argv, { cwd: process.cwd() }), now: Date.now });
 console.log(tally(events));
 for (const e of events) console.log(e.status === "BLIND" ? `${e.subject}  BLIND  (${e.reason})` : `${e.subject}  DIRECT  ${e.value}`);
+// A registry that cannot be read is published as BLIND with its reason, never as an empty registry,
+// and it does not stop the metrics from being posted.
+let registry;
+try {
+  registry = registryEvents(readFileSync(registryPath), { now: Date.now(), path: registryPath });
+  const sum = registry[registry.length - 1];
+  console.log(`registry  records=${sum.value.records}  sha256=${sum.evidence.sha256.slice(0, 16)}`);
+} catch (e) {
+  registry = [registryBlind(`${registryPath}: ${e.message}`, { now: Date.now() })];
+  console.log(`registry  BLIND  (${registry[0].reason})`);
+}
+events.push(...registry);
 if (dry) process.exit(0);
 const { code, out, err } = await post({ base, token: process.env.LIVE_STATE_INGEST_TOKEN, events });
 for (const l of out) console.log(l);

@@ -1,0 +1,18 @@
+version: "1.0.0"
+laws:
+  - id: LAW_DETERMINISTIC_BEAST_OTTO_DECISION_ROUTING
+    severity: P0_BLOCKING
+    invariant: "Class B surfaces must never improvise infrastructure/hosting choices; deterministic infrastructure decisions route to BEAST and unresolvable/constitutional decisions escalate to Otto (msg:3327)."
+    enforcer: "platform/estate/governance/deterministic_decision_gate.py::route_infrastructure_decision"
+  - id: LAW_MANDATORY_PRE_RESPONSE_GATE
+    severity: P0_BLOCKING
+    invariant: "Every response must pass verify_pre_response_protocol prior to emission."
+    enforcer: "platform/estate/governance/deterministic_decision_gate.py::verify_pre_response_protocol"
+  - id: LAW_STALE_MEMORY_AND_TOMBSTONE_QUARANTINE
+    severity: P0_BLOCKING
+    invariant: "Active agents have zero access to historical memory narratives or tombstoned assets (Zone A loopback, Gmail inbox scraping); only canonical rules, verified Zone B telemetry, and active instructions are admitted."
+    enforcer: "platform/estate/governance/deterministic_decision_gate.py::enforce_live_memory_boundary"
+  - id: LAW_RETIRE_GMAIL_SCRAPE_WORKAROUND
+    severity: P0_BLOCKING
+    invariant: "Operational CI/deploy grounding must read deterministic Zone B state (BRAIN_HUB_D1, GENESIS_KERNEL_WS, BEAST_RECEIPT, DRIVE_OUTBOX_RECEIPT), never Gmail inbox scraping."
+    enforcer: "platform/estate/governance/deterministic_decision_gate.py::enforce_zone_b_grounding"

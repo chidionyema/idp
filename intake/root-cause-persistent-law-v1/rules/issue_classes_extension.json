@@ -1,0 +1,39 @@
+{
+  "schema_version": "issue-classes.v1",
+  "persistent_classes": [
+    {
+      "class_id": "FC_EXCUSE_WITHOUT_EXECUTION",
+      "law_id": "LAW-RC-01",
+      "origin_issues": [
+        "chidionyema/idp#7771",
+        "chidionyema/idp#8874"
+      ],
+      "description": "Agent narrates inability/excuses or hands work back to Founder instead of shipping verified artifact."
+    },
+    {
+      "class_id": "FC_UNCLAIMED_OUTBOX_PACKET",
+      "law_id": "LAW-RC-02",
+      "origin_issues": [
+        "chidionyema/idp#8682"
+      ],
+      "description": "Outbox packet uses placeholder claim_issue (UNCLAIMED_CREATE_ON_INGEST) and is rejected on ingest."
+    },
+    {
+      "class_id": "FC_REPAIR_SCOPE_VIOLATION",
+      "law_id": "LAW-RC-03",
+      "origin_issues": [
+        "chidionyema/idp#8856",
+        "chidionyema/idp#8868"
+      ],
+      "description": "Emergency recovery branch modifies files outside critical-lanes.json repairScope."
+    },
+    {
+      "class_id": "FC_WAIVER_EXPIRY_CLIFF",
+      "law_id": "LAW-RC-04",
+      "origin_issues": [
+        "chidionyema/idp#8876"
+      ],
+      "description": "Security-scan waiver expires at 00:00 UTC without pre-expiry warning, blocking all repo PRs."
+    }
+  ]
+}
