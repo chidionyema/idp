@@ -373,7 +373,8 @@
       "class": "gate-reds-on-time-not-the-lane",
       "first_seen": "2026-11-27",
       "instances": [
-        "bin/idp-ci rung 1e failed every push from the Mac once eight 30-day rows in ~/.estate/facts.jsonl aged out together; no lane had touched them (idp#8602, measured 2026-11-27)"
+        "bin/idp-ci rung 1e failed every push from the Mac once eight 30-day rows in ~/.estate/facts.jsonl aged out together; no lane had touched them (idp#8602, measured 2026-11-27)",
+        "bin/estate-security-scan failed every Greenlane candidate from 2026-11-30, when two .trivyignore.yaml waivers set 84 days earlier (3825a5a578, #2364) reached expired_at; no lane had touched the six manifests and no measure counted the deadline (idp#8876, measured on docs-only candidate a9c1370ff, run 46347964073)"
       ],
       "gap": "a lane gate refused on a verdict the lane cannot cause or fix (an expired validity window), so every lane was held hostage to the store owner's re-measure",
       "compensating_action": "a lane gate refuses only what the lane can cause (CONTRADICTED, TAMPERED, a verdict-less crash); aged rows warn by row and name the owner's door",

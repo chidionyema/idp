@@ -250,32 +250,6 @@ misconfigurations:
       tailnet, not a public address. The external IP is a tailnet IP, reachable only by devices on
       it; fleetview-mac-egress.yaml is sunshine-egress.yaml's pattern for the Mac's fleetview.
 
-  # ------------------------------------------------- real, cheap, and deferred with a hard expiry
-  # These are the four CronJob pod templates and two Jobs that ship without a pod-level
-  # securityContext or without readOnlyRootFilesystem. They are genuine findings and the fix is a
-  # few lines each -- but each one changes a live scheduled workload, and a pod that turns out to
-  # need a writable root or a root uid fails at the next tick rather than in CI. They are fixed in
-  # their own change, graded by this gate, not folded into the change that turns the gate on.
-  # The expiry is the deadline: after it, these go red on every pull request.
-  - id: KSV-0118   # default security context configured
-    paths:
-      - "platform/observability/signoz-retention.yaml"
-      - "platform/observability/telemetry-coverage.yaml"
-      - "platform/science/science-facts.yaml"
-      - "platform/state/cluster-state.yaml"
-    statement: >-
-      CronJob pod templates with no pod-level securityContext. Real finding, deferred: adding
-      runAsNonRoot to a job that turns out to need root fails at the next tick, not in CI, so it
-      is fixed and observed on its own.
-    expired_at: 2026-11-30
-  - id: KSV-0014   # root filesystem is not read-only
-    paths: ["platform/llm/spend-breaker-digest.yaml", "platform/spire/proof.yaml"]
-    statement: >-
-      Both already set runAsNonRoot, a non-root uid and RuntimeDefault seccomp; what is missing is
-      readOnlyRootFilesystem. Real finding, deferred with KSV-0118 above and for the same reason:
-      spire-agent and the busybox init step write to disk, so this needs an emptyDir and a watched
-      run, not a one-line edit in a CI pull request.
-    expired_at: 2026-11-30
 
   # KSV-0050, CRITICAL, on the JIT broker's own ClusterRole. It is not a defect and it is not
   # going away: `create`, `get` and `delete` on roles and rolebindings is how a broker mints a
