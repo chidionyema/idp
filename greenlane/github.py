@@ -2935,10 +2935,15 @@ class GitHubBackend:
         async def _pub() -> None:
             import nats
 
-            nc = await nats.connect(
-                os.environ.get("ESTATE_NATS_URL", "nats://127.0.0.1:4222"),
-                connect_timeout=2,
-                max_reconnect_attempts=0,
+            # idp#7771: max_reconnect_attempts=0 retries the first connect forever when no broker
+            # answers (measured), which would hold the tick, not just skip the notification.
+            nc = await asyncio.wait_for(
+                nats.connect(
+                    os.environ.get("ESTATE_NATS_URL", "nats://127.0.0.1:4222"),
+                    connect_timeout=2,
+                    max_reconnect_attempts=1,
+                ),
+                timeout=5,
             )
             try:
                 js = nc.jetstream()
