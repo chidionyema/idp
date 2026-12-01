@@ -858,6 +858,18 @@
       "better": "lower",
       "owner": "claude-code",
       "description": "1 when bin/lane-push-api stamps Claim:/Agent: as a new paragraph, so the Greenlane squash drops the message's own trailers (Genesis-Resolves) from the candidate trusted DoF judges"
+    },
+    {
+      "name": "founder_prompts.harness_homes_unread",
+      "measure": [
+        "python3",
+        "tests/test_founder_prompt_collector_surfaces.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "of the five local harness homes (Claude Code under $CLAUDE_CONFIG_DIR, Cline, Gemini CLI, Kimi CLI, OpenCode SQLite), how many land no founder prompt in the one transcript store when the real collector runs on their on-disk shapes (idp#8086, REQ-041). Measured 2026-11-30: the collector installed in ~/.estate/bin reads 5 (it cannot start without governance/optimus.py), the surfaces fix without the OpenCode reader reads 1, platform/estate/bin/founder-prompt-collector reads 0."
     }
   ]
 }
