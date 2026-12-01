@@ -336,6 +336,9 @@ def test_the_bridge_serves_memory_and_plan_tools_only(monkeypatch):
         "recall",
         "brief",
         *bridge.plan.PLAN_TOOLS,
+        # The anticipatory-assessment tool (idp#8414) is the bridge's own, like the plan tools:
+        # served locally, never forwarded, and absent only from a copy without foresight.py.
+        *(["assess_foresight"] if bridge.foresight is not None else []),
     }
     refused = b.handle(
         {
