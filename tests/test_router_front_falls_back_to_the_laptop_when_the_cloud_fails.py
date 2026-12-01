@@ -22,6 +22,7 @@ import pathlib
 import socket
 
 import pytest
+from bounded_loop import run_bounded
 
 MODULE = pathlib.Path(__file__).resolve().parents[1] / "platform" / "llm" / "front.py"
 
@@ -223,7 +224,7 @@ def test_a_cloud_503_is_answered_by_the_laptop(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_healthy_cloud_answers_and_the_laptop_is_left_alone(front):
@@ -237,7 +238,7 @@ def test_a_healthy_cloud_answers_and_the_laptop_is_left_alone(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_400_is_the_callers_own_business_and_is_relayed(front):
@@ -250,7 +251,7 @@ def test_a_400_is_the_callers_own_business_and_is_relayed(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_cloud_that_stalls_is_answered_by_the_laptop(front):
@@ -264,7 +265,7 @@ def test_a_cloud_that_stalls_is_answered_by_the_laptop(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_403_on_the_lanes_scope_is_answered_by_the_laptop(front):
@@ -278,7 +279,7 @@ def test_a_403_on_the_lanes_scope_is_answered_by_the_laptop(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_cloud_that_failed_is_passed_over_for_the_next_callers(front):
@@ -298,7 +299,7 @@ def test_a_cloud_that_failed_is_passed_over_for_the_next_callers(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_the_replayed_request_is_the_request_the_caller_wrote(front):
@@ -315,7 +316,7 @@ def test_the_replayed_request_is_the_request_the_caller_wrote(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_chunked_request_is_replayed_byte_for_byte(front):
@@ -334,7 +335,7 @@ def test_a_chunked_request_is_replayed_byte_for_byte(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_request_too_big_to_replay_is_not_replayed(front):
@@ -350,7 +351,7 @@ def test_a_request_too_big_to_replay_is_not_replayed(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_cloud_that_fails_repeatedly_is_passed_over_for_longer_each_time(front):
@@ -389,4 +390,4 @@ def test_the_laptop_leg_is_bytes_only(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())

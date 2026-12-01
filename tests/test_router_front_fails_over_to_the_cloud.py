@@ -20,6 +20,7 @@ import pathlib
 import socket
 
 import pytest
+from bounded_loop import run_bounded
 
 MODULE = pathlib.Path(__file__).resolve().parents[1] / "platform" / "llm" / "front.py"
 
@@ -149,7 +150,7 @@ def test_the_cloud_answers_first_and_the_laptop_is_not_asked(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_starved_laptop_does_not_stop_the_cloud(front):
@@ -174,7 +175,7 @@ def test_a_starved_laptop_does_not_stop_the_cloud(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_caller_already_on_the_cloud_finishes_there(front):
@@ -197,7 +198,7 @@ def test_a_caller_already_on_the_cloud_finishes_there(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_the_cloud_leg_can_be_turned_off(front, monkeypatch):

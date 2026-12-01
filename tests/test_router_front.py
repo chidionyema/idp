@@ -15,6 +15,7 @@ import pathlib
 import socket
 
 import pytest
+from bounded_loop import run_bounded
 
 MODULE = pathlib.Path(__file__).resolve().parents[1] / "platform" / "llm" / "front.py"
 
@@ -84,7 +85,7 @@ def test_a_switch_sends_new_callers_to_the_new_slot_and_keeps_open_ones(front):
         old.close()
         new.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_refused_active_slot_falls_through_to_its_twin(front):
@@ -100,7 +101,7 @@ def test_a_refused_active_slot_falls_through_to_its_twin(front):
         task.cancel()
         twin.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_a_large_streamed_response_arrives_whole(front):
@@ -127,4 +128,4 @@ def test_a_large_streamed_response_arrives_whole(front):
         task.cancel()
         srv.close()
 
-    asyncio.run(run())
+    run_bounded(run())
