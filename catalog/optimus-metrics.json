@@ -780,6 +780,18 @@
       "better": "lower",
       "owner": "governance",
       "description": "Cases where the pre-push gate misjudges a web asset: a real PNG, HTML, CSS or SVG refused, or a file that only borrows the extension admitted. 9 on main c8dc5b538 (every web asset refused), 0 with the fix (idp#8647)."
+    },
+    {
+      "name": "gates.decoys_outliving_their_starter",
+      "measure": [
+        "python3",
+        "estate/gates/tests/estatedecoy-orphan.test.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "decoys still alive 5 s after their starter is SIGKILLed (idp#8891). The atexit-only teardown read 1 when measured 2026-11-30; the self-reaping decoy reads 0."
     }
   ]
 }
