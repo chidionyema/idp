@@ -936,6 +936,11 @@ spec:
           serviceAccountName: cluster-state
           automountServiceAccountToken: true
           restartPolicy: Never
+          securityContext:   # pod level: the same identity the container sets (KSV-0118, idp#8876)
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile: { type: RuntimeDefault }
           containers:
             - name: receipt
               # Same image and uid as platform/chaos/backstage-pod-kill.yaml; the CLI is python, so
