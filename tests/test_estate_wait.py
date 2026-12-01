@@ -59,8 +59,15 @@ def broker_reachable() -> bool:
         import nats
 
         try:
-            nc = await nats.connect(
-                "nats://127.0.0.1:4222", connect_timeout=1, max_reconnect_attempts=0
+            # idp#7771: this probe runs at COLLECTION (skipif). Unbounded, nats.connect retried
+            # forever with no broker and hung lane-tests' collection for 25 minutes on CI.
+            nc = await asyncio.wait_for(
+                nats.connect(
+                    "nats://127.0.0.1:4222",
+                    connect_timeout=1,
+                    max_reconnect_attempts=1,
+                ),
+                timeout=2,
             )
             await nc.close()
             return True
