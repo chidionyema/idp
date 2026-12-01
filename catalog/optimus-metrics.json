@@ -792,6 +792,18 @@
       "better": "lower",
       "owner": "claude-code",
       "description": "decoys still alive 5 s after their starter is SIGKILLed (idp#8891). The atexit-only teardown read 1 when measured 2026-11-30; the self-reaping decoy reads 0."
+    },
+    {
+      "name": "firewall.real_world_cases_misjudged",
+      "measure": [
+        "python3",
+        "tests/test_epistemic_firewall_real_world_cases.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of the firewall's real-world cases (honest turns that must pass, lies that must be blocked), how many the real bin/epistemic_firewall.py --stop-hook misjudges (idp#8894). Main read 4 of 18 when measured 2026-11-30; the fix reads 0."
     }
   ]
 }
