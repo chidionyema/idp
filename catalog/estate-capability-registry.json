@@ -4,9 +4,9 @@
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
   "counts": {
     "intent": 121,
-    "layer": 337,
+    "layer": 339,
     "service": 123,
-    "tool": 555,
+    "tool": 556,
     "workflow": 116
   },
   "records": [
@@ -6336,6 +6336,7 @@
       },
       "consumers": [
         "cap:layer/platform-consult_plane-dialectical_consult",
+        "cap:layer/platform-consult_plane-dream_reflect",
         "cap:layer/platform-consult_plane-service"
       ],
       "cost": {
@@ -6395,6 +6396,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:layer/platform-consult_plane-dream_reflect",
         "cap:layer/platform-consult_plane-service"
       ],
       "cost": {
@@ -6463,6 +6465,73 @@
       "rung": null,
       "writer": "repo",
       "path": "platform/consult_plane/discovery_poe.py",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-consult_plane-dream_reflect",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "Compulsory offline Dream-Reflect-Optimize (DRO) governance.",
+      "contract": {
+        "inputs": [
+          "--db",
+          "--instruction-id",
+          "--proposal"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-consult_plane-budget_ledger",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-consult_plane-dialectical_consult",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-consult_plane-search_twin",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-consult_plane-telegram_vip"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/consult_plane/dream_reflect.py",
       "depends_on": [],
       "metrics": [],
       "blind": [
@@ -6556,6 +6625,7 @@
       "consumers": [
         "cap:layer/platform-consult_plane-dialectical_consult",
         "cap:layer/platform-consult_plane-discovery_poe",
+        "cap:layer/platform-consult_plane-dream_reflect",
         "cap:layer/platform-consult_plane-service"
       ],
       "cost": {
@@ -6688,6 +6758,63 @@
       "rung": null,
       "writer": "repo",
       "path": "platform/consult_plane/stuck_router.py",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-consult_plane-telegram_vip",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "Instant Telegram VIP briefing and 1-tap callback service.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-consult_plane-dream_reflect",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/consult_plane/telegram_vip.py",
       "depends_on": [],
       "metrics": [],
       "blind": [
@@ -17983,6 +18110,7 @@
       },
       "consumers": [
         "cap:layer/platform-consult_plane-discovery_poe",
+        "cap:layer/platform-consult_plane-telegram_vip",
         "cap:layer/platform-estate-context-broker",
         "cap:layer/platform-estate-context-broker_client",
         "cap:layer/platform-estate-context-server",
@@ -31746,11 +31874,16 @@
           "--db",
           "--home",
           "--idp",
+          "--jq",
           "--json",
           "--kind",
           "--limit",
+          "--listing",
           "--no-refresh",
+          "--optimus",
           "--out",
+          "--owner",
+          "--paginate",
           "--plane",
           "--state",
           "--telegram",
@@ -31783,7 +31916,6 @@
         "cap:tool/idp-ci",
         "cap:tool/media-dept-baseline",
         "cap:tool/registry-gate",
-        "cap:workflow/gha-lane-tests",
         "cap:workflow/gha-registry-snapshot",
         "cap:workflow/gha-registry-workflow-dependency-preflight"
       ],
@@ -32705,7 +32837,6 @@
         "cap:tool/estate-memory-enforce",
         "cap:tool/idp-machine-submit",
         "cap:tool/lane-preflight",
-        "cap:tool/lane-tests-verdict",
         "cap:tool/media-dept-baseline",
         "cap:tool/process-census"
       ],
@@ -33632,6 +33763,10 @@
         },
         {
           "id": "cap:tool/idp-calico-deny-log",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-ci",
           "edge": "invokes"
         },
         {
@@ -35776,6 +35911,67 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/estate-founder-replies",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "The founder's Telegram replies, delivered to the agent that asked (idp#8914).",
+      "contract": {
+        "inputs": [
+          "--resume",
+          "--status"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/estate-runtime-sync"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/estate-founder-replies",
+      "depends_on": [
+        {
+          "id": "cap:tool/estate-notify-done",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-otto-homes",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/estate-freeze",
       "schema_version": 1,
       "kind": "tool",
@@ -37486,6 +37682,10 @@
         },
         {
           "id": "cap:tool/estate-founder-intake",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-founder-replies",
           "edge": "invokes"
         },
         {
@@ -40964,6 +41164,53 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/idp-asset-check",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "idp-asset-check -- parse one declarative asset; the pre-push gate's per-type judge.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-asset-check",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/idp-audit-read",
       "schema_version": 1,
       "kind": "tool",
@@ -42506,6 +42753,7 @@
         "cap:tool/catalog-projection",
         "cap:tool/catalog-refcheck",
         "cap:tool/diagnosis-gate",
+        "cap:tool/epistemic_firewall.py",
         "cap:tool/estate-production-acceptance",
         "cap:tool/estate-zone-gate",
         "cap:tool/face-licence-gate",
@@ -42517,6 +42765,7 @@
         "cap:tool/idp-ci-local",
         "cap:tool/idp-defs-validate",
         "cap:tool/idp-envsubst-gate",
+        "cap:tool/idp-epistemic",
         "cap:tool/idp-hardcode-scan",
         "cap:tool/idp-install-deps",
         "cap:tool/idp-install-hooks",
@@ -44906,6 +45155,10 @@
         },
         {
           "id": "cap:tool/idp-calico-deny-log",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-ci",
           "edge": "invokes"
         },
         {
@@ -51972,6 +52225,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/estate-founder-replies",
         "cap:tool/idp-estate-homes",
         "cap:workflow/gha-otto-lifeboat"
       ],
@@ -51983,6 +52237,10 @@
       "writer": "repo",
       "path": "bin/idp-otto-homes",
       "depends_on": [
+        {
+          "id": "cap:tool/estate-notify-done",
+          "edge": "invokes"
+        },
         {
           "id": "cap:tool/estate-zone-gate",
           "edge": "invokes"
@@ -58346,66 +58604,6 @@
         },
         {
           "id": "cap:tool/language-gate",
-          "edge": "invokes"
-        }
-      ],
-      "metrics": [],
-      "blind": [
-        "health",
-        "proof",
-        "metrics"
-      ],
-      "known_issues": [],
-      "mirrors": []
-    },
-    {
-      "id": "cap:tool/lane-tests-verdict",
-      "schema_version": 1,
-      "kind": "tool",
-      "summary": "bin/lane-tests-verdict -- grade a lane against what main already fails (idp#8905).",
-      "contract": {
-        "inputs": [
-          "--lane-log",
-          "--main-log",
-          "--nodes",
-          "--outcome",
-          "--root"
-        ],
-        "outputs": [
-          "stdout",
-          "exit code"
-        ],
-        "errors": [
-          "non-zero exit"
-        ],
-        "cost_class": "cheap",
-        "latency_class": "interactive"
-      },
-      "owner": "@chidionyema",
-      "plane": "idp",
-      "health": {
-        "state": "declared",
-        "observed_at": null,
-        "source": "idp:bin"
-      },
-      "proof": {
-        "receipt": null,
-        "proven_at": null,
-        "window_s": 2592000
-      },
-      "consumers": [
-        "cap:workflow/gha-lane-tests"
-      ],
-      "cost": {
-        "estimate": null,
-        "unit": "usd"
-      },
-      "rung": null,
-      "writer": "repo",
-      "path": "bin/lane-tests-verdict",
-      "depends_on": [
-        {
-          "id": "cap:tool/claim-open",
           "edge": "invokes"
         }
       ],
@@ -68148,15 +68346,7 @@
       "path": ".github/workflows/lane-tests.yml",
       "depends_on": [
         {
-          "id": "cap:tool/capability-index",
-          "edge": "invokes"
-        },
-        {
           "id": "cap:tool/idp-tests-for",
-          "edge": "invokes"
-        },
-        {
-          "id": "cap:tool/lane-tests-verdict",
           "edge": "invokes"
         }
       ],

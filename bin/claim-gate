@@ -1164,6 +1164,46 @@ def renewer(env=os.environ):
     return renew
 
 
+def renewer(env=os.environ):
+    """The heartbeat renewal a push by the holder may perform, or None where the gate must only
+    read. CI (GITHUB_ACTIONS, CI) judges read-only: there the pusher is a runner, not the agent.
+    CLAIM_GATE_NO_RENEW=1 turns it off on a laptop.
+
+    The renewal used to be a side effect of one path: a laptop running this gate. A push through
+    the GitHub API, a web agent, or the thin client never ran it, so the lane reached the
+    Greenlane (which runs in Actions and judged read-only) with a heartbeat it had no way to
+    renew, and went red on a lease the same agent had kept in spirit. The Greenlane sets
+    CLAIM_GATE_RENEW_LANE=1 and so renews on the holder's behalf -- but only for a head the
+    holder authored after the last heartbeat (`needs_activity`); CI's ci-success never sets it
+    and stays read-only."""
+    in_actions = bool(env.get("GITHUB_ACTIONS") or env.get("CI"))
+    if env.get("CLAIM_GATE_NO_RENEW") or (
+        in_actions and not env.get("CLAIM_GATE_RENEW_LANE")
+    ):
+        return None
+
+    def renew(repo: str, num: int, agent: str, paths: str) -> bool:
+        hb = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        body = f"CLAIM agent={agent} paths={paths} heartbeat={hb}"
+        try:
+            argv = ["gh", "api", "-X", "POST", f"repos/{repo}/issues/{num}/comments"]
+            argv += ["-f", f"body={body}"]
+            r = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if r.returncode == 0:
+            print(f"ok    claim-gate  renewed {repo}#{num}: {body}")
+        return r.returncode == 0
+
+    renew.needs_activity = in_actions  # type: ignore[attr-defined]
+    return renew
+
+
 def main(argv: list[str]) -> int:
     if argv[1:] == ["--optimus"]:
         print(optimus_reading(datetime.now(timezone.utc)))
