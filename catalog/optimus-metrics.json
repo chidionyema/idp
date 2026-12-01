@@ -828,6 +828,18 @@
       "better": "lower",
       "owner": "registry",
       "description": "repositories of the owner that the capability registry lists but that carry no capability manifest, so their record is BLIND on manifest (idp#8907). The registry covered 1 of 88 repositories before the repos plane; the reading comes from the listing the Actions sweep writes, and is BLIND (exit 1) when there is none."
+    },
+    {
+      "name": "guarded_paths.unseen_guarded_changes",
+      "measure": [
+        "python3",
+        "tests/test_guarded_paths_sees_the_changed_files.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "governance",
+      "description": "1 when bin/idp-ci-guarded-paths accepts an unsigned change to .githooks/ (it cannot see the changed files), 0 when it refuses. Measured 2026-11-28: 1 on main fff1c909cf (the diff was taken against the literal ref HEAD_REV, so git exited 128 and || true hid it), 0 on the recovered checker (idp#8032)."
     }
   ]
 }
