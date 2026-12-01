@@ -118,6 +118,13 @@ def record(out):
 # ---- scope: refused before inference -------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_live_quarantine(monkeypatch, tmp_path):
+    """These cases use nemotron as their FIT fixture; the live catalog/legion-quarantine.json
+    (idp#8976) is exercised by tests/test_legion_quarantine.py, not here."""
+    monkeypatch.setenv("LEGION_QUARANTINE_FILE", str(tmp_path / "no-quarantine.json"))
+
+
 def test_a_mission_with_no_scope_is_refused_before_inference(repo, tmp_path, provider):
     _, url = provider
     r = admit(repo, tmp_path / "o", "[LEGION] fix the contact page", url)
