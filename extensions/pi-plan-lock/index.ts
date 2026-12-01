@@ -20,6 +20,7 @@ import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { MAX_RESULT_CHARS, apply, authorize, capText, type Plan } from "./plan.ts";
+import { admit, validate, TOOL as FORESIGHT_TOOL, type Receipt } from "./foresight.ts";
 
 const SPILL_DIR = path.join(homedir(), ".pi", "agent", "state", "overflow");
 // THE DURABLE PLAN LEDGER (idp#7518). The plan in this process is the enforcement copy; this is
@@ -103,8 +104,32 @@ const TOOLS = [
   },
 ];
 
+// The anticipatory assessment (idp#8414, #8835; foresight.ts). Loose shapes on purpose: the
+// contract validates every field and names what is missing, so the schema only has to carry it.
+const loose = Type.Array(Type.Record(Type.String(), Type.Any()));
+const FORESIGHT = {
+  name: FORESIGHT_TOOL,
+  label: "Assess Foresight",
+  description:
+    "Foresight and Negative Foresight before material work: required before any effect (an edit, a non-read command), and at risk=protected before a protected one (push, PR, deploy, destructive delete, write API). Excluded paths cite EVIDENCED constraints (an assumption is not evidence: unknown goes in `uncertain`); feasible-but-unacceptable outcomes go in `hazards` with prevention and recovery; at least one falsifiable prediction. Revising the plan makes it stale: assess again.",
+  promptSnippet: "Assess foresight (risk, predictions, hazards) before effects",
+  parameters: Type.Object({
+    risk: Type.String({ description: "routine | material | protected" }),
+    horizon: Type.Optional(Type.String()),
+    constraints: Type.Optional(loose),
+    assumptions: Type.Optional(loose),
+    foresight: Type.Optional(loose),
+    excluded: Type.Optional(loose),
+    hazards: Type.Optional(loose),
+    uncertain: Type.Optional(loose),
+    predictions: loose,
+    no_hazard_because: Type.Optional(Type.String()),
+  }),
+};
+
 export default function (pi: ExtensionAPI) {
   let plan: Plan | undefined;
+  let receipt: Receipt | undefined;
   // The session id is what ties this session's declarations to the estate's door. It is stamped
   // into the environment, so the executor door the MCP server talks to knows whose session is
   // asking -- and therefore whether a plan exists before work is done.
@@ -114,6 +139,7 @@ export default function (pi: ExtensionAPI) {
   // re-declaring is one call, where a stale plan from another task would be silent drift.
   pi.on("session_start", async () => {
     plan = undefined;
+    receipt = undefined;
     sessionId = `pi-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     process.env.ESTATE_SESSION_ID = sessionId;
     // The pointer that binds this session to THIS process. The estate's door runs in the MCP
@@ -180,13 +206,30 @@ export default function (pi: ExtensionAPI) {
     });
   }
 
+  pi.registerTool({
+    ...FORESIGHT,
+    async execute(_id: string, params: unknown) {
+      const r = validate(params, plan, receipt);
+      if (!r.ok) return say(`Refused: ${r.reason}`, { refused: true });
+      receipt = r.receipt;
+      ledgerAppend(FORESIGHT_TOOL, params);
+      return say(`Assessment recorded (${r.receipt.risk}, ${String(r.receipt.digest).slice(0, 12)}).`, { receipt });
+    },
+  });
+
   pi.on("tool_call", async (event: any, ctx: any) => {
     if (off()) return undefined;
     try {
       const name = event?.toolName ?? event?.name;
       if (typeof name !== "string") return undefined;
       const v = authorize(name, plan);
-      if (v.ok) return undefined;
+      if (v.ok) {
+        // The plan admits the work; the assessment clause admits the effect (idp#8414).
+        const f = admit(plan, receipt, name, event?.input);
+        if (f.ok) return undefined;
+        ctx?.ui?.notify?.(`pi-plan-lock refused ${name}: no fresh assessment`, "warning");
+        return { block: true, reason: f.reason };
+      }
       ctx?.ui?.notify?.(`pi-plan-lock refused ${name}`, "warning");
       return { block: true, reason: v.reason };
     } catch (e) {
