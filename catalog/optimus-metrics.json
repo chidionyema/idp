@@ -882,6 +882,18 @@
       "better": "lower",
       "owner": "governance",
       "description": "how many external tools the tests assert or look for that no install source of the lane-tests job names (sovereign/requirements-dev.txt, lane-tests.yml, the estate-tools action, or the runner baseline). 12 when measured 2026-12-01 on origin/main, 11 once ruff is pinned; the 11 are skip-when-absent tools, coverage lost silently (idp#8934)."
+    },
+    {
+      "name": "lane_push.transport_cases_misjudged",
+      "measure": [
+        "python3",
+        "tests/test_lane_push_api.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of three transport cases (two EOFs then an answer, a persistent EOF, an HTTP 404), how many bin/lane-push-api misjudges. Main read 2 when measured 2026-11-30; the transport-only retry reads 0."
     }
   ]
 }
