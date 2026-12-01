@@ -15,6 +15,8 @@ says nothing about them.
 It is a real gate, not a ceremonial one: on the pre-fix tree it names all thirteen paths.
 """
 
+# tests-for: always
+
 from __future__ import annotations
 
 import subprocess

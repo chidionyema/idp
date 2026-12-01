@@ -16,6 +16,9 @@ SERVER = Path.home() / ".cache/estate-tools/nats-server"
 def bus(tmp_path):
     if not SERVER.exists():
         pytest.skip("no nats-server")
+    pytest.importorskip(
+        "nats"
+    )  # a server with no client library is no bus either (idp#7771)
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]

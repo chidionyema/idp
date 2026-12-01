@@ -9,6 +9,8 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "bin" / "estate-founder-gate"
 _loader = importlib.machinery.SourceFileLoader("estate_founder_gate", str(SCRIPT))
@@ -42,7 +44,13 @@ def test_empty_and_bad_kind_are_refused_never_admitted():
 def test_done_without_proof_is_refused_and_one_change_fixes_it():
     assert "NO_PROOF" in reasons("DONE", "Merged\nit works now")
     assert "NO_PROOF" in reasons("DONE", "Merged\nProof: it works")
-    assert reasons("DONE", "Merged\nProof: exit=0") == []
+    assert reasons("DONE", "Merged\nProof: exit=0") == [
+        "NO_PROOF"
+    ]  # idp#7771: a typed number is no proof
+    assert (
+        reasons("DONE", "Merged\nProof: https://github.com/o/r/actions/runs/1 exit=0")
+        == []
+    )
 
 
 def test_action_needs_one_do_line_and_a_link():
@@ -66,7 +74,7 @@ def test_filler_apology_and_narration_are_refused():
         "Let me know",
     ):
         assert "FILLER" in reasons("DONE", f"Merged\nProof: exit=0\n{phrase}")
-    assert reasons("DONE", "Merged\nProof: exit=0\nrebuilt in 31 s") == []
+    assert reasons("DONE", "Merged\nProof: abcdef1 exit=0\nrebuilt in 31 s") == []
 
 
 def test_length_headline_and_fence_limits():
@@ -129,12 +137,12 @@ def test_a_broken_rule_is_noticed():
 
 def test_selftest_reads_eight_and_a_broken_rule_reads_less(capsys):
     assert g.selftest() == 0
-    assert capsys.readouterr().out == "optimus.founder_gate.falsifiers_passing=8\n"
+    assert capsys.readouterr().out == "optimus.founder_gate.falsifiers_passing=15\n"
     saved = g.PROOF
     try:
         g.PROOF = g.re.compile(r".*")
         g.selftest()
-        assert capsys.readouterr().out != "optimus.founder_gate.falsifiers_passing=8\n"
+        assert capsys.readouterr().out != "optimus.founder_gate.falsifiers_passing=15\n"
     finally:
         g.PROOF = saved
 
@@ -144,3 +152,47 @@ def test_catalogue_registers_the_gate_metric_with_the_exact_argv():
     entry = {x["name"]: x for x in cat["metrics"]}["founder_gate.falsifiers_passing"]
     assert entry["measure"] == ["python3", "bin/estate-founder-gate", "--selftest"]
     assert entry["better"] == "higher" and entry["owner"] and entry["description"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Merged\nProof: abcdef1\n3 pre-existing failures on main",
+        "Merged\nProof: abcdef1\nOut of scope: the router",
+        "Merged\nProof: abcdef1\nFollow-up: widen the verifier",
+        "Merged\nProof: abcdef1\nThe environmental failures were left as is",
+    ],
+)
+def test_a_noted_problem_is_never_news(text):
+    """idp#7771: noting is not acting. A noted problem is an Owed: line with an owner, not a message."""
+    verdict, reasons = g.judge("DONE", text)
+    assert verdict == "REFUSE" and "NOTED" in reasons
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Patch ready\nProof: abcdef1\nLanding is blocked on write access",
+        "Patch ready\nProof: abcdef1\nWaiting on the seal",
+        "Patch ready\nProof: abcdef1\nThis needs you to merge",
+        "Patch ready\nProof: abcdef1\nNot possible from this session",
+        "Patch ready\nProof: abcdef1\nLet me know which you prefer",
+    ],
+)
+def test_a_handback_is_refused_outside_a_one_tap_action(text):
+    """idp#7771: the blocked loop ends at the gate; only an ACTION (one decision, one tap) asks."""
+    for kind in ("DONE", "FAILED", "DIGEST"):
+        verdict, reasons = g.judge(kind, text)
+        assert verdict == "REFUSE" and "HANDBACK" in reasons, (kind, text)
+
+
+def test_an_action_links_its_record_in_the_one_decision_log():
+    """idp#7771: every decision put to the founder has one record (bin/estate-decision)."""
+    verdict, why = g.judge(
+        "ACTION", "Seal it\nDo: approve\nhttps://lifeboat.example/seal"
+    )
+    assert verdict == "REFUSE" and "NO_DECISION_RECORD" in why
+    ok, _ = g.judge(
+        "ACTION", "Seal it\nDo: approve\nhttps://github.com/chidionyema/idp/issues/9001"
+    )
+    assert ok == "ADMIT"

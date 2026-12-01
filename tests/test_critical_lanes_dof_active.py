@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import os
 import json
 import sys
 import urllib.error
@@ -65,7 +66,75 @@ def test_http_525_on_active_door_grades_measured_fail(monkeypatch) -> None:
     zone = homes._zone(cfg, {})
     assert zone == "meridianlabs.cloud"
     doors = next(s for s in cfg["services"] if s["service"] == "estate-doors")
+    for leg in doors[
+        "legs"
+    ]:  # the falsifier is about an ACTIVE door, whatever the ladder says today
+        leg["state"] = "active"
     rows = homes.grade_service(doors, {}, timeout=1.0, zone=zone)
     live_row = next(r for r in rows if "live state" in r["leg"])
     assert live_row["verdict"] == homes.FAIL, live_row
     assert "525" in live_row["detail"]
+
+
+def test_a_planned_door_with_no_origin_is_not_provisioned_never_a_freeze(
+    monkeypatch,
+) -> None:
+    """idp#7771: the same HTTP 525 is MEASURED_FAIL on an active leg and NOT_PROVISIONED on a
+    planned one -- the freeze guards what exists, never a home the estate does not have."""
+    homes = _load_homes()
+
+    def fake_urlopen(req, timeout=None):
+        raise urllib.error.HTTPError(
+            req.full_url, 525, "SSL Handshake Failed", hdrs=None, fp=None
+        )
+
+    monkeypatch.setattr(homes.urllib.request, "urlopen", fake_urlopen)
+    assert homes.probe("https://submit.x/health", planned=False)[0] == homes.FAIL
+    assert (
+        homes.probe("https://submit.x/health", planned=True)[0] == homes.NOT_PROVISIONED
+    )
+
+
+def test_only_the_standing_rules_job_ever_wrote_an_unbuilt_move() -> None:
+    """idp#7771: the cheapest way past a freeze must not be hand-editing the ladder. Every
+    `unbuilt` block on a leg was written by the estate-standing-rules job, by git's own record."""
+    import subprocess
+
+    import pytest
+
+    cfg = json.loads(LANES.read_text(encoding="utf-8"))
+    moves = [
+        leg["unbuilt"]
+        for svc in cfg["services"]
+        for leg in svc["legs"]
+        if leg.get("unbuilt")
+    ]
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if moves and shallow == "true":
+        # CI checks out full history, so there this is a failure, never a skip.
+        (pytest.fail if os.environ.get("CI") else pytest.skip)(
+            "needs full history (fetch-depth 0)"
+        )
+    for move in moves:
+        authors = subprocess.run(
+            [
+                "git",
+                "log",
+                "--format=%an",
+                "-S",
+                f'"moved_at": "{move["moved_at"]}"',
+                "--",
+                str(LANES),
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+        assert authors and authors[-1] == "estate-standing-rules[bot]", (
+            f"an unbuilt move not written by the standing-rules job: {move} (authors {authors})"
+        )

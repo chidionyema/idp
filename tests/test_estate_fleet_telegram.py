@@ -1,5 +1,6 @@
 """Law 0: the founder is not on the MacBook. Inbox reaches a (stand-in) Telegram, acked only on acceptance."""
 
+import importlib.util
 import json
 import os
 import socket
@@ -13,7 +14,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = Path.home() / ".cache/estate-tools/nats-server"
-pytestmark = pytest.mark.skipif(not SERVER.exists(), reason="needs nats-server")
+pytestmark = pytest.mark.skipif(
+    not SERVER.exists() or importlib.util.find_spec("nats") is None,
+    reason="needs nats-server and the nats client (a server with no client is no bus, idp#7771)",
+)
 
 
 @pytest.fixture()
