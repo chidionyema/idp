@@ -646,7 +646,15 @@ class Engine:
             self._requeue([m[0] for m in live])
             self.s.batch = None
             return
-        verdict, reason = self.b.checks(b.tip)
+        try:
+            verdict, reason = self.b.checks(b.tip)
+        except UnavailableLaneObject as exc:
+            # Missing candidate: invalidate proof without losing or penalising members.
+            self.log.append(f"batch {b.id}: candidate tip gone ({exc}); requeued")
+            self._record(b, "tip-gone")
+            self._requeue([m[0] for m in live])
+            self.s.batch = None
+            return
         outcome = "red"
         if verdict == "pending":
             if self.b.now() - b.started > self.timeout:
