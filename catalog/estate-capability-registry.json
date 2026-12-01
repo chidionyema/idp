@@ -33633,6 +33633,10 @@
           "edge": "invokes"
         },
         {
+          "id": "cap:tool/idp-ci",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/idp-epistemic",
           "edge": "invokes"
         },
@@ -42551,6 +42555,7 @@
         "cap:tool/catalog-projection",
         "cap:tool/catalog-refcheck",
         "cap:tool/diagnosis-gate",
+        "cap:tool/epistemic_firewall.py",
         "cap:tool/estate-production-acceptance",
         "cap:tool/estate-zone-gate",
         "cap:tool/face-licence-gate",
@@ -42562,6 +42567,7 @@
         "cap:tool/idp-ci-local",
         "cap:tool/idp-defs-validate",
         "cap:tool/idp-envsubst-gate",
+        "cap:tool/idp-epistemic",
         "cap:tool/idp-hardcode-scan",
         "cap:tool/idp-install-deps",
         "cap:tool/idp-install-hooks",
@@ -44951,6 +44957,10 @@
         },
         {
           "id": "cap:tool/idp-calico-deny-log",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-ci",
           "edge": "invokes"
         },
         {

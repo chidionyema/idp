@@ -462,7 +462,9 @@ OUTCOMES: dict[str, tuple[str, str, str]] = {
     "passed": (
         r"\bpass(?:ed|es|ing)\b|\bgreen\b|\b\d+/\d+ pass",
         r"\bpytest\b|\b(?:go|cargo)\s+test\b|\b(?:npm|yarn|pnpm)\s+(?:run\s+)?test\b|\bidp-ci\b|"
-        r"\bgh\s+(?:pr\s+checks|run)\b|ci-status|--self-test",
+        r"\bgh\s+(?:pr\s+checks|run)\b|ci-status|--self-test|"
+        # A test file run directly (a falsifier, `tests/x.test.py`) and a linter run are test runs.
+        r"\.test\.(?:py|sh|js|mjs|ts)\b|\btest_\w+\.py\b|\bruff\s+check\b",
         # A run whose summary counts passes and no failures passed, whatever its log names.
         r"\b[1-9]\d* (?:failed|errors?)\b|^(?![\s\S]*\b(?:\d+ passed|passed \d+)\b)[\s\S]*?(?:"
         + _FAILED
@@ -479,6 +481,32 @@ OUTCOMES: dict[str, tuple[str, str, str]] = {
 # sentence counts must have gone through. Measured 2026-09-27: "4 passed." was refused because an
 # unrelated earlier command in the turn had printed "Exit code 7".
 _LATEST_WINS = frozenset({"passed", "merged", "deployed"})
+# A command binds an outcome only when it RUNS the thing. Measured 2026-11-30: "the falsifier still
+# passes" was refused although the falsifier run printed `PASS ... exit=0`, because the claim was
+# bound to `rg -n "..." .github/workflows bin/idp-ci` -- a search that only NAMED bin/idp-ci in its
+# arguments, and that a PreToolUse hook had refused, so it never ran at all -- while the falsifier
+# itself (`python3 x.test.py`) was not recognised as a test run. So: a segment whose head reads or
+# searches files never counts as running what its arguments name, and a call a hook refused is no
+# reading of anything.
+_READERS = frozenset(
+    {
+        "rg", "grep", "egrep", "fgrep", "sed", "awk", "cat", "head", "tail", "less", "more",
+        "ls", "find", "wc", "jq", "diff", "cut", "sort", "uniq", "tr", "stat", "du", "file",
+    }
+)  # fmt: skip
+_NEVER_RAN = re.compile(r"\A\s*PreToolUse:\S+ hook error\b")
+
+
+def _runs(command: str, ran: str) -> bool:
+    """Whether some segment of `command` runs a command of kind `ran` (not just names one)."""
+    for seg in _SEGMENT.split(_code(command)):
+        if _segment_head(seg) in _READERS:
+            continue
+        if re.search(ran, seg):
+            return True
+    return False
+
+
 _NEGATED = re.compile(
     r"\b(?:not|no|nobody|nothing|never|neither|nor|cannot|without|refused|rejected|failed|fails|unsigned|"
     r"blocked|denied)\b|n't\b",
@@ -551,8 +579,10 @@ def _outcome_violations(
     session, only a first-person claim ("I pushed") is refused: "#4415 is already merged" names a
     state, and whether anything backs it is the evidence rule's question, not this one's.
     """
-    calls = _calls_with_output(turns)
-    before = _calls_with_output(earlier or [])
+    calls = [(c, o) for c, o in _calls_with_output(turns) if not _NEVER_RAN.search(o)]
+    before = [
+        (c, o) for c, o in _calls_with_output(earlier or []) if not _NEVER_RAN.search(o)
+    ]
     found: list[dict] = []
     for sentence in _agent_sentences(turns):
         if _NEGATED.search(sentence):
@@ -561,9 +591,9 @@ def _outcome_violations(
             m = re.search(said, sentence, re.IGNORECASE)
             if not m or _conditioned(sentence, m.start()):
                 continue
-            mine = [out for cmd, out in calls if re.search(ran, _code(cmd))]
+            mine = [out for cmd, out in calls if _runs(cmd, ran)]
             if not mine:
-                mine = [out for cmd, out in before if re.search(ran, _code(cmd))][-1:]
+                mine = [out for cmd, out in before if _runs(cmd, ran)][-1:]
             if outcome in _LATEST_WINS:
                 mine = mine[-1:]
             bad = [out for out in mine if re.search(failed, out)]
