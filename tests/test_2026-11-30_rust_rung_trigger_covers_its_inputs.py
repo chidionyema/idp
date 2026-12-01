@@ -9,8 +9,11 @@ equals the full rung only if its trigger covers every input of what it judges.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import subprocess
+import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,3 +92,80 @@ def test_the_trigger_runs_on_the_macs_bash_3_2():
     src = (ROOT / "bin" / "idp-ci").read_text()
     assert "mapfile " not in src and "readarray " not in src
     assert "touched $_rust_triggers" in src
+
+
+def swallowed_manifests(root: Path, manifests: list[str]) -> list[str]:
+    """Manifests the root [workspace] captures without owning, or that cannot be parsed.
+
+    Cargo refuses a crate under a workspace root that neither lists it (members), excludes it
+    (exclude) nor makes it a root of its own ([workspace] in its manifest): "current package
+    believes it's in a workspace when it's not". This is that rule, read from the files.
+    """
+    top = tomllib.loads((root / "Cargo.toml").read_text()).get("workspace")
+    if top is None:
+        return []
+    claimed = [*top.get("members", []), *top.get("exclude", [])]
+    swallowed = []
+    for rel in sorted(manifests):
+        if rel == "Cargo.toml":
+            continue
+        crate = rel.removesuffix("/Cargo.toml")
+        if any(fnmatch.fnmatch(crate, pattern) for pattern in claimed):
+            continue
+        try:
+            own = tomllib.loads((root / rel).read_text())
+        except (tomllib.TOMLDecodeError, OSError):
+            swallowed.append(rel)
+            continue
+        if "workspace" not in own:
+            swallowed.append(rel)
+    return swallowed
+
+
+def _tree(tmp_path: Path, root_toml: str, crates: dict[str, str]) -> list[str]:
+    (tmp_path / "Cargo.toml").write_text(root_toml)
+    for rel, text in crates.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return list(crates)
+
+
+def test_a_crate_the_root_workspace_neither_lists_nor_excludes_is_swallowed(tmp_path):
+    """The falsifier for the measure: the c4150dbf shape must count, every owned shape must not."""
+    manifests = _tree(
+        tmp_path,
+        '[workspace]\nmembers = ["crates/a"]\nexclude = ["vendor/*"]\n',
+        {
+            "crates/a/Cargo.toml": '[package]\nname = "a"\n',
+            "vendor/x/Cargo.toml": '[package]\nname = "x"\n',
+            "platform/own/Cargo.toml": '[package]\nname = "own"\n\n[workspace]\n',
+            "platform/lost/Cargo.toml": '[package]\nname = "lost"\n',
+            "platform/broken/Cargo.toml": "[package\n",
+        },
+    )
+    assert swallowed_manifests(tmp_path, manifests) == [
+        "platform/broken/Cargo.toml",
+        "platform/lost/Cargo.toml",
+    ]
+
+
+def test_a_root_that_is_not_a_workspace_swallows_nothing(tmp_path):
+    manifests = _tree(
+        tmp_path,
+        '[package]\nname = "root"\n',
+        {"platform/a/Cargo.toml": '[package]\nname = "a"\n'},
+    )
+    assert swallowed_manifests(tmp_path, manifests) == []
+
+
+if __name__ == "__main__" and "--optimus" in sys.argv:
+    tracked = subprocess.run(  # noqa: S603, S607 -- fixed argv, read-only
+        ["git", "-C", str(ROOT), "ls-files", "*Cargo.toml"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    ).stdout.split()
+    found = [p for p in tracked if Path(p).name == "Cargo.toml"]
+    print(f"optimus.idp.crate_manifests_load={len(swallowed_manifests(ROOT, found))}")
