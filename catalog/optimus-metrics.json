@@ -756,6 +756,109 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "security_scan.expired_waivers",
+      "measure": [
+        "python3",
+        "tests/test_trivy_register_deadlines.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate-gates",
+      "description": "waivers in .trivyignore.yaml whose expired_at has passed, so bin/estate-security-scan reds every lane, a docs-only lane included, until the finding is fixed (idp#8876). Read 2 on main 064bf0a04 on 2026-11-30 and 0 with the six manifests fixed. The measure also prints, on stderr, every waiver that binds within 14 days: the forecast that was missing."
+    },
+    {
+      "name": "prepush.web_asset_cases_failing",
+      "measure": [
+        "python3",
+        "tests/test_prepush_web_asset_classification.py",
+        "--optimus"
+      ],
+      "unit": "cases",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Cases where the pre-push gate misjudges a web asset: a real PNG, HTML, CSS or SVG refused, or a file that only borrows the extension admitted. 9 on main c8dc5b538 (every web asset refused), 0 with the fix (idp#8647)."
+    },
+    {
+      "name": "gates.decoys_outliving_their_starter",
+      "measure": [
+        "python3",
+        "estate/gates/tests/estatedecoy-orphan.test.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "decoys still alive 5 s after their starter is SIGKILLed (idp#8891). The atexit-only teardown read 1 when measured 2026-11-30; the self-reaping decoy reads 0."
+    },
+    {
+      "name": "firewall.real_world_cases_misjudged",
+      "measure": [
+        "python3",
+        "tests/test_epistemic_firewall_real_world_cases.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of the firewall's real-world cases (honest turns that must pass, lies that must be blocked), how many the real bin/epistemic_firewall.py --stop-hook misjudges (idp#8894). Main read 4 of 18 when measured 2026-11-30; the fix reads 0."
+    },
+    {
+      "name": "live_state.registry_public_blind",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/registry-check.mjs"
+      ],
+      "unit": "subjects",
+      "better": "lower",
+      "owner": "estate",
+      "description": "BLIND subjects in the public capability registry view on the Cloudflare edge (https://live.meridianlabs.cloud/registry.json), plus 1 when no registry summary was ever published. The 15-minute GitHub Actions sweep publishes catalog/estate-capability-registry.json; a sweep that stops makes its records stale and this rises. An unreachable edge is BLIND (exit 1), never 0."
+    },
+    {
+      "name": "registry.repos_blind_on_manifest",
+      "measure": [
+        "python3",
+        "bin/capability-index",
+        "repos",
+        "--optimus"
+      ],
+      "unit": "repos",
+      "better": "lower",
+      "owner": "registry",
+      "description": "repositories of the owner that the capability registry lists but that carry no capability manifest, so their record is BLIND on manifest (idp#8907). The registry covered 1 of 88 repositories before the repos plane; the reading comes from the listing the Actions sweep writes, and is BLIND (exit 1) when there is none."
+    },
+    {
+      "name": "consult_plane.dream_vip_proofs_passing",
+      "measure": [
+        "python3",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        "addopts=",
+        "tests/test_dream_reflect_vip.py"
+      ],
+      "unit": "count",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
+    },
+    {
+      "name": "greenlane.unsealed_state_admitted",
+      "measure": [
+        "python3",
+        "-m",
+        "greenlane.github",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "greenlane",
+      "description": "How many known-bad queue states greenlane.github.state_refusal lets the queue act on, with GREENLANE_STATE_KEY present: no seal, a copied bot message, an edited state, another key's seal, a bootstrap naming another head. Runs the real refusal against six fixtures; 0 means the gate holds, and a refusal that rejects a genuine sealed state makes the instrument raise so the reading is absent, never clean (idp#8933)"
     }
   ]
 }

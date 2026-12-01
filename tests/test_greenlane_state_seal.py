@@ -66,3 +66,27 @@ def test_the_seal_survives_git_stripping_the_text():
 def test_without_the_key_the_engine_runs_as_before():
     assert state_message("", TEXT) == "greenlane state"
     assert state_refusal("", TEXT, "anything", HEAD, "") == ""
+
+
+def test_the_optimus_reading_is_zero_while_the_gate_holds():
+    from greenlane.github import unsealed_states_admitted
+
+    assert unsealed_states_admitted() == 0
+
+
+def test_the_optimus_reading_counts_every_state_a_broken_gate_admits(monkeypatch):
+    import greenlane.github as g
+
+    monkeypatch.setattr(g, "state_refusal", lambda *a: "")
+    assert g.unsealed_states_admitted() == 6
+
+
+def test_a_gate_that_refuses_everything_is_blind_not_clean(monkeypatch):
+    import greenlane.github as g
+
+    monkeypatch.setattr(g, "state_refusal", lambda *a: "refused")
+    try:
+        g.unsealed_states_admitted()
+    except RuntimeError:
+        return
+    raise AssertionError("an instrument that cannot admit a sealed state read a number")

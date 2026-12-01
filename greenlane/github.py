@@ -3265,3 +3265,39 @@ class GitHubBackend:
                 )
             },
         )
+
+
+def unsealed_states_admitted() -> int:
+    """How many known-bad states `state_refusal` lets the queue act on (idp#8933).
+
+    The Optimus reading of `greenlane.unsealed_state_admitted`: the real refusal is run, with a
+    key present, against every way a state can arrive without the queue's own seal -- no seal,
+    a copied bot message, an edited state, another key's seal, and a bootstrap naming some other
+    head. Each must be refused; the count of those admitted is the reading, so target 0 means
+    the gate holds. If the control cases do not behave (a sealed state refused, or the named
+    bootstrap head not admitted) the instrument is broken and raises, so a broken reading is
+    BLIND, never clean.
+    """
+    key, other = "a3" * 32, "5c" * 32
+    text = '{"lanes": {}, "queued": [["lane/x"]], "seq": 7}'
+    head, elsewhere = "33" * 20, "00" * 20
+    sealed = state_message(key, text)
+    if state_refusal(key, text, sealed, head, "") or state_refusal(
+        key, text, "greenlane state", head, head
+    ):
+        raise RuntimeError("state_refusal refuses a state it must admit: no reading")
+    bad = [
+        (text, "greenlane: admit lane/x first", head, ""),
+        (text, "greenlane state", head, ""),
+        (text.replace('"seq": 7', '"seq": 8'), sealed, head, ""),
+        (text, state_message(other, text), head, ""),
+        (text, "greenlane state", head, elsewhere),
+        (text, state_message(other, text), head, head),
+    ]
+    return sum(1 for args in bad if not state_refusal(key, *args))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--optimus"]:
+        raise SystemExit("usage: python3 -m greenlane.github --optimus")
+    print(f"optimus.greenlane.unsealed_state_admitted={unsealed_states_admitted()}")
