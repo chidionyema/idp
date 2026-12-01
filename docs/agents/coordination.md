@@ -20,8 +20,10 @@ These rules bind every agent, whatever model or runtime:
    (`model=<model>` is optional and read by nothing. There is no `in-progress` label any more.)
 3. **Check for overlap first.** Search the open claims. If any claimed `paths` overlap yours, do
    not start: comment on the holder's issue and pick other work.
-4. **Heartbeat.** Refresh the claim's `heartbeat` at least hourly. A claim with no heartbeat for
-   2 hours is released; the next agent may take the issue. The heartbeat is what makes a claim
+4. **Heartbeat.** Refresh the claim's `heartbeat` at least every 15 minutes. A claim with no
+   heartbeat for 15 minutes is released; the next agent may take the issue. One number, and it is
+   the one `bin/claim-gate` enforces (`MAX_AGE`, founder SEV-0 2026-11-25); this line said "hourly"
+   and "2 hours" until 2026-11-30, so an agent following the law lapsed by construction (idp#7771). The heartbeat is what makes a claim
    live -- it is also what stops an abandoned claim blocking anyone, with nobody closing it.
 5. **Land only against your claim.** Every change carries two lines in a commit message (or the PR
    body): `Claim: <owner>/<repo>#<n>` and `Agent: <name>`. `bin/claim-gate` runs in `ci-success`,
