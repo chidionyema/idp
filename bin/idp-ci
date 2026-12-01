@@ -237,6 +237,21 @@ touched() {
   for p in "$@"; do printf '%s\n' "$changed" | grep -q "^$p" && return 0; done
   return 1
 }
+# A scoped rung equals the full rung only if its trigger covers EVERY input of what it judges
+# (incremental-build correctness: an omitted dependency is a stale result). 2026-11-30, measured:
+# the rust rung judged every platform/*/Cargo.toml but triggered only on platform/dx,
+# platform/intercloud and bin/idp-ci. The root Cargo.toml became a [workspace] in a change that
+# touched none of those, queue/b6565 said "no Rust change" on the IDENTICAL tree (209524ab) that
+# main then failed on three crates (#8864). The trigger is now derived from the same discovery
+# the rung judges, plus every file cargo reads above a crate.
+rust_manifests() { find "$IDP/platform" -maxdepth 2 -name Cargo.toml -not -path '*/target/*' 2>/dev/null | sort; }
+rust_triggers() {
+  printf '%s\n' bin/idp-ci Cargo.toml Cargo.lock rust-toolchain rust-toolchain.toml .cargo/ \
+    platform/Cargo.toml platform/Cargo.lock platform/.cargo/
+  local m
+  while IFS= read -r m; do [ -n "$m" ] && printf '%s/\n' "$(dirname "${m#"$IDP"/}")"; done < <(rust_manifests)
+}
+if [ "${IDP_CI_PRINT_RUST_TRIGGERS:-0}" = 1 ]; then rust_triggers; exit 0; fi
 # crew#584 CP-C (founder playbook Phase 2): IDP_CI_FAST=1 is the fast gate -- rungs 1, 1b, 1c and
 # ruff, under 60 s, no docker/conftest/helm. .github/workflows/fast-gate.yml runs it and every
 # heavy job (offline-gate, bdd, image builds, the drills) needs it green first.
@@ -1677,8 +1692,12 @@ fi  # IDP_CI_SKIP_PYTEST
 #     A missing cargo is FAIL, never BLIND: "cannot judge" is how a gate fails open (R1).
 #     Discovery is by Cargo.toml so a new crate is covered the moment it lands, with no
 #     second list to drift from the first.
-if ! touched platform/dx platform/intercloud bin/idp-ci; then
-  say "ok    rust       no Rust change against $IDP_CI_BASE"
+# No bash-4 builtin (mapfile/readarray) and no array: macOS ships bash 3.2 (neither exists; an empty "${a[@]}" is fatal under
+# set -u). Trigger paths are repo-relative and contain no whitespace, so word splitting is exact.
+_rust_triggers="$(rust_triggers)"
+# shellcheck disable=SC2086
+if ! touched $_rust_triggers; then
+  say "ok    rust       no Rust input changed against $IDP_CI_BASE ($(printf '%s\n' "$_rust_triggers" | wc -l | tr -d ' ') trigger paths)"
 else
   cargo_bin="$(command -v cargo 2>/dev/null || true)"
   [ -n "$cargo_bin" ] || for c in "$HOME/.cargo/bin/cargo" /usr/local/bin/cargo /opt/homebrew/bin/cargo; do
@@ -1705,7 +1724,7 @@ else
         printf '%s\n' "$rt_out" | grep -E '^(error|test result)' | head -8 | sed 's/^/      /'
         fail=1
       fi
-    done < <(find "$IDP/platform" -maxdepth 2 -name Cargo.toml -not -path '*/target/*' 2>/dev/null | sort)
+    done < <(rust_manifests)
     if [ "$rust_n" -eq 0 ]; then
       say "BLIND rust       no Cargo.toml under platform/ was found to build"
       fail=1

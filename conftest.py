@@ -15,8 +15,11 @@ stay) and points the hooks directory at an empty one. `GIT_CONFIG_GLOBAL` is set
 before collection, so every git the suite spawns inherits it."""
 
 import os
+import sys
 import tempfile
 from pathlib import Path
+
+import pytest
 
 SUITE_NICE = 10
 
@@ -74,3 +77,38 @@ def _git_config_without_operator_hooks() -> Path:
 
 if "GIT_CONFIG_GLOBAL" not in os.environ:
     os.environ["GIT_CONFIG_GLOBAL"] = str(_git_config_without_operator_hooks())
+
+
+# 2026-11-30: a test of the Greenlane dialled the real event bus. GitHubBackend.report() calls
+# _announce(), which runs asyncio.run(nats.connect("nats://127.0.0.1:4222") + publish). Where
+# nats-py is installed (every GitHub runner: sovereign/requirements-dev.txt pulls it in through
+# backstage/plugins/fleetview-backend) that call sat in selectors.poll until the job died: lane-tests
+# held 12-25 min on four lanes, named by the per-test ceiling as
+# test_greenlane_github.py::test_statuses_map_the_engines_verdicts (run 46450536686) and
+# test_greenlane_spends_no_cycle_twice.py::test_the_lane_status_links_the_failing_job_and_keeps_the_words
+# (run 46452027802). On the Mac nats-py is absent, so `import nats` failed and _announce took its
+# documented missing-bus path: green there, a hang on the runner. A unit test never owns a bus, so
+# every test module that holds anything from greenlane/ gets the Mac's condition, deterministically.
+# A module that drives _announce on purpose fakes asyncio.run itself and never imports nats.
+def _holds_the_greenlane(module) -> bool:
+    """True when the test module holds anything from the greenlane package (the only caller
+    of the bus there is greenlane/github.py, reached through the engine as well)."""
+
+    def of_greenlane(name) -> bool:
+        return isinstance(name, str) and (
+            name == "greenlane" or name.startswith("greenlane.")
+        )
+
+    return any(
+        of_greenlane(getattr(v, "__module__", None))
+        or of_greenlane(getattr(v, "__name__", None))
+        for v in vars(module).values()
+    )
+
+
+@pytest.fixture(autouse=True)
+def _greenlane_tests_never_dial_the_bus(request, monkeypatch):
+    module = getattr(request, "module", None)
+    if module is not None and _holds_the_greenlane(module):
+        monkeypatch.setitem(sys.modules, "nats", None)  # `import nats` -> ImportError
+    yield
