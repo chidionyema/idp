@@ -24,6 +24,7 @@ import os
 from .ferrari import FORMAT_REFUSAL
 from .cross_main_breaker import LIMIT, normalize_epochs, prune_epochs, record_failure
 from .learning import choose_batch_size, fingerprint, repeated_exact_failure
+from .partition import in_scope
 from dataclasses import asdict, dataclass, field
 from typing import Optional, Protocol
 
@@ -255,12 +256,22 @@ class Engine:
         retries: int = DEFAULT_RETRIES,
         timeout: float = DEFAULT_TIMEOUT,
         batch_policy: str = "fixed",
+        partition: Optional[tuple[int, int]] = None,
     ):
         if batch_policy not in ("fixed", "adaptive", "adaptive-speed"):
             raise ValueError(f"unknown batch policy {batch_policy}")
+        if partition is not None:
+            k, n = partition
+            if not 0 <= k < n:
+                raise ValueError(f"partition must satisfy 0 <= k < n, got {partition}")
         self.b, self.s = backend, state
         self.batch_size, self.retries, self.timeout = batch_size, retries, timeout
         self.batch_policy = batch_policy
+        # Lane-slice seam (greenlane/partition.py): when set, this engine only
+        # forms batches from its slice. Judging stays global -- it is read-only
+        # over the world and CAS-atomic, so any worker may collect any verdict.
+        # bin/idp-greenlane refuses partitions > 1 until the state ref shards.
+        self.partition = partition
         self.log: list[str] = []
 
     # -- one tick: observe, judge, act; safe to run again at any moment ---------------------
@@ -904,7 +915,7 @@ class Engine:
             if lane.status not in (PENDING, CONFLICT):
                 continue
             # Stale: was judged against a different main tip. Try to rebase onto current main.
-            # If that succeeds, the lane now tests cleanly against main.
+            # If that succeeds, the lane now tests cleanly against the current main.
             effective = self.b.rebase(lane.head, base, lane.name)
             if not effective:
                 continue
@@ -989,7 +1000,11 @@ class Engine:
             policy_receipt = {"mode": "bisect", "size": len(names)}
         else:
             pend = sorted(
-                (l for l in self.s.lanes.values() if l.status == PENDING),
+                (
+                    l
+                    for l in self.s.lanes.values()
+                    if l.status == PENDING and in_scope(l.name, self.partition)
+                ),
                 key=lambda l: l.seq,
             )
             names = []
@@ -1009,7 +1024,7 @@ class Engine:
                 policy_receipt = {"mode": "repair-base", "size": 1}
                 self.log.append(
                     f"repair-base: {repair.name} runs first and alone; the base is red "
-                    f"for the same cause on two other lanes"
+                    "for the same cause on two other lanes"
                 )
             for l in [] if names else pend:
                 if len(names) == capacity:
