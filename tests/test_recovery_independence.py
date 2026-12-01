@@ -91,13 +91,29 @@ def witness_findings(root: Path, witnesses=WITNESSES) -> list[str]:
     return out
 
 
+def _witnessed_off_host(root: Path) -> set[str]:
+    """schedule.yml rows Chronos grades from off their host: an active `state-ref` obligation
+    names the row, so its silence is a MISSED verdict elsewhere, not a loss on the host."""
+    reg = root / "legions" / "estate-clocks.json"
+    if not reg.exists():
+        return set()
+    return {
+        o["row"]
+        for o in json.loads(reg.read_text()).get("obligations") or []
+        if o.get("kind") == "state-ref"
+        and o.get("state", "active") == "active"
+        and o.get("row")
+    }
+
+
 def same_host_findings(root: Path) -> list[str]:
     spec = yaml.safe_load((root / "scheduler" / "schedule.yml").read_text()) or {}
     rows = spec.get("jobs") or {}
+    witnessed = _witnessed_off_host(root)
     return [
         f"same-host: {label} runs on {row.get('runs_on', 'mac')} and logs its misses there"
         for label, row in sorted(rows.items())
-        if row.get("runs_on", "mac") == "mac"
+        if row.get("runs_on", "mac") == "mac" and label not in witnessed
     ]
 
 
@@ -198,6 +214,23 @@ def test_mac_rows_are_same_host_cluster_rows_are_not(tmp_path):
         },
     )
     assert [f.split()[1] for f in same_host_findings(root)] == ["a", "b"]
+
+
+def test_a_mac_row_graded_off_host_by_a_state_ref_is_not_same_host(tmp_path):
+    root = _tree(
+        tmp_path,
+        gate="",
+        key=True,
+        frozen=[],
+        on={"push": {}},
+        rows={"r": {"runs_on": "mac"}},
+    )
+    (root / "legions").mkdir()
+    ob = {"id": "x", "kind": "state-ref", "row": "r", "state": "active"}
+    (root / "legions" / "estate-clocks.json").write_text(
+        json.dumps({"obligations": [ob]})
+    )
+    assert same_host_findings(root) == []
 
 
 # The ratchet: a change may cure same-fate paths, never add one. Lower this with every cure.
