@@ -756,6 +756,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "gate.components_unable_to_repair_scan",
+      "measure": [
+        "python3",
+        "tests/test_gate_exit_reachable.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "governance",
+      "description": "how many components of catalog/dof-registry.json have a repairScope that cannot reach a path deciding security-scan (.trivyignore.yaml), so a repair lane for an open incident can never pass the check every merge needs (idp#8880 gate-exit-unreachable). 3 when measured 2026-12-01 (llm-router, otto, estate-doors); 0 means every freeze has a reachable exit. A registry that cannot be read is BLIND, never 0."
     }
   ]
 }
