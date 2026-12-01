@@ -870,6 +870,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of the five local harness homes (Claude Code under $CLAUDE_CONFIG_DIR, Cline, Gemini CLI, Kimi CLI, OpenCode SQLite), how many land no founder prompt in the one transcript store when the real collector runs on their on-disk shapes (idp#8086, REQ-041). Measured 2026-11-30: the collector installed in ~/.estate/bin reads 5 (it cannot start without governance/optimus.py), the surfaces fix without the OpenCode reader reads 1, platform/estate/bin/founder-prompt-collector reads 0."
+    },
+    {
+      "name": "tests.tools_needed_but_unprovisioned",
+      "measure": [
+        "python3",
+        "tests/test_every_test_tool_is_provisioned.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "governance",
+      "description": "how many external tools the tests assert or look for that no install source of the lane-tests job names (sovereign/requirements-dev.txt, lane-tests.yml, the estate-tools action, or the runner baseline). 12 when measured 2026-12-01 on origin/main, 11 once ruff is pinned; the 11 are skip-when-absent tools, coverage lost silently (idp#8934)."
     }
   ]
 }
