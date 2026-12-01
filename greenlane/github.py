@@ -2422,6 +2422,24 @@ class GitHubBackend:
         claim_repo, number = claims[-1]
         return claim_repo or self.repo, number
 
+    REPAIRS_TRAILER = "Greenlane-Repairs-Base"
+
+    def repairs_base(self, head: str) -> str:
+        """The job a lane's head commit declares it repairs (`Greenlane-Repairs-Base: <job>`).
+
+        Read only while the engine has proven the base red (idp#8932); an unreadable commit is
+        "" (no claim), never a guess.
+        """
+        try:
+            commit = self.gh(f"commits/{head}") or {}
+        except RuntimeError:
+            return ""
+        message = str((commit.get("commit") or {}).get("message") or "")
+        found = re.findall(
+            rf"^{self.REPAIRS_TRAILER}:[ \t]*(\S+)[ \t]*$", message, re.M
+        )
+        return found[-1] if found else ""
+
     def _contract(self, claim_repo: str, number: str) -> Optional[dict]:
         gate = _claim_gate_module()
         issue = json.loads(
