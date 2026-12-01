@@ -6,7 +6,7 @@
     "intent": 121,
     "layer": 337,
     "service": 123,
-    "tool": 554,
+    "tool": 555,
     "workflow": 116
   },
   "records": [
@@ -31783,6 +31783,7 @@
         "cap:tool/idp-ci",
         "cap:tool/media-dept-baseline",
         "cap:tool/registry-gate",
+        "cap:workflow/gha-lane-tests",
         "cap:workflow/gha-registry-snapshot",
         "cap:workflow/gha-registry-workflow-dependency-preflight"
       ],
@@ -32135,6 +32136,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/claim-gate",
         "cap:tool/idp-install-hooks",
         "cap:tool/lane-preflight",
         "cap:tool/lane-push-api"
@@ -32624,6 +32626,10 @@
       "path": "bin/claim-gate",
       "depends_on": [
         {
+          "id": "cap:tool/catalog-merge",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/claim-open",
           "edge": "invokes"
         },
@@ -32699,6 +32705,7 @@
         "cap:tool/estate-memory-enforce",
         "cap:tool/idp-machine-submit",
         "cap:tool/lane-preflight",
+        "cap:tool/lane-tests-verdict",
         "cap:tool/media-dept-baseline",
         "cap:tool/process-census"
       ],
@@ -58352,6 +58359,66 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/lane-tests-verdict",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "bin/lane-tests-verdict -- grade a lane against what main already fails (idp#8905).",
+      "contract": {
+        "inputs": [
+          "--lane-log",
+          "--main-log",
+          "--nodes",
+          "--outcome",
+          "--root"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:workflow/gha-lane-tests"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/lane-tests-verdict",
+      "depends_on": [
+        {
+          "id": "cap:tool/claim-open",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/lane-where",
       "schema_version": 1,
       "kind": "tool",
@@ -68081,7 +68148,15 @@
       "path": ".github/workflows/lane-tests.yml",
       "depends_on": [
         {
+          "id": "cap:tool/capability-index",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/idp-tests-for",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/lane-tests-verdict",
           "edge": "invokes"
         }
       ],
