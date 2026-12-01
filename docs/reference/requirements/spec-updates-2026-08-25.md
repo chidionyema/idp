@@ -1,6 +1,6 @@
 # Spec updates owed by the founder requirements sweep (2026-08-25)
 
-Source: `founder-requirements-2026-08-24.md` in this directory, 194 rows from the eight crew-agent
+Source: `founder-requirements-2026-08-24.md` (moved off the repo 2026-11-30 to the founder's Drive, Meridian-Stale-Records), 194 rows from the eight crew-agent
 transcripts of 2026-08-24 15:42Z to 2026-08-25 03:05Z; 185 OPEN. Every OPEN row must land in an
 executable spec (R29): a `*.feature` scenario, a test, or a standards row. This list says which file
 carries each group and what is missing from it today. A row not listed here is process guidance already
@@ -9,7 +9,7 @@ carried by `~/AGENTS.md` (laws 1-47) and needs no spec change; it is enforced by
 | # | Requirement group (rows) | Spec that must carry it | Update owed | Tracked |
 |---|---|---|---|---|
 | S1 | Cluster stable, self-healing, staging = prod, chaos-tested, both arches (k8s 1-4, 15-17, 20, 25-27) | `features/cloud-agnostic/*.feature`, `crew/docs/STANDARDS.md` cluster row | Scenarios: default-deny NetworkPolicy and ResourceQuota per namespace; staging and prod overlays render identical except image tag; every image tag has amd64+arm64 manifests; a pod kill recovers inside the SLO | crew#78 |
-| S2 | Fly removed, no revival, portability drilled (k8s 5, 19; R1-no-fly-revival) | `features/cloud-agnostic/`, `policy/` (cloud-agnostic-gate) | Scenario: a manifest naming a vendor outside `platform/oci`, `secret-store`, `clusters/*` fails the gate; drill scenario for crew#38 | crew#38, crew#78 |
+| S2 | Retired hosts stay retired, portability drilled (k8s 5, 19; R1) | `features/cloud-agnostic/`, `policy/` (cloud-agnostic-gate) | Scenario: a manifest naming a vendor outside `platform/oci`, `secret-store`, `clusters/*` fails the gate; drill scenario for crew#38 | crew#38, crew#78 |
 | S3 | Port ledger is absolute law (k8s 11, 18; machine-load 7, 12) | `features/gates/estate_gates.feature`, `catalog/ports.md` | Scenario: a listener not in the ledger fails `bin/ports-check`, foreign processes included; Traefik registered as owner of 80/443 before any bind | crew#236 |
 | S4 | Environment parity, no OS/DNS workarounds in shared code (k8s 12-13; platform 34, 36) | `features/gates/` (env-parity, owned by another session: `bin/env-parity`) | Scenario: a Dockerfile, compose file or manifest carrying a host-specific flag fails; local fixes live only in `~/.colima` / host config | crew#236 |
 | S5 | Measured cluster cost, managed vs self-provisioned, sized for growth (k8s 21-23) | `docs/reference/specs/fortress-stack.md` cost section; `features/fortress/` | A cost table with the command that produced each number; scenario: the cost page is regenerated, not typed | crew#200 |

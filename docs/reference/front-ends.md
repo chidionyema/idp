@@ -38,7 +38,7 @@ Rows the 2026-09-30 table missed or got wrong, from a full `find` over `~/Docume
 | Front end | Path | Framework | Design source | Served |
 |---|---|---|---|---|
 | bytesync-web (company site, crew#690) | `~/Documents/code/bytesync-web` (local only; **no GitHub remote**) | Next 16.3 App Router, static export, React 19, Tailwind v4, Vitest, Playwright, Lighthouse | its own `:root` in `src/app/globals.css` (oklch, a **fourth** token system) | `deploy.yml` to Cloudflare Pages exists; real domain unset; not verified live |
-| Store.Web, correction | as above | as above | as above | Served by **Fly** (`store_platform/deploy/fly/web.fly.toml`, `fly certs add mumchimp.com`) and a k8s manifest in prospector, not by an idp Flux row |
+| Store.Web, correction | as above | as above | as above | Served by a k8s manifest in prospector, not by an idp Flux row |
 | hermes-agent desktop | `hermes-agent/apps/desktop` | Electron, Vite, React 19, Tailwind v4 | `DESIGN.md` (rules, no token file) | desktop app |
 | ironcage UI | `ironcage/ui/index.html` | one HTML page embedded by `include_str!` in the Rust API | none | with the API image |
 | survival-stack lighthouse | `survival-stack/lighthouse/index.html` | one static page + a Worker | none | not yet (`REPLACE_WITH_KV_ID`) |
