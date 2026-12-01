@@ -26,8 +26,8 @@ from .broker import Decision, path_allowed
 
 # bin/claim-gate's CLAIM, verbatim (line 71). Kept in step by a test that reads the gate.
 CLAIM = re.compile(
-    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?:model=\S+\s+)?paths=(?P<paths>\S+)\s+"
-    r"heartbeat=(?P<hb>\S+)\s*$",
+    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?P<keys>(?:(?:model|instruction|plan|foresight)=\S+\s+)*)"
+    r"paths=(?P<paths>\S+)\s+heartbeat=(?P<hb>\S+)\s*$",
     re.M,
 )
 

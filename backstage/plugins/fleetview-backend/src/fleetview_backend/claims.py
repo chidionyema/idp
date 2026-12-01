@@ -56,8 +56,8 @@ MAX_PAGES = 3
 # stamps. `model=` is optional and read by nothing (AGENTS.md 2026-10-10); it is matched so a
 # claim that still carries it parses instead of vanishing.
 CLAIM = re.compile(
-    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?:model=\S+\s+)?paths=(?P<paths>\S+)\s+"
-    r"heartbeat=(?P<hb>\S+)\s*$",
+    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?:(?:model|instruction|plan|foresight)=\S+\s+)*"
+    r"paths=(?P<paths>\S+)\s+heartbeat=(?P<hb>\S+)\s*$",
     re.M,
 )
 _ISSUE_FROM_URL = re.compile(r"/issues/(?P<n>\d+)$")

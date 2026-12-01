@@ -40,7 +40,8 @@ import sys
 import time
 
 CLAIM_RE = re.compile(
-    r"CLAIM\s+agent=(\S+)\s+paths=(\S+)\s+heartbeat=(\S+)", re.IGNORECASE
+    r"CLAIM\s+agent=(\S+)\s+(?:(?:model|instruction|plan|foresight)=\S+\s+)*paths=(\S+)\s+heartbeat=(\S+)",
+    re.IGNORECASE,
 )
 TICK_RE = re.compile(r"^\s*(?:[-*]\s*)?\[( |x|X)\]\s+(.*\S)\s*$")
 STALE_S = 2 * 3600  # AGENTS.md section 5.4: no heartbeat for two hours releases the claim

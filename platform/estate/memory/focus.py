@@ -39,7 +39,8 @@ FOCUS_CLAIM_RE = re.compile(
     r"^\s*ACTIVE FOCUS claim\s+([A-Za-z]*)#?(\d+)\b", re.IGNORECASE
 )
 CLAIM_COMMENT_RE = re.compile(
-    r"CLAIM\s+agent=(\S+)\s+paths=(\S+)\s+heartbeat=(\S+)", re.IGNORECASE
+    r"CLAIM\s+agent=(\S+)\s+(?:(?:model|instruction|plan|foresight)=\S+\s+)*paths=(\S+)\s+heartbeat=(\S+)",
+    re.IGNORECASE,
 )
 CLAIM_REPOS = {"idp": "chidionyema/idp"}
 DEFAULT_REPO = "chidionyema/idp"

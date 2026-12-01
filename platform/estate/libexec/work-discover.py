@@ -250,7 +250,8 @@ def source_tickets(days, terms, limit):
 
 
 CLAIM_RE = re.compile(
-    r"^CLAIM\s+agent=(?P<agent>\S+)\s+paths=(?P<paths>\S+)(?:\s+heartbeat=(?P<heartbeat>\S+))?",
+    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?:(?:model|instruction|plan|foresight)=\S+\s+)*"
+    r"paths=(?P<paths>\S+)(?:\s+heartbeat=(?P<heartbeat>\S+))?",
     re.M,
 )
 
