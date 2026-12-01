@@ -118,7 +118,10 @@ def publish(event: dict[str, Any], nats_url: str | None = None) -> dict[str, Any
     payload = json.dumps(event, default=str).encode()
 
     async def _send() -> None:
-        nc = await nats.connect(url, connect_timeout=2, max_reconnect_attempts=0)
+        # idp#7771: =0 retries the first connect forever with no broker (measured); bound it.
+        nc = await asyncio.wait_for(
+            nats.connect(url, connect_timeout=2, max_reconnect_attempts=1), timeout=5
+        )
         try:
             await nc.publish(subject, payload)
             await nc.flush(timeout=2)
