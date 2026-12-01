@@ -19,3 +19,7 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+
+# Its own workspace root, as it was before the repo-root workspace (#8744) existed;
+# without this table Cargo treats the root as this crate's workspace and refuses it (idp#8948).
+[workspace]
