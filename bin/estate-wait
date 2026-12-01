@@ -77,8 +77,12 @@ def subjects_for(agent: str, only: str | None) -> dict[str, str]:
 
 
 async def connect():
-    import nats
-    from nats.js.api import RetentionPolicy, StorageType
+    try:
+        import nats
+        from nats.js.api import RetentionPolicy, StorageType
+    except ImportError as exc:  # no bus client on this node is BLIND, never a crash (exit 1)
+        print(f"BLIND   estate-wait  no NATS client here: {exc}", file=sys.stderr)
+        sys.exit(EXIT_BLIND)
 
     try:
         nc = await nats.connect(URL, connect_timeout=3, max_reconnect_attempts=1)

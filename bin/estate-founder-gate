@@ -37,8 +37,32 @@ FILLER = re.compile(
     r"(?i)\b(i'll|i will|i have|i've|i am|i'm|let me|sorry|apolog\w+|unfortunately|"
     r"just wanted|hope this|as an ai|great news|happy to|certainly|basically)\b"
 )
-PROOF = re.compile(r"(?im)^proof:.*(https?://\S+|\b[0-9a-f]{7,64}\b|\bexit[= ]\d+)")
+# idp#7771: a proof is something the founder can open -- a link or a commit sha. A bare exit code
+# is a number anyone can type, so it is the path of least resistance and proves nothing alone;
+# it may ride beside a link or a sha.
+PROOF = re.compile(r"(?im)^proof:.*(https?://\S+|\b[0-9a-f]{7,64}\b)")
+# idp#7771, the two failures that cost the founder most (2026-11-30): an agent that NOTES a problem
+# without acting on it ("pre-existing", "residual", "still open", "out of scope"), and an agent in a
+# BLOCKED LOOP that hands the turn back ("blocked", "waiting on", "needs you", "can't from here").
+# Neither is news: a noted problem is an `Owed:` line in the code (bin/estate-owed), whose owner can
+# land nothing else once it is due; a blocker is routed to a door, not to the founder. The only
+# message allowed to ask him for anything is an ACTION: one decision, one tap.
+NOTED = re.compile(
+    r"(?i)\b(pre-?existing|environmental|known (issue|failure|limitation)s?|out of scope|"
+    r"follow-?ups?|residual|left (open|as is)|still open|not (yet )?(fixed|addressed|done)|unfixed|"
+    r"todo|deferred|parked|flaky|to be (fixed|done)|separately|another (time|session|pr))\b"
+)
+HANDBACK = re.compile(
+    r"(?i)\b(blocked|blocker|waiting (on|for)|needs? (you|your|the founder|founder)|"
+    r"requires? (you|your|the founder|founder)|can ?not|can'?t|unable|couldn'?t|not possible|"
+    r"please|over to you|your call|let me know|hand(ed|ing|s)? (it |this |the turn )?back|"
+    r"manual(ly)?|by hand|if you (want|like|prefer))\b"
+)
 DO_LINE = re.compile(r"(?im)^do:\s*\S")
+# idp#7771, founder 2026-11-30: "route all decisions to a single point of reference". An ACTION
+# is a decision put to the founder, so it links its record in the one decision log
+# (bin/estate-decision: a `decision` issue on chidionyema/idp).
+DECISION_LINK = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/issues/\d+")
 URL = re.compile(r"https?://\S+")
 
 
@@ -62,10 +86,16 @@ def judge(kind: str, text: str):
         reasons.append("FILLER")
     if "```" in body:
         reasons.append("FENCE")
+    if NOTED.search(body):
+        reasons.append("NOTED")
+    if kind != "ACTION" and HANDBACK.search(body):
+        reasons.append("HANDBACK")
     if kind in ("DONE", "FAILED") and not PROOF.search(body):
         reasons.append("NO_PROOF")
     if kind == "ACTION" and not (DO_LINE.search(body) and URL.search(body)):
         reasons.append("NO_ACTION")
+    if kind == "ACTION" and not DECISION_LINK.search(body):
+        reasons.append("NO_DECISION_RECORD")
     return ("REFUSE", reasons) if reasons else ("ADMIT", [])
 
 
@@ -88,19 +118,26 @@ def payload(kind: str, text: str, key: str | None):
 
 
 SELFTEST = (
-    ("DONE", "Merged\nProof: exit=0", True),
+    ("DONE", "Merged\nProof: https://github.com/o/r/actions/runs/1 exit=0", True),
+    ("DONE", "Merged\nProof: exit=0", False),
     ("DONE", "", False),
     ("DONE", "Merged\nit works", False),
     ("DONE", "Merged\nProof: exit=0\nI'll check", False),
     ("DONE", "Merged\nProof: exit=0\nsk-abcdefghijklmnopqrstuv", False),
-    ("ACTION", "Seal\nDo: approve\nhttps://x.io/1", True),
+    ("ACTION", "Seal\nDo: approve\nhttps://github.com/o/r/issues/1", True),
+    ("ACTION", "Seal\nDo: approve\nhttps://x.io/1", False),
     ("ACTION", "Seal\nhttps://x.io/1", False),
-    ("FAILED", "Failed\nProof: exit 1", True),
+    ("FAILED", "Failed\nProof: exit 1 at abcdef1", True),
+    ("DONE", "Merged\nProof: abcdef1\nThe pre-existing failure remains", False),
+    ("DONE", "Merged\nProof: abcdef1\nResidual: 2 holes still open", False),
+    ("DONE", "Patch ready\nProof: abcdef1\nLanding is blocked on the seal", False),
+    ("FAILED", "Push refused\nProof: abcdef1\nI can't push from here, needs you", False),
+    ("ACTION", "Seal needed: lane is blocked\nDo: approve\nhttps://github.com/o/r/issues/1", True),
 )
 
 
 def selftest() -> int:
-    """How many known-good and known-bad messages get the right verdict. 8 means every rule bites."""
+    """How many known-good and known-bad messages get the right verdict. 15 means every rule bites."""
     right = sum((judge(k, t)[0] == "ADMIT") == want for k, t, want in SELFTEST)
     print(f"optimus.founder_gate.falsifiers_passing={right}")
     return 0

@@ -235,6 +235,8 @@ def _scan_transcript(path: Path, provider: str) -> Observation | None:
     cost = 0.0
     saw_cost = False
     turns = 0
+    tool_calls = 0
+    instructions = 0
 
     try:
         with path.open(encoding="utf-8", errors="replace") as fh:
@@ -256,10 +258,13 @@ def _scan_transcript(path: Path, provider: str) -> Observation | None:
                 if isinstance(msg, dict):
                     model = msg.get("model") or model
                     cwd = d.get("cwd") or msg.get("cwd") or cwd
+                    tool_calls += _tool_calls(msg)
+                    if _is_instruction(d, msg):
+                        instructions += 1
                     u = msg.get("usage")
                     if isinstance(u, dict):
                         turns += 1
-                        tokens += int(u.get("totalTokens") or 0)
+                        tokens += _usage_tokens(u)
                         c = u.get("cost")
                         if isinstance(c, dict) and isinstance(c.get("total"), (int, float)):
                             cost += float(c["total"])
@@ -295,6 +300,8 @@ def _scan_transcript(path: Path, provider: str) -> Observation | None:
         "transcript": str(path),
         "turns": turns,
         "total_tokens": tokens,
+        "tool_calls": tool_calls,
+        "instructions": instructions,
     }
     if saw_cost:
         # Only when the ledger carried it. A missing cost is absent, never 0.0.
@@ -310,6 +317,48 @@ def _scan_transcript(path: Path, provider: str) -> Observation | None:
         updated_at=last_ts,
         meta=meta,
     )
+
+
+# idp#7771: the recorder read only Pi's `totalTokens`, so every Claude transcript -- whose usage
+# block carries input/output/cache fields and no total -- landed on the board as 0 tokens, and no
+# tool call or founder instruction was counted from any transcript. One reader, both shapes.
+_TOKEN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
+
+
+def _usage_tokens(u: dict) -> int:
+    """Total tokens of one usage block: Pi's `totalTokens`, else the sum of Claude's fields."""
+    total = u.get("totalTokens") or u.get("total_tokens")
+    if isinstance(total, (int, float)):
+        return int(total)
+    return sum(int(u.get(k) or 0) for k in _TOKEN_FIELDS if isinstance(u.get(k), (int, float)))
+
+
+def _tool_calls(msg: dict) -> int:
+    """Tool calls the model made in this message (Claude `tool_use`, Pi `toolCall`)."""
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return 0
+    return sum(1 for c in content if isinstance(c, dict) and c.get("type") in ("tool_use", "toolCall"))
+
+
+def _is_instruction(d: dict, msg: dict) -> bool:
+    """A turn a human typed: role user, carrying text, and not a tool result returned to the model."""
+    if (d.get("type") or msg.get("role")) != "user" or msg.get("role", "user") != "user":
+        return False
+    if d.get("isMeta") or d.get("isSidechain"):
+        return False
+    content = msg.get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, list):
+        kinds = {c.get("type") for c in content if isinstance(c, dict)}
+        return "text" in kinds and "tool_result" not in kinds and "toolResult" not in kinds
+    return False
 
 
 def _project_from_slug(slug: str) -> str | None:

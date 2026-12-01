@@ -433,7 +433,7 @@ def fleet_target(now: int) -> dict:
         "kind": "push",
         "owner": "platform",
         "slo": 99.0,
-        "runbook": "estate-fleet; fleet.json/fleet.html in ~/.estate/topology",
+        "runbook": "estate-fleet-board; fleet.json/fleet.html in ~/.estate/topology",
         "dns": "127.0.0.1:18790",
         "expect": 1,
         "state": "up" if healthy else "down",

@@ -254,8 +254,47 @@ def flush() -> tuple[int, int]:
     return delivered, left
 
 
+def _founder_gate():
+    """bin/estate-founder-gate's pure judge, loaded from beside this file (one gate, no copy)."""
+    import importlib.machinery  # noqa: PLC0415 - only the delivering path needs it
+    import importlib.util  # noqa: PLC0415 - only the delivering path needs it
+
+    path = Path(__file__).resolve().with_name("estate-founder-gate")
+    loader = importlib.machinery.SourceFileLoader("estate_founder_gate", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def admit(key: str, text: str) -> bool:
+    """idp#7771 (founder ruling 2026-11-30): nothing reaches the founder unless the founder gate
+    admits it. A completion with no machine proof line is kept in OUTBOX_DIR/refused with the
+    gate's reasons -- never sent, never lost, never failing the work it reports on."""
+    try:
+        verdict, reasons = _founder_gate().judge(
+            "DONE", redact(text)
+        )  # judge what would be sent
+    except Exception as exc:  # noqa: BLE001 -- a gate that cannot judge admits nothing
+        verdict, reasons = "REFUSE", [f"GATE_BLIND:{type(exc).__name__}"]
+    if verdict == "ADMIT":
+        return True
+    _write_private(
+        OUTBOX_DIR / "refused" / f"{_digest(key, text)}.json",
+        {"key": key, "text": redact(text), "reasons": reasons},
+    )
+    print(
+        f"REFUSED notify-done  the founder gate refused it ({', '.join(reasons)}); "
+        f"kept in {OUTBOX_DIR / 'refused'}: add a `Proof:` line (url, sha or exit=N)",
+        file=sys.stderr,
+    )
+    return False
+
+
 def deliver(key: str, text: str) -> int:
     """Drain the outbox, then send this one; an undeliverable one is queued, never lost."""
+    if not admit(key, text):
+        return 0
     delivered, left = flush()
     if delivered:
         print(
