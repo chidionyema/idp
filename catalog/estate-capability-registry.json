@@ -32664,20 +32664,17 @@
           "--agent",
           "--amend",
           "--base",
-          "--body",
           "--check-only",
+          "--instruction",
           "--issue",
           "--jq",
-          "--json",
-          "--limit",
           "--name-only",
           "--no-tags",
           "--paginate",
           "--paths",
-          "--search",
+          "--session",
           "--show-toplevel",
           "--stamp",
-          "--state",
           "--title"
         ],
         "outputs": [
@@ -32724,6 +32721,10 @@
         },
         {
           "id": "cap:tool/estate-memory-enforce",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-plan",
           "edge": "invokes"
         },
         {
@@ -36749,6 +36750,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/claim-open",
         "cap:tool/estate-dispatch-action",
         "cap:tool/estate-memory-install"
       ],
