@@ -22,7 +22,3 @@ lto = "fat"
 codegen-units = 1
 opt-level = 3
 panic = "abort"
-
-# Its own workspace root, as it was before the repo-root workspace (#8744) existed;
-# without this table Cargo treats the root as this crate's workspace and refuses it (idp#8948).
-[workspace]
