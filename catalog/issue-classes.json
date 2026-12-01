@@ -815,6 +815,24 @@
         "tests"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "transcript-surface-unread",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "founder-prompt-collector globbed ~/.claude/projects (1 transcript) while Claude Code wrote 2,080 transcripts under $CLAUDE_CONFIG_DIR=~/.estate/harness/cc; it had no reader for Cline (148 sessions), Gemini CLI (7), Kimi CLI (1), and globbed OpenCode JSONL that does not exist while OpenCode keeps 523 founder prompts in one SQLite file (idp#8086, measured 2026-11-30)",
+        "the installed collector cannot start at all on a runtime without governance/optimus.py, so the ledger looked stable because nothing was collected (DBG-031)"
+      ],
+      "gap": "the one transcript store had no per-source coverage report, so an unread surface and an empty one looked the same: zero rows and no error",
+      "compensating_action": "platform/estate/bin/founder-prompt-collector reads every local harness home, names each malformed record, and `coverage` reports per source files declared, scanned, UNKNOWN and rows; an unread surface is a number, not a silence",
+      "falsifier": "tests/test_founder_prompt_collector_surfaces.py builds the real on-disk shape of each surface; --optimus reads 5 on the installed collector, 1 without the OpenCode reader and 0 on the fixed one",
+      "owner": "claude-opus-f177f831",
+      "surfaces": [
+        "founder-prompts",
+        "transcripts",
+        "instruction-ledger"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }
