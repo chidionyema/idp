@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import importlib.machinery
 import importlib.util
 import io
@@ -51,6 +52,56 @@ from .engine import (
 from .ferrari import assess as ferrari_assess, format_fixes, source_assess
 
 STATE_REF = "refs/greenlane/state"
+# The state ref is the queue's single source of truth, and git authorship is free text: any holder
+# of a repo-write token can rewrite it. Measured 2026-12-01 (idp#8933): commit 33833792, one agent
+# API call, reordered the queue and nothing refused it. The seal binds every state to a key that
+# only the trusted-main queue job holds (environment secret GREENLANE_STATE_KEY). With the key
+# present, a state without a valid seal is refused and the tick dies visibly -- the queue never
+# acts on it. Without the key the engine runs unsealed, exactly as before, until the workflow
+# wires the key in; the key's arrival is the moment enforcement starts.
+STATE_SEAL_KEY_ENV = "GREENLANE_STATE_KEY"
+STATE_SEAL_BOOTSTRAP_ENV = "GREENLANE_STATE_BOOTSTRAP"
+STATE_SEAL_TRAILER = "Greenlane-State-Seal"
+_STATE_SEAL_RE = re.compile(r"^Greenlane-State-Seal: ([0-9a-f]{64})$", re.M)
+
+
+def state_seal(key: str, text: str) -> str:
+    """HMAC-SHA256 of the state text as git returns it (stripped), under the queue's key."""
+    return hmac.new(
+        key.encode(), b"greenlane-state-v1\n" + text.strip().encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def state_message(key: str, text: str) -> str:
+    """The commit message a state is saved with: sealed when the key is present."""
+    if not key:
+        return "greenlane state"
+    return f"greenlane state\n\n{STATE_SEAL_TRAILER}: {state_seal(key, text)}"
+
+
+def state_refusal(key: str, text: str, message: str, head: str, bootstrap: str) -> str:
+    """Why the queue must not act on this state ("" when it may).
+
+    Unknown is refused: with the key present, no seal and a wrong seal are both refusals. The
+    single exception is the one-time bootstrap: the founder names the exact unsealed head sha
+    (workflow_dispatch input), and only that head is admitted; the next save seals it.
+    """
+    if not key:
+        return ""
+    found = _STATE_SEAL_RE.search(message or "")
+    if found is None:
+        if bootstrap and head and bootstrap == head:
+            return ""
+        return (
+            f"FM:greenlane.state-unsealed {head[:12]} carries no {STATE_SEAL_TRAILER}"
+        )
+    if not hmac.compare_digest(found.group(1), state_seal(key, text)):
+        return (
+            f"FM:greenlane.state-forged {head[:12]} seal does not match its state.json"
+        )
+    return ""
+
+
 # The capability witness is derived from the tree (`bin/capability-index emit`) and the
 # offline-gate's registry rung needs it byte-identical to what the tree emits. It used to be
 # regenerated only on pull requests (registry-snapshot.yml), and a lane has no pull request until
@@ -688,12 +739,29 @@ class GitHubBackend:
         if not text:
             # FM:greenlane.state-ref-absent-locally-or-empty
             raise RuntimeError(f"{STATE_REF} exists but carries no state.json")
+        # idp#8933: never act on a state the queue did not seal itself.
+        why = state_refusal(
+            os.environ.get(STATE_SEAL_KEY_ENV, ""),
+            text,
+            self.git("log", "-1", "--format=%B", STATE_REF, check=False),
+            self.git("rev-parse", STATE_REF, check=False),
+            os.environ.get(STATE_SEAL_BOOTSTRAP_ENV, ""),
+        )
+        if why:
+            # FM:greenlane.state-unsealed / FM:greenlane.state-forged
+            raise RuntimeError(why)
         return text
 
     def save_state_text(self, text: str) -> None:
         blob = _run("git", "hash-object", "-w", "--stdin", input=text)
         tree = _run("git", "mktree", input=f"100644 blob {blob}\tstate.json\n")
-        commit = _run("git", "commit-tree", tree, "-m", "greenlane state")
+        commit = _run(
+            "git",
+            "commit-tree",
+            tree,
+            "-m",
+            state_message(os.environ.get(STATE_SEAL_KEY_ENV, ""), text),
+        )
         self.git("update-ref", STATE_REF, commit)
         # Compare-and-swap, not a blind force push: fail if origin moved since load_state_text()
         # captured the lease. An empty lease means the ref must not exist yet (first tick).
