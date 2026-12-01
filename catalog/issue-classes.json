@@ -750,6 +750,25 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "proprietary-research-in-public-repo",
+      "first_seen": "2026-12-01",
+      "instances": [
+        "PR #8939 (opened as the founder's account, 2026-12-01T02:24Z) committed docs/research/ESSENCE_EXTRACTION.md (9b199c39e9, the bidirectional extraction algorithm) and BIBLIUS_CORPUS.md (de45ca7cca) to a branch of the public repository chidionyema/idp"
+      ],
+      "gap": "nothing classified research material, docs-only changes select no test, so proprietary methodology could reach a public branch and main unchecked",
+      "compensating_action": "catalog/ip-classification.json default-deny manifest; bin/idp-ci rung `ip` (not path-scoped) refuses any docs/research file not classified public and the withheld Biblius files; the machinery belongs in a private, access-controlled research repository",
+      "falsifier": "tests/test_ip_classification.py: unclassified refused, non-public class refused, the two withheld files refused; the rung FAILs with ESSENCE_EXTRACTION.md present",
+      "owner": "governance",
+      "surfaces": [
+        "research",
+        "ci"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-12-01"
+      ]
     }
   ]
 }

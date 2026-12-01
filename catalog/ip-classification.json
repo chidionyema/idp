@@ -1,0 +1,106 @@
+{
+  "what": "Intellectual-property classification for every research file in this repository (founder, 2026-12-01: publish the philosophy, protect the machinery, commercialise the discoveries). chidionyema/idp is PUBLIC: only class `public` may live here. tests/test_ip_classification.py refuses any docs/research file that is not listed here as public, and any listed file whose class is not public. Default deny: a new research file cannot land until it is classified.",
+  "repository_visibility": "public",
+  "classes": {
+    "public": "may be disclosed; the research philosophy and work already published",
+    "internal": "curated internal knowledge assets (the Biblius Corpus): private repository only",
+    "proprietary": "methodology and structural assets (the bidirectional extraction algorithm, its heuristics, scoring, multidimensional mappings, knowledge graphs, the essence library): private, access-controlled repository only",
+    "confidential": "experimental findings, datasets, commercial discoveries and inventions (IP-protection candidates): private, access-controlled repository only"
+  },
+  "files": {
+    "docs/research/2026-09-22-voice-edge-compute-research.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-02-complete-automated-verification.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-23-arxiv-cinematic-agent-harvest.json": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-23-cinematic-agent-interface-research.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-23-claims-carry-their-checker.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-constrained-formats-harvest.json": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-constrained-formats-oss.json": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-constrained-formats-research.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-constrained-formats-surfaces-harvest.json": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-constrained-formats-surfaces.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-constrained-formats-surfaces.queries.txt": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-constrained-formats.baseline.json": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-constrained-formats.queries.txt": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-elite-shop-crosswalk.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-greenlane-agent-scale-merge-lessons.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-25-virtual-world-vs-realtime-film.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-26-machine-first-harvest.json": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/2026-10-26-machine-first-research.md": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/nsvee_all_in_one.py": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/nsvee_integration_gate.py": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    },
+    "docs/research/nsvee_refutation.py": {
+      "class": "public",
+      "note": "on public main before 2026-12-01"
+    }
+  },
+  "withheld": {
+    "docs/research/ESSENCE_EXTRACTION.md": {
+      "class": "proprietary",
+      "note": "bidirectional essence extraction algorithm; disclosed on the public branch founder/biblius-corpus-primus at 9b199c39e9 (PR #8939); never on main"
+    },
+    "docs/research/BIBLIUS_CORPUS.md": {
+      "class": "internal",
+      "note": "Biblius Corpus directive, research order and bibliography; disclosed on the public branch founder/biblius-corpus-primus at de45ca7cca (PR #8939); never on main"
+    }
+  }
+}

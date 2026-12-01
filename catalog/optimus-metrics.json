@@ -756,6 +756,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "ip.research_files_not_public",
+      "measure": [
+        "python3",
+        "tests/test_ip_classification.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "Research files in this public repository not classified public in catalog/ip-classification.json, or withheld as internal/proprietary/confidential (founder 2026-12-01: publish the philosophy, protect the machinery). 0 on main 064bf0a04 with the 21 existing files classified; 2 on PR #8939's branch (BIBLIUS_CORPUS.md internal, ESSENCE_EXTRACTION.md proprietary)."
     }
   ]
 }

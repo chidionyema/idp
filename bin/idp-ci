@@ -804,6 +804,20 @@ else
   fail=1
 fi
 
+# 1c.7 intellectual property stays out of this public repository (founder, 2026-12-01: "publish the
+#      philosophy, protect the machinery, commercialise the discoveries"). NOT path-scoped: a docs/
+#      change is "trivial" to idp-tests-for and selects no test, which is exactly the change that
+#      discloses research. Every push proves each docs/research file is classified public in
+#      catalog/ip-classification.json, and that the withheld Biblius files (PR #8939) are absent.
+ipc=$("$MPY" -m pytest -q -p no:cacheprovider "$IDP/tests/test_ip_classification.py" 2>&1); ipc_rc=$?
+if [ "$ipc_rc" -eq 0 ]; then
+  say "ok    ip       $(printf '%s' "$ipc" | grep -oE '[0-9]+ passed' | head -1) -- only public research lives in this public repository"
+else
+  say "FAIL  ip       tests/test_ip_classification.py (rc=$ipc_rc): classify the file public in catalog/ip-classification.json or move it to the private research repository"
+  printf '%s\n' "$ipc" | tail -20 | sed 's/^/      /'
+  fail=1
+fi
+
 # 1c.4 legion: the Legion cloud workers' run-and-submit path (idp#8283). The agent-sandbox
 #      falsifiers lived in tests/ but no rung ran them, so they rotted red on main (6 failing on
 #      2026-11-19, among them the submit-lane commit refused by bin/language-gate) while every
