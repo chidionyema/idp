@@ -62,8 +62,12 @@ jobs:
         # five of the selected files import it at module level, so they died in collection --
         # 52 collection errors in 1.75s, every one of them an environment gap, not a defect
         # in the lane. requirements-dev.txt carries the repo's pytest pin (>=8.0,<9.2) too.
+        # ruff: ci.yml's offline-gate gets it from bin/idp-ci (ruff==0.15.18). This job never
+        # installed it, so every lane that selects tests/test_lane_push_api.py or
+        # tests/test_lane_preflight.py went red on the environment, not the lane: run 46465979817
+        # (#8905), "35 failed", every one "ruff is not installed".
         run: >-
-          pip install -q -r sovereign/requirements-dev.txt "pytest-xdist==3.6.1"
+          pip install -q -r sovereign/requirements-dev.txt "pytest-xdist==3.6.1" ruff==0.15.18
       - name: the tests this lane's diff selects
         id: selected
         env:

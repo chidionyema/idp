@@ -750,6 +750,24 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "lane-tests-hang-unnamed",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "lane 8888 lane-tests cancelled at 25 min, 15% printed at 14:48:16Z and nothing after (idp#8821)",
+        "lane/registry-repos-plane-8907 run 46506191687 cancelled at 25 min",
+        "lane/law0-admission-policy-8925 runs 46538842459 and 46542255948 cancelled at 25 min, progress stopped at 24%; the same lane finished in 2 min without catalog/estate-capability-registry.json in its diff (run 46538300289)"
+      ],
+      "gap": "the per-test timeout plugin was installed in lane-tests but no bound was set, so one hung test consumed the whole job, the check showed cancelled, and Greenlane never judged the lane",
+      "compensating_action": "pyproject.toml sets timeout = 300 so a hung test fails by name with its stack inside the job, and tests/test_lane_tests_timeout_bound.py reads that bound",
+      "falsifier": "tests/test_lane_tests_timeout_bound.py: a pyproject.toml with no bound, a zero bound, an unreadable bound or a bound over 600 s reads as unbounded; --optimus prints 1 against main before the lane and 0 after",
+      "owner": "claude-opus-f177f831",
+      "surfaces": [
+        "lane-tests",
+        "pytest"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

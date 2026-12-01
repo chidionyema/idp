@@ -756,6 +756,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "ci.lane_tests_unbounded_hang",
+      "measure": [
+        "python3",
+        "tests/test_lane_tests_timeout_bound.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "idp-ci",
+      "description": "1 when pyproject.toml sets no per-test timeout (or one longer than 600 s), so a hung test cancels the 25-minute lane-tests job unnamed and the lane gets no verdict (idp#8905, #8821, #8904)"
     }
   ]
 }

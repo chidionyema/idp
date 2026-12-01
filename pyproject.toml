@@ -33,3 +33,10 @@ typeCheckingMode = "basic"
 # Parallelism stays opt-in: `-n auto` here made every pytest call in an environment
 # without pytest-xdist die with "unrecognized arguments: -n" (measured 2026-11-06 in CI).
 addopts = "--ignore=tests/browser"
+# #8821: a hung test fails BY NAME at this bound instead of eating the 25-minute lane-tests job.
+# Part A (b7de69c8c) installed pytest-timeout but set no bound, so the plugin never fired: lane 8888
+# (2026-11-30) printed 15% at 14:48:16 and nothing more until the job was cancelled at 15:12:18,
+# with no failing test named. 300 s is above the slowest test measured (189.3 s, a cold cargo build
+# of the engine workspace on an overloaded laptop; 49 tests took 19.19 s on the CI runner) and leaves
+# room for several hangs inside 25 minutes, each reported as a red with its stack.
+timeout = 300
