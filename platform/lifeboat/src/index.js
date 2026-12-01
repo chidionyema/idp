@@ -40,6 +40,7 @@
 import { handleSeal, SEAL_OPTIONS } from "./seal.js";
 import { HOMES, ORIGIN_TIMEOUT_MS, keyMatches, think } from "./homes.js";
 import { DRIVE_PATH, INTAKE_PATH, handleIngest } from "./aistudio.js";
+import { NOTIFY_PATH, REPLIES_PATH, handleNotify, handleReplies } from "./replies.js";
 
 function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -187,6 +188,10 @@ export default {
         macbook: Boolean(env.MACBOOK_WEBHOOK_URL),
         door: Boolean(env.TELEGRAM_WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN),
         ingest: Boolean(env.AI_STUDIO_INGEST_SECRET),
+        // The founder's reply door (idp#8914): the notification bot, his chat and the spine.
+        replies: Boolean(
+          env.NOTIFY_BOT_TOKEN && env.NOTIFY_CHAT_ID && env.LIVE_STATE_INGEST_TOKEN && env.LIVE_STATE_READ_TOKEN,
+        ),
       });
     }
 
@@ -203,6 +208,14 @@ export default {
       // one has to survive being forwarded to two homes in turn.
       const rawBody = await request.text();
       return handleTelegram(request, env, rawBody);
+    }
+
+    // The founder's replies to agent notifications (idp#8914). Not Otto's door: another bot.
+    if (url.pathname === NOTIFY_PATH && request.method === "POST") {
+      return handleNotify(request, env, await request.text());
+    }
+    if (url.pathname === REPLIES_PATH && request.method === "GET") {
+      return handleReplies(request, env);
     }
 
     // I-8096-REV2: the two zero-click capture channels. They authenticate with their own

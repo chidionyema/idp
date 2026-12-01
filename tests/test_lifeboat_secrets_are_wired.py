@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXEMPT = {
     "AI",
     "GENESIS_REALTIME_URL",
+    "LIVE_STATE_URL",  # the spine's public endpoint, defaulted in replies.js
     "MACBOOK_WEBHOOK_URL",
     "OMNIFLOW_RELAY_URL",
     "ORIGIN_WEBHOOK_URL",
@@ -39,7 +40,14 @@ def _read_env_names() -> set[str]:
 
 def _wired_names() -> set[str]:
     text = (ROOT / "bin/idp-otto-homes").read_text(encoding="utf-8")
-    return set(re.findall(r"^\s+\(\"([A-Z][A-Z0-9_]+)\", \[", text, re.M))
+    names = set(re.findall(r"^\s+\(\"([A-Z][A-Z0-9_]+)\", \[", text, re.M))
+    # The founder's reply door (idp#8914) is wired from the workflow's environment, not the
+    # vault, so its names live in the `replies = {...}` block of deploy(). Read that block by
+    # name: a secret the lifeboat reads and neither list sets still fails this test.
+    block = re.search(r"^\s+replies = \{(.*?)^\s+\}", text, re.M | re.S)
+    if block:
+        names.update(re.findall(r"\"([A-Z][A-Z0-9_]+)\":", block.group(1)))
+    return names
 
 
 def test_every_secret_the_lifeboat_reads_is_wired() -> None:

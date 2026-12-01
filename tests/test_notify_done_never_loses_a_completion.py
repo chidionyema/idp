@@ -31,6 +31,9 @@ SCRIPT = Path(
 )
 TOKEN = "123456:TEST-token-never-printed"  # noqa: S105 - a fixture token, never a credential
 SECRET = "sk-" + "A" * 24
+REPLY_HINT = "\n\n↩ Reply to this message to answer the agent.\nref: "
+# platform/lifeboat/src/replies.js REF_RE, the reader of the footer: the two must agree.
+EDGE_REF_RE = r"(?:^|\n)ref: ([A-Za-z0-9][A-Za-z0-9._:/-]{2,119})\s*$"
 
 
 class FakeTelegram:
@@ -39,6 +42,7 @@ class FakeTelegram:
     def __init__(self, script: list[int] | None = None) -> None:
         self.script = list(script or [])
         self.received: list[str] = []
+        self.refs: list[str] = []
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -52,7 +56,10 @@ class FakeTelegram:
                 if code == 200:
                     from urllib.parse import parse_qs
 
-                    owner.received.append(parse_qs(body)["text"][0])
+                    text = parse_qs(body)["text"][0]
+                    body_text, _, ref = text.partition(REPLY_HINT)
+                    owner.received.append(body_text)
+                    owner.refs.append(ref)
                     payload = {"ok": True}
                 elif code == 429:
                     payload = {"ok": False, "parameters": {"retry_after": 1}}
@@ -200,6 +207,44 @@ def test_a_long_outbox_cannot_hold_the_turn_past_its_budget(tmp_path):
     proc = run(home, down, "--key", "k9", "--text", "one more", budget="4")
     assert time.monotonic() - start < 8, "one probe per call, not one per queued entry"
     assert proc.returncode == 0 and len(outbox(home)) == 6
+
+
+def test_every_message_carries_a_ref_the_edge_door_can_read(tmp_path):
+    import re
+
+    home = _home(tmp_path)
+    tg = FakeTelegram()
+    try:
+        run(
+            home,
+            tg.url,
+            "--key",
+            "claude|9f1c2d3e-aaaa-bbbb|turn 7",
+            "--text",
+            "need a yes",
+        )
+    finally:
+        tg.close()
+    assert tg.received == ["need a yes"]
+    assert tg.refs == ["claude:9f1c2d3e-aaaa-bbbb:turn:7"]
+    full = "need a yes" + REPLY_HINT + tg.refs[0]
+    assert re.search(EDGE_REF_RE, full).group(1) == tg.refs[0]
+
+
+def test_a_long_message_carries_the_ref_on_every_chunk(tmp_path):
+    home = _home(tmp_path)
+    tg = FakeTelegram()
+    try:
+        run(home, tg.url, "--key", "k-long", "--text", "x" * 9000)
+    finally:
+        tg.close()
+    assert len(tg.refs) == 3 and set(tg.refs) == {"k-long"}
+    assert "".join(tg.received) == "x" * 9000
+
+
+def test_the_edge_reads_the_ref_from_the_same_regex(tmp_path):
+    js = (ROOT / "platform/lifeboat/src/replies.js").read_text()
+    assert EDGE_REF_RE in js, "the notifier footer and the edge REF_RE drifted apart"
 
 
 def test_runtime_sync_installs_it_from_main():

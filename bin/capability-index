@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
 import hashlib
 import hmac
 import json
@@ -93,6 +94,7 @@ KINDS = (
     "model",
     "dataset",
     "workflow",
+    "repo",
 )
 STATES = ("operating", "degraded", "frozen", "declared")
 COST_CLASSES = ("free", "cheap", "metered", "expensive")
@@ -104,6 +106,7 @@ WRITER_PLANES = {
     "intents": ("estate",),
     "cluster": ("cluster",),
     "mac": ("mac",),
+    "repos": ("repos",),
 }
 DEFAULT_WINDOW_S = 30 * 86400
 # T-7 (ADR 0044): the decision mode of an action. `machine` -- a deterministic program decides.
@@ -1024,6 +1027,14 @@ class Context:
         return self.home / ".estate" / "state" / "inventory.json"
 
     @property
+    def repos_listing(self) -> Path:
+        """The owner's repository listing the GitHub Actions sweep writes (`repos --out`)."""
+        override = os.environ.get("ESTATE_REPOS_LISTING")
+        if override:
+            return Path(override)
+        return self.home / ".estate" / "state" / "repos-listing.json"
+
+    @property
     def harness_dir(self) -> Path:
         return self.home / ".estate" / "harness"
 
@@ -1773,6 +1784,163 @@ def build_mac(ctx: Context):
     return out
 
 
+MANIFEST_NAMES = ("capability.yaml", "capability.yml")
+
+
+def build_repos(ctx: Context, listing=None):
+    """Writer `repos`, plane `repos`: one record per repository the owner has.
+
+    The registry was idp-only: 1 of 88 repos, so a new repository appeared nowhere until
+    someone wrote it a writer (idp#8907). This plane is driven by the owner's listing, not
+    by a list of repos kept here, so a new repo appears on the next sweep with no per-repo
+    setup.
+
+    A repo with no capability manifest is published `declared` and BLIND on `manifest`,
+    never dropped: a missing manifest is a finding against the repo, not a gap in the view.
+    No record here carries a receipt, because a listing proves a repo exists, not that it
+    works; so none is ever `operating`.
+    """
+    if listing is None:
+        path = ctx.repos_listing
+        if not path.exists():
+            ctx.warnings.append(
+                "repos: {} is missing; the repos plane is BLIND".format(path)
+            )
+            return []
+        listing = read_json(path)
+        ctx.sources.append(str(path))
+    if isinstance(listing, dict):
+        listing = listing.get("repos")
+    if not isinstance(listing, list):
+        ctx.errors.append("repos: the listing is not a list of repositories")
+        return []
+    out = []
+    for row in listing:
+        if not isinstance(row, dict) or not row.get("name"):
+            ctx.warnings.append("repos: a listing row has no name and was skipped")
+            continue
+        name = str(row["name"])
+        files = [str(f) for f in (row.get("files") or [])]
+        has_manifest = any(f in MANIFEST_NAMES for f in files)
+        workflows = [str(w) for w in (row.get("workflows") or [])]
+        archived = bool(row.get("archived"))
+        owner = str(row.get("codeowner") or "unowned")
+        blind = []
+        if not has_manifest:
+            blind.append("manifest")
+        if owner == "unowned":
+            blind.append("owner")
+        record = make_record(
+            "cap:repo/{}".format(name),
+            "repo",
+            "repository {}: {} workflow(s), {}".format(
+                name,
+                len(workflows),
+                "capability manifest present"
+                if has_manifest
+                else "no capability manifest (BLIND)",
+            ),
+            "repos",
+            owner,
+            "repos",
+            "github api: owner repository listing",
+            inputs=["git"],
+            outputs=["repository"],
+            errors=["no capability manifest"] if not has_manifest else [],
+            cost_class="free",
+            latency_class="batch",
+            path=str(row.get("full_name") or name),
+            blind=blind,
+        )
+        record["home"] = str(row.get("default_branch") or "")
+        record["last_change"] = row.get("pushed_at")
+        # Lifecycle is observed, never decided here: a repo outside the lanes is only
+        # suspended until it is determined; nothing is archived by this plane.
+        record["lifecycle"] = "archived" if archived else "active"
+        record["workflows"] = workflows
+        record["private"] = bool(row.get("private"))
+        record["has_manifest"] = has_manifest
+        out.append(record)
+    return out
+
+
+def _gh_lines(args, run=None):
+    """`gh api` output, one JSON value per line, or [] when the endpoint has nothing."""
+    run = run or subprocess.run
+    done = run(
+        ["gh", "api"] + list(args),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if done.returncode != 0:
+        return []
+    rows = []
+    for line in done.stdout.splitlines():
+        line = line.strip()
+        if line:
+            rows.append(json.loads(line))
+    return rows
+
+
+def fetch_owner_listing(owner, run=None):
+    """The listing `build_repos` reads, from the GitHub API. Runs in the sweep, on Actions.
+
+    A token that cannot see private repos lists fewer of them; the sweep must carry the
+    estate GitHub App token for the whole owner. A repo whose contents cannot be read is
+    still listed (empty files), so it appears as BLIND and never disappears.
+    """
+    rows = _gh_lines(
+        [
+            "--paginate",
+            "/users/{}/repos?per_page=100&type=owner".format(owner),
+            "--jq",
+            ".[] | {name, full_name, default_branch, pushed_at, archived, private}",
+        ],
+        run,
+    )
+    repos = []
+    for row in rows:
+        full = row["full_name"]
+        files = [
+            f
+            for f in _gh_lines(["/repos/{}/contents".format(full), "--jq", ".[].name"], run)
+        ]
+        workflows = _gh_lines(
+            ["/repos/{}/contents/.github/workflows".format(full), "--jq", ".[].name"], run
+        )
+        codeowner = ""
+        for where in ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"):
+            if where.split("/")[-1] not in files and where != ".github/CODEOWNERS":
+                continue
+            text = _gh_lines(
+                [
+                    "/repos/{}/contents/{}".format(full, where),
+                    "--jq",
+                    ".content",
+                ],
+                run,
+            )
+            if text:
+                try:
+                    body = base64.b64decode(text[0]).decode("utf-8", "replace")
+                except (ValueError, TypeError):
+                    continue
+                for line in body.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 2 and not parts[0].startswith("#"):
+                        codeowner = parts[1]
+                        break
+            if codeowner:
+                break
+        row["files"] = files
+        row["workflows"] = workflows
+        row["codeowner"] = codeowner
+        repos.append(row)
+    return {"owner": owner, "repos": repos}
+
+
 def _merge(records):
     """One record per capability.
 
@@ -1828,6 +1996,7 @@ def census(ctx: Context, live: bool = True):
         records.extend(installed)
         records.extend(build_agents(ctx, live=True))
         records.extend(build_mac(ctx))
+        records.extend(build_repos(ctx))
     merged, issues = _merge(records)
     issues["duplicate_ids"] = sorted(
         set(repo_issues["duplicate_ids"]) | set(issues["duplicate_ids"])
@@ -3691,6 +3860,24 @@ def main(argv=None) -> int:
     p_emit.add_argument("--write", action="store_true")
     p_emit.add_argument("--out", default=str(SNAPSHOT_PATH))
 
+    p_repos = sub.add_parser(
+        "repos",
+        help="the owner's repositories as registry records (the sweep writes the listing)",
+    )
+    p_repos.add_argument("--owner", default="")
+    p_repos.add_argument(
+        "--out", default="", help="fetch the owner's listing from GitHub and write it here"
+    )
+    p_repos.add_argument(
+        "--listing", default="", help="read this listing instead of the default path"
+    )
+    p_repos.add_argument("--json", action="store_true")
+    p_repos.add_argument(
+        "--optimus",
+        action="store_true",
+        help="print the Optimus reading this plane owns (catalog/optimus-metrics.json)",
+    )
+
     p_map = sub.add_parser(
         "map",
         help="everything the estate has in one pass, and where capabilities conflict",
@@ -3826,6 +4013,43 @@ def main(argv=None) -> int:
         result = reconcile(store, records.keys())
         print(json.dumps(result, indent=2))
         return 0
+
+    if args.cmd == "repos":
+        if args.out:
+            if not args.owner:
+                print("repos --out needs --owner", file=sys.stderr)
+                return 2
+            listing = fetch_owner_listing(args.owner)
+            if not listing["repos"]:
+                print(
+                    "repos: the API returned no repositories for {}; the listing is not written".format(
+                        args.owner
+                    ),
+                    file=sys.stderr,
+                )
+                return 1
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(listing, indent=2, sort_keys=True) + "\n")
+            print("listing written: {} ({} repos)".format(out, len(listing["repos"])))
+            return 0
+        listing = read_json(Path(args.listing)) if args.listing else None
+        records = build_repos(ctx, listing)
+        if args.optimus:
+            if not records:
+                print("repos: no listing, the reading is BLIND", file=sys.stderr)
+                return 1
+            blind = sum(1 for r in records if "manifest" in r.get("blind", []))
+            print("optimus.registry.repos_blind_on_manifest={}".format(blind))
+            return 0
+        for warning in ctx.warnings:
+            print("warning: {}".format(warning), file=sys.stderr)
+        if args.json:
+            print(json.dumps(sorted(records, key=lambda r: r["id"]), indent=2, default=str))
+        else:
+            blind = sum(1 for r in records if "manifest" in r.get("blind", []))
+            print("{} repo record(s), {} BLIND on manifest".format(len(records), blind))
+        return 0 if records else 1
 
     if args.cmd == "emit":
         snap = snapshot(ctx)
