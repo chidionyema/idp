@@ -406,6 +406,16 @@ def tg(token: str, method: str, body: dict | None = None) -> dict:
         return json.load(e)
 
 
+def edge_get_json(url: str) -> dict:
+    """GET a JSON answer from the edge, naming ourselves. Cloudflare answers Python's default
+    User-Agent with HTTP 403 "error code: 1010" (measured 2026-12-01: run 46611966897 failed
+    register-notify on lifeboat-llm /health, which answered 200 with replies:true to curl the same
+    minute), so a bare urlopen reads a live door as dead. See the comment in probe()."""
+    req = urllib.request.Request(url, headers={"user-agent": "idp-otto-homes/1 (+bin/idp-otto-homes)"})
+    with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 - fixed https host
+        return json.load(resp)
+
+
 def register_notify() -> int:
     """Point the notification bot's webhook at the edge reply door (idp#8914; founder's yes in
     chat, 2026-11-30: "Yes, edge webhook"). This is the notification bot, not Otto's bot: Otto's
@@ -415,8 +425,7 @@ def register_notify() -> int:
     if not token:
         sys.exit("BLIND   no NOTIFY_TELEGRAM_BOT_TOKEN handed to this step")
     url = f"https://lifeboat-llm.{zone()}/webhook/notify"
-    health = urllib.request.urlopen(f"https://lifeboat-llm.{zone()}/health", timeout=15)
-    if not json.load(health).get("replies"):
+    if not edge_get_json(f"https://lifeboat-llm.{zone()}/health").get("replies"):
         sys.exit("FAIL    the edge door is not wired (health replies=false); deploy first, register after")
     me = tg(token, "getMe").get("result", {}).get("username", "?")
     out = tg(token, "setWebhook", {"url": url, "secret_token": notify_secret(token),

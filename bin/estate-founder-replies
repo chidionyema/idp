@@ -86,7 +86,13 @@ def bearer(bot_token: str) -> str:
 def fetch(base: str, token: str, after: int) -> list[dict]:
     req = urllib.request.Request(  # noqa: S310 - https edge, or a test override
         f"{base}/replies?after={after}",
-        headers={"authorization": f"Bearer {bearer(token)}"},
+        # A plain agent string, not Python's default: Cloudflare answers that with HTTP 403
+        # "error code: 1010" (measured 2026-12-01 on the edge door's /health), which would read as
+        # "the edge refused the founder's replies" while the door answered every other client.
+        headers={
+            "authorization": f"Bearer {bearer(token)}",
+            "user-agent": "estate-founder-replies/1 (+bin/estate-founder-replies)",
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
