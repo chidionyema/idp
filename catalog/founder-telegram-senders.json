@@ -7,6 +7,7 @@
     ".github/workflows/ping.yml",
     "bin/estate-fleet-telegram",
     "bin/estate-founder",
+    "bin/estate-notify-done",
     "bin/idp-ns-fence-gen",
     "bin/pin-open",
     "factory/surfaces/telegram.py",
@@ -29,5 +30,24 @@
     "tests/test_the_jit_broker_cannot_be_talked_into_standing_access.py",
     "web/lib/contact.ts",
     "web/tests/contact.test.ts"
-  ]
+  ],
+  "rulings": [
+    {
+      "file": "bin/estate-notify-done",
+      "date": "2026-11-30",
+      "ruling": "founder: allowed as a sender only because every message it sends first passes bin/estate-founder-gate (kind DONE, Proof line required); refused messages are kept, never sent (idp#7771)"
+    },
+    {
+      "file": "*",
+      "date": "2026-11-30",
+      "ruling": "founder rule 6: every other sender passes bin/estate-founder-gate; the five above are replies, the approval tap itself, or customer enquiries (idp#7771)"
+    }
+  ],
+  "not_agent_messages": {
+    "factory/surfaces/telegram.py": "replies inside a conversation the founder started (order chat_id); answering him is not an agent contacting him",
+    "sovereign/otto/decision.py": "Otto's replies to the founder's own messages",
+    "platform/lifeboat/src/index.js": "the bot webhook answering the founder's own commands",
+    "platform/jit/broker/telegram.py": "the one-tap approval itself (inline buttons): the only contact rule 6 allows by design",
+    "web/lib/contact.ts": "a customer's enquiry relayed to the founder; no agent is speaking"
+  }
 }

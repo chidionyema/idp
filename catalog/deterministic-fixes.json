@@ -1,0 +1,36 @@
+{
+ "why": "idp#7771, founder 2026-11-30: an agent hand-ran ruff and hand-regenerated two committed files to get a lane through its gates. Work a machine can do deterministically is the machine's: a gate that can compute the fix applies it (commit-time, bin/idp-ci --fix) instead of printing it for an agent. This file is the one list of such fixes; tests/test_deterministic_work_is_done_by_the_machine.py holds it true.",
+ "tools": {
+  "ruff": {
+   "pin_source": "greenlane/ferrari.py TRUSTED_RUFF_VERSION",
+   "release": "https://github.com/astral-sh/ruff/releases/download/{version}/ruff-{triple}.tar.gz",
+   "checksum": "the release's own .sha256 asset; a mismatch is refused, never installed",
+   "provisioner": "bin/estate-tool ruff"
+  }
+ },
+ "format": [
+  {
+   "id": "python-format",
+   "applies_to": "*.py",
+   "fixer": "ruff format; ruff check --fix (pinned ruff from bin/estate-tool)"
+  }
+ ],
+ "derived": [
+  {
+   "id": "capability-registry",
+   "path": "catalog/estate-capability-registry.json",
+   "generator": "python3 bin/capability-index emit --write",
+   "triggers": ["catalog/", "platform/estate/intents/", "bin/", ".github/workflows/"]
+  },
+  {
+   "id": "clocks",
+   "path": "docs/scheduling/CLOCKS.md",
+   "generator": "python3 bin/estate-clocks",
+   "triggers": ["scheduler/schedule.yml", "platform/", ".github/workflows/"]
+  }
+ ],
+ "print_the_fix_ceiling": {
+  "why": "Measured 2026-11-30 at 7a7e097: 67 refusal lines in bin/, .githooks/, greenlane/ and platform/estate/gates/ print a command for the agent to run (`fix: ruff format <files>`, `run bin/estate-clocks`). Each is either a deterministic fix the gate should apply (register it above and delete the message) or a judgment step. The count may only fall: a new gate ships with its fixer, so no new class of hand-work enters.",
+  "count": 67
+ }
+}

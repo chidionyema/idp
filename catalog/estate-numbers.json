@@ -1,0 +1,154 @@
+{
+ "schema": "estate-numbers.v1",
+ "rule": "every number has a sensor and an owner; a null value carries its gap, and the count of nulls may only fall (tests/test_estate_numbers_ratchet.py)",
+ "numbers": [
+  {
+   "id": "repos_owned",
+   "value": 95,
+   "unit": "repositories",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "github-search:user:chidionyema (forks excluded)",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "repos_created_2026",
+   "value": 70,
+   "unit": "repositories",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "github-search:user:chidionyema created:2026",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "ai_studio_app_repos",
+   "value": 19,
+   "unit": "repositories",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "github-search:user:chidionyema ais- in:name",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "commits_default_branches_2026",
+   "value": 19166,
+   "unit": "commits",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "github-search:commits user:chidionyema committer-date:2026 minus repo:chidionyema/hermes-agent (upstream import)",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "commits_unmerged_branches_2026",
+   "value": 7099,
+   "unit": "commits",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "git log --all, idp + argon, deduplicated by sha, minus their default branches",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "pull_requests_opened",
+   "value": 9328,
+   "unit": "pull requests",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "github-search:user:chidionyema is:pr",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "pull_requests_merged",
+   "value": 7889,
+   "unit": "pull requests",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "github-search:user:chidionyema is:pr is:merged",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "agent_identities_signing_commits",
+   "value": 97,
+   "unit": "identities",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "git log --all --format=%(trailers:key=Agent) on idp",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "idp_text_lines",
+   "value": 4181366,
+   "unit": "lines",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "git ls-files | grep -c '' on idp main",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "idp_python_test_functions",
+   "value": 6889,
+   "unit": "functions",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "rg '^\\s*def test_' on idp main",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "idp_bdd_scenarios",
+   "value": 721,
+   "unit": "scenarios",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "rg '^\\s*Scenario' -g '*.feature' on idp main",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "telegram_bots_named",
+   "value": 3,
+   "unit": "bots",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "rg '@[a-z0-9_]+bot' on idp",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "founder_surfaces_named",
+   "value": 14,
+   "unit": "surfaces",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "founder statement (Telegram, Genesis cockpit, voice, Claude, ChatGPT/Codex, Gemini, AI Studio, Kimi, DeepSeek, Z.ai GLM, MiniMax, Pi, Cline, desktop console)",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "founder_instructions_one_conversation_2026_11_30",
+   "value": 21,
+   "unit": "instructions",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "count of founder turns, one Claude conversation, 00:00-09:38Z",
+   "owner": "claude-opus-argus"
+  },
+  {
+   "id": "founder_instructions_per_day_all_surfaces",
+   "value": null,
+   "unit": "instructions/day",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "bin/estate-session-recorder `instructions` per transcript",
+   "owner": "claude-opus-argus",
+   "gap": "Telegram, web chats and Argon's instruction ids leave nothing the estate reads; the recorder counts only transcripts on nodes it runs on"
+  },
+  {
+   "id": "agent_tokens_2026",
+   "value": null,
+   "unit": "tokens",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "bin/estate-session-recorder `total_tokens` per transcript",
+   "owner": "claude-opus-argus",
+   "gap": "transcripts sit on the Mac and in vendor consoles; until 2026-11-30 the recorder counted every Claude transcript as 0 tokens"
+  },
+  {
+   "id": "agent_tool_calls_2026",
+   "value": null,
+   "unit": "tool calls",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "bin/estate-session-recorder `tool_calls` per transcript",
+   "owner": "claude-opus-argus",
+   "gap": "same as agent_tokens_2026"
+  },
+  {
+   "id": "actions_runs_2026",
+   "value": null,
+   "unit": "workflow runs",
+   "measured_at": "2026-11-30T09:40:00Z",
+   "sensor": "GitHub Actions API via the estate App",
+   "owner": "claude-opus-argus",
+   "gap": "agent sessions are refused the Actions API; nothing records run counts into Optimus"
+  }
+ ]
+}

@@ -1,0 +1,169 @@
+{
+ "schema": "estate-agent-doors.v1",
+ "measured": "2026-11-30 at idp 064bf0a; converged 2026-11-30 (idp#7771)",
+ "rule": "every code path that writes agent work to a submit/ or lane/ ref is a registered door; the number of doors carrying their own copy of the admission rules may only fall (tests/test_agent_doors_are_registered.py)",
+ "doors": [
+  {
+   "id": "drive-outbox",
+   "transport": "Google Drive folder Meridian-Submit-Outbox (PACKET_*.json + artifacts)",
+   "files": [
+    "platform/meridian-core-engines/scripts/gemini-outbox-pull",
+    "platform/meridian-core-engines/crates/meridian-outbox-ingest/src/main.rs",
+    ".github/workflows/gemini-outbox-ingest.yml"
+   ],
+   "writes": "submit/gemini-<packet_id>",
+   "verifier": "meridian-outbox-ingest",
+   "own_rules": true,
+   "autonomous_trigger": ".github/workflows/gemini-outbox-ingest.yml",
+   "scope": "intake/ only",
+   "serves": "any web agent that can write to Google Drive (Gemini, ChatGPT, Claude)",
+   "repo": "chidionyema/idp"
+  },
+  {
+   "id": "aistudio-fence",
+   "transport": "Cloudflare edge worker (HTTPS POST)",
+   "files": [
+    "platform/lifeboat/src/aistudio-fence.js",
+    "platform/lifeboat/src/aistudio.js"
+   ],
+   "writes": "submit/web-<agent> (per-agent key in WEB_AGENT_KEYS_JSON); legacy secret: submit/aistudio-auto-intake",
+   "verifier": "aistudio-fence.js",
+   "own_rules": true,
+   "autonomous_trigger": null,
+   "scope": "src, tests, packages, platform, docs, bin, scripts (8 files, 96 KB)",
+   "serves": "any web agent holding its own key: DeepSeek, Z.ai, MiniMax, Kimi, Gemini, AI Studio, future vendors",
+   "repo": "chidionyema/idp"
+  },
+  {
+   "id": "web-agent-bridge",
+   "transport": "public release archive (zip) by URL",
+   "files": [
+    "bin/web_agent_bridge.py"
+   ],
+   "writes": "submit gate (claim-bound commit)",
+   "verifier": "web_agent_bridge.py",
+   "own_rules": true,
+   "autonomous_trigger": null,
+   "scope": "5 files, 256 KB each",
+   "serves": "web agents that can publish a release archive",
+   "repo": "chidionyema/idp"
+  },
+  {
+   "id": "lane-push-api",
+   "transport": "GitHub git-data API",
+   "files": [
+    "bin/lane-push-api"
+   ],
+   "writes": "submit/<name>",
+   "verifier": "lane-push-api (mirrors bin/lane-preflight)",
+   "own_rules": true,
+   "autonomous_trigger": null,
+   "scope": "any path the claim covers",
+   "serves": "agents holding a GitHub API connector (Kimi, MiniMax, Claude)",
+   "repo": "chidionyema/idp"
+  },
+  {
+   "id": "lane-submit",
+   "transport": "git push from a node",
+   "files": [
+    "platform/estate/intents/lane-submit.yaml",
+    ".githooks/pre-push",
+    "bin/lane-preflight"
+   ],
+   "writes": "submit/<name>",
+   "verifier": "bin/lane-preflight",
+   "own_rules": true,
+   "autonomous_trigger": null,
+   "scope": "any path the claim covers",
+   "serves": "CLI agents on a joined node (bin/estate-session)",
+   "repo": "chidionyema/idp"
+  },
+  {
+   "id": "machine-submit",
+   "transport": "git push from a node, after healing",
+   "files": [
+    "bin/idp-machine-submit"
+   ],
+   "writes": "submit/<name> via lane-submit",
+   "verifier": "bin/lane-preflight",
+   "own_rules": false,
+   "autonomous_trigger": null,
+   "scope": "as lane-submit",
+   "serves": "CLI agents on a joined node",
+   "repo": "chidionyema/idp"
+  },
+  {
+   "id": "diff-intake",
+   "transport": "workspace diff, pushed by the operator",
+   "files": [
+    "bin/diff-intake"
+   ],
+   "writes": "submit/diff-<name>",
+   "verifier": "policy/agent-diff-forbidden.txt",
+   "own_rules": true,
+   "autonomous_trigger": null,
+   "scope": "everything not forbidden",
+   "serves": "caged agents that never commit",
+   "repo": "chidionyema/idp"
+  },
+  {
+   "id": "aistudio-source-intake",
+   "transport": "GitHub Actions job pulling AI Studio source over OCI",
+   "files": [
+    ".github/workflows/genesis-aistudio-source-intake.yml"
+   ],
+   "writes": "lane/aistudio-io-import-probe-20261112 in chidionyema/argon (not idp)",
+   "verifier": "none of its own; Greenlane only",
+   "own_rules": false,
+   "autonomous_trigger": "push to its own file on main, or manual dispatch",
+   "scope": "AI Studio archive",
+   "serves": "AI Studio (private source)",
+   "repo": "chidionyema/argon"
+  }
+ ],
+ "not_doors": [
+  {
+   "file": ".github/workflows/submit-gate.yml",
+   "why": "THE convergence point: any submit/<name> push runs the pinned fast-gate in the cloud; green, the estate App pushes the same commit to lane/<name> for Greenlane; red, the run is posted to the claim issue"
+  },
+  {
+   "file": "greenlane/github.py",
+   "why": "the judge and merger every door feeds; it reads lanes, it is not an intake"
+  },
+  {
+   "file": "bin/claim-open",
+   "why": "fetches lane refs to check claim overlap; writes no agent work"
+  },
+  {
+   "file": "platform/github/oidc-trust.json",
+   "why": "trust configuration naming refs it never trusts"
+  },
+  {
+   "file": "catalog/estate-resources.json",
+   "why": "descriptive catalogue entry"
+  }
+ ],
+ "inbound": [
+  {
+   "id": "task-packet",
+   "what": "MERIDIAN-TASK-V1: read-only task hydration for untrusted web agents from public GitHub evidence",
+   "files": [
+    "platform/lifeboat/src/task-packet.js"
+   ]
+  }
+ ],
+ "convergence": {
+  "door": "submit/<name> -> .github/workflows/submit-gate.yml -> lane/<name> (estate App) -> Greenlane",
+  "doors_that_reach_it": [
+   "drive-outbox",
+   "aistudio-fence",
+   "web-agent-bridge",
+   "lane-push-api",
+   "lane-submit",
+   "machine-submit",
+   "diff-intake",
+   "standing-rules"
+  ],
+  "doors_that_bypass_it": []
+ }
+}
