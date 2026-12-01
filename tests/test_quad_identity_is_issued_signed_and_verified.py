@@ -191,3 +191,106 @@ def test_an_agent_asks_for_its_identity_over_the_rest_api_only():
     assert '"workflow",' not in body, (
         "gh workflow run needs GraphQL, which sandboxes cannot reach"
     )
+
+
+def test_the_commit_hook_signs_as_the_session_identity_last():
+    """idp#7771: signing is automatic and covers the final message (nothing may edit it after)."""
+    hook = (ROOT / ".githooks/commit-msg").read_text()
+    assert 'bin/quad" sign-message "$msg_file"' in hook
+    assert hook.rindex("sign-message") > hook.rindex("X-Idp-Signed"), "QUAD signs last"
+    tail = hook[hook.rindex("sign-message") :]
+    assert "exit 1" not in tail, (
+        "a signing failure leaves the commit unidentified; the door refuses it"
+    )
+
+
+def _resign(w, base: str) -> str:
+    return _run(
+        "python3",
+        str(QUAD),
+        "resign",
+        base,
+        "--key",
+        str(w["key"]),
+        "--cert",
+        str(w["cert"]),
+        cwd=w["repo"],
+    )
+
+
+def test_an_amend_or_rebase_is_forged_until_the_door_resigns_it(world):
+    """The low-effort path (amend, rebase onto a newer main) must still leave the node verified."""
+    repo = world["repo"]
+    base = _run("git", "rev-parse", "HEAD", cwd=repo).strip()
+    _commit(world, "one")
+    _commit(world, "two")
+    # amend: tree changes under the old signature
+    (repo / "g.txt").write_text("late\n")
+    _run("git", "add", "g.txt", cwd=repo)
+    _run("git", "commit", "-q", "--amend", "--no-edit", cwd=repo)
+    assert _verdict(world, "HEAD")["verdict"] == "forged"
+    # rebase: main moved; both commits get new parents
+    _run("git", "branch", "work", cwd=repo)
+    _run("git", "checkout", "-q", base, cwd=repo)
+    (repo / "m.txt").write_text("main moved\n")
+    _run("git", "add", "m.txt", cwd=repo)
+    _run("git", "commit", "-q", "-m", "main", cwd=repo)
+    main = _run("git", "rev-parse", "HEAD", cwd=repo).strip()
+    _run("git", "checkout", "-q", "work", cwd=repo)
+    _run("git", "rebase", "-q", main, cwd=repo)
+    shas = _run("git", "rev-list", "--reverse", f"{main}..HEAD", cwd=repo).split()
+    assert [_verdict(world, c)["verdict"] for c in shas] == ["forged", "forged"]
+    tree_before = _run("git", "rev-parse", "HEAD^{tree}", cwd=repo)
+    out = _resign(world, main)
+    assert "2 re-signed as agent-x" in out, out
+    shas = _run("git", "rev-list", "--reverse", f"{main}..HEAD", cwd=repo).split()
+    assert [_verdict(world, c)["verdict"] for c in shas] == ["verified", "verified"]
+    assert _run("git", "rev-parse", "HEAD^{tree}", cwd=repo) == tree_before, (
+        "content untouched"
+    )
+    assert _run("git", "symbolic-ref", "HEAD", cwd=repo).strip() == "refs/heads/work"
+    assert "0 re-signed" in _resign(world, main), (
+        "already-valid history is left byte-identical"
+    )
+
+
+def test_resign_never_claims_another_agents_commit(world, tmp_path):
+    repo = world["repo"]
+    base = _run("git", "rev-parse", "HEAD", cwd=repo).strip()
+    other_key = tmp_path / "other.key"
+    pub = _run(
+        "python3", str(QUAD), "keygen", "--out", str(other_key), cwd=repo
+    ).strip()
+    other_cert = tmp_path / "other.json"
+    other_cert.write_text(
+        _run(
+            "python3",
+            str(QUAD),
+            "issue",
+            "--agent",
+            "agent-y",
+            "--pubkey",
+            pub,
+            "--session",
+            "s-2",
+            "--key",
+            str(tmp_path / "issuer.pem"),
+            cwd=repo,
+        )
+    )
+    theirs = dict(world, key=other_key, cert=other_cert)
+    _commit(theirs, "theirs")
+    _commit(world, "mine")
+    (repo / "f.txt").write_text("rewritten\n")
+    _run("git", "commit", "-q", "-am", "unsigned", cwd=repo)
+    out = _resign(world, base)
+    assert "1 re-signed as agent-x" in out and "0 another agent's" in out, out
+    shas = _run("git", "rev-list", "--reverse", f"{base}..HEAD", cwd=repo).split()
+    got = [
+        (_verdict(world, c)["verdict"], _verdict(world, c).get("agent")) for c in shas
+    ]
+    assert got == [
+        ("verified", "agent-y"),
+        ("verified", "agent-x"),
+        ("verified", "agent-x"),
+    ], got

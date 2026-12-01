@@ -139,7 +139,7 @@ q = path.split("?")[0]
 if q.startswith("contents/"):
     sys.stdout.buffer.write(base64.b64decode(st["contents"][path[len("contents/") :]])); sys.exit(0)
 if q == "git/ref/heads/main": out({"object": {"sha": "MAIN"}})
-if q.startswith("git/ref/heads/lane/"):
+if q.startswith(("git/ref/heads/lane/", "git/ref/heads/submit/")):
     lane = q[len("git/ref/heads/"):]
     if lane in st["lanes"]: out({"object": {"sha": st["lanes"][lane]}})
     sys.stderr.write("HTTP 404"); sys.exit(1)
@@ -149,7 +149,7 @@ if q.startswith("git/trees/") and method == "GET":
     t = q.split("/")[-1][1:]
     out({"truncated": False, "tree": [{"path": p, "sha": v[0], "mode": v[1], "type": "blob"} for p, v in st["trees"][t].items()]})
 if q.startswith("compare/"):
-    out({"merge_base_commit": {"sha": st.get("base", "MAIN")}, "commits": st.get("commits", [])})
+    out({"merge_base_commit": {"sha": st.get("base", "MAIN")}, "commits": st.get("commits", []), "status": st.get("status", "ahead")})
 if q.startswith("git/blobs/"):
     out({"content": base64.b64encode(base64.b64decode(st["blobs"][q.split("/")[-1]])).decode()})
 if q.startswith("issues/") and method == "GET":
@@ -158,7 +158,7 @@ if q.startswith("issues/") and method == "POST":
     log("CLAIM " + body["body"]); st["comments"].append(body["body"]); save(); out({})
 if q == "git/blobs": log("BLOB"); d = base64.b64decode(body["content"]); st["blobs"][sha(d)] = body["content"]; save(); out({"sha": sha(d)})
 if q == "git/trees": log("TREE"); out({"sha": "NEWTREE"})
-if q == "git/commits": log("COMMIT " + json.dumps(body["message"])); out({"sha": "NEWCOMMIT"})
+if q == "git/commits": log("PARENTS " + ",".join(body.get("parents", []))); log("COMMIT " + json.dumps(body["message"])); out({"sha": "NEWCOMMIT"})
 if q == "git/refs": log("REF " + body["ref"]); out({})
 if q.startswith("git/refs/heads/"): log("PATCH " + str(body["force"])); out({})
 sys.stderr.write("shim: unhandled " + method + " " + path); sys.exit(1)
@@ -219,7 +219,11 @@ def _push(tmp_path, shim_dir, files, message="work\n", agent="me", dry=False):
         (work / rel).write_text(text)
     msg = tmp_path / "msg.txt"
     msg.write_text(message)
-    env = {**os.environ, "PATH": f"{shim_dir}:{os.environ['PATH']}"}
+    env = {
+        **os.environ,
+        "PATH": f"{shim_dir}:{os.environ['PATH']}",
+        "QUAD_HOME": str(tmp_path / "quad"),
+    }
     if dry:
         env["PUSH_DRY_RUN"] = "1"
     proc = subprocess.run(
@@ -372,7 +376,18 @@ def test_the_ref_update_is_never_forced(tmp_path):
     shim = _world(tmp_path, lane=lane_tree)
     proc, log = _push(tmp_path, shim, {"docs/note.md": "hello\n"})
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "PATCH False" in log
+    assert "PATCH True" not in log
+
+
+def test_the_push_goes_to_submit_so_submit_gate_judges_it(tmp_path):
+    """idp#7771: every door converges on submit/<name>; the App promotes it to lane/<name>."""
+    lane_tree = {"README.md": (_blob(b"hi\n"), "100644")}
+    shim = _world(tmp_path, lane=lane_tree)
+    proc, log = _push(tmp_path, shim, {"docs/note.md": "hello\n"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "REF refs/heads/submit/x" in log, log
+    assert not any(line.startswith("REF refs/heads/lane/") for line in log), log
+    assert "submit-gate judges it" in proc.stdout
 
 
 def test_the_commit_carries_the_claim_and_agent_lines_claim_gate_reads(tmp_path):
@@ -397,3 +412,98 @@ def test_a_message_that_already_has_the_lines_is_not_given_a_second_pair(tmp_pat
     )
     assert message.count("Claim:") == 1
     assert message.count("Agent:") == 1
+
+
+def _with_submit(tmp_path, status):
+    lane_tree = {"README.md": (_blob(b"hi\n"), "100644")}
+    shim = _world(tmp_path, lane=lane_tree)
+    state = json.loads((shim / "state.json").read_text())
+    state["lanes"]["submit/x"] = "SUB"
+    state["trees"]["SUB"] = lane_tree
+    state["status"] = status
+    (shim / "state.json").write_text(json.dumps(state))
+    return _push(tmp_path, shim, {"docs/note.md": "hello\n"})
+
+
+def test_a_pending_submit_head_ahead_of_the_lane_is_built_on(tmp_path):
+    proc, log = _with_submit(tmp_path, "ahead")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "PARENTS SUB" in log, log
+
+
+def test_a_stale_submit_head_never_drops_the_lanes_newer_commits(tmp_path):
+    """Promotion force-writes lane/<name>; building on a stale submit head would erase work."""
+    proc, log = _with_submit(tmp_path, "behind")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "PARENTS LANE" in log, log
+
+
+def test_a_submit_head_diverged_from_the_lane_is_refused_not_guessed(tmp_path):
+    proc, log = _with_submit(tmp_path, "diverged")
+    assert proc.returncode == 1 and "have diverged" in proc.stderr, (
+        proc.stdout + proc.stderr
+    )
+    assert not any(x.startswith("REF ") for x in log), log
+
+
+def test_the_api_door_signs_its_commit_as_the_sessions_quad_identity(tmp_path):
+    """idp#7771: no local git, same identity: the commit GitHub records verifies as this agent."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("quad_t", str(ROOT / "bin" / "quad"))
+    spec = importlib.util.spec_from_loader("quad_t", loader)
+    quad = importlib.util.module_from_spec(spec)
+    loader.exec_module(quad)
+    issuer = tmp_path / "issuer.pem"
+    subprocess.run(
+        ["openssl", "genrsa", "-out", str(issuer), "2048"],
+        check=True,
+        capture_output=True,
+    )
+    pub = subprocess.run(
+        ["openssl", "rsa", "-in", str(issuer), "-pubout"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    q = tmp_path / "quad"
+    q.mkdir()
+    pk = subprocess.run(
+        [sys.executable, str(ROOT / "bin/quad"), "keygen", "--out", str(q / "s.key")],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    cert = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "bin/quad"),
+            "issue",
+            "--agent",
+            "me",
+            "--pubkey",
+            pk,
+            "--session",
+            "s",
+            "--key",
+            str(issuer),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    (q / "s.cert.json").write_text(cert)
+    (q / "current").write_text("s\n")
+    shim = _world(tmp_path)
+    proc, log = _push(tmp_path, shim, {"docs/note.md": "hello\n"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    message = json.loads(
+        next(x for x in log if x.startswith("COMMIT ")).split(" ", 1)[1]
+    )
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    v = quad.verify_message(message, "NEWTREE", ["MAIN"], now, pub)
+    assert (v["verdict"], v["agent"]) == ("verified", "me"), v
+    assert "\nClaim: chidionyema/idp#1\n" in message, "the claim lines survive signing"

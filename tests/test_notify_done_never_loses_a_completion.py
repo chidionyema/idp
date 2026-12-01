@@ -123,25 +123,52 @@ def outbox(home: Path) -> list[Path]:
 def test_a_transient_failure_is_retried_inside_the_call(tmp_path):
     home, tg = _home(tmp_path), FakeTelegram([500])
     try:
-        proc = run(home, tg.url, "--key", "k1", "--text", "done one")
+        proc = run(
+            home,
+            tg.url,
+            "--key",
+            "k1",
+            "--text",
+            "done one\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+        )
     finally:
         tg.close()
     assert proc.returncode == 0
-    assert tg.received == ["done one"] and outbox(home) == []
+    assert (
+        tg.received
+        == ["done one\nProof: https://github.com/chidionyema/idp/actions/runs/1"]
+        and outbox(home) == []
+    )
 
 
 def test_a_rate_limit_is_waited_out(tmp_path):
     home, tg = _home(tmp_path), FakeTelegram([429])
     try:
-        proc = run(home, tg.url, "--key", "k1", "--text", "done")
+        proc = run(
+            home,
+            tg.url,
+            "--key",
+            "k1",
+            "--text",
+            "done\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+        )
     finally:
         tg.close()
-    assert proc.returncode == 0 and tg.received == ["done"]
+    assert proc.returncode == 0 and tg.received == [
+        "done\nProof: https://github.com/chidionyema/idp/actions/runs/1"
+    ]
 
 
 def test_an_outage_queues_it_redacted_and_private_and_does_not_fail_the_turn(tmp_path):
     home = _home(tmp_path)
-    proc = run(home, _closed_url(), "--key", "k1", "--text", f"done {SECRET}")
+    proc = run(
+        home,
+        _closed_url(),
+        "--key",
+        "k1",
+        "--text",
+        f"done {SECRET}\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+    )
     assert proc.returncode == 0, "a notifier must never fail the work it reports on"
     assert "QUEUED" in proc.stderr
     [entry] = outbox(home)
@@ -151,42 +178,97 @@ def test_an_outage_queues_it_redacted_and_private_and_does_not_fail_the_turn(tmp
 
 def test_flush_delivers_what_the_outage_kept(tmp_path):
     home = _home(tmp_path)
-    run(home, _closed_url(), "--key", "k1", "--text", "done while down")
+    run(
+        home,
+        _closed_url(),
+        "--key",
+        "k1",
+        "--text",
+        "done while down\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+    )
     tg = FakeTelegram()
     try:
         proc = run(home, tg.url, "--flush")
     finally:
         tg.close()
     assert proc.returncode == 0 and "delivered=1" in proc.stdout
-    assert tg.received == ["done while down"] and outbox(home) == []
+    assert (
+        tg.received
+        == ["done while down\nProof: https://github.com/chidionyema/idp/actions/runs/1"]
+        and outbox(home) == []
+    )
 
 
 def test_the_next_completion_carries_the_queued_one(tmp_path):
     home = _home(tmp_path)
-    run(home, _closed_url(), "--key", "k1", "--text", "first, while down")
+    run(
+        home,
+        _closed_url(),
+        "--key",
+        "k1",
+        "--text",
+        "first, while down\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+    )
     tg = FakeTelegram()
     try:
-        run(home, tg.url, "--key", "k2", "--text", "second")
+        run(
+            home,
+            tg.url,
+            "--key",
+            "k2",
+            "--text",
+            "second\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+        )
     finally:
         tg.close()
-    assert tg.received == ["first, while down", "second"] and outbox(home) == []
+    assert (
+        tg.received
+        == [
+            "first, while down\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+            "second\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+        ]
+        and outbox(home) == []
+    )
 
 
 def test_once_per_key_and_text(tmp_path):
     home, tg = _home(tmp_path), FakeTelegram()
     try:
-        run(home, tg.url, "--key", "k1", "--text", "same")
-        run(home, tg.url, "--key", "k1", "--text", "same")
+        run(
+            home,
+            tg.url,
+            "--key",
+            "k1",
+            "--text",
+            "same\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+        )
+        run(
+            home,
+            tg.url,
+            "--key",
+            "k1",
+            "--text",
+            "same\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+        )
         run(home, tg.url, "--flush")
     finally:
         tg.close()
-    assert tg.received == ["same"]
+    assert tg.received == [
+        "same\nProof: https://github.com/chidionyema/idp/actions/runs/1"
+    ]
 
 
 def test_a_refused_message_is_retired_by_name_not_retried_forever(tmp_path):
     home, tg = _home(tmp_path), FakeTelegram([403] * 40)
     try:
-        run(home, tg.url, "--key", "k1", "--text", "bad chat")
+        run(
+            home,
+            tg.url,
+            "--key",
+            "k1",
+            "--text",
+            "bad chat\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+        )
         assert len(outbox(home)) == 1
         last = None
         for _ in range(20):
@@ -202,11 +284,31 @@ def test_a_long_outbox_cannot_hold_the_turn_past_its_budget(tmp_path):
     home = _home(tmp_path)
     down = _closed_url()
     for i in range(5):
-        run(home, down, "--key", f"k{i}", "--text", f"queued {i}", budget="3")
+        run(
+            home,
+            down,
+            "--key",
+            f"k{i}",
+            "--text",
+            f"queued {i}\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+            budget="3",
+        )
     start = time.monotonic()
-    proc = run(home, down, "--key", "k9", "--text", "one more", budget="4")
+    proc = run(
+        home,
+        down,
+        "--key",
+        "k9",
+        "--text",
+        "one more\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+        budget="4",
+    )
     assert time.monotonic() - start < 8, "one probe per call, not one per queued entry"
     assert proc.returncode == 0 and len(outbox(home)) == 6
+
+
+# Only a completion with proof passes the founder gate (bin/estate-founder-gate, idp#7771).
+DONE_TEXT = "Merged\nProof: https://github.com/chidionyema/idp/actions/runs/1"
 
 
 def test_every_message_carries_a_ref_the_edge_door_can_read(tmp_path):
@@ -221,25 +323,31 @@ def test_every_message_carries_a_ref_the_edge_door_can_read(tmp_path):
             "--key",
             "claude|9f1c2d3e-aaaa-bbbb|turn 7",
             "--text",
-            "need a yes",
+            DONE_TEXT,
         )
     finally:
         tg.close()
-    assert tg.received == ["need a yes"]
+    assert tg.received == [DONE_TEXT]
     assert tg.refs == ["claude:9f1c2d3e-aaaa-bbbb:turn:7"]
-    full = "need a yes" + REPLY_HINT + tg.refs[0]
+    full = DONE_TEXT + REPLY_HINT + tg.refs[0]
     assert re.search(EDGE_REF_RE, full).group(1) == tg.refs[0]
 
 
-def test_a_long_message_carries_the_ref_on_every_chunk(tmp_path):
-    home = _home(tmp_path)
-    tg = FakeTelegram()
-    try:
-        run(home, tg.url, "--key", "k-long", "--text", "x" * 9000)
-    finally:
-        tg.close()
-    assert len(tg.refs) == 3 and set(tg.refs) == {"k-long"}
-    assert "".join(tg.received) == "x" * 9000
+def test_a_long_message_carries_the_ref_on_every_chunk():
+    """Every chunk carries the footer. Unit-level: the founder gate caps a message at 900 chars
+    (bin/estate-founder-gate MAX_CHARS), so no gated message reaches the chunker end to end."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader(
+        "notify_done_t", str(ROOT / "bin" / "estate-notify-done")
+    )
+    spec = importlib.util.spec_from_loader("notify_done_t", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    parts = mod.chunks("x" * 9000, "k-long")
+    assert len(parts) == 3 and all(p.endswith(REPLY_HINT + "k-long") for p in parts)
+    assert "".join(p[: -len(REPLY_HINT + "k-long")] for p in parts) == "x" * 9000
 
 
 def test_the_edge_reads_the_ref_from_the_same_regex(tmp_path):
@@ -263,10 +371,26 @@ def completions_lost() -> int:
     """Two completions: the first while Telegram is down, the second once it is back."""
     with tempfile.TemporaryDirectory(prefix="notify-optimus-") as tmp:
         home = _home(Path(tmp))
-        run(home, _closed_url(), "--key", "a", "--text", "first", budget="6")
+        run(
+            home,
+            _closed_url(),
+            "--key",
+            "a",
+            "--text",
+            "first\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+            budget="6",
+        )
         tg = FakeTelegram()
         try:
-            run(home, tg.url, "--key", "b", "--text", "second", budget="6")
+            run(
+                home,
+                tg.url,
+                "--key",
+                "b",
+                "--text",
+                "second\nProof: https://github.com/chidionyema/idp/actions/runs/1",
+                budget="6",
+            )
         finally:
             tg.close()
         return 2 - len(tg.received)
@@ -277,3 +401,18 @@ if __name__ == "__main__":
         print(f"optimus.notify.completions_lost={completions_lost()}")
         raise SystemExit(0)
     raise SystemExit("run under pytest, or with --optimus")
+
+
+def test_a_completion_with_no_proof_is_refused_kept_and_never_sent(tmp_path):
+    """idp#7771: nothing reaches the founder unless bin/estate-founder-gate admits it."""
+    home, tg = _home(tmp_path), FakeTelegram([200])
+    try:
+        proc = run(home, tg.url, "--key", "k1", "--text", "done, trust me")
+    finally:
+        tg.close()
+    assert proc.returncode == 0, "a notifier never fails the work it reports on"
+    assert "REFUSED notify-done" in proc.stderr and "NO_PROOF" in proc.stderr
+    refused = list(
+        (home / ".estate/notifications/telegram-outbox/refused").glob("*.json")
+    )
+    assert len(refused) == 1 and outbox(home) == []
