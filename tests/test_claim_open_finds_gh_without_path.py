@@ -16,6 +16,12 @@ worse one:
 
 These tests grade the resolution, which is the whole defect. They do not post a claim: that needs a
 network and a live issue, and a gate that depends on GitHub is not a gate.
+
+2026-12-01, idp#8949: the environment is built here, not assumed. The first version used
+PATH=/usr/bin:/bin and assumed gh was not in it. That held on the Mac where the defect was measured,
+but GitHub's Ubuntu runners ship gh as /usr/bin/gh, so the falsifier failed on every runner and the
+resolver tests passed without reaching their fallback. Now HOME is a temp dir whose ~/.local/bin
+holds a planted gh, and PATH is an empty dir. A resolver passes only by returning that planted file.
 """
 
 from __future__ import annotations
@@ -27,67 +33,73 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 CLAIM_OPEN = REPO / "bin" / "claim-open"
 FOCUS = REPO / "platform" / "estate" / "memory" / "focus.py"
-
-# The narrowest PATH a process can plausibly be given: the system binaries, and nothing a user
-# installed. This is what the executor's environment looked like when the defect was measured.
-BARE_PATH = "/usr/bin:/bin"
+PYTHON = "/usr/bin/python3"
 
 
-def _probe(program: str, source: Path) -> str:
-    """Load `source` as a module on a forced PATH and print its gh resolution."""
-    script = (
-        "import importlib.machinery, types, sys\n"
-        f"m = types.ModuleType('probe')\n"
-        f"m.__file__ = {str(source)!r}\n"
-        f"importlib.machinery.SourceFileLoader('probe', {str(source)!r}).exec_module(m)\n"
-        f"print(getattr(m, {program!r}, ''))\n"
+def _bare_env(tmp_path: Path) -> tuple[dict[str, str], str]:
+    """A PATH that holds nothing, and a HOME whose ~/.local/bin holds the only gh there is.
+
+    This is the executor's situation when the defect was measured, rebuilt on any machine: gh lives
+    in ~/.local/bin and the process's PATH does not reach it.
+    """
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    planted = tmp_path / "home" / ".local" / "bin" / "gh"
+    planted.parent.mkdir(parents=True)
+    planted.write_text("#!/bin/sh\necho planted-gh\n")
+    planted.chmod(0o755)
+    return {**os.environ, "HOME": str(tmp_path / "home"), "PATH": str(empty)}, str(
+        planted
     )
+
+
+def _run(script: str, env: dict[str, str]) -> str:
     out = subprocess.run(  # noqa: S603 - fixed argv, no shell string
-        ["/usr/bin/python3", "-c", script],
+        [PYTHON, "-c", script],
         capture_output=True,
         text=True,
-        env={**os.environ, "PATH": BARE_PATH},
+        env=env,
         timeout=60,
     )
-    assert out.returncode == 0, f"loading {source.name} failed: {out.stderr[-800:]}"
+    assert out.returncode == 0, f"probe failed: {out.stderr[-800:]}"
     return out.stdout.strip()
 
 
-def test_the_bare_path_really_cannot_see_gh() -> None:
-    """The falsifier: prove a bare `gh` is unresolvable here, so the fix is load-bearing.
+def _load(source: Path) -> str:
+    return (
+        "import importlib.machinery, types\n"
+        "m = types.ModuleType('probe')\n"
+        f"m.__file__ = {str(source)!r}\n"
+        f"importlib.machinery.SourceFileLoader('probe', {str(source)!r}).exec_module(m)\n"
+    )
+
+
+def test_the_bare_path_really_cannot_see_gh(tmp_path: Path) -> None:
+    """The falsifier: in the environment the other tests use, a bare `gh` is unresolvable.
 
     Without this, the other tests could pass for the wrong reason -- because the machine happened
-    to put gh somewhere the bare PATH can see, not because the resolver did the work.
+    to put gh somewhere the PATH can see, not because the resolver did the work.
     """
-    probe = subprocess.run(  # noqa: S603 - fixed argv, no shell string
-        ["/usr/bin/python3", "-c", "import shutil;print(shutil.which('gh') or '')"],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PATH": BARE_PATH},
-        timeout=60,
-    )
-    assert probe.returncode == 0
-    assert probe.stdout.strip() == "", (
-        "gh is now discoverable on the bare PATH, so this test can no longer prove the fix is "
-        "load-bearing; re-derive the defect against the machine's current environment"
-    )
+    env, _ = _bare_env(tmp_path)
+    found = _run("import shutil;print(shutil.which('gh') or '')", env)
+    assert found == "", f"gh is visible on the test's empty PATH as {found!r}"
 
 
-def test_claim_open_invokes_an_absolute_gh() -> None:
+def test_claim_open_invokes_an_absolute_gh(tmp_path: Path) -> None:
     """The caller must not invoke a bare name, because a bare name is what broke."""
     src = CLAIM_OPEN.read_text()
     assert 'run(["gh", *a])' not in src, (
         "claim-open is back to invoking a bare 'gh'; on the executor's PATH that raises "
         "FileNotFoundError and every session hand-wraps it again"
     )
-    gh = _probe("GH", CLAIM_OPEN)
-    assert os.path.isabs(gh), f"claim-open resolved GH to a bare name {gh!r}"
-    assert os.path.isfile(gh) and os.access(gh, os.X_OK), (
-        f"GH is not executable: {gh!r}"
+    env, planted = _bare_env(tmp_path)
+    gh = _run(_load(CLAIM_OPEN) + "print(getattr(m, 'GH', ''))\n", env)
+    assert gh == planted, (
+        f"claim-open resolved GH to {gh!r}, not the gh in ~/.local/bin ({planted!r})"
     )
 
 
-def test_focus_resolves_gh_where_shutil_which_would_fail() -> None:
+def test_focus_resolves_gh_where_shutil_which_would_fail(tmp_path: Path) -> None:
     """focus.py must find gh even though `shutil.which` cannot, or the guard goes dark."""
     src = FOCUS.read_text()
     assert 'gh = shutil.which("gh")' not in src, (
@@ -97,26 +109,8 @@ def test_focus_resolves_gh_where_shutil_which_would_fail() -> None:
     assert "resolve_tool(" in src, (
         "focus.py has no resolver; it cannot find gh off the PATH"
     )
-
-    script = (
-        "import importlib.machinery, types\n"
-        f"m = types.ModuleType('probe')\n"
-        f"m.__file__ = {str(FOCUS)!r}\n"
-        f"importlib.machinery.SourceFileLoader('probe', {str(FOCUS)!r}).exec_module(m)\n"
-        "print(m.resolve_tool('gh'))\n"
-    )
-    out = subprocess.run(  # noqa: S603 - fixed argv, no shell string
-        ["/usr/bin/python3", "-c", script],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PATH": BARE_PATH},
-        timeout=60,
-    )
-    assert out.returncode == 0, f"loading focus.py failed: {out.stderr[-800:]}"
-    gh = out.stdout.strip()
-    assert os.path.isabs(gh), (
-        f"focus.py resolved gh to {gh!r}, which is unusable as argv[0]"
-    )
-    assert os.path.isfile(gh) and os.access(gh, os.X_OK), (
-        f"resolved gh is not executable: {gh!r}"
+    env, planted = _bare_env(tmp_path)
+    gh = _run(_load(FOCUS) + "print(m.resolve_tool('gh'))\n", env)
+    assert gh == planted, (
+        f"focus.py resolved gh to {gh!r}, not the gh in ~/.local/bin ({planted!r})"
     )
