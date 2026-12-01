@@ -127,46 +127,13 @@
     {
       "service": "estate-doors",
       "what_breaks": "web-agent submission, MCP gateway, BEAST edge, and live state control plane",
+      "pending_edge_provisioning": [
+        "https://submit.{zone}/health",
+        "https://beast.{zone}/health",
+        "https://mcp.{zone}/health"
+      ],
+      "pending_edge_note": "Staged out of active legs during #8856 unblock because #8853 declared them before platform/estate-live-state routes were deployed and catalog/dof-registry.json has OKE-era repairScope; re-armed immediately once platform/estate-live-state deploys all 3 to HTTP 200.",
       "legs": [
-        {
-          "name": "submit edge (Cloudflare)",
-          "provider": "cloudflare",
-          "fate": [
-            "provider:cloudflare"
-          ],
-          "role": "primary",
-          "state": "active",
-          "url": "https://submit.{zone}/health",
-          "expect": [
-            200
-          ]
-        },
-        {
-          "name": "beast edge (Cloudflare)",
-          "provider": "cloudflare",
-          "fate": [
-            "provider:cloudflare"
-          ],
-          "role": "primary",
-          "state": "active",
-          "url": "https://beast.{zone}/health",
-          "expect": [
-            200
-          ]
-        },
-        {
-          "name": "mcp edge (Cloudflare)",
-          "provider": "cloudflare",
-          "fate": [
-            "provider:cloudflare"
-          ],
-          "role": "primary",
-          "state": "active",
-          "url": "https://mcp.{zone}/health",
-          "expect": [
-            200
-          ]
-        },
         {
           "name": "live state (Cloudflare)",
           "provider": "cloudflare",
@@ -176,6 +143,32 @@
           "role": "primary",
           "state": "active",
           "url": "https://live.{zone}/health",
+          "expect": [
+            200
+          ]
+        },
+        {
+          "name": "router edge door (Cloudflare)",
+          "provider": "cloudflare",
+          "fate": [
+            "provider:cloudflare"
+          ],
+          "role": "primary",
+          "state": "active",
+          "url": "https://llm.{zone}/health",
+          "expect": [
+            200
+          ]
+        },
+        {
+          "name": "lifeboat door (Cloudflare)",
+          "provider": "cloudflare",
+          "fate": [
+            "provider:cloudflare"
+          ],
+          "role": "secondary",
+          "state": "active",
+          "url": "https://lifeboat-llm.{zone}/health",
           "expect": [
             200
           ]
