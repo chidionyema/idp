@@ -128,8 +128,17 @@ def test_a_declared_plan_without_a_scenario_is_live(contract):
     assert gate["goal_id"] == "goal_1"
 
 
-def test_automation_that_presents_no_session_is_let_through(contract, monkeypatch):
+def _no_host_session(contract, monkeypatch):
+    """Automation is a process with no runtime above it. The suite may itself run under one (an
+    agent's own shell), so the pointer search and the process-tree naming are hidden: the test
+    grades the contract, not whichever session happens to host the runner."""
     monkeypatch.delenv("ESTATE_SESSION_ID", raising=False)
+    monkeypatch.setattr(contract, "_ancestor_pids", lambda: [])
+    monkeypatch.setattr(contract, "harness_session_id", lambda: "")
+
+
+def test_automation_that_presents_no_session_is_let_through(contract, monkeypatch):
+    _no_host_session(contract, monkeypatch)
     gate = door._plan_gate("rm -rf /tmp/whatever")
     assert gate["ok"] is True
     assert gate["reason"] == "no_session_presented"
