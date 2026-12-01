@@ -25,7 +25,7 @@
     {
       "name": "otto-lifeboat",
       "dir": "platform/lifeboat",
-      "url": "https://lifeboat.meridianlabs.cloud",
+      "url": "https://lifeboat-llm.meridianlabs.cloud",
       "probe_cmd": "npm run probe",
       "test_cmd": "npm test",
       "has_durable_objects": false,
