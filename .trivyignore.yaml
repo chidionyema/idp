@@ -250,7 +250,6 @@ misconfigurations:
       tailnet, not a public address. The external IP is a tailnet IP, reachable only by devices on
       it; fleetview-mac-egress.yaml is sunshine-egress.yaml's pattern for the Mac's fleetview.
 
-
   # KSV-0050, CRITICAL, on the JIT broker's own ClusterRole. It is not a defect and it is not
   # going away: `create`, `get` and `delete` on roles and rolebindings is how a broker mints a
   # time-boxed grant at all. What makes it safe is what the role does NOT carry. Kubernetes
