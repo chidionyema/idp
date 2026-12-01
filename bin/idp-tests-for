@@ -105,6 +105,13 @@ sel=$(
       | sed "s#^$IDP/##" | sort -u || true
   fi
 )
+# A whole-tree invariant names no path, so no rule above can reach it: the Telegram ratchet scans
+# every tracked file, and #8804 (2026-11-28) added bin/estate-notify-done, which names the API, and
+# landed with the ratchet never selected -- main has been red on it since (idp#7771). A test that
+# guards the whole tree says so with one line, `# tests-for: always`, and runs on every diff.
+always=$(grep -rlE --include='*.py' '^# tests-for: always$' "$IDP/tests" "$IDP/sovereign/tests" 2>/dev/null \
+  | grep -vE '/fixtures/|/tests/browser/' | sed "s#^$IDP/##" || true)
+sel=$(printf '%s\n%s\n' "$sel" "$always" | grep -v '^$' | sort -u)
 # Everything cheap runs, always. The selection above is a guess, and every guess this rung has
 # made has eventually been wrong in the same direction: it graded a PROXY for "this test reads
 # that file" -- first the file's name, then its basename, then four hand-typed walk verbs. The

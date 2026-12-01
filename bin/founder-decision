@@ -20,6 +20,7 @@ import argparse
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,6 +37,22 @@ def _load():
     sys.modules["estate_founder_decision"] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _log(*args: str) -> dict:
+    """Mirror into the one decision log (bin/estate-decision). idp#7771: every decision, from every
+    surface, lands in the `decision` issues; a mirror that fails is reported, never hidden."""
+    tool = _IDP / "bin" / "estate-decision"
+    try:
+        r = subprocess.run(
+            [sys.executable, str(tool), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return json.loads(r.stdout or "{}") or {"ok": False, "error": r.stderr[-300:]}
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "error": f"decision log unreachable: {exc}"}
 
 
 def _emit(payload: dict) -> int:
@@ -118,6 +135,25 @@ def main(argv: list = None) -> int:
         except decision.DecisionError as exc:
             return _emit({"ok": False, "error": str(exc)})
         record = door.ask(request, take_webhook=args.take_webhook)
+        record["log"] = _log(
+            "ask",
+            "--id",
+            request.decision_id,
+            "--question",
+            args.question,
+            "--options",
+            args.options,
+            "--by",
+            args.requester or "unknown",
+            "--surface",
+            "telegram",
+            "--decider",
+            "judgment",
+            "--irreducibility",
+            os.environ.get("ESTATE_DECISION_IRREDUCIBILITY", "value-tradeoff"),
+            "--refs",
+            args.context,
+        )
         if args.wait > 0 and record.get("state") == decision.STATE_ASKED:
             record = decision.wait_for_answer(door, request.decision_id, args.wait)
         return _emit({**record, "ok": record.get("ok", True)})
@@ -132,6 +168,17 @@ def main(argv: list = None) -> int:
         record = door.answer(args.decision_id, args.comment)
         if record is None:
             return _emit({"ok": False, "error": f"no decision {args.decision_id}"})
+        record["log"] = _log(
+            "answer",
+            "--id",
+            args.decision_id,
+            "--chosen",
+            str(record.get("option") or ""),
+            "--by",
+            "founder",
+            "--comment",
+            args.comment,
+        )
         return _emit({**record, "ok": True})
 
     if args.verb == "poll":

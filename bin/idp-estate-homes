@@ -63,6 +63,11 @@ OK, FAIL, UNKNOWN, NOT_HERE = "MEASURED_OK", "MEASURED_FAIL", "UNKNOWN", "NOT_HE
 # ever reachable through a leg's `state: planned` (platform/ladder/critical-lanes.json), which
 # keeps the narrow case narrow: an `active` home that loses its DNS is still MEASURED_FAIL.
 NOT_PROVISIONED = "NOT_PROVISIONED"
+# Cloudflare's own answers for "the edge is up and there is no origin behind it": web server down
+# (521), timed out (522), origin unreachable (523), SSL handshake failed (525), invalid
+# certificate (526), and 530 (origin DNS error). A name that answers one of these has nothing
+# behind it -- the shape incident #8856 measured on submit, beast and mcp.
+ORIGIN_GONE = frozenset({521, 522, 523, 525, 526, 530})
 DEFAULT_TIMEOUT = 10.0
 VAULT_LOOKUP_TIMEOUT = (
     6.0  # an unavailable vault cannot consume the entire executor budget
@@ -184,6 +189,11 @@ def probe(
         return OK, f"HTTP {code}"
     if code in expect:
         return OK, f"HTTP {code}"
+    if planned and code in ORIGIN_GONE:
+        # idp#7771: the edge answers for a name whose origin does not exist. For a leg the
+        # ladder has moved to `planned` (bin/estate-lane-unbuilt) there is nothing behind it to
+        # be down. An ACTIVE leg answering the same code is still MEASURED_FAIL.
+        return NOT_PROVISIONED, f"declared, no origin behind the edge: HTTP {code}"
     return FAIL, f"HTTP {code} (expected {', '.join(str(c) for c in expect)})"
 
 

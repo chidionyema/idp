@@ -106,8 +106,12 @@ fi
 # Fresh clone
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/estate.XXXXXX")
 git clone --quiet --recurse-submodules "$GUARDS_REPO" "$tmp/guards"
-mkdir -p "$ESTATE_HOME"
-cp -R "$tmp/guards/." "$ESTATE_HOME/"
+# The guards land in $SCRIPTS_DIR, where --check and every hook look for them (idp#7771). Measured
+# 2026-11-30 on a clean node: copying them into $ESTATE_HOME/ put hook-run.py at
+# ~/.estate/hook-run.py, so this script's own --check refused straight after its own clone, on
+# every node that was not already populated. The tests faked scripts/hook-run.py and never saw it.
+mkdir -p "$SCRIPTS_DIR"
+cp -R "$tmp/guards/." "$SCRIPTS_DIR/"
 rm -rf "$tmp"
 
 "$0" --check

@@ -48,20 +48,15 @@ pre_admit_fix() {
   [ -n "$py" ] || py=$(cd "$IDP" && git diff --name-only --diff-filter=ACMR -- '*.py')
   [ -n "${IDP_CI_FIX_FILES:-}" ] && py="${IDP_CI_FIX_FILES// /$'\n'}"
   local ruff=()
-  if command -v ruff >/dev/null 2>&1; then ruff=(ruff)
-  elif python3 -m ruff --version >/dev/null 2>&1; then ruff=(python3 -m ruff); fi
   if [ -n "$py" ]; then
-    # Missing or failing formatting tools must not silently pass producer admission.
-    if [ ${#ruff[@]} -eq 0 ]; then
-      echo "BLIND  ruff-format  formatter unavailable" >&2
-      return 2
-    fi
-    local version before after
-    version=$("${ruff[@]}" --version) || return 2
-    if [ "$version" != "ruff 0.15.18" ]; then
-      echo "BLIND  ruff-format  expected ruff 0.15.18; got $version" >&2
-      return 2
-    fi
+    # idp#7771: the pinned ruff is provisioned, by checksum, by bin/estate-tool -- the version
+    # comes from greenlane/ferrari.py alone. A node with another ruff on PATH used to refuse the
+    # commit here ("expected ruff 0.15.18; got ...") and the agent formatted by hand.
+    # Missing or failing formatting tools must still not silently pass producer admission.
+    local found
+    found=$("$IDP/bin/estate-tool" ruff) || { echo "BLIND  ruff-format  bin/estate-tool could not provide the pinned ruff" >&2; return 2; }
+    ruff=("$found")
+    local before after
     before=$(cd "$IDP" && printf '%s\n' "$py" | xargs shasum | sort | shasum) || return 2
     (cd "$IDP" && printf '%s\n' "$py" | xargs "${ruff[@]}" format) || return 2
     (cd "$IDP" && printf '%s\n' "$py" | xargs "${ruff[@]}" check --fix --quiet) || return 2
@@ -72,31 +67,36 @@ pre_admit_fix() {
       n=$((n + 1))
     fi
   fi
-  local snap=catalog/estate-capability-registry.json
+  # idp#7771: every committed derived file is regenerated here, from catalog/deterministic-fixes.json,
+  # whenever a path it is derived from changes -- never by an agent reading "is stale: run X".
   local chg
-  chg=$(cd "$IDP" && git diff --cached --name-only --diff-filter=ACMR)
-  [ -n "$chg" ] || chg=$(cd "$IDP" && git diff --name-only --diff-filter=ACMR)
-
-  local h0 h1
-  h0=$(cd "$IDP" && [ -f "$snap" ] && shasum "$snap" | cut -d' ' -f1)
-  # Read changed paths as records: an affected bin/ file must trigger regeneration
-  # even when another path sorts before it in the diff.
-  if printf '%s\n' "$chg" | grep -Eq '^(catalog/|platform/estate/intents/|bin/)'; then
-    regen=1
-  else
-    regen=0
-  fi
-  [ "${IDP_CI_FIX_FILES:-}" ] && regen=0
-  if [ "$regen" = 1 ]; then
-    if ! (cd "$IDP" && python3 bin/capability-index emit --write) >/dev/null 2>&1; then
-      echo "BLIND  capability-registry  generator failed; refusing commit" >&2
-      return 2
-    fi
-    h1=$(cd "$IDP" && [ -f "$snap" ] && shasum "$snap" | cut -d' ' -f1)
-    if [ -n "$h1" ] && [ "$h0" != "$h1" ]; then
-      printf 'fixed  registry %s regenerated\n' "$snap"
-      n=$((n + 1))
-    fi
+  chg=$(cd "$IDP" && git diff --cached --name-only --diff-filter=ACMRD)
+  [ -n "$chg" ] || chg=$(cd "$IDP" && git diff --name-only --diff-filter=ACMRD)
+  if [ -z "${IDP_CI_FIX_FILES:-}" ] && [ -n "$chg" ]; then
+    local plan
+    plan=$(cd "$IDP" && CHG="$chg" python3 -c '
+import json, os
+d = json.load(open("catalog/deterministic-fixes.json"))
+chg = [c for c in os.environ["CHG"].splitlines() if c]
+for e in d["derived"]:
+    if any(c != e["path"] and any(c == t or c.startswith(t) for t in e["triggers"]) for c in chg):
+        print(e["path"] + "\t" + e["generator"])
+') || { echo "BLIND  derived  catalog/deterministic-fixes.json unreadable" >&2; return 2; }
+    local path gen h0 h1
+    while IFS=$'\t' read -r path gen; do
+      [ -n "$path" ] || continue
+      h0=$(cd "$IDP" && [ -f "$path" ] && shasum "$path" | cut -d' ' -f1)
+      if ! (cd "$IDP" && eval "$gen") >/dev/null 2>&1; then
+        echo "BLIND  derived  $gen failed; refusing commit" >&2
+        return 2
+      fi
+      h1=$(cd "$IDP" && [ -f "$path" ] && shasum "$path" | cut -d' ' -f1)
+      if [ -n "$h1" ] && [ "$h0" != "$h1" ]; then
+        (cd "$IDP" && git add -- "$path")
+        printf 'fixed  derived %s regenerated\n' "$path"
+        n=$((n + 1))
+      fi
+    done <<<"$plan"
   fi
   # Return status is reserved for success (0) or tool failure (2); the repair
   # count is data, not an exit code. Two valid repairs were previously misgraded
