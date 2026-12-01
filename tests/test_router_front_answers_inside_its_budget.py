@@ -28,6 +28,7 @@ import socket
 import time
 
 import pytest
+from bounded_loop import run_bounded
 
 MODULE = pathlib.Path(__file__).resolve().parents[1] / "platform" / "llm" / "front.py"
 
@@ -66,27 +67,6 @@ def front(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "CLOUD_DOWN_UNTIL", 0.0)
     (tmp_path / "active").write_text(f"{a}\n")
     return mod
-
-
-def _run(coro, bound_s: float = 60.0):
-    """asyncio.run with a hard bound on the whole loop, teardown included (idp#7771).
-
-    Measured on CI (Python 3.12.16, run 46665717361): test_a_refusal_about_the_request_is_still_relayed
-    passed its assertions, then asyncio.run's own teardown (_cancel_all_tasks) waited forever on a
-    task that never finished cancelling, and lane-tests was cancelled at 25 minutes. The test's
-    verdict is its assertions; a task that outlives cancellation is abandoned after 5 s here,
-    never allowed to hold the suite.
-    """
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(asyncio.wait_for(coro, bound_s))
-    finally:
-        pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
-        for t in pending:
-            t.cancel()
-        if pending:
-            loop.run_until_complete(asyncio.wait(pending, timeout=5))
-        loop.close()
 
 
 async def starved(port: int, state: dict):
@@ -162,7 +142,7 @@ def test_a_router_that_never_answers_is_refused_inside_the_budget(front):
         task.cancel()
         srv.close()
 
-    _run(run())
+    run_bounded(run())
 
 
 def test_a_stalled_cloud_and_a_stalled_router_are_refused_inside_the_budget(front):
@@ -183,7 +163,7 @@ def test_a_stalled_cloud_and_a_stalled_router_are_refused_inside_the_budget(fron
         for srv in (slot, twin, cloud):
             srv.close()
 
-    _run(run())
+    run_bounded(run())
 
 
 def test_a_router_that_answers_is_still_answered(front):
@@ -203,7 +183,7 @@ def test_a_router_that_answers_is_still_answered(front):
         task.cancel()
         srv.close()
 
-    _run(run())
+    run_bounded(run())
 
 
 async def refusing(port: int, status: bytes, body: bytes):
@@ -260,7 +240,7 @@ def test_a_cloud_that_does_not_carry_the_model_is_passed_over(front):
         for srv in (cloud, slot):
             srv.close()
 
-    _run(run())
+    run_bounded(run())
 
 
 def test_a_refusal_about_the_request_is_still_relayed(front):
@@ -288,7 +268,7 @@ def test_a_refusal_about_the_request_is_still_relayed(front):
         for srv in (cloud, slot):
             srv.close()
 
-    _run(run())
+    run_bounded(run())
 
 
 def test_a_saturated_box_is_refused_at_once(front, monkeypatch):
@@ -309,4 +289,4 @@ def test_a_saturated_box_is_refused_at_once(front, monkeypatch):
         task.cancel()
         srv.close()
 
-    _run(run())
+    run_bounded(run())

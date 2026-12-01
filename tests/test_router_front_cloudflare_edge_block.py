@@ -26,6 +26,7 @@ import pathlib
 import socket
 
 import pytest
+from bounded_loop import run_bounded
 
 MODULE = pathlib.Path(__file__).resolve().parents[1] / "platform" / "llm" / "front.py"
 
@@ -222,7 +223,7 @@ def test_the_cloud_leg_presents_the_fronts_own_user_agent(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_an_edge_block_is_answered_by_the_laptop_slot(front):
@@ -244,7 +245,7 @@ def test_an_edge_block_is_answered_by_the_laptop_slot(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_an_ordinary_403_is_the_callers_own_business_and_is_relayed(front):
@@ -264,7 +265,7 @@ def test_an_ordinary_403_is_the_callers_own_business_and_is_relayed(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_an_edge_block_marks_the_cloud_down_for_the_next_callers(front):
@@ -288,7 +289,7 @@ def test_an_edge_block_marks_the_cloud_down_for_the_next_callers(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())
 
 
 def test_the_edge_is_recognised_by_its_body_and_not_by_its_status(front):
@@ -318,4 +319,4 @@ def test_the_second_edge_code_passes_over_to_the_laptop_slot(front):
         for s in servers:
             s.close()
 
-    asyncio.run(run())
+    run_bounded(run())

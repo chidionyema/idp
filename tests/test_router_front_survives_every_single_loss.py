@@ -19,6 +19,7 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+from bounded_loop import run_bounded
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location(
@@ -95,6 +96,6 @@ def test_one_lost_home_does_not_lose_the_answer(front, monkeypatch, lost, answer
                 srv.close()
         return line, body
 
-    line, body = asyncio.run(run())
+    line, body = run_bounded(run())
     assert line.startswith(b"HTTP/1.1 200"), (lost, line)
     assert body.startswith(answered_by.encode()), (lost, body)
