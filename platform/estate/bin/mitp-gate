@@ -158,6 +158,28 @@ def _extract_target(tool: str, tool_input: dict, cmd: str) -> str:
     return tool
 
 
+# Founder, 2026-12-01: "take away the ability for any agent to ever do it again". Dagster is the
+# estate's one scheduler (2026-09-07). An agent never creates, installs or loads a launchd job:
+# a recurring job is a row in scheduler/schedule.yml. Removal (bootout/unload/rm) stays allowed.
+LAUNCHD_CREATE_RE = re.compile(
+    r"(\blaunchctl\s+(bootstrap|load|enable|kickstart|submit)\b|"
+    r"\bLaunch(Agents|Daemons)/[^\s\"';|&]*\.plist\b(?!\.disabled))"
+)
+LAUNCHD_PATH_RE = re.compile(r"/Launch(Agents|Daemons)/[^/]+\.plist$")
+
+
+def _launchd_refusal(shell: bool, tool: str, cmd: str, target: str) -> str:
+    if shell and LAUNCHD_CREATE_RE.search(cmd):
+        if re.search(r"\b(rm|launchctl\s+(bootout|unload|list|print))\b", cmd) and not re.search(
+            r"\blaunchctl\s+(bootstrap|load|enable|kickstart|submit)\b|[>]|\btee\b|\b(cp|mv|install|sed)\b", cmd
+        ):
+            return ""
+        return "cmd"
+    if not shell and tool in MUTATING_TOOLS and LAUNCHD_PATH_RE.search(target or ""):
+        return "file"
+    return ""
+
+
 def main() -> int:
     strict_check = "--strict-check" in sys.argv[1:]
     bd = _load_dispatch()
@@ -202,6 +224,26 @@ def main() -> int:
     mutating = (not shell and tool in MUTATING_TOOLS) or (
         shell and not _is_read_only_shell(cmd)
     )
+
+    if _launchd_refusal(shell, tool, cmd, target):
+        err = "ERR_LAUNCHD_JOB_FORBIDDEN"
+        sys.stderr.write(
+            f"MITP gate refused [{err}]: no agent creates or loads a launchd job. Dagster is the "
+            "estate's one scheduler: add a row to scheduler/schedule.yml (runs_on: mac for a laptop "
+            "script), see docs/onboarding/dagster.md. Removal (launchctl bootout, rm) is allowed.\n"
+        )
+        _log_decision(
+            {
+                "ts": int(time.time()),
+                "mode": "enforce",
+                "lineage": lineage,
+                "tool": tool,
+                "target": target[:120],
+                "error": err,
+                "exit": 2,
+            }
+        )
+        return 2
 
     if shell and FORBIDDEN_LOOP_RE.search(cmd):
         err = "ERR_POLLING_OR_HEAVY_LOCAL_FORBIDDEN"
