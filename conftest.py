@@ -74,3 +74,8 @@ def _git_config_without_operator_hooks() -> Path:
 
 if "GIT_CONFIG_GLOBAL" not in os.environ:
     os.environ["GIT_CONFIG_GLOBAL"] = str(_git_config_without_operator_hooks())
+
+# idp#7771: bin/founder-decision mirrors every ask and answer into the one decision log (GitHub
+# `decision` issues, bin/estate-decision). A test must never write to the real log: every test
+# process and its children point the log at a closed port unless the test serves its own.
+os.environ.setdefault("ESTATE_DECISION_API", "http://127.0.0.1:9")
