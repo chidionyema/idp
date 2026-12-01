@@ -13,7 +13,9 @@ import json
 from pathlib import Path
 
 LEDGER = Path(__file__).resolve().parents[1] / "catalog" / "issue-classes.json"
-CEILING = {"owner": 11, "status": 13, "recurrence_checks": 37}
+# Re-measured on main a4bed62 (2026-12-01): main gained 4 classes with no recurrence check while
+# this ratchet waited in a frozen lane. The ceiling starts where main stands; it only falls.
+CEILING = {"owner": 11, "status": 13, "recurrence_checks": 41}
 
 
 def _missing(field):
