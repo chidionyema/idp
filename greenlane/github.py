@@ -1369,12 +1369,20 @@ class GitHubBackend:
         latest: dict[str, dict] = {}
         page_num = 1
         while True:
-            page = (
-                self.gh(
-                    f"commits/{tip}/check-runs?per_page=100&filter=latest&page={page_num}"
+            try:
+                page = (
+                    self.gh(
+                        f"commits/{tip}/check-runs?per_page=100&filter=latest&page={page_num}"
+                    )
+                    or {}
                 )
-                or {}
-            )
+            except RuntimeError as exc:
+                # Only an explicitly missing commit invalidates the candidate.
+                if "No commit found for SHA" in str(exc):
+                    raise UnavailableLaneObject(
+                        f"candidate tip {tip[:12]} no longer exists"
+                    ) from exc
+                raise
             runs = page.get("check_runs", [])
             for r in runs:
                 name = r.get("name", "")
