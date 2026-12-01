@@ -587,6 +587,39 @@ LAUNCH_CONTEXT_CAP = 32768
 LAUNCH_MAX_TOKENS = 4096
 
 
+QUARANTINE = HERE.parent / "catalog" / "legion-quarantine.json"
+
+
+def quarantined(
+    provider: str, model: str, now: float, path: Path | None = None
+) -> str | None:
+    """The class a provider/model is quarantined for, or None (idp#8976, 2026-12-01).
+
+    A capacity or fitness probe proves a lane answers, not that it can do a mission. A route
+    whose real missions ended in a measured launcher refusal (AGENT_EMPTY_PATCH: the harness
+    exited 0 and changed nothing) is held out of admission until its entry expires, so the
+    next eligible route is chosen deterministically instead of the same dead one again.
+    An unreadable catalog quarantines nothing and says so in the verdict it never gives.
+    """
+    try:
+        default = Path(os.environ.get("LEGION_QUARANTINE_FILE") or QUARANTINE)
+        data = json.loads((path or default).read_text())
+    except (OSError, ValueError):
+        return None
+    for e in data.get("entries", []) if isinstance(data, dict) else []:
+        if e.get("provider") != provider or e.get("model") != model:
+            continue
+        try:
+            until = calendar.timegm(
+                time.strptime(e["expires_at"], "%Y-%m-%dT%H:%M:%SZ")
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+        if until > now:
+            return str(e.get("class") or "UNCLASSIFIED")
+    return None
+
+
 def fitness_filter(
     routes: list[dict], ledger: Path | None, now: float
 ) -> tuple[list[dict], list[dict]]:
@@ -615,7 +648,10 @@ def fitness_filter(
                     rec = d
                     break
         why = None
-        if rec is None:
+        held = quarantined(r["provider"], r["model"], now)
+        if held:
+            why = f"quarantined:{held}"
+        elif rec is None:
             why = "no-fitness-record"
         elif (
             rec.get("context_window") != min(r["context"], LAUNCH_CONTEXT_CAP)
