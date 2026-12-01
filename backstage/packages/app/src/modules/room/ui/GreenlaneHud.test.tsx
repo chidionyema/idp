@@ -70,6 +70,19 @@ describe('the detail answers three things', () => {
     expect(screen.getByTestId('greenlane-work-lost').textContent).toContain('work is lost');
   });
 
+  it('calls a required check with no readable result unknown, never red (idp#8966)', async () => {
+    const unknown: Greenlane = {
+      available: true,
+      brief: { ...quietBrief, loud: true, main_unknown: ['bdd', 'ci-success'] },
+    };
+    expect(loudLabel(unknown, null)).toBe('lanes · main unknown');
+    render(<GreenlaneHud call={async () => reply(unknown)} />);
+    await waitFor(() => expect(screen.getByText('lanes · main unknown')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('greenlane-dot'));
+    expect(screen.getByTestId('greenlane-main-unknown').textContent).toContain('bdd, ci-success');
+    expect(screen.queryByTestId('greenlane-main')).toBeNull();
+  });
+
   it('says plainly when there is nothing to say', async () => {
     render(<GreenlaneHud call={async () => reply(quiet)} />);
     await waitFor(() => expect(screen.getByTestId('greenlane-dot')).toBeTruthy());

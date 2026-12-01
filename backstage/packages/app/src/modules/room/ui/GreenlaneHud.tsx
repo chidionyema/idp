@@ -26,6 +26,8 @@ export type Brief = {
   stuck: Array<{ lane: string; why: string; status: string }>;
   red: Array<{ lane: string; why: string; owner: string }>;
   main_red: string[];
+  /** Required checks with no result the reader could see: absent, running or unreadable (idp#8966). */
+  main_unknown?: string[];
   work_lost: number;
 };
 export type Greenlane = {
@@ -56,6 +58,7 @@ export function loudLabel(lane: Greenlane | null, err: string | null): string {
   if (!b) return lane?.alarm ? 'lanes · alarm' : '';
   const n = b.red.length + b.stuck.length;
   if (b.main_red.length) return 'lanes · main red';
+  if (b.main_unknown?.length) return 'lanes · main unknown';
   if (b.work_lost) return 'lanes · work lost';
   if (n) return `lanes · ${n} need you`;
   return 'lanes · alarm';
@@ -98,6 +101,11 @@ function Detail({ lane, err }: { lane: Greenlane | null; err: string | null }) {
       {b.main_red.length ? (
         <p data-testid="greenlane-main" className="text-rose-300 mb-2">
           main is not green: {b.main_red.join(', ')}
+        </p>
+      ) : null}
+      {b.main_unknown?.length ? (
+        <p data-testid="greenlane-main-unknown" className="text-amber-200 mb-2">
+          main unknown, no result read: {b.main_unknown.join(', ')}
         </p>
       ) : null}
       {b.work_lost ? (
