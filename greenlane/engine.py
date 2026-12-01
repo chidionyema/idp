@@ -925,6 +925,56 @@ class Engine:
                 f"{effective[:7]} (main moved; was {base[:7]}, now {base[:7]})"
             )
 
+    def _base_red_reason(self, base: str) -> str:
+        """Why the current base keeps failing, from history alone; "" when that is not proven.
+
+        idp#8932: on 2026-12-01 every batch on base 064bf0a04e27 failed security-scan (expired
+        waivers), 41 lanes sat ahead of the lane that repairs it, and each red lane went to the
+        back of the line, so the repair was hours away while every batch was spent on a
+        candidate that could not pass. The base is red for a cause when two DISTINCT lanes, each
+        tested alone on this base, failed with the same fingerprint: one lane failing is the
+        lane's fault, two unrelated lanes failing identically is the base's.
+        """
+        lanes_by_cause: dict[str, set[str]] = {}
+        reason_of: dict[str, str] = {}
+        for r in self.s.history:
+            members = r.get("members") or []
+            if (
+                r.get("base_full") != base
+                or r.get("outcome") != "red"
+                or len(members) != 1
+                or not r.get("failure_id")
+            ):
+                continue
+            lanes_by_cause.setdefault(r["failure_id"], set()).add(members[0])
+            reason_of[r["failure_id"]] = str(r.get("reason") or "")
+        for cause, lanes in lanes_by_cause.items():
+            if len(lanes) >= 2:
+                return reason_of[cause]
+        return ""
+
+    def _repair_lane(self, pend: list[Lane], base: str) -> Optional[Lane]:
+        """The pending lane that declares it repairs this red base, when the base is red.
+
+        A lane carries `Greenlane-Repairs-Base: <job>` on its head commit. It is honoured only
+        while _base_red_reason proves the base red AND the named job appears in that cause, so it
+        cannot jump a green queue or claim a cause that is not failing. It must be untried
+        (attempts == 0): a false claimant costs one batch alone, then is an ordinary suspect.
+        """
+        repairs = getattr(self.b, "repairs_base", None)
+        if repairs is None:
+            return None
+        why = self._base_red_reason(base)
+        if not why:
+            return None
+        for l in pend:
+            if l.attempts or self._held(l, base):
+                continue
+            job = repairs(l.head)
+            if job and job in why:
+                return l
+        return None
+
     def _start_batch(self) -> None:
         base = self.b.main()
         # Refresh stale lanes before testing: a lane judged against an older main tip
@@ -953,7 +1003,15 @@ class Engine:
                 policy_receipt = choice.receipt()
                 policy_receipt["mode"] = self.batch_policy
                 policy_receipt["overhead_weight"] = overhead
-            for l in pend:
+            repair = self._repair_lane(pend, base)
+            if repair is not None:
+                names = [repair.name]
+                policy_receipt = {"mode": "repair-base", "size": 1}
+                self.log.append(
+                    f"repair-base: {repair.name} runs first and alone; the base is red "
+                    f"for the same cause on two other lanes"
+                )
+            for l in [] if names else pend:
                 if len(names) == capacity:
                     break
                 # A SUSPECT RUNS ALONE (2026-11-06). A lane with `attempts` has already gone
