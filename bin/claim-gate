@@ -81,9 +81,13 @@ _PRS: dict[
 ] = {}  # (repo, sha) -> (pull request number, author)
 CLAIM_REF = re.compile(r"^Claim:\s*(?:([\w.-]+/[\w.-]+))?#(\d+)\s*$", re.M)
 AGENT = re.compile(r"^Agent:\s*(\S+)\s*$", re.M)
+# A claim may carry key=value fields between agent= and paths=: the model, the founder instruction
+# it answers, the digest of the complete plan it is bound to, and the digest of that plan's
+# anticipatory assessment (bin/claim-open writes them; idp#8835). A claim the gate cannot parse is
+# never reported as absent: DBG-035 measured "has no CLAIM comment" for a claim that existed.
 CLAIM = re.compile(
-    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?:model=\S+\s+)?paths=(?P<paths>\S+)\s+"
-    r"heartbeat=(?P<hb>\S+)\s*$",
+    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?P<keys>(?:(?:model|instruction|plan|foresight)=\S+\s+)*)"
+    r"paths=(?P<paths>\S+)\s+heartbeat=(?P<hb>\S+)\s*$",
     re.M,
 )
 PROOF = re.compile(r"^Proof:\s*(?P<ids>[^\n]+?)\s*$", re.M)

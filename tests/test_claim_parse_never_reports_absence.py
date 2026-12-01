@@ -64,12 +64,17 @@ def _shipped_claim_regex() -> re.Pattern[str]:
     return pattern
 
 
-def test_the_shipped_gate_cannot_parse_the_extended_claim_shape():
+def test_the_shipped_gate_parses_the_extended_claim_shape():
+    """DBG-035 is repaired (idp#8835): the gate reads the claim bin/claim-open now writes, so a
+    claim that exists is never reported as absent. The assertion is the inverse of the falsifier
+    it was; test_the_check_is_not_vacuous below keeps it from passing by refusing everything."""
     pattern = _shipped_claim_regex()
-    assert pattern.search(EXTENDED) is None, (
-        "DBG-035 no longer reproduces: the shipped gate now parses the instruction=/plan= "
-        "shape. Move the pack to `fixed` and keep this assertion inverted."
-    )
+    match = pattern.search(EXTENDED)
+    assert match is not None, "the gate cannot parse the instruction=/plan= claim shape"
+    assert match.group("agent") == "estate-agent"
+    assert "instruction=INS-00007" in match.group("keys")
+    assert "plan=fe65d1af" in match.group("keys")
+    assert match.group("paths") == "bin/pin-open,tests/test_pin_open.py"
 
 
 def test_the_check_is_not_vacuous_a_legacy_claim_still_matches():
