@@ -94,6 +94,10 @@ SECRETS = [
     ("AI_STUDIO_INGEST_SECRET", [("otto-lifeboat", "AI_STUDIO_INGEST_SECRET")]),
     ("AI_STUDIO_GH_BROKER_URL", [("otto-lifeboat", "AI_STUDIO_GH_BROKER_URL")]),
     ("AI_STUDIO_GH_BROKER_AUTH", [("otto-lifeboat", "AI_STUDIO_GH_BROKER_AUTH")]),
+    # platform/lifeboat/src/aistudio-fence.js reads it and fails closed (HOLD,
+    # PUBLIC_SOURCE_RELEASE_NOT_CONFIGURED) when it is absent, so a deploy that never set it
+    # could never release public source. An absent vault key is skipped, not a broken deploy.
+    ("AI_STUDIO_PUBLIC_RELEASE_MANIFEST_JSON", [("otto-lifeboat", "AI_STUDIO_PUBLIC_RELEASE_MANIFEST_JSON")]),
 ]
 
 
