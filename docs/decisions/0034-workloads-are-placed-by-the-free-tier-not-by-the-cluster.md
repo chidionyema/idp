@@ -51,8 +51,7 @@ checks detect; they are never called a gate.
 
 Small databases that outgrow the node go to **Neon free** (0.5 GB and 100 CU-hours per project,
 scales to zero, suspends at the limit). Rejected because they need a card or have no free tier:
-GCP e2-micro and Cloud Run (billing account), AWS/Azure (credits that expire), Fly.io (no free
-tier), Render (sleeps; fine for demos only).
+GCP e2-micro and Cloud Run (billing account), AWS/Azure (credits that expire), Render (sleeps; fine for demos only).
 
 ### 3. The node, and what is allowed to stay on it
 
