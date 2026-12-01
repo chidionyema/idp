@@ -798,6 +798,23 @@
         "stop-hook"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "package-shadowed-by-stdlib-module",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "the recovered tests/test_dream_reflect_vip.py (origin/recovered/dream-reflect-vip-20261128 d916f87fe) imported platform.consult_plane before anything seeded it, so `platform` resolved to the stdlib module and the suite could not import the plane it proves (idp#3564, idp#8777)",
+        "its CLI proof launched `python -m platform.consult_plane.dream_reflect`, which resolves `platform` to the stdlib module whatever sys.path holds, so the lane-close gate was never exercised"
+      ],
+      "gap": "platform/ has no __init__.py and shares its name with a stdlib module, so any test or launcher that imports it by dotted name without the file-path loader silently proves nothing",
+      "compensating_action": "tests seed platform.consult_plane through tests/consult_plane_loader.py before the first dotted import, and subprocess proofs launch the CLI through the same loader with `python -c` instead of `python -m platform...`",
+      "falsifier": "tests/test_dream_reflect_vip.py (17 proofs, optimus consult_plane.dream_vip_proofs_passing): the suite errors at collection if the loader is not seeded first, and test_15 fails if the CLI resolves the stdlib platform module",
+      "owner": "claude-opus-1e5d5e61",
+      "surfaces": [
+        "consult-plane",
+        "tests"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

@@ -828,6 +828,24 @@
       "better": "lower",
       "owner": "registry",
       "description": "repositories of the owner that the capability registry lists but that carry no capability manifest, so their record is BLIND on manifest (idp#8907). The registry covered 1 of 88 repositories before the repos plane; the reading comes from the listing the Actions sweep writes, and is BLIND (exit 1) when there is none."
+    },
+    {
+      "name": "consult_plane.dream_vip_proofs_passing",
+      "measure": [
+        "python3",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        "addopts=",
+        "tests/test_dream_reflect_vip.py"
+      ],
+      "unit": "count",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
     }
   ]
 }
