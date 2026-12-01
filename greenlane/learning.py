@@ -16,7 +16,9 @@ _SIZES = (1, 2, 4, 8)
 _GATE = re.compile(r"\b(?:fast-gate|offline-gate|claim-gate|dof-gate|executes-gate)\b")
 _URL = re.compile(r"https?://\S+")
 _SHA = re.compile(r"\b[0-9a-f]{12,40}\b")
-_DIAGNOSIS = re.compile(r"\b(?:FAIL|ERROR|violation|invalid|refused|missing|coverage)\b", re.I)
+_DIAGNOSIS = re.compile(
+    r"\b(?:FAIL|ERROR|violation|invalid|refused|missing|coverage)\b", re.I
+)
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,9 @@ def fingerprint(reason: str) -> str:
     if not reason or "--" not in reason:
         return ""
     lower = reason.lower()
-    if any(w in lower for w in ("flaky", "timed out", "timeout", "rate limit", "http 405")):
+    if any(
+        w in lower for w in ("flaky", "timed out", "timeout", "rate limit", "http 405")
+    ):
         return ""
     gate = _GATE.search(lower)
     if not gate:
@@ -55,7 +59,9 @@ def fingerprint(reason: str) -> str:
     return hashlib.sha256((gate.group() + "\0" + diagnosis).encode()).hexdigest()[:20]
 
 
-def repeated_exact_failure(history: Sequence[Mapping], lane: str, head: str, base: str, cause: str) -> bool:
+def repeated_exact_failure(
+    history: Sequence[Mapping], lane: str, head: str, base: str, cause: str
+) -> bool:
     """Never equate different heads, main baselines or failure signatures."""
     return bool(cause) and any(
         row.get("base_full") == base
@@ -74,7 +80,7 @@ def _expected_checks(batch: int, p: float) -> float:
     while (1 << depth) <= batch:
         children = 1 << depth
         parent_size = batch // (children // 2)
-        checks += children * (1.0 - p ** parent_size)
+        checks += children * (1.0 - p**parent_size)
         depth += 1
     return checks
 
@@ -120,7 +126,9 @@ def base_blamed(history: Sequence[Mapping]) -> frozenset[tuple[str, str]]:
     )
 
 
-def choose_batch_size(history: Sequence[Mapping], waiting: int, ceiling: int, overhead: float = 0.30) -> Decision:
+def choose_batch_size(
+    history: Sequence[Mapping], waiting: int, ceiling: int, overhead: float = 0.30
+) -> Decision:
     """Evaluate bounded alternative sizes on one observation per exact lane/head/base.
 
     Historical states lacking exact member SHAs cannot train the policy. A
@@ -132,9 +140,14 @@ def choose_batch_size(history: Sequence[Mapping], waiting: int, ceiling: int, ov
     blamed = base_blamed(history[-_HISTORY:])
     for row in history[-_HISTORY:]:
         names, heads, base = row.get("members"), row.get("heads"), row.get("base_full")
-        if (not isinstance(names, list) or not names
-            or not isinstance(heads, list) or len(heads) != len(names)
-            or not isinstance(base, str) or len(base) != 40):
+        if (
+            not isinstance(names, list)
+            or not names
+            or not isinstance(heads, list)
+            or len(heads) != len(names)
+            or not isinstance(base, str)
+            or len(base) != 40
+        ):
             continue
         outcome = row.get("outcome")
         if outcome == "landed":
