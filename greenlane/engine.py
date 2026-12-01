@@ -646,7 +646,17 @@ class Engine:
             self._requeue([m[0] for m in live])
             self.s.batch = None
             return
-        verdict, reason = self.b.checks(b.tip)
+        try:
+            verdict, reason = self.b.checks(b.tip)
+        except UnavailableLaneObject as exc:
+            # idp#8936: the candidate itself is gone, so its verdict can never arrive and the
+            # persisted batch would raise on every tick. Void it like a member change: requeue
+            # the live lanes uncounted, clear the batch, and let the next batch be built.
+            self.log.append(f"batch {b.id}: candidate tip gone ({exc}); requeued")
+            self._record(b, "tip-gone")
+            self._requeue([m[0] for m in live])
+            self.s.batch = None
+            return
         outcome = "red"
         if verdict == "pending":
             if self.b.now() - b.started > self.timeout:
