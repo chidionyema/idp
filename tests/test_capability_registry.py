@@ -700,3 +700,177 @@ def test_the_gate_says_blind_rather_than_pretending_when_there_is_no_live_store(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "live: BLIND" in result.stdout, result.stdout
     assert "drift: OK" in result.stdout, "the committed half is still checked in full"
+
+
+# --------------------------------------------------------------------------------------
+# idp#8907: the registry covers every repository of the owner, not only idp
+
+
+def _owner_listing():
+    return {
+        "owner": "chidionyema",
+        "repos": [
+            {
+                "name": "with-manifest",
+                "full_name": "chidionyema/with-manifest",
+                "default_branch": "main",
+                "pushed_at": "2026-11-29T10:00:00Z",
+                "archived": False,
+                "private": True,
+                "files": ["README.md", "capability.yaml"],
+                "workflows": ["ci.yml"],
+                "codeowner": "@chidionyema",
+            },
+            {
+                "name": "brand-new-unregistered",
+                "full_name": "chidionyema/brand-new-unregistered",
+                "default_branch": "trunk",
+                "pushed_at": "2026-11-30T09:00:00Z",
+                "archived": False,
+                "private": False,
+                "files": ["README.md"],
+                "workflows": [],
+                "codeowner": "",
+            },
+            {
+                "name": "old-archived",
+                "full_name": "chidionyema/old-archived",
+                "default_branch": "main",
+                "pushed_at": "2025-01-01T00:00:00Z",
+                "archived": True,
+                "private": True,
+                "files": [],
+                "workflows": [],
+                "codeowner": "@chidionyema",
+            },
+        ],
+    }
+
+
+def test_8907_every_listed_repo_is_a_record_and_a_missing_manifest_is_blind(
+    door, tmp_path
+):
+    """The falsifier: an unregistered repo must produce a BLIND record, never be dropped."""
+    listing = tmp_path / "repos-listing.json"
+    listing.write_text(json.dumps(_owner_listing()))
+    ctx = door.Context(idp=REPO, home=tmp_path)
+    records = door.build_repos(ctx, door.read_json(listing))
+    by_id = {r["id"]: r for r in records}
+    assert sorted(by_id) == [
+        "cap:repo/brand-new-unregistered",
+        "cap:repo/old-archived",
+        "cap:repo/with-manifest",
+    ], "every repository of the owner is a record: none dropped, none invented"
+    new = by_id["cap:repo/brand-new-unregistered"]
+    assert (
+        new["kind"] == "repo" and new["plane"] == "repos" and new["writer"] == "repos"
+    )
+    assert "manifest" in new["blind"], "a repo with no manifest is BLIND, not absent"
+    assert new["home"] == "trunk" and new["last_change"] == "2026-11-30T09:00:00Z"
+    assert "manifest" not in by_id["cap:repo/with-manifest"]["blind"]
+    assert by_id["cap:repo/old-archived"]["lifecycle"] == "archived"
+    assert new["lifecycle"] == "active"
+    for record in records:
+        read = door.read_record(record)
+        assert read["health"]["state"] == "declared", (
+            "a listing proves a repo exists, not that it works: never operating"
+        )
+
+
+def test_8907_the_live_census_carries_the_repos_plane(door, tmp_path, monkeypatch):
+    """Removing the writer from the census must fail this test."""
+    listing = tmp_path / "repos-listing.json"
+    listing.write_text(json.dumps(_owner_listing()))
+    monkeypatch.setenv("ESTATE_REPOS_LISTING", str(listing))
+    ctx = door.Context(idp=REPO, home=tmp_path)
+    records, _issues = door.census(ctx, live=True)
+    repos = [r for r in records.values() if r.get("plane") == "repos"]
+    assert len(repos) == 3, "the live census must include one record per listed repo"
+    assert "repos" in door.WRITER_PLANES
+
+
+def test_8907_a_missing_listing_is_blind_and_said(door, tmp_path, monkeypatch):
+    monkeypatch.setenv("ESTATE_REPOS_LISTING", str(tmp_path / "absent.json"))
+    ctx = door.Context(idp=REPO, home=tmp_path)
+    assert door.build_repos(ctx) == []
+    assert any("repos plane is BLIND" in w for w in ctx.warnings), ctx.warnings
+
+
+def test_8907_only_the_repos_writer_may_write_the_repos_plane(door):
+    with pytest.raises(ValueError, match="I-3"):
+        a_record(door, "cap:repo/x", kind="repo", plane="repos", writer="repo")
+
+
+def test_8907_the_fetch_lists_a_repo_whose_contents_cannot_be_read(door):
+    """A repo the token cannot read is still listed (empty files), so it shows as BLIND."""
+    import types
+
+    def fake_run(cmd, **_kwargs):
+        args = [a for a in cmd[2:] if a != "--paginate"]
+        path = args[0]
+        if path.startswith("/users/"):
+            rows = [
+                {
+                    "name": name,
+                    "full_name": "o/" + name,
+                    "default_branch": "main",
+                    "pushed_at": "2026-11-01T00:00:00Z",
+                    "archived": False,
+                    "private": True,
+                }
+                for name in ("a", "b")
+            ]
+            return types.SimpleNamespace(
+                returncode=0, stdout="\n".join(json.dumps(r) for r in rows) + "\n"
+            )
+        if path == "/repos/o/a/contents":
+            return types.SimpleNamespace(
+                returncode=0, stdout='"README.md"\n"capability.yaml"\n'
+            )
+        return types.SimpleNamespace(returncode=1, stdout="")
+
+    listing = door.fetch_owner_listing("o", run=fake_run)
+    names = {r["name"]: r for r in listing["repos"]}
+    assert sorted(names) == ["a", "b"], "an unreadable repo must still be listed"
+    assert "capability.yaml" in names["a"]["files"]
+    assert names["b"]["files"] == []
+
+
+def test_8907_the_optimus_reading_counts_repos_blind_on_manifest(tmp_path):
+    """The registered metric is read by the registered command, from the listing."""
+    listing = tmp_path / "repos-listing.json"
+    listing.write_text(json.dumps(_owner_listing()))
+    metrics = json.loads((REPO / "catalog" / "optimus-metrics.json").read_text())
+    entry = {m["name"]: m for m in metrics["metrics"]}[
+        "registry.repos_blind_on_manifest"
+    ]
+    command = [sys.executable] + entry["measure"][1:] + ["--listing", str(listing)]
+    done = subprocess.run(
+        command,
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "ESTATE_HOME": str(tmp_path)},
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "optimus.registry.repos_blind_on_manifest=2", (
+        done.stdout
+    )
+
+
+def test_8907_the_optimus_reading_is_blind_without_a_listing(tmp_path):
+    done = subprocess.run(
+        [sys.executable, str(DOOR), "repos", "--optimus"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "ESTATE_HOME": str(tmp_path),
+            "ESTATE_REPOS_LISTING": str(tmp_path / "absent.json"),
+        },
+        check=False,
+    )
+    assert done.returncode == 1, "no listing is BLIND, never a zero"
+    assert "optimus." not in done.stdout
