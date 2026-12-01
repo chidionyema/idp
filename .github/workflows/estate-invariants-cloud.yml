@@ -3,6 +3,11 @@
 # https://live.meridianlabs.cloud/invariants with every laptop switched off (founder, 2026-11-30:
 # "nothing here to be macbook dependent"). The ingest token is derived exactly as in
 # estate-live-state-release.yml: HMAC-SHA256 of a fixed label under the one Cloudflare root.
+#
+# Loss of signal is itself an alarm (NASA ground-system practice: flag stale data, compare to
+# expected, tell the operator). This job is a third place from the worker: when it cannot record
+# the readings it exits non-zero and the last step tells the founder through the Telegram bot the
+# estate already runs (same repo secrets as ping.yml).
 name: estate-invariants-cloud
 on:
   schedule:
@@ -36,3 +41,16 @@ jobs:
           ingest=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
           echo "::add-mask::$ingest"
           LIVE_STATE_INGEST_TOKEN="$ingest" node scripts/invariants-forward.mjs
+      - name: Tell the founder the console lost signal
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SEED_HERMES_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.SEED_HERMES_TELEGRAM_HOME_CHANNEL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          text="LOSS OF SIGNAL: the invariant console could not record its cloud readings at $(date -u +%Y-%m-%dT%H:%M:%SZ)"$'\n'"$RUN_URL"
+          code=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT}" --data-urlencode "text=${text}")
+          echo "telegram sendMessage $code"
+          test "$code" = 200
