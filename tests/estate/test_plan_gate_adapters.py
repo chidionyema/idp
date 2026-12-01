@@ -573,6 +573,8 @@ def test_the_mcp_bridge_never_forwards_a_plan_tool_to_the_gateway(ledger, monkey
     instance.session_id = "sess-bridge"
     instance.calls = []
     instance.secret = "k"  # noqa: S105 - a stub gateway token, not a credential
+    # Set by __init__ since the OpenCode V2 session mode; a bare __new__ instance must carry it.
+    instance.require_session_metadata = False
     called = {"n": 0}
 
     def fake_post(msg, secret, timeout):

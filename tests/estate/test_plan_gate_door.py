@@ -148,21 +148,21 @@ def test_work_that_ran_without_a_plan_is_recorded(contract, monkeypatch):
     assert "example.invalid" in lines[-1]["command"]
 
 
-def test_a_session_whose_adapter_is_not_live_is_allowed_and_recorded(contract):
-    """The fence must be one a correct machine can satisfy.
+def test_a_named_session_with_no_ledger_is_refused_and_told_the_one_command(contract):
+    """The fence a correct machine can satisfy, as the contract now draws it.
 
-    A session that presents an id but has NO ledger is a session whose runtime adapter is not
-    installed yet. Refusing it would trap a compliant agent whose plan was declared before the
-    adapter landed -- an outage, not a gate. So the work is allowed and RECORDED, and the
-    founder can see exactly how many sessions are still unenforced.
+    This test used to demand the old fail-open: a session presenting an id but holding no ledger
+    was allowed and recorded. plan.door_plan_gate reversed that on purpose ("It is refused, not
+    let through: the old fail-open let every runtime without an adapter work without a goal"):
+    the door names every agent session from its own process tree, and compliance is one command
+    on every machine -- bin/estate-plan writes the declaration into this session's own ledger.
+    So the refusal must name that command and this session (lane-tests 2026-12-01: this was red
+    on main's own tree, asserting the retired rule).
     """
     gate = door._plan_gate("git push origin lane/x", "adapter-not-live")
-    assert gate["ok"] is True
-    assert gate["reason"] == "session_unenforced"
-    door._record_unenforced_work("git push origin lane/x", "adapter-not-live", gate)
-    observe = Path(contract.PLAN_LEDGER_DIR) / contract.PLAN_OBSERVE_FILE
-    lines = [json.loads(x) for x in observe.read_text().splitlines() if x.strip()]
-    assert lines[-1]["session"] == "adapter-not-live"
+    assert gate["ok"] is False
+    assert gate["reason"] == "plan_not_declared"
+    assert "estate-plan --session adapter-not-live declare_plan" in gate["detail"]
 
 
 def test_the_session_marker_is_not_a_plan(contract):
