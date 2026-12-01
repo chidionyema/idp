@@ -765,6 +765,23 @@
       "falsifier": "tests/test_prepush_web_asset_classification.py: real assets accepted, look-alikes refused naming the file, unknown binary still refused",
       "owner": "governance",
       "status": "open"
+    },
+    {
+      "class": "test-fixture-outlives-its-test",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "estate/gates/tests/api-port-guard.test.py started estatedecoy in its own session and tore it down only from atexit, which never runs under kill -9 or the 20 s command ceiling; the founder's Mac held 177 orphaned decoys and 202 apg-* interpreter copies at load 445 with 2.1 GB free (idp#8891, measured 2026-11-30)"
+      ],
+      "gap": "a fixture started with start_new_session outlives its test whenever the test is killed, because its teardown lived in the test, not in the fixture",
+      "compensating_action": "estatedecoy.py watches the process that started it and exits, removing its own apg-* directory, once that parent is gone; the 177 live orphans were stopped (0 remain)",
+      "falsifier": "estate/gates/tests/estatedecoy-orphan.test.py SIGKILLs the decoy's starter and requires the decoy gone within 5 s; --optimus reads 1 against the old estatedecoy.py and 0 against the fixed one",
+      "owner": "claude-code",
+      "surfaces": [
+        "gates",
+        "tests",
+        "disk"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }
