@@ -18,6 +18,14 @@ These rules bind every agent, whatever model or runtime:
    this form, on an **open** issue:
    `CLAIM agent=<name> paths=<glob,glob> heartbeat=<UTC ISO time>`
    (`model=<model>` is optional and read by nothing. There is no `in-progress` label any more.)
+   **Bound claims.** When your session's declared plan names a founder `instruction_id`,
+   `bin/claim-open` binds the claim to it: the line becomes
+   `CLAIM agent=<name> instruction=<INS> plan=<sha256> [foresight=<sha256>] paths=... heartbeat=...`,
+   the comment renders the whole plan, and the commit gets `Instruction:` and `Plan:` trailers.
+   The plan must be complete (every sub-goal has its BDD scenario, edge cases and second-order
+   effects) or the claim is refused by name; `foresight=` is the digest of the plan's current
+   anticipatory assessment. `--session` and `--instruction` override the defaults
+   (`$ESTATE_SESSION_ID`, the plan's `instruction_id`). `bin/claim-gate` reads both shapes.
 3. **Check for overlap first.** Search the open claims. If any claimed `paths` overlap yours, do
    not start: comment on the holder's issue and pick other work.
 4. **Heartbeat.** `bin/claim-open --issue <n> --stamp` at least every 15 minutes while you work:
