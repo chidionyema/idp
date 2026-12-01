@@ -47,6 +47,12 @@ ex = _load()
 # steering and its job records, so it declares a volume with room. The floor has its own suite:
 # tests/test_door_refuses_a_full_volume.py.
 ex._free_mb = lambda path="/": 500_000
+# The assessment clause (idp#8414) admits effects on a fresh anticipatory assessment of the
+# session's plan. Which session the door resolves is the host's (an agent's process tree, a
+# pointer an earlier test wrote), so with it live this suite graded the host, not the door's
+# ceilings: lane-tests 2026-12-01 read "No anticipatory assessment" for every case. The clause has
+# its own suite (tests/test_foresight.py, including the door end to end); here it is held open.
+ex._foresight_gate = lambda command, session_id="": None
 
 
 @pytest.fixture()
