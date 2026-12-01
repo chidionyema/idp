@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 CLAIM_RE = re.compile(r"^CLAIM agent=(\S+) paths=(\S+) heartbeat=(\S+)", re.MULTILINE)
@@ -153,6 +154,18 @@ def three_way(
 # --------------------------------------------------------------------------- GitHub glue
 
 
+# A dropped connection is not an answer from GitHub. Measured 2026-11-30: of 10 runs of this door in
+# one session, 2 died BLIND on `EOF` from api.github.com mid-push (one reading the claim comments,
+# one writing a blob), and each cost a full re-run of every rule. Only a transport failure is
+# retried (EOF, reset, timeout, a gateway 502/503/504), at most ATTEMPTS times; a 4xx answer is
+# GitHub's verdict and is never retried. A retried write is safe: blobs, trees and commits are content-addressed, the ref
+# update is never forced, and a doubled heartbeat comment is still one claim.
+TRANSIENT = re.compile(
+    r"\bEOF\b|connection reset|TLS handshake timeout|i/o timeout|HTTP 50[234]\b", re.I
+)
+ATTEMPTS = 3
+
+
 class Api:
     def __init__(self, repo: str):
         self.repo = repo
@@ -166,16 +179,21 @@ class Api:
         cmd.append(path)
         if body is not None:
             cmd += ["--input", "-"]
-        done = subprocess.run(  # noqa: S603, S607
-            cmd,
-            input=json.dumps(body).encode() if body is not None else None,
-            capture_output=True,
-            timeout=90,
-            check=False,
-        )
-        if done.returncode:
-            raise Blind(f"gh api {path}: {done.stderr.decode()[:300]}")
-        return done.stdout if raw else json.loads(done.stdout)
+        for attempt in range(1, ATTEMPTS + 1):
+            done = subprocess.run(  # noqa: S603, S607
+                cmd,
+                input=json.dumps(body).encode() if body is not None else None,
+                capture_output=True,
+                timeout=90,
+                check=False,
+            )
+            if not done.returncode:
+                return done.stdout if raw else json.loads(done.stdout)
+            err = done.stderr.decode()
+            if attempt == ATTEMPTS or not TRANSIENT.search(err):
+                break
+            time.sleep(2**attempt)
+        raise Blind(f"gh api {path}: {err[:300]}")
 
     def r(self, tail: str, **kw):
         return self.call(f"repos/{self.repo}/{tail}", **kw)
