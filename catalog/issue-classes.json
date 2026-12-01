@@ -373,7 +373,8 @@
       "class": "gate-reds-on-time-not-the-lane",
       "first_seen": "2026-11-27",
       "instances": [
-        "bin/idp-ci rung 1e failed every push from the Mac once eight 30-day rows in ~/.estate/facts.jsonl aged out together; no lane had touched them (idp#8602, measured 2026-11-27)"
+        "bin/idp-ci rung 1e failed every push from the Mac once eight 30-day rows in ~/.estate/facts.jsonl aged out together; no lane had touched them (idp#8602, measured 2026-11-27)",
+        "bin/estate-security-scan failed every Greenlane candidate from 2026-11-30, when two .trivyignore.yaml waivers set 84 days earlier (3825a5a578, #2364) reached expired_at; no lane had touched the six manifests and no measure counted the deadline (idp#8876, measured on docs-only candidate a9c1370ff, run 46347964073)"
       ],
       "gap": "a lane gate refused on a verdict the lane cannot cause or fix (an expired validity window), so every lane was held hostage to the store owner's re-measure",
       "compensating_action": "a lane gate refuses only what the lane can cause (CONTRADICTED, TAMPERED, a verdict-less crash); aged rows warn by row and name the owner's door",
@@ -748,6 +749,88 @@
       "surfaces": [
         "notify",
         "telegram"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "gate-refuses-the-estates-own-file-types",
+      "first_seen": "2026-11-05",
+      "instances": [
+        "pre-push refused every launchd plist (#7714, 2026-11-05)",
+        "pre-push refused every TOML file (2026-11-10)",
+        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)"
+      ],
+      "gap": "the pre-push classifier sends any file type it has no case for to an unknown bucket that only bash -n or py_compile can pass, so each new legitimate file type is discovered by a refused push, one type at a time",
+      "compensating_action": "each declarative type gets a real parser that can fail (plistlib, tomllib, PNG signature + IHDR CRC, strict UTF-8, XML); the unknown bucket stays fail-closed",
+      "falsifier": "tests/test_prepush_web_asset_classification.py: real assets accepted, look-alikes refused naming the file, unknown binary still refused",
+      "owner": "governance",
+      "status": "open"
+    },
+    {
+      "class": "test-fixture-outlives-its-test",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "estate/gates/tests/api-port-guard.test.py started estatedecoy in its own session and tore it down only from atexit, which never runs under kill -9 or the 20 s command ceiling; the founder's Mac held 177 orphaned decoys and 202 apg-* interpreter copies at load 445 with 2.1 GB free (idp#8891, measured 2026-11-30)"
+      ],
+      "gap": "a fixture started with start_new_session outlives its test whenever the test is killed, because its teardown lived in the test, not in the fixture",
+      "compensating_action": "estatedecoy.py watches the process that started it and exits, removing its own apg-* directory, once that parent is gone; the 177 live orphans were stopped (0 remain)",
+      "falsifier": "estate/gates/tests/estatedecoy-orphan.test.py SIGKILLs the decoy's starter and requires the decoy gone within 5 s; --optimus reads 1 against the old estatedecoy.py and 0 against the fixed one",
+      "owner": "claude-code",
+      "surfaces": [
+        "gates",
+        "tests",
+        "disk"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "outcome-bound-to-a-command-that-only-named-it",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "the Stop hook refused 'the falsifier still passes' although the falsifier had printed PASS and exit=0: bin/epistemic_firewall.py bound 'passed' to a hook-refused `rg ... bin/idp-ci` that only named a test runner in its arguments, and did not count the direct falsifier run as a test run (idp#8894, measured 2026-11-30)"
+      ],
+      "gap": "the firewall matched a command's kind against its whole text, arguments included, so a search that names a runner counted as running it; a direct test-file run was not a test run; a call a hook refused counted as a reading",
+      "compensating_action": "bin/epistemic_firewall.py binds an outcome only to segments that run the thing (a reader or search head never does), counts *.test.py, test_*.py and ruff check as test runs, and drops hook-refused calls from the readings",
+      "falsifier": "tests/test_epistemic_firewall_real_world_cases.py replays the 2026-11-30 lure and keeps two lie cases blocked; --optimus reads 4 misjudged cases against main and 0 against the fix",
+      "owner": "claude-code",
+      "surfaces": [
+        "firewall",
+        "stop-hook"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "package-shadowed-by-stdlib-module",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "the recovered tests/test_dream_reflect_vip.py (origin/recovered/dream-reflect-vip-20261128 d916f87fe) imported platform.consult_plane before anything seeded it, so `platform` resolved to the stdlib module and the suite could not import the plane it proves (idp#3564, idp#8777)",
+        "its CLI proof launched `python -m platform.consult_plane.dream_reflect`, which resolves `platform` to the stdlib module whatever sys.path holds, so the lane-close gate was never exercised"
+      ],
+      "gap": "platform/ has no __init__.py and shares its name with a stdlib module, so any test or launcher that imports it by dotted name without the file-path loader silently proves nothing",
+      "compensating_action": "tests seed platform.consult_plane through tests/consult_plane_loader.py before the first dotted import, and subprocess proofs launch the CLI through the same loader with `python -c` instead of `python -m platform...`",
+      "falsifier": "tests/test_dream_reflect_vip.py (17 proofs, optimus consult_plane.dream_vip_proofs_passing): the suite errors at collection if the loader is not seeded first, and test_15 fails if the CLI resolves the stdlib platform module",
+      "owner": "claude-opus-1e5d5e61",
+      "surfaces": [
+        "consult-plane",
+        "tests"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "gate-hand-edited-unversioned",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "~/.estate/hooks/mitp-gate was hand-edited on 2026-11-29 to release every PreToolUse call that holds no BEAST_DECISION_ID (the fleet release); neither it nor ~/.estate/bin/beast-dispatch had a versioned source, so the edit had no review, no falsifier and no alert (idp#8886; audit 2026-11-30: 0 calls passed the thinking packs, 2062 bypassed them)",
+        "measured 2026-12-01: 1942 of the last 3000 gate decisions are fleet_governed ALLOW_GOVERNED_FLEET, 95 are enforce"
+      ],
+      "gap": "the gate every harness routes tool calls through lived only in ~/.estate, outside every repository, so editing it needed no claim, no CI and no reviewer, and a bypass added in one session governed every session after it",
+      "compensating_action": "platform/estate/bin/mitp-gate and beast-dispatch are versioned byte-identical and installed by estate-converge; the lane binds a lease to the session and deletes the fleet release",
+      "falsifier": "tests/test_mitp_gate_session_lease.py: against the previous commit (the live bytes) the refusal tests fail because that gate exits 0; tests/test_mitp_gate_bypass_measure.py --optimus reads 0 only when no admit-without-lease branch remains",
+      "owner": "claude-b4549020",
+      "surfaces": [
+        "mitp-gate",
+        "beast-dispatch",
+        "thinking-packs"
       ],
       "status": "fixed-pending-landing"
     }
