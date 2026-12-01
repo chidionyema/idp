@@ -24,19 +24,18 @@ edit would break.
 
 from __future__ import annotations
 
-import importlib.util
 import re
 import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
 
-_spec = importlib.util.spec_from_file_location(
-    "greenlane_engine", _ROOT / "greenlane" / "engine.py"
-)
-engine = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = engine  # dataclasses resolve their module through sys.modules
-_spec.loader.exec_module(engine)
+# engine.py imports its siblings relatively (`from .ferrari import ...`), so it loads only as part
+# of the greenlane package. Loading the bare file raised "attempted relative import with no known
+# parent package" at collection on every lane that selected this test (lane-tests run
+# 46560233364, 2026-12-01).
+sys.path.insert(0, str(_ROOT))
+from greenlane import engine  # noqa: E402
 
 
 def _runner_budget_minutes() -> float:
