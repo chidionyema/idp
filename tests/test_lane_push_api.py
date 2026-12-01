@@ -397,3 +397,94 @@ def test_a_message_that_already_has_the_lines_is_not_given_a_second_pair(tmp_pat
     )
     assert message.count("Claim:") == 1
     assert message.count("Agent:") == 1
+
+
+# ------------------------------------------------------------------ transport
+
+
+def _flaky_gh(tmp_path, fail_first: int, stderr: str) -> Path:
+    """A `gh` that fails its first `fail_first` calls with `stderr`, then answers {"ok": 1}."""
+    count = tmp_path / "calls"
+    count.write_text("0")
+    shim_dir = tmp_path / "flaky"
+    shim_dir.mkdir()
+    gh = shim_dir / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\nfrom pathlib import Path\n"
+        f"c = Path({str(count)!r})\nn = int(c.read_text()) + 1\nc.write_text(str(n))\n"
+        f"if n <= {fail_first}:\n"
+        f"    sys.stderr.write({stderr!r})\n    sys.exit(1)\n"
+        "print('{\"ok\": 1}')\n"
+    )
+    gh.chmod(0o755)
+    return shim_dir
+
+
+def _call_through(tmp_path, shim_dir):
+    clock = getattr(door, "time", None)
+    old_path = os.environ["PATH"]
+    old_sleep = clock.sleep if clock else None
+    os.environ["PATH"] = f"{shim_dir}:{old_path}"
+    if clock:
+        clock.sleep = lambda _s: None
+    try:
+        return door.Api("o/r").r("git/blobs", body={"x": 1})
+    finally:
+        os.environ["PATH"] = old_path
+        if clock:
+            clock.sleep = old_sleep
+
+
+def test_a_dropped_connection_is_retried_not_reported_blind(tmp_path):
+    """Measured 2026-11-30: 2 of 10 runs in one session died BLIND on `EOF` mid-push."""
+    eof = 'Post "https://api.github.com/repos/o/r/git/blobs": EOF\n'
+    shim_dir = _flaky_gh(tmp_path, fail_first=2, stderr=eof)
+    assert _call_through(tmp_path, shim_dir) == {"ok": 1}
+    assert (tmp_path / "calls").read_text() == "3"
+
+
+def test_a_transport_failure_that_persists_is_still_blind(tmp_path):
+    eof = 'Get "https://api.github.com/repos/o/r": EOF\n'
+    shim_dir = _flaky_gh(tmp_path, fail_first=99, stderr=eof)
+    try:
+        _call_through(tmp_path, shim_dir)
+    except door.Blind:
+        pass
+    else:
+        raise AssertionError("a connection that never answers must stay BLIND")
+    assert (tmp_path / "calls").read_text() == str(getattr(door, "ATTEMPTS", 3))
+
+
+def test_an_http_verdict_is_never_retried(tmp_path):
+    shim_dir = _flaky_gh(tmp_path, fail_first=99, stderr="gh: Not Found (HTTP 404)\n")
+    try:
+        _call_through(tmp_path, shim_dir)
+    except door.Blind:
+        pass
+    else:
+        raise AssertionError("a 404 must be BLIND")
+    assert (tmp_path / "calls").read_text() == "1"
+
+
+def _transport_misjudged() -> int:
+    """How many of the three transport cases the door gets wrong (idp optimus)."""
+    import tempfile
+
+    bad = 0
+    for case in (
+        test_a_dropped_connection_is_retried_not_reported_blind,
+        test_a_transport_failure_that_persists_is_still_blind,
+        test_an_http_verdict_is_never_retried,
+    ):
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                case(Path(d))
+            except (AssertionError, door.Blind):
+                bad += 1
+    return bad
+
+
+if __name__ == "__main__" and "--optimus" in sys.argv:
+    # optimus lane_push.transport_cases_misjudged
+    print(_transport_misjudged())
