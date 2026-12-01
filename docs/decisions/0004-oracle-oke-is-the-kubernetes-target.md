@@ -7,14 +7,14 @@
   confidence and next steps". Records the choice; nothing is provisioned (ruling R23).
 - Date: 2026-08-24
 - Deciders: founder
-- Closes: crew#78 direction ("Decommission Fly, move to Kubernetes"); rulings R1 (never Fly),
+- Closes: crew#78 direction ("move to Kubernetes"); rulings R1 (no PaaS revival),
   R15 (laptop is substrate until k8s), R23 (Oracle Always Free is the target, local green first)
 - Affects: every workload under `platform/`, `bin/idp-verify`, the secrets path
 
 ## The problem
 
 The Mac is the only substrate and it is at its thermal limit (CPU_Speed_Limit 48, swap 6.5 of
-8 GB on 2026-08-24, apiserver TLS handshake timeouts). Fly is closed by R1. A paid cloud is closed
+8 GB on 2026-08-24, apiserver TLS handshake timeouts). A PaaS host is closed by R1. A paid cloud is closed
 by R14. The one remaining option with a managed control plane at zero cost is Oracle Always Free.
 
 ## Decision

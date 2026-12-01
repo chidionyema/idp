@@ -15,7 +15,7 @@ WHERE EACH PART COMES FROM (crew/docs/reference/specs/issue-216.md, "Design subs
   catalog          Backstage catalog/catalog-info.yaml (bin/catalog-gen). One entity's
                     kind, owner, repo, and its spec.dependsOn edges.
   desired vs actual "Flux/k8s is desired vs actual state... on the laptop substrate
-                    (Fly destroyed, OKE not live) is launchd job state and colima
+                    (OKE not live) is launchd job state and colima
                     container state standing in for k8s until a cluster exists."
                     That state is catalog/estate.db (the same inventory catalog-gen
                     reads), joined to the catalog entity by the `estate/path`

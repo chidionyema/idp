@@ -30,7 +30,7 @@ uncommitted files". This record is what was measured, what was decided, and the 
 - The Mac: `launchctl list | grep -i -E 'architect|hermes'` printed nothing. The launchd job the
   audit named is gone.
 - The 14 uncommitted files: two were product code worth keeping (a config note and a test for
-  crew#751); the rest were a Fly deploy the repository's own test refuses, Mac-bound scripts,
+  crew#751); the rest were a deploy to a retired host that the repository's own test refuses, Mac-bound scripts,
   symlinks to an absolute path under the founder's home, and runtime state. Landed and dropped on the
   product side; the runtime paths are now ignored there so they cannot read as a wave again.
 
