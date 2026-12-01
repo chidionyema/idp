@@ -184,6 +184,21 @@ def test_cbf4_refuses_proxy_green_and_admits_direct_target() -> None:
     assert good_direct.status == "SAFE"
 
 
+def test_cbf4_refuses_generic_health_without_needle() -> None:
+    """Falsifier: check_cbf4_non_proxy_settlement refuses generic /health URLs
+    without a contains needle (rule CBF_PROXY_GENERIC_HEALTH_REFUSED)."""
+    targets = ROOT / "platform" / "deploy" / "targets.json"
+    bad_generic = check_cbf4_non_proxy_settlement(
+        ["platform/estate/gates/cbf_barriers.py"],
+        "GET https://example.com/health expect 200 within 30m",
+        targets,
+    )
+    assert bad_generic.status == "BREACH"
+    assert any(
+        v.rule == "CBF_PROXY_GENERIC_HEALTH_REFUSED" for v in bad_generic.violations
+    )
+
+
 def test_selftest_and_optimus_cli() -> None:
     ok, notes = run_selftest()
     assert ok is True, notes
