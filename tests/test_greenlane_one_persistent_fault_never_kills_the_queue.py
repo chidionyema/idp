@@ -26,6 +26,9 @@ class World:
         self.bad_heartbeat = None  # heartbeat() raises for this lane
         self.bad_observe_report = None  # report() raises while admitting this lane
         self.tips = {}
+        self.bad_push_lane = None  # push_candidate raises for a tip holding this lane
+        self.bad_rebase_lane = None  # rebase raises for this lane
+        self.bad_testing_report = False  # the 'testing in' report raises for every lane
 
     def main(self):
         return MAIN
@@ -49,12 +52,15 @@ class World:
         return ""
 
     def rebase(self, head, onto, lane=""):
+        if lane and lane == self.bad_rebase_lane:
+            raise RuntimeError("boom: persistent rebase failure")
         new = f"{head[:20]}{onto[:20]}"
-        self.tips[new] = lane
+        self.tips[new] = self.tips.get(onto, set()) | {lane}
         return new
 
     def push_candidate(self, bid, tip):
-        pass
+        if self.bad_push_lane and self.bad_push_lane in self.tip_lanes(tip):
+            raise RuntimeError("boom: persistent push failure")
 
     def checks(self, tip):
         if self.bad_checks_lane and self.bad_checks_lane in self.tip_lanes(tip):
@@ -62,7 +68,7 @@ class World:
         return ("green", "ok")
 
     def tip_lanes(self, tip):
-        return {n for t, n in self.tips.items() if t == tip}
+        return self.tips.get(tip, set())
 
     def land(self, members, tip):
         self.landed.extend(m[0] for m in members)
@@ -74,6 +80,12 @@ class World:
             and "queued" in reason
         ):
             raise RuntimeError("boom: persistent report failure")
+        if (
+            self.bad_testing_report
+            and status == E.TESTING
+            and reason.startswith("testing in")
+        ):
+            raise RuntimeError("boom: persistent testing report failure")
         self.reports.append((lane, status, reason))
 
     def heartbeat(self, lane, head):
@@ -148,3 +160,45 @@ def test_phase_faults_round_trips_through_the_state_file():
     old = json.loads(st.dumps())
     del old["phase_faults"]
     assert E.State.loads(json.dumps(old)).phase_faults == {}
+
+
+def test_a_lane_whose_rebase_always_faults_is_quarantined_and_the_other_lands():
+    w = World(HEADS)
+    w.bad_rebase_lane = "lane/bad"
+    state = run(w, 3 * LIMIT + 6, batch_size=2)
+    assert "lane/good" in w.landed, (w.landed, state.phase_faults)
+    assert state.lanes["lane/bad"].status == E.RED
+    assert "quarantined" in state.lanes["lane/bad"].reason
+
+
+def test_a_batch_whose_candidate_push_always_faults_is_split_and_the_culprit_runs_alone():
+    w = World(HEADS)
+    w.bad_push_lane = "lane/bad"
+    state = run(w, 6 * LIMIT + 6, batch_size=2)
+    assert "lane/good" in w.landed, (w.landed, state.phase_faults, state.queued)
+    assert "lane/bad" not in w.landed
+    assert state.lanes["lane/bad"].status == E.RED
+
+
+def test_a_failing_testing_report_never_strands_lanes_as_testing_without_a_batch():
+    w = World(HEADS)
+    w.bad_testing_report = True
+    state = run(w, 3, batch_size=1)
+    assert all(
+        lane.status != E.TESTING or state.batch is not None
+        for lane in state.lanes.values()
+    ), {n: lane.status for n, lane in state.lanes.items()}
+    assert w.landed, (
+        "the batch was real, so it was judged and landed despite the report"
+    )
+
+
+def test_a_stranded_testing_lane_from_an_older_state_is_healed():
+    w = World(HEADS)
+    state = E.State()
+    state.lanes["lane/good"] = E.Lane("lane/good", H2, seq=1)
+    state.lanes["lane/good"].status = E.TESTING  # what the old ordering left behind
+    state.batch = None
+    E.Engine(w, state, batch_size=1).tick()
+    assert state.batch is not None
+    assert [m[0] for m in state.batch.members] == ["lane/good"]

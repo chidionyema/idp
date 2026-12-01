@@ -34,8 +34,12 @@ from greenlane import engine as E  # noqa: E402
 BASE = "m" * 40
 
 
-class Cancelled(Exception):
-    """The runner's SIGTERM, as the tick experiences it: no further lines, no cleanup."""
+class Cancelled(BaseException):  # noqa: N818 -- a signal, not an error
+    """The runner's SIGTERM, as the tick experiences it: no further lines, no cleanup.
+
+    A BaseException, as a real cancellation is: the engine's fault guard (idp#8936) catches
+    Exception only, so a kill is never counted as a quarantinable fault and never swallowed.
+    """
 
 
 class Killed:
