@@ -54,35 +54,32 @@ def _run(args: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(args, capture_output=True, text=True, **kw)  # noqa: S603
 
 
-# 2026-12-01: the render shard failed on 4 of the 7 merge-queue batches b6591-b6598, each time on
-# a different set of charts, with "failed to fetch https://github.com/<org>/<repo>/releases/
-# download/<chart>.tgz : 618 jwt:expired" (nats, spire, trivy-operator, temporal, external-dns,
-# external-secrets, cloudnative-pg). Those charts are GitHub release assets: the download is a
-# redirect to a signed URL, and the far end refused the signature at random. The charts were
-# right, the gate was red, and every lane in the queue paid for it. A transport refusal is not a
-# verdict about the chart, so it is asked again, a bounded number of times, and only it is: a
-# chart that is missing (404) or wrong still fails on the first answer, and an outage that
-# outlasts the retries still fails closed.
-FETCH_ATTEMPTS = 3
-FETCH_BACKOFF_S = 2.0
-_TRANSIENT_STATUS = re.compile(r"failed to fetch \S+ : (408|429|5\d\d|618)\b")
-_TRANSIENT_WORDS = (
-    "jwt:expired",
-    "connection reset by peer",
-    "i/o timeout",
-    "TLS handshake timeout",
-    "context deadline exceeded",
-    "unexpected EOF",
-)
+sys.path.insert(0, str(ROOT / "bin" / "lib"))
+import helm_retry  # noqa: E402  (the estate's one helm retry; idp#8940)
+
 _sleep = time.sleep
 
 
-def transient_fetch_failure(stderr: str) -> bool:
-    """True when helm failed to DOWNLOAD the chart, not when the chart itself is wrong."""
-    text = stderr or ""
-    return bool(_TRANSIENT_STATUS.search(text)) or any(
-        w in text for w in _TRANSIENT_WORDS
+def _template(name: str, args: list[str]) -> subprocess.CompletedProcess:
+    """`helm template`, asked again only when GitHub refused the chart DOWNLOAD (idp#8940).
+
+    A chart that is missing or wrong fails on its first answer; a refusal that outlasts
+    helm_retry.ATTEMPTS still fails closed. Each retried refusal is said on stderr.
+    """
+    proc, tried = helm_retry.template(
+        args,
+        None,
+        sleep=lambda s: _sleep(s),
+        run=lambda cmd, **_kw: _run(cmd),
+        retry_if=helm_retry.transient,
     )
+    for n, why in enumerate(tried[: len(tried) - (proc.returncode != 0)], start=2):
+        print(
+            f"retry {name}: chart download refused, attempt {n}/{helm_retry.ATTEMPTS}: "
+            f"{why[-160:]}",
+            file=sys.stderr,
+        )
+    return proc
 
 
 # 2026-10-27: the compile was network-bound on a laptop, and looked hung while it was not.
@@ -382,27 +379,13 @@ def compile_release(release: dict, repos: dict[str, str]) -> dict:
         if version:
             args += ["--version", str(version)]
         args += ["-f", vf, "--namespace", ns]
-        proc = _run(args)
+        proc = _template(name, args)
         if proc.returncode != 0 and reused_index:
             # The index on disk was reused, and a stale index hides a chart version that was
             # published after it was downloaded. Fetch it again and render once more, so a
             # cached index can never be the reason a release fails to render.
             _refresh_repo(repo_name, url)
-            proc = _run(args)
-        attempt = 1
-        while (
-            proc.returncode != 0
-            and attempt < FETCH_ATTEMPTS
-            and transient_fetch_failure(proc.stderr or proc.stdout)
-        ):
-            print(
-                f"retry {name}: transient chart fetch, attempt {attempt + 1}/"
-                f"{FETCH_ATTEMPTS}: {(proc.stderr or proc.stdout).strip()[-160:]}",
-                file=sys.stderr,
-            )
-            _sleep(FETCH_BACKOFF_S * attempt)
-            attempt += 1
-            proc = _run(args)
+            proc = _template(name, args)
         if proc.returncode != 0:
             record["error"] = (
                 (proc.stderr or proc.stdout).strip().splitlines()[-1][:300]

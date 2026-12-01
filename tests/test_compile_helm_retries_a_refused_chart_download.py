@@ -105,19 +105,39 @@ def test_a_refusal_that_outlasts_the_retries_still_fails_closed(monkeypatch, tmp
     """The retry is bounded and never turns a persistent refusal green."""
     record, templates = _compile(monkeypatch, tmp_path, [(1, "", REFUSED)])
 
-    assert len(templates) == compiler.FETCH_ATTEMPTS
+    assert len(templates) == compiler.helm_retry.ATTEMPTS
     assert "jwt:expired" in record["error"]
     assert record["objects"] == []
 
 
 def test_only_transport_answers_count_as_transient():
     """The classifier names a download refusal, and nothing about a chart's own content."""
-    assert compiler.transient_fetch_failure(REFUSED)
-    assert compiler.transient_fetch_failure(
+    assert compiler.helm_retry.transient(REFUSED)
+    assert compiler.helm_retry.transient(
         "Error: failed to fetch https://x/y.tgz : 503 Service Unavailable"
     )
-    assert not compiler.transient_fetch_failure(MISSING)
-    assert not compiler.transient_fetch_failure(
+    assert not compiler.helm_retry.transient(MISSING)
+    assert not compiler.helm_retry.transient(
         "Error: template: nats/templates/x.yaml:3: function fromToml not defined"
     )
-    assert not compiler.transient_fetch_failure("")
+    assert not compiler.helm_retry.transient("")
+
+
+def test_the_shared_retry_returns_at_once_on_a_failure_its_filter_rejects():
+    """retry_if is the one switch: a rejected failure is one call and no wait, while the
+    default (no filter) keeps asking, as bin/idp-kyverno-render relies on."""
+    calls, waits = [], []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=MISSING)
+
+    hr = compiler.helm_retry
+    r, tried = hr.template(
+        ["helm"], {}, sleep=waits.append, run=run, retry_if=hr.transient
+    )
+    assert (r.returncode, len(calls), waits, len(tried)) == (1, 1, [], 1)
+
+    calls.clear()
+    r, tried = hr.template(["helm"], {}, sleep=waits.append, run=run)
+    assert (len(calls), waits) == (hr.ATTEMPTS, [1.5, 3.0])
