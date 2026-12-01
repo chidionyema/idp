@@ -298,6 +298,24 @@ def _stranded_branch() -> None:
             "no unmerged branch exists in this checkout, and this scenario grades one; "
             "CI clones a single branch, so it is graded where branches exist"
         )
+    # Unmerged is not stranded. A lane's own checkout has one unmerged branch, the lane, and a
+    # lane that only edits existing files adds none: the twin then writes no branch node, the
+    # first `stranded` row is the empty summary, and the count step failed on `0` for every
+    # edit-only lane (idp#8946, lane-tests runs 46570411737 and 46571327516). The given says
+    # the branch adds a file main lacks, so that is checked, and skipped by name when untrue.
+    for line in proc.stdout.splitlines():
+        branch = line.strip().lstrip("* ").strip()
+        if not branch:
+            continue
+        added = _run(
+            ["git", "diff", "--name-only", "--diff-filter=A", f"origin/main..{branch}"]
+        )
+        if added.returncode == 0 and added.stdout.strip():
+            return
+    pytest.skip(
+        "unmerged branches exist in this checkout but none adds a file main lacks, so none is "
+        "stranded; this scenario grades one that is"
+    )
 
 
 @given("a branch is unmerged and adds no file that main does not have")
