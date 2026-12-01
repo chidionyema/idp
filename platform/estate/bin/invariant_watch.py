@@ -684,7 +684,7 @@ class Watch:
                 "cloud.push",
                 "META",
                 "Readings reach the cloud console",
-                "STALE",
+                "ADVISORY",
                 "not yet",
                 "first push pending",
                 "no device is a home",
@@ -692,7 +692,10 @@ class Watch:
                 max_age=PUSH_S * 3,
             )
         ok, why, at = self.cloud
-        st = "GO" if ok else "WARNING"
+        # ADVISORY, never WARNING: no device is a home (founder 2026-11-30). The cloud forwarder
+        # (estate-invariants-cloud) reads the estate with the laptop off, so a laptop that cannot
+        # push is a missing extra sensor, shown by name, and never makes the verdict NO-GO.
+        st = "GO" if ok else "ADVISORY"
         detail = (
             f"last push {time.strftime('%Y-%m-%d %H:%M:%SZ', time.gmtime(at))}: {why}"
         )

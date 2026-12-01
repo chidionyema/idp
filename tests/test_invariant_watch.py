@@ -166,7 +166,7 @@ def test_every_parameter_and_guard_carries_a_reading_time():
     assert any(g.get("pinned_at") for g in snap["guards"] if g["state"] != "MISSING")
 
 
-def test_no_ingest_token_is_a_named_warning_never_a_silent_skip():
+def test_no_ingest_token_is_a_named_advisory_never_a_silent_skip_or_a_no_go():
     ok, why = w.push_cloud({"params": [], "generated_at": 1.0}, token="")
     assert ok is False and "no LIVE_STATE_INGEST_TOKEN" in why
     p, now = _world(), time.time()
@@ -174,7 +174,7 @@ def test_no_ingest_token_is_a_named_warning_never_a_silent_skip():
     watch = w.Watch(p)
     watch.net, watch.net_at = [], now + 10_000
     watch.cloud = (False, why, now)
-    assert _status([watch._cloud_param(now)])["cloud.push"] == "WARNING"
+    assert _status([watch._cloud_param(now)])["cloud.push"] == "ADVISORY"
 
 
 def test_cloud_events_carry_the_reading_time_and_a_sensor_interval():
