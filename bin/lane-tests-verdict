@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""bin/lane-tests-verdict -- grade a lane against what main already fails (idp#8905).
+
+lane-tests printed one binary verdict: any failing selected test, red. Once the 300 s bound let
+the job finish (run 46562085077, lane 2ec2b832), 23 failing tests were named and every one of them
+was red on main itself (claim_plan missing from bin/claim-open, a registry snapshot lagging, a
+timeout in test_greenlane_github). A lane that touches none of them could therefore never go green,
+so no lane could be judged, and an unjudged lane gets merged on someone's say-so.
+
+The rule, fail closed:
+  * a failing test the same node also fails on main (re-run on a checkout of main, same runner,
+    same pins) is RED ON MAIN: reported as a notice naming it, never as this lane's defect;
+  * a failing test that passes on main, is absent from main, or that main did not judge is
+    INTRODUCED: the lane is red;
+  * the selected tests failed but the log names no failing test: UNJUDGEABLE, the lane is red.
+
+    bin/lane-tests-verdict --nodes LANE_LOG                         # node ids, one per line
+    bin/lane-tests-verdict --outcome failure --lane-log L [--main-log M]   # annotations, exit 0|1
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+LINE = re.compile(r"^(?:FAILED|ERROR)\s+(\S+)")
+
+
+def failing_nodes(text: str) -> list[str]:
+    """Every FAILED/ERROR node pytest's short summary named, once each, in order."""
+    seen: dict[str, None] = {}
+    for line in text.splitlines():
+        m = LINE.match(line.strip())
+        if m:
+            seen.setdefault(m.group(1), None)
+    return list(seen)
+
+
+def grade(outcome: str, lane_log: str, main_log: str | None):
+    """(exit_code, introduced, red_on_main, reason)."""
+    if outcome == "success":
+        return 0, [], [], "the selected tests passed"
+    lane = failing_nodes(lane_log)
+    if not lane:
+        return (
+            1,
+            [],
+            [],
+            "the selected tests failed but the log names no failing test: unjudgeable",
+        )
+    # Only a test node (path::name) counts as red on main; a file-level collection error on main
+    # does not excuse the lane's node.
+    red = (
+        {n for n in failing_nodes(main_log) if "::" in n}
+        if main_log is not None
+        else set()
+    )
+    introduced = [n for n in lane if n not in red]
+    on_main = [n for n in lane if n in red]
+    if introduced:
+        return (
+            1,
+            introduced,
+            on_main,
+            f"{len(introduced)} failing test(s) main does not fail",
+        )
+    return 0, [], on_main, f"all {len(on_main)} failing test(s) are red on main too"
+
+
+def _read(path: str | None) -> str | None:
+    if not path:
+        return None
+    p = Path(path)
+    return p.read_text(errors="replace") if p.exists() else None
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--nodes", metavar="LANE_LOG")
+    ap.add_argument("--outcome")
+    ap.add_argument("--lane-log")
+    ap.add_argument("--main-log")
+    a = ap.parse_args(argv)
+    if a.nodes:
+        for n in failing_nodes(_read(a.nodes) or ""):
+            print(n)
+        return 0
+    code, introduced, on_main, reason = grade(
+        a.outcome or "failure", _read(a.lane_log) or "", _read(a.main_log)
+    )
+    for n in on_main:
+        print(
+            f"::notice title=red on main::{n} fails on main too, not this lane's defect"
+        )
+    for n in introduced:
+        print(
+            f"::error title=introduced::{n} passes or is absent on main, so this lane owns it"
+        )
+    print(f"::{'error' if code else 'notice'} title=lane-tests verdict::{reason}")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

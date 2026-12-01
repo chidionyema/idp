@@ -136,8 +136,22 @@ jobs:
           if not order:
               print("::notice title=lane-tests::no failing test in the log")
           PY
+      - name: re-run the failing tests on main, to tell main's red from this lane's
+        # Measured 2026-12-01 (run 46562085077): once the 300 s bound let the job finish it named
+        # 23 failing tests, all red on main itself, so a binary verdict could never go green.
+        # Only the lane's failing node ids run, on a checkout of origin/main with the same pins.
+        if: steps.selected.outcome != 'success'
+        continue-on-error: true
+        run: |
+          python3 bin/lane-tests-verdict --nodes "$RUNNER_TEMP/tests.log" > "$RUNNER_TEMP/nodes.txt"
+          [ -s "$RUNNER_TEMP/nodes.txt" ] || exit 0
+          git worktree add --detach "$RUNNER_TEMP/main" origin/main
+          cd "$RUNNER_TEMP/main"
+          xargs -a "$RUNNER_TEMP/nodes.txt" python3 -m pytest -q -p no:cacheprovider --timeout=120 -n 4 2>&1 | tee "$RUNNER_TEMP/main.log"
       - name: the lane's verdict
         if: steps.selected.outcome != 'success'
-        run: |
-          echo "::error title=lane-tests::the selected tests failed (see the annotations above)"
-          exit 1
+        # Fails closed: a failing test main passes, lacks or did not judge is the lane's, and a
+        # failure that names no test is unjudgeable (bin/lane-tests-verdict, tests/test_lane_tests_verdict.py).
+        run: >-
+          python3 bin/lane-tests-verdict --outcome "${{ steps.selected.outcome }}"
+          --lane-log "$RUNNER_TEMP/tests.log" --main-log "$RUNNER_TEMP/main.log"

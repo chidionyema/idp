@@ -768,6 +768,22 @@
         "pytest"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "lane-verdict-blind-to-main-red",
+      "first_seen": "2026-12-01",
+      "instances": [
+        "run 46562085077 (lane 2ec2b832) finished and named 23 failing tests, all red on main itself (claim_plan missing from bin/claim-open, registry snapshot lag, test_greenlane_github timeouts), so lane-tests exited 1 for a lane that touched none of them"
+      ],
+      "gap": "lane-tests exited 1 on any failing selected test, so while main carried red tests no lane could go green and an unjudged lane was merged on someone's say-so",
+      "compensating_action": "the failing nodes re-run on a checkout of main; only a node main also fails is excused, a node main passes, lacks or did not judge is the lane's, and a failure naming no test is unjudgeable and red",
+      "falsifier": "tests/test_lane_tests_verdict.py: six cases incl. a node main passes, an unjudged main and a collection error on main all stay red; --optimus prints 0 for a lane whose only failures are red on main",
+      "owner": "claude-7b5fa85a",
+      "surfaces": [
+        "lane-tests",
+        "greenlane"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

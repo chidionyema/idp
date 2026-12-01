@@ -768,6 +768,18 @@
       "better": "lower",
       "owner": "idp-ci",
       "description": "1 when pyproject.toml sets no per-test timeout (or one longer than 600 s), so a hung test cancels the 25-minute lane-tests job unnamed and the lane gets no verdict (idp#8905, #8821, #8904)"
+    },
+    {
+      "name": "ci.lane_tests_main_red_blocks_lane",
+      "measure": [
+        "python3",
+        "tests/test_lane_tests_verdict.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "idp-ci",
+      "description": "1 when lane-tests grades a lane red although every failing test it names also fails on main; the binary verdict made no lane judgeable while main carried red tests"
     }
   ]
 }
