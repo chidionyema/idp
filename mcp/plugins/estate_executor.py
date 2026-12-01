@@ -979,6 +979,42 @@ def _plan_gate(command: str, session_id: str = ""):
         return None
 
 
+_FORESIGHT_MODULE = None
+_FORESIGHT_LOADED = False
+
+
+def _foresight_gate(command: str, session_id: str = ""):
+    """The assessment clause's verdict on one command, or None when it could not be loaded (the
+    plan gate's own fail-open rule: a gate that cannot load must not take the estate down)."""
+    global _FORESIGHT_MODULE, _FORESIGHT_LOADED
+    if not _FORESIGHT_LOADED:
+        _FORESIGHT_LOADED = True
+        try:
+            import importlib.util
+
+            root = os.path.dirname(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            )
+            mem = os.path.join(root, "platform", "estate", "memory")
+            if mem not in sys.path:
+                sys.path.insert(0, mem)
+            spec = importlib.util.spec_from_file_location(
+                "estate_foresight_contract", os.path.join(mem, "foresight.py")
+            )
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _FORESIGHT_MODULE = module
+        except Exception:  # noqa: BLE001 - fail open, as the plan gate does
+            _FORESIGHT_MODULE = None
+    if _FORESIGHT_MODULE is None:
+        return None
+    try:
+        return _FORESIGHT_MODULE.door_admit(command, session_id or None)
+    except Exception:  # noqa: BLE001 - fail open, but the plan gate's incident path records it
+        _record_gate_incident(command)
+        return None
+
+
 def _record_gate_incident(command: str) -> None:
     """The gate itself broke. The estate keeps working; the break is written down."""
     module = _plan_module()
@@ -1306,6 +1342,30 @@ def execute_command(
         }
     if gate is not None:
         _record_unenforced_work(command, session_id, gate)
+    # 0c'. THE ASSESSMENT CLAUSE (idp#8414, #8835). The plan admitted the work; an effect is
+    #     admitted on a fresh anticipatory assessment of that plan (a protected effect -- a push,
+    #     a PR, a deploy, a destructive delete, a write API call -- on a protected one). Read from
+    #     the same ledger as the plan, so a receipt made in any runtime counts here; the refusal
+    #     names the one shell command that records it. Reads and automation pass, as at the plan gate.
+    if gate is not None and gate.get("ok") and gate.get("reason") not in ("read_only",):
+        assessed = _foresight_gate(command, session_id)
+        if assessed is not None and not assessed.get("ok"):
+            record_friction(
+                "refuse-foresight",
+                command,
+                detail=assessed.get("class", ""),
+                reason="foresight_missing",
+            )
+            _record_refusal(
+                command, session_id, "foresight_missing", assessed["detail"]
+            )
+            return {
+                "accepted": False,
+                "error": assessed["detail"],
+                "refused": True,
+                "fatal": True,
+                "reason": "foresight_missing",
+            }
 
     # 0b. A MACHINE WITH NO FREE SPACE CANNOT RUN A JOB, SO THE DOOR REFUSES INSTEAD OF ADDING TO IT.
     #
