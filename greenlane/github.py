@@ -2924,6 +2924,8 @@ class GitHubBackend:
                 file=sys.stderr,
             )
 
+    ANNOUNCE_TIMEOUT_S = 10.0  # the whole publish, connect included
+
     def _announce(self, lane: str, head: str, status: str, reason: str) -> None:
         """Publish the lane's verdict to the bus, so a waiting agent wakes instead of polling.
 
@@ -2969,7 +2971,10 @@ class GitHubBackend:
                 await nc.close()
 
         try:
-            asyncio.run(_pub())
+            # Bounded: the bus is a notification, never a dependency. An unbounded publish let a
+            # bus that neither answered nor refused hold the tick (and every lane-tests run that
+            # reached it) until the runner's 25-minute alarm cancelled it unnamed (idp#8905).
+            asyncio.run(asyncio.wait_for(_pub(), timeout=self.ANNOUNCE_TIMEOUT_S))
         except Exception as e:  # a missing bus must not fail a landing
             print(
                 f"WARN    greenlane  verdict for {lane} not published: {type(e).__name__}",
