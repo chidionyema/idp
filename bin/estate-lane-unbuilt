@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# estate-lane-unbuilt -- a critical lane with nothing behind it stops freezing the estate (idp#7771)
+#
+# Measured 2026-11-30: platform/ladder/critical-lanes.json marked submit, beast and mcp "primary,
+# active", but their origins no longer existed: every probe answered Cloudflare 525 (#8856). The
+# freeze fired correctly and held main for 19 h, and the only ways out needed a credential no agent
+# holds, a server nobody declared, or a founder-pinned file. The founder's standing rule (2026-11-30):
+#
+#   a leg whose edge answers "no origin" (521/522/523/525/526/530) for more than 2 hours, while
+#   another leg of the same service answers, is moved to `planned`, with the evidence and the
+#   incident written on the leg. A dark service (nothing answering) is an outage: never moved.
+#   Planned-by-rule lasts 7 days, then the leg is guarded again until it has a home or is retired
+#   from the ladder by a sealed change. Only the estate-standing-rules job writes these moves
+#   (tests/test_critical_lanes_dof_active.py checks the author of every `unbuilt` block). A planned leg answering
+#   "no origin" is NOT_PROVISIONED, never a freeze. The moment it answers its expected code it
+#   moves back to `active`, by the same tool, so a revived home is guarded again at once.
+#
+#   estate-lane-unbuilt --measure [--now ISO]   probe every leg with bin/idp-estate-homes and date
+#                                               each "no origin" by its open [lane] incident (gh)
+#   estate-lane-unbuilt --observed FILE [--now ISO] [--file LADDER]
+#     FILE: [{"url": <leg url as written>, "code": <int>, "since": <ISO>, "incident": <n>}, ...]
+#     (the drill's own measurement; the time is the open [lane] incident's opening time)
+# EXIT 0 the ladder is consistent with what was measured (it may have been rewritten)
+set -euo pipefail
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+LADDER="$ROOT/platform/ladder/critical-lanes.json"; NOW=$(date -u +%FT%TZ); OBS=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --observed) OBS=$2; shift 2 ;;
+        --measure) OBS=$(mktemp); MEASURE=1; shift ;;
+        --now) NOW=$2; shift 2 ;;
+        --file) LADDER=$2; shift 2 ;;
+        *) echo "usage: estate-lane-unbuilt --observed FILE [--now ISO] [--file LADDER]" >&2; exit 2 ;;
+    esac
+done
+[ -n "$OBS" ] || { echo "BLIND   estate-lane-unbuilt  no --observed measurement" >&2; exit 2; }
+if [ "${MEASURE:-0}" = 1 ]; then
+    python3 -I - "$ROOT" "$LADDER" "$OBS" <<'PY' || exit 2
+import importlib.machinery, importlib.util, json, re, subprocess, sys
+root, ladder_path, out = sys.argv[1:4]
+loader = importlib.machinery.SourceFileLoader("homes", f"{root}/bin/idp-estate-homes")
+homes = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(homes)
+cfg = homes.load_config(__import__("pathlib").Path(ladder_path))
+zone = homes._zone(cfg, {})
+obs = []
+for svc in cfg["services"]:
+    rows = homes.grade_service(svc, {}, timeout=10.0, zone=zone)
+    answering = sum(1 for row in rows if row.get("verdict") == homes.OK)
+    gone = []
+    for leg, row in zip(svc.get("legs") or [], rows):
+        m = re.match(r"HTTP (\d{3})", row.get("detail") or "")
+        if m and int(m[1]) in homes.ORIGIN_GONE | {200}:
+            gone.append((leg["url"], int(m[1])))
+    if not gone:
+        continue
+    found = subprocess.run(
+        ["gh", "issue", "list", "--repo", "chidionyema/idp", "--state", "open", "--search",
+         f'in:title "[lane] {svc["service"]}"', "--json", "number,createdAt", "--limit", "1"],
+        capture_output=True, text=True, timeout=60)
+    issues = json.loads(found.stdout or "[]") if found.returncode == 0 else None
+    if issues is None:
+        sys.exit(f"BLIND   estate-lane-unbuilt  cannot read the [lane] {svc['service']} incident: {found.stderr[:120]}")
+    for url, code in gone:
+        since = issues[0]["createdAt"] if issues else "9999-12-31T00:00:00Z"
+        obs.append({"url": url, "code": code, "since": since, "service_answers": answering,
+                    "incident": issues[0]["number"] if issues else None})
+json.dump(obs, open(out, "w"))
+PY
+fi
+python3 -I - "$LADDER" "$OBS" "$NOW" <<'PY'
+import datetime as dt, json, sys
+ladder_path, obs_path, now_s = sys.argv[1:4]
+ORIGIN_GONE, GRACE, EXPIRY = {521, 522, 523, 525, 526, 530}, dt.timedelta(hours=2), dt.timedelta(days=7)
+when = lambda s: dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+now = when(now_s)
+ladder = json.load(open(ladder_path, encoding="utf-8"))
+seen = {o["url"]: o for o in json.load(open(obs_path, encoding="utf-8"))}
+changed = 0
+for svc in ladder["services"]:
+    for leg in svc.get("legs") or []:
+        o = seen.get(leg.get("url"))
+        if not o:
+            continue
+        state = str(leg.get("state") or "active").lower()
+        code, expect = int(o["code"]), tuple(leg.get("expect") or (200,))
+        dark = int(o.get("service_answers", 0)) < 1
+        if state == "active" and code in ORIGIN_GONE and dark:
+            # A service with nothing answering is an outage, never an unbuilt lane: the freeze holds.
+            print(f"HOLD    estate-lane-unbuilt  {svc['service']}: {leg['name']} HTTP {code}, but no leg of the service answers")
+        elif state == "active" and code in ORIGIN_GONE and now - when(o["since"]) > GRACE:
+            leg["state"] = "planned"
+            leg["unbuilt"] = {"code": code, "since": o["since"], "moved_at": now_s,
+                              "incident": o.get("incident"), "rule": "bin/estate-lane-unbuilt"}
+            changed += 1
+            print(f"PLANNED estate-lane-unbuilt  {svc['service']}: {leg['name']} HTTP {code} since {o['since']}")
+        elif state == "planned" and leg.get("unbuilt") and now - when(leg["unbuilt"]["moved_at"]) > EXPIRY:
+            # Unbuilt is a holding state, not a retirement: after 7 days the freeze comes back
+            # until the lane gets a home or is retired from the ladder by a sealed change.
+            leg["state"] = "active"
+            leg.pop("unbuilt")
+            changed += 1
+            print(f"EXPIRED estate-lane-unbuilt  {svc['service']}: {leg['name']} planned for 7 days; guarded again")
+        elif state == "planned" and leg.get("unbuilt") and code in expect:
+            leg["state"] = "active"
+            leg.pop("unbuilt")
+            changed += 1
+            print(f"ACTIVE  estate-lane-unbuilt  {svc['service']}: {leg['name']} answers HTTP {code} again")
+if changed:
+    open(ladder_path, "w", encoding="utf-8").write(json.dumps(ladder, indent=2) + "\n")
+print(f"ok      estate-lane-unbuilt  {changed} leg(s) moved")
+PY

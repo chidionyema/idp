@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# estate-tool -- print the path of the estate's pinned tool, provisioning it by checksum if absent.
+#
+# idp#7771, 2026-11-30. The commit-time fixer (bin/idp-ci --fix) formats with the exact ruff
+# Greenlane pins, and refused every commit on a node whose ruff was another version
+# ("BLIND ruff-format expected ruff 0.15.18; got ruff 0.16.9"). The fix was then done by hand:
+# an agent fetched the release, compared its sha256 and put it on PATH. That is deterministic,
+# so it is this command's job, on every node, with no pip and no agent:
+#
+#   1. the version comes from ONE place, greenlane/ferrari.py TRUSTED_RUFF_VERSION;
+#   2. a cached copy under $ESTATE_TOOLS (~/.cache/estate-tools) that answers that version is used;
+#   3. else a ruff on PATH that answers that version is used;
+#   4. else the GitHub release asset is downloaded with its .sha256, verified, and cached.
+#      A checksum mismatch is refused and nothing is installed.
+#
+#   bin/estate-tool ruff        -> prints the binary's path, exit 0; BLIND on stderr + exit 2
+set -euo pipefail
+
+tool="${1:-}"
+[ "$tool" = ruff ] || { echo "usage: estate-tool ruff" >&2; exit 2; }
+root="$(cd "$(dirname "$0")/.." && pwd)"
+pin="$(sed -n 's/^TRUSTED_RUFF_VERSION = "\([0-9][0-9.]*\)".*/\1/p' "$root/greenlane/ferrari.py" | head -1)"
+[ -n "$pin" ] || { echo "BLIND  estate-tool  greenlane/ferrari.py names no TRUSTED_RUFF_VERSION" >&2; exit 2; }
+cache="${ESTATE_TOOLS:-$HOME/.cache/estate-tools}/ruff-$pin"
+answers() { [ -x "$1" ] && [ "$("$1" --version 2>/dev/null)" = "ruff $pin" ]; }
+
+answers "$cache/ruff" && { echo "$cache/ruff"; exit 0; }
+onpath="$(command -v ruff 2>/dev/null || true)"
+[ -n "$onpath" ] && answers "$onpath" && { echo "$onpath"; exit 0; }
+
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) triple=x86_64-unknown-linux-gnu ;;
+  Linux-aarch64 | Linux-arm64) triple=aarch64-unknown-linux-gnu ;;
+  Darwin-arm64) triple=aarch64-apple-darwin ;;
+  Darwin-x86_64) triple=x86_64-apple-darwin ;;
+  *) echo "BLIND  estate-tool  no ruff release for $(uname -s)-$(uname -m)" >&2; exit 2 ;;
+esac
+base="${ESTATE_TOOL_RELEASES:-https://github.com/astral-sh/ruff/releases/download}"
+asset="ruff-$triple.tar.gz"
+work="$(mktemp -d "${TMPDIR:-/tmp}/estate-tool.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+if ! curl -fsSL -o "$work/$asset" "$base/$pin/$asset" || ! curl -fsSL -o "$work/$asset.sha256" "$base/$pin/$asset.sha256"; then
+  echo "BLIND  estate-tool  ruff $pin could not be fetched from $base (no network on this node?)" >&2
+  exit 2
+fi
+want="$(awk '{print $1}' "$work/$asset.sha256")"
+if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$work/$asset" | awk '{print $1}')"
+else got="$(shasum -a 256 "$work/$asset" | awk '{print $1}')"; fi
+if [ -z "$want" ] || [ "$want" != "$got" ]; then
+  echo "REFUSE estate-tool  ruff $pin checksum mismatch (want $want, got $got): not installed" >&2
+  exit 2
+fi
+tar -xzf "$work/$asset" -C "$work"
+bin="$(find "$work" -type f -name ruff -perm -u+x | head -1)"
+answers "$bin" || { echo "REFUSE estate-tool  the verified archive does not answer ruff $pin" >&2; exit 2; }
+mkdir -p "$cache"
+cp "$bin" "$cache/ruff.tmp.$$" && mv "$cache/ruff.tmp.$$" "$cache/ruff"
+echo "$cache/ruff"

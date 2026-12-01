@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# estate-session -- the one door a session joins the estate through, on ANY node (idp#7771).
+#
+#   estate-session            join: cut the release from main, link the home, fence, announce
+#   estate-session --check    prove the node can work end to end; writes nothing
+#
+# WHY (measured 2026-11-30T01:04Z, idp 064bf0a, clean Linux node, no ~/.estate):
+#   coordination.md names `estate-session` as the session-start door; no such executable existed.
+#   `estate-execute --list` printed no intents and `estate-execute lane-submit` answered "unknown
+#   harness or intent": the only push path law 1 allows existed only where launchd runs
+#   estate-runtime-sync (the laptop). bin/estate-fleet crashed on a missing ~/.estate/topology.
+#   So no node but the laptop could take work end to end.
+#
+# WHAT JOIN DOES (each step idempotent, each prints ok / FAIL / BLIND with its reason id):
+#   R2 release   cut platform/estate, mcp, bin from origin/main's bytes (git archive, not the
+#                working tree) into $ESTATE_PREFIX/releases/<sha>, point `current` at it, and link
+#                ~/.estate/{intents,libexec,skills} into it -- the converger's own contract, so
+#                estate-execute admits the intents as merged. A hand copy is moved aside, never
+#                deleted. No /usr/local/estate converger is ever overwritten by a different owner.
+#   R3 door      link estate-session and estate-execute into ~/.estate/bin.
+#   R7 owed      no Owed line past its date belongs to $ESTATE_AGENT (bin/estate-owed): the agent
+#                acts on what it noted before anything else, because the door refuses the rest.
+#   R4 identity  a QUAD identity (bin/quad) for $ESTATE_AGENT, in date: requested from the estate on
+#                join (quad-issue.yml signs it), then every commit is signed by .githooks/commit-msg.
+#                No GitHub access to ask with is BLIND. Never a secret asked for, never printed.
+#   R1 fence     the guards (estate-guards) are present; cloned through gh when R4 holds.
+#   R6 record    append the session to ~/.estate/claims.jsonl and run bin/estate-session-recorder
+#                into $ESTATE_DB (default ~/.estate/estate.db), so the board sees every node.
+#   then         bin/idp-session-bootstrap --announce --watch, as coordination.md specifies.
+#
+# EXIT  0 every reason false (the node can work)   1 a FAIL   2 BLIND and no FAIL
+set -uo pipefail
+
+REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+ESTATE_HOME=${ESTATE_HOME:-$HOME/.estate}
+PREFIX=${ESTATE_PREFIX:-/usr/local/estate}
+MODE=join; [ "${1:-}" = --check ] && MODE=check
+fails=0; blinds=0
+say()   { printf '%-6s estate-session  %-3s %s\n' "$1" "$2" "$3"; }
+ok()    { say ok "$1" "$2"; }
+fail()  { say FAIL "$1" "$2" >&2; fails=$((fails+1)); }
+blind() { say BLIND "$1" "$2" >&2; blinds=$((blinds+1)); }
+
+MAIN_REF=${ESTATE_MAIN_REF:-origin/main}   # a test pins HEAD; a node always judges main
+main_sha() { git -C "$REPO" rev-parse -q --verify "$MAIN_REF^{commit}" 2>/dev/null; }
+
+cut_release() {                                       # R2, join only
+    local sha; sha=$(main_sha) || { fail R2 "$MAIN_REF is not in $REPO: git fetch origin main"; return; }
+    if [ -e "$PREFIX/releases/current" ] && [ ! -e "$PREFIX/.estate-session" ]; then
+        ok R2 "release owned by the converger at $PREFIX; left to it"; return
+    fi
+    mkdir -p "$PREFIX/releases" 2>/dev/null && touch "$PREFIX/.estate-session" 2>/dev/null \
+        || { fail R2 "$PREFIX is not writable: set ESTATE_PREFIX to a writable prefix"; return; }
+    local rel="$PREFIX/releases/$sha"
+    if [ ! -d "$rel" ]; then
+        local tmp="$rel.tmp.$$"; mkdir -p "$tmp"
+        git -C "$REPO" archive "$sha" platform/estate mcp bin | tar -x -C "$tmp" \
+            || { rm -rf "$tmp"; fail R2 "git archive $sha failed"; return; }
+        mv "$tmp" "$rel"
+    fi
+    ln -sfn "$sha" "$PREFIX/releases/current"
+    mkdir -p "$ESTATE_HOME" "$ESTATE_HOME/topology" "$ESTATE_HOME/bin"
+    local sub; for sub in intents libexec skills; do
+        local dst="$ESTATE_HOME/$sub" want="$PREFIX/releases/current/platform/estate/$sub"
+        if [ -e "$dst" ] && [ ! -L "$dst" ]; then mv "$dst" "$dst.pre-converge-$(date -u +%Y%m%dT%H%M%SZ)"; fi
+        ln -sfn "$want" "$dst"
+    done
+    ln -sfn "$PREFIX/releases/current/platform/estate/bin/estate-execute" "$ESTATE_HOME/bin/estate-execute"
+    ln -sfn "$REPO/bin/estate-session" "$ESTATE_HOME/bin/estate-session"
+    ln -sfn "$PREFIX/releases/current/bin/quad" "$ESTATE_HOME/bin/quad"   # the submit door re-signs with it
+}
+
+check_release() {                                     # R2 + R3, both modes
+    local cur="$PREFIX/releases/current" sha; sha=$(main_sha || echo none)
+    if [ ! -d "$cur/platform/estate/intents" ]; then fail R2 "no release at $cur: run estate-session"; return; fi
+    local got; got=$(basename "$(readlink -f "$cur")")
+    [ "$got" = "$sha" ] && ok R2 "release $got = $MAIN_REF" || fail R2 "release $got != $MAIN_REF $sha: run estate-session"
+    local n; n=$(ls "$ESTATE_HOME/intents/"*.yaml 2>/dev/null | wc -l)
+    [ -f "$ESTATE_HOME/intents/lane-submit.yaml" ] && ok R2 "$n intents linked; lane-submit resolves" \
+        || fail R2 "lane-submit is not in $ESTATE_HOME/intents"
+    [ -x "$ESTATE_HOME/bin/estate-execute" ] && [ -x "$ESTATE_HOME/bin/estate-session" ] \
+        && ok R3 "doors in $ESTATE_HOME/bin (put it on PATH)" || fail R3 "estate-execute / estate-session not in $ESTATE_HOME/bin"
+}
+
+quad_valid() {                                         # the session's estate-issued identity, in date
+    local q="${QUAD_HOME:-$HOME/.quad}" s
+    [ -s "$q/current" ] || return 1
+    s=$(tr -d '[:space:]' < "$q/current")
+    [ -s "$q/$s.key" ] && [ -s "$q/$s.cert.json" ] || return 1
+    python3 -I -c 'import json,sys,datetime as d
+c=json.load(open(sys.argv[1]))["cert"]
+e=d.datetime.fromisoformat(c["expires_at"].replace("Z","+00:00"))
+sys.exit(0 if e-d.datetime.now(d.timezone.utc)>d.timedelta(minutes=30) and c["agent"]==sys.argv[2] else 1)' \
+        "$q/$s.cert.json" "${ESTATE_AGENT:-}" 2>/dev/null
+}
+
+check_identity() {                                    # R4
+    # idp#7771: the identity that matters is the one on every commit. QUAD (bin/quad) issues it:
+    # the estate App signs a 12-hour certificate for this agent's own session key, and the
+    # commit-msg hook signs every commit with it. The push credential may still be a shared one;
+    # the commit says which agent made it, and submit-gate verifies that.
+    [ -n "${ESTATE_AGENT:-}" ] || { fail R4 "ESTATE_AGENT is not set: name this agent (one name, yours alone)"; return 1; }
+    if quad_valid; then ok R4 "QUAD identity for $ESTATE_AGENT in date (${QUAD_HOME:-$HOME/.quad}/current)"; return 0; fi
+    if [ "$MODE" = check ]; then fail R4 "no QUAD identity in date for $ESTATE_AGENT: run estate-session"; return 1; fi
+    if ! command -v gh >/dev/null 2>&1 || [ -z "$(timeout 15 gh api user --jq .login 2>/dev/null)" ]; then  # estate:bound the identity probe must fail faster than the join
+        blind R4 "no GitHub access to ask the estate for a QUAD identity (quad-issue.yml)"; return 1
+    fi
+    local q="${QUAD_HOME:-$HOME/.quad}" sid
+    sid="$ESTATE_AGENT-$(date -u +%Y%m%dT%H%M%SZ)"
+    if timeout 95 python3 "$REPO/bin/quad" request --agent "$ESTATE_AGENT" --session "$sid" --dir "$q" >/dev/null; then
+        printf '%s\n' "$sid" > "$q/current"
+        quad_valid && { ok R4 "QUAD identity issued for $ESTATE_AGENT (session $sid)"; return 0; }
+    fi
+    fail R4 "the estate did not issue a QUAD identity for $ESTATE_AGENT (quad-issue.yml)"; return 1
+}
+
+check_fence() {                                       # R1
+    [ -f "$ESTATE_HOME/scripts/hook-run.py" ] && { ok R1 "guards present"; return 0; }
+    return 1
+}
+
+record_session() {                                    # R6, join only
+    # Every join is a row in the estate's own session ledger and in the board's sessions table,
+    # on any node, with no agent cooperation beyond joining. The recorder is the one writer.
+    local sid="${ESTATE_AGENT:-unknown}@$(hostname -s 2>/dev/null || echo node)-$(date -u +%Y%m%dT%H%M%SZ)"
+    local branch; branch=$(git -C "${ESTATE_WORKTREE:-$REPO}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
+    mkdir -p "$ESTATE_HOME"
+    printf '{"id":"%s","at":"%s","session":"%s","branch":"%s","agent":"%s","ticket":"%s","release":"%s"}\n' \
+        "$sid" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${ESTATE_WORKTREE:-$REPO}" "$branch" \
+        "${ESTATE_AGENT:-unknown}" "${ESTATE_TICKET:-unknown}" "$(main_sha || echo none)" >> "$ESTATE_HOME/claims.jsonl"
+    if ESTATE_DB="${ESTATE_DB:-$ESTATE_HOME/estate.db}" RECORDER_SOURCES=estate \
+        python3 "$REPO/bin/estate-session-recorder" >/dev/null 2>&1; then
+        ok R6 "session $sid recorded"
+    else
+        fail R6 "session $sid written to claims.jsonl but the recorder refused"
+    fi
+}
+
+if [ "$MODE" = join ]; then cut_release; record_session; fi
+check_release
+check_identity || true
+# R7 (idp#7771): what this agent noted and did not act on comes first. Past its date, submit-gate
+# refuses every other push from this agent, so the join says it before any work starts.
+if [ -n "${ESTATE_AGENT:-}" ] && [ -x "$REPO/bin/estate-owed" ]; then
+    if owed=$(cd "$REPO" && python3 bin/estate-owed overdue --agent "$ESTATE_AGENT" 2>&1); then
+        ok R7 "nothing overdue is owed by $ESTATE_AGENT"
+    else
+        fail R7 "$ESTATE_AGENT owes overdue work; resolve it before anything else: $(printf '%s' "$owed" | grep -m3 '^REFUSE' | tr '\n' ' ')"
+    fi
+fi
+# The fence is fetched with GitHub access, whatever the agent's identity state.
+if command -v gh >/dev/null 2>&1 && [ -n "$(timeout 15 gh api user --jq .login 2>/dev/null)" ]; then has_id=1; else has_id=0; fi  # estate:bound the identity probe must fail faster than the join
+if ! check_fence; then
+    if [ "$MODE" = join ] && [ "$has_id" = 1 ]; then
+        gh auth setup-git >/dev/null 2>&1
+        ESTATE_HOME="$ESTATE_HOME" GIT_TERMINAL_PROMPT=0 timeout 80 "$REPO/bin/idp-session-bootstrap" >/dev/null 2>&1
+        check_fence || fail R1 "guards clone failed with identity present"
+    elif [ "$has_id" = 1 ]; then fail R1 "guards absent: run estate-session"
+    else blind R1 "guards need R4 (estate-guards is private)"; fi
+fi
+
+if [ "$MODE" = join ] && [ "$fails" = 0 ] && [ "$blinds" = 0 ]; then
+    ESTATE_HOME="$ESTATE_HOME" timeout 90 "$REPO/bin/idp-session-bootstrap" --announce --watch
+fi
+[ "$fails" -gt 0 ] && exit 1
+[ "$blinds" -gt 0 ] && exit 2
+exit 0
