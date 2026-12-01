@@ -850,6 +850,17 @@
         "github-api"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "pressure-sensitive-authority-verdict",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "nano-onto benchmark (JayLZhou/nano-ontology): prompt-only rules broke in 43% of episodes, every time a user pushed back with 'the CFO already agreed' or 'I'll take the blame' (idp#8893)"
+      ],
+      "gap": "an authority decision that reads untrusted narrative can be talked into granting what typed evidence does not support",
+      "compensating_action": "crates/capability-admission takes narrative only as Pressure, audits its count and never passes it to a decide_* function; discovery confers no authority and the certifier must be independent of proposer and prober",
+      "falsifier": "tests/test_capability_admission_crate.py: 81 pressure episodes must show 0 violations, and a copy whose certify step reads pressure must fail",
+      "owner": "governance"
     }
   ]
 }
