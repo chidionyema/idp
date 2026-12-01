@@ -1,0 +1,756 @@
+#!/usr/bin/env python3
+"""Collect founder prompts from harness-owned transcripts, with source timestamps.
+
+    founder-prompt-collector collect
+    founder-prompt-collector coverage
+    founder-prompt-collector check --session ID
+
+The collector never asks an agent to submit a prompt. It reads the session records written by
+Codex, Pi, Claude Code (every config home, including $CLAUDE_CONFIG_DIR), OpenCode, Cline, Gemini
+CLI and Kimi CLI, deduplicates by exact content, redacts credentials, and appends
+one machine-generated row to ~/.estate/state/founder-prompts.jsonl.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HOME = Path.home()
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_CANDIDATES = (
+    Path(os.environ.get("IDP_ROOT", "")),
+    ROOT,
+    ROOT / "runtime/idp",
+    HOME / "Documents/code/idp",
+)
+for candidate in RUNTIME_CANDIDATES:
+    if not candidate or not (candidate / "platform/estate/memory/plan.py").is_file():
+        continue
+    sys.path.insert(0, str(candidate / "platform/estate/memory"))
+    sys.path.insert(0, str(candidate / "platform/estate"))
+    ROOT = candidate
+    break
+else:
+    raise SystemExit(
+        "founder-prompt-collector: no idp runtime containing "
+        "platform/estate/memory/plan.py was found"
+    )
+import plan  # noqa: E402
+
+try:  # the metric is a side effect; main carries no governance/optimus.py (2026-11-30)
+    from governance import optimus  # noqa: E402
+except ImportError:
+    optimus = None
+
+SCHEMA = "estate.founder-prompt.v1"
+CACHE_VERSION = "cache-v2"
+SECRETS = (
+    re.compile(
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+        re.S,
+    ),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}"),
+)
+MACHINE_CONTEXT = re.compile(
+    r"<(environment_context|in-app-browser-context|app-context|response-annotations)>"
+    r".*?</\1>",
+    re.S,
+)
+MY_REQUEST = re.compile(r"^##\s+My request:\s*$", re.M)
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def ledger_path() -> Path:
+    return Path(
+        os.environ.get(
+            "ESTATE_FOUNDER_PROMPT_LEDGER", "~/.estate/state/founder-prompts.jsonl"
+        )
+    ).expanduser()
+
+
+def failures_path() -> Path:
+    """Files whose records did not parse, kept across runs so a cached file stays named."""
+    cache = cache_path()
+    return cache.with_name(cache.stem + ".failures.json")
+
+
+def load_failures() -> dict[str, str]:
+    try:
+        value = json.loads(failures_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
+
+
+def cache_path() -> Path:
+    return Path(
+        os.environ.get(
+            "ESTATE_FOUNDER_PROMPT_CACHE",
+            "~/.estate/state/founder-prompts.sources.json",
+        )
+    ).expanduser()
+
+
+def redact(text: str) -> tuple[str, list[str]]:
+    labels = []
+    clean = text
+    for pattern, label in zip(  # noqa: B905 - runs on macOS python3.9, which has no strict=
+        SECRETS,
+        ("private-key", "api-key", "github-token", "slack-token", "aws-key", "bearer"),
+    ):
+        clean, count = pattern.subn(f"[REDACTED:{label}]", clean)
+        if count:
+            labels.append(f"{label}:{count}")
+    return clean, labels
+
+
+def founder_text(text: str) -> str:
+    """Remove harness/UI envelopes so the ledger carries the founder's words."""
+    clean = MACHINE_CONTEXT.sub("", text)
+    markers = list(MY_REQUEST.finditer(clean))
+    if markers:
+        clean = clean[markers[-1].end() :]
+    return clean.strip()
+
+
+def text_parts(value) -> str:
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, list):
+        return ""
+    parts = []
+    for item in value:
+        if isinstance(item, str):
+            parts.append(item)
+        elif isinstance(item, dict) and item.get("type") in ("text", "input_text"):
+            text = item.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "\n".join(parts)
+
+
+def codex_prompt(row: dict) -> tuple[str, str] | None:
+    payload = row.get("payload") or {}
+    if row.get("type") == "response_item" and payload.get("type") == "message":
+        if payload.get("role") != "user":
+            return None
+        text = text_parts(payload.get("content"))
+    elif (
+        row.get("type") == "event_msg"
+        and payload.get("type") == "item_completed"
+        and (payload.get("item") or {}).get("type") == "UserMessage"
+    ):
+        text = text_parts((payload.get("item") or {}).get("content"))
+    else:
+        return None
+    stamp = row.get("timestamp")
+    return (text, stamp) if text and stamp else None
+
+
+def codex_turn_id(row: dict) -> str:
+    """Return the Codex turn id carried beside a user message."""
+    payload = row.get("payload") or {}
+    if row.get("type") == "response_item":
+        metadata = payload.get("internal_chat_message_metadata_passthrough") or {}
+        if isinstance(metadata, dict) and metadata.get("turn_id"):
+            return str(metadata["turn_id"])
+    if row.get("type") == "event_msg" and payload.get("turn_id"):
+        return str(payload["turn_id"])
+    return ""
+
+
+def pi_prompt(row: dict) -> tuple[str, str] | None:
+    message = row.get("message") or {}
+    if row.get("type") != "message" or message.get("role") != "user":
+        return None
+    text = text_parts(message.get("content"))
+    stamp = row.get("timestamp")
+    if not stamp and isinstance(message.get("timestamp"), (int, float)):
+        stamp = (
+            datetime.fromtimestamp(message["timestamp"] / 1000, timezone.utc)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+    return (text, stamp) if text and stamp else None
+
+
+SYSTEM_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+CLINE_INPUT = re.compile(r"^\s*<user_input[^>]*>(.*?)(?:</user_input>\s*)?$", re.S)
+GEMINI_CONTEXT = re.compile(r"<session_context>.*?</session_context>", re.S)
+
+
+def epoch_iso(value) -> str:
+    """An epoch in seconds or milliseconds, as an ISO-8601 UTC stamp."""
+    seconds = float(value)
+    if seconds > 1e11:
+        seconds /= 1000
+    return (
+        datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace("+00:00", "Z")
+    )
+
+
+def claude_prompt(row: dict) -> tuple[str, str] | None:
+    message = row.get("message") or {}
+    if row.get("type") != "user" or row.get("isSidechain") or row.get("isMeta"):
+        return None
+    if message.get("role") != "user":
+        return None
+    content = message.get("content")
+    if isinstance(content, list) and any(
+        isinstance(item, dict) and item.get("type") == "tool_result" for item in content
+    ):
+        return None
+    text = SYSTEM_REMINDER.sub("", text_parts(content)).strip()
+    stamp = row.get("timestamp")
+    return (text, stamp) if text and stamp else None
+
+
+def gemini_prompt(row: dict) -> tuple[str, str] | None:
+    """Gemini CLI chats/session-*.jsonl: one record per message, type user|gemini."""
+    if row.get("type") != "user":
+        return None
+    content = row.get("content")
+    if isinstance(content, list):
+        text = "\n".join(
+            str(item.get("text") or "") for item in content if isinstance(item, dict)
+        )
+    else:
+        text = str(content or "")
+    text = GEMINI_CONTEXT.sub("", text).strip()
+    stamp = row.get("timestamp")
+    return (text, stamp) if text and stamp else None
+
+
+def kimi_prompt(row: dict) -> tuple[str, str] | None:
+    """Kimi CLI wire.jsonl: the founder's words are TurnBegin.payload.user_input."""
+    message = row.get("message") or {}
+    if message.get("type") != "TurnBegin":
+        return None
+    text = text_parts((message.get("payload") or {}).get("user_input"))
+    stamp = row.get("timestamp")
+    if not text or not isinstance(stamp, (int, float)):
+        return None
+    return text, epoch_iso(stamp)
+
+
+def cline_rows(document) -> list[dict]:
+    """Cline *.messages.json is one JSON document; flatten it to user rows with a stamp.
+
+    A message without its own ``ts`` takes the session start, which Cline encodes as the
+    millisecond epoch prefix of the session id, so no prompt is dropped for lacking a clock."""
+    if not isinstance(document, dict):
+        return []
+    session = str(document.get("sessionId") or "")
+    start = session.split("_", 1)[0]
+    fallback = (
+        epoch_iso(start) if start.isdigit() else str(document.get("updated_at") or "")
+    )
+    rows = [{"type": "session", "id": session}] if session else []
+    for message in document.get("messages") or []:
+        if isinstance(message, dict):
+            rows.append(dict(message, _fallback_at=fallback))
+    return rows
+
+
+def cline_prompt(row: dict) -> tuple[str, str] | None:
+    if row.get("role") != "user":
+        return None
+    content = row.get("content")
+    if isinstance(content, list) and any(
+        isinstance(item, dict) and item.get("type") == "tool_result" for item in content
+    ):
+        return None
+    text = text_parts(content)
+    unwrapped = CLINE_INPUT.match(text)
+    if unwrapped:
+        text = unwrapped.group(1)
+    text = text.strip()
+    stamp = (
+        epoch_iso(row["ts"])
+        if isinstance(row.get("ts"), (int, float))
+        else row.get("_fallback_at")
+    )
+    return (text, stamp) if text and stamp else None
+
+
+def claude_homes() -> list[str]:
+    """Every Claude Code config home that can hold transcripts.
+
+    Claude Code writes to $CLAUDE_CONFIG_DIR/projects when that is set; on this estate it is
+    ~/.estate/harness/cc. Reading only ~/.claude/projects saw 1 of 2,058 transcripts
+    (measured 2026-11-30, idp#8086), so both homes are always read, and the env var adds a third
+    when it names somewhere else. Duplicate paths collapse."""
+    homes = [
+        os.environ.get("CLAUDE_CONFIG_DIR", ""),
+        "~/.claude",
+        "~/.estate/harness/cc",
+    ]
+    seen: list[str] = []
+    for home in homes:
+        if home and os.path.expanduser(home) not in [
+            os.path.expanduser(h) for h in seen
+        ]:
+            seen.append(home)
+    return [f"{home.rstrip('/')}/projects/**/*.jsonl" for home in seen]
+
+
+def jsonl_rows(path: Path) -> tuple[list[dict], int]:
+    rows, bad = [], 0
+    for line in path.read_text(errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            bad += 1
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows, bad
+
+
+def json_document_rows(path: Path) -> tuple[list[dict], int]:
+    try:
+        return cline_rows(json.loads(path.read_text(errors="replace"))), 0
+    except json.JSONDecodeError:
+        return [], 1
+
+
+def opencode_rows(path: Path) -> tuple[list[dict], int]:
+    """OpenCode keeps every session in one SQLite file: message (role in data) and part (text).
+
+    Opened read-only, so the collector never writes OpenCode's own store. One row per part of a
+    user message; a record whose JSON does not parse is counted, never silently dropped."""
+    rows, bad = [], 0
+    uri = f"file:{path}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True, timeout=5)
+    try:
+        cursor = connection.execute(
+            "SELECT m.session_id, m.time_created, m.data, p.data "
+            "FROM part p JOIN message m ON p.message_id = m.id "
+            "ORDER BY m.time_created, p.id"
+        )
+        for session, created, message_data, part_data in cursor:
+            try:
+                message = json.loads(message_data)
+                part = json.loads(part_data)
+            except (TypeError, ValueError):
+                bad += 1
+                continue
+            if not isinstance(message, dict) or not isinstance(part, dict):
+                bad += 1
+                continue
+            if message.get("role") != "user":
+                continue
+            rows.append({**part, "_session": str(session), "_at": created})
+    finally:
+        connection.close()
+    return rows, bad
+
+
+def opencode_prompt(row: dict) -> tuple[str, str] | None:
+    """A founder-typed part; synthetic parts (compaction continues) are the harness talking."""
+    if row.get("type") != "text" or row.get("synthetic"):
+        return None
+    text = str(row.get("text") or "").strip()
+    if not text:
+        return None
+    stamp = row.get("_at")
+    return text, epoch_iso(stamp) if isinstance(stamp, (int, float)) else ""
+
+
+# (source, glob override env var, default globs, prompt parser, file loader)
+SOURCES = (
+    (
+        "codex",
+        "ESTATE_CODEX_SESSION_GLOB",
+        ["~/.codex/sessions/**/*.jsonl"],
+        codex_prompt,
+        jsonl_rows,
+    ),
+    (
+        "pi",
+        "ESTATE_PI_SESSION_GLOB",
+        ["~/.pi/agent/sessions/**/*.jsonl"],
+        pi_prompt,
+        jsonl_rows,
+    ),
+    ("claude", "ESTATE_CLAUDE_SESSION_GLOB", claude_homes(), claude_prompt, jsonl_rows),
+    (
+        "opencode",
+        "ESTATE_OPENCODE_SESSION_GLOB",
+        ["~/.local/share/opencode/opencode.db"],
+        opencode_prompt,
+        opencode_rows,
+    ),
+    (
+        "cline",
+        "ESTATE_CLINE_SESSION_GLOB",
+        ["~/.cline/data/sessions/*/*.messages.json"],
+        cline_prompt,
+        json_document_rows,
+    ),
+    (
+        "gemini",
+        "ESTATE_GEMINI_SESSION_GLOB",
+        ["~/.gemini/tmp/*/chats/*.jsonl"],
+        gemini_prompt,
+        jsonl_rows,
+    ),
+    (
+        "kimi",
+        "ESTATE_KIMI_SESSION_GLOB",
+        ["~/.kimi/sessions/*/*/wire.jsonl"],
+        kimi_prompt,
+        jsonl_rows,
+    ),
+)
+
+
+def source_paths(override: str, defaults: list[str]) -> list[Path]:
+    """The transcript files one source declares. An override env var replaces the defaults."""
+    patterns = [os.environ[override]] if os.environ.get(override) else defaults
+    found: dict[str, Path] = {}
+    for pattern in patterns:
+        expanded = os.path.expanduser(pattern)
+        for path in Path("/").glob(expanded.lstrip("/")):
+            found.setdefault(str(path.resolve()), path)
+    return [found[key] for key in sorted(found)]
+
+
+def transcript_session(path: Path, rows: list[dict]) -> str:
+    for row in rows:
+        if row.get("type") == "session" and isinstance(row.get("id"), str):
+            return row["id"]
+        if isinstance(row.get("sessionId"), str):
+            return row["sessionId"]
+        payload = row.get("payload") or {}
+        if isinstance(payload.get("session_id"), str):
+            return payload["session_id"]
+    if path.stem in ("wire", "context"):
+        return path.parent.name
+    return path.stem
+
+
+# A malformed record costs that record, never the corpus, and is named (AGENTS.md section 3a).
+PARSE_FAILURES: dict[str, str] = {}
+
+
+def found_prompts(
+    cache: dict[str, str], captured_turns: set[str] | None = None
+) -> tuple[list[dict], dict[str, str]]:
+    found = []
+    updated = dict(cache)
+    captured_turns = captured_turns or set()
+    for source, override, defaults, parser, loader in SOURCES:
+        for raw_path in source_paths(override, defaults):
+            try:
+                stat = raw_path.stat()
+            except OSError:
+                continue
+            fingerprint = f"{CACHE_VERSION}:{stat.st_mtime_ns}:{stat.st_size}"
+            if cache.get(str(raw_path)) == fingerprint:
+                continue
+            try:
+                rows, bad = loader(raw_path)
+            except (OSError, sqlite3.Error) as exc:
+                PARSE_FAILURES[str(raw_path)] = f"unreadable: {exc.__class__.__name__}"
+                continue
+            if bad:
+                PARSE_FAILURES[str(raw_path)] = f"{bad} malformed record(s) skipped"
+            session = transcript_session(raw_path, rows)
+            for ordinal, row in enumerate(rows):
+                turn_id = codex_turn_id(row) if source == "codex" else ""
+                if turn_id and turn_id in captured_turns:
+                    continue
+                parsed = parser(row)
+                if not parsed:
+                    continue
+                text, stamp = parsed
+                row_session = str(row.get("_session") or session)
+                original_hash = hashlib.sha256(text.encode()).hexdigest()
+                prompt_id = hashlib.sha256(
+                    f"{source}|{row_session}|{str(stamp)[:19]}|{original_hash}".encode()
+                ).hexdigest()[:20]
+                clean, redactions = redact(founder_text(text))
+                found.append(
+                    {
+                        "schema": SCHEMA,
+                        "id": f"founder-{prompt_id}",
+                        "source": source,
+                        "session": row_session,
+                        "turn_id": turn_id,
+                        "occurred_at": stamp,
+                        "observed_at": now_iso(),
+                        "ordinal": ordinal,
+                        "transcript": str(raw_path),
+                        "raw_sha256": original_hash,
+                        "redactions": redactions,
+                        "text": clean,
+                    }
+                )
+            updated[str(raw_path)] = fingerprint
+    return found, updated
+
+
+def collect() -> tuple[int, int]:
+    path = ledger_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_suffix(".lock")
+    added = 0
+    with lock_path.open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cache = {}
+        cache_file = cache_path()
+        if cache_file.is_file():
+            try:
+                value = json.loads(cache_file.read_text())
+                if isinstance(value, dict):
+                    cache = {str(k): str(v) for k, v in value.items()}
+            except (OSError, ValueError):
+                pass
+        existing_rows = []
+        duplicate = False
+        existing = set()
+        if path.is_file():
+            for line in path.read_text(errors="replace").splitlines():
+                try:
+                    row = json.loads(line)
+                    row_id = row["id"]
+                except (ValueError, KeyError):
+                    continue
+                if row_id in existing:
+                    duplicate = True
+                    continue
+                existing.add(row_id)
+                existing_rows.append(row)
+        repaired = False
+        for row in existing_rows:
+            clean = founder_text(str(row.get("text") or ""))
+            if row.get("text") != clean:
+                row["text"] = clean
+                repaired = True
+        captured_turns = {
+            str(row.get("turn_id"))
+            for row in existing_rows
+            if row.get("source") == "codex-hook" and row.get("turn_id")
+        }
+        candidates, updated_cache = found_prompts(cache, captured_turns)
+        by_id = {row["id"]: row for row in existing_rows}
+        rows = []
+        changed = repaired
+        for row in candidates:
+            if row["id"] in by_id:
+                previous = by_id[row["id"]]
+                if previous.get("text") != row.get("text") or previous.get(
+                    "redactions"
+                ) != row.get("redactions"):
+                    by_id[row["id"]] = row
+                    changed = True
+                continue
+            existing.add(row["id"])
+            by_id[row["id"]] = row
+            rows.append(row)
+        if duplicate or changed:
+            tmp = path.with_suffix(".dedupe")
+            tmp.write_text(
+                "".join(
+                    json.dumps(row, sort_keys=True) + "\n" for row in by_id.values()
+                )
+            )
+            tmp.replace(path)
+            os.chmod(path, 0o600)
+            added = len(rows)
+        elif rows:
+            with path.open("a", encoding="utf-8") as handle:
+                for row in rows:
+                    handle.write(json.dumps(row, sort_keys=True) + "\n")
+            os.chmod(path, 0o600)
+            added = len(rows)
+        failures = load_failures()
+        for scanned, fingerprint in updated_cache.items():
+            if cache.get(scanned) != fingerprint:
+                failures.pop(scanned, None)
+                if scanned in PARSE_FAILURES:
+                    failures[scanned] = PARSE_FAILURES[scanned]
+        if failures != load_failures():
+            failures_path().parent.mkdir(parents=True, exist_ok=True)
+            tmp = failures_path().with_suffix(".tmp")
+            tmp.write_text(json.dumps(failures, indent=2, sort_keys=True) + "\n")
+            tmp.replace(failures_path())
+        if updated_cache != cache:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(updated_cache, indent=2, sort_keys=True) + "\n")
+            tmp.replace(cache_file)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+    return added, len(existing)
+
+
+def coverage() -> dict:
+    """Per-source coverage of the one transcript store, after a collect.
+
+    ``files_declared`` is what each source's globs see on disk now; ``files_scanned`` is how many
+    of those the collector has read at their current size and mtime; ``files_with_prompts`` hold at
+    least one ledger row. A declared but unscanned file is UNKNOWN, never zero."""
+    added, total = collect()
+    cache = {}
+    if cache_path().is_file():
+        try:
+            cache = json.loads(cache_path().read_text())
+        except (OSError, ValueError):
+            cache = {}
+    failures = load_failures()
+    rows_by_source: dict[str, int] = {}
+    transcripts_by_source: dict[str, set[str]] = {}
+    path = ledger_path()
+    if path.is_file():
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            source = str(row.get("source") or "")
+            rows_by_source[source] = rows_by_source.get(source, 0) + 1
+            transcripts_by_source.setdefault(source, set()).add(
+                str(row.get("transcript") or "")
+            )
+    sources = {}
+    for source, override, defaults, _parser, _loader in SOURCES:
+        files = source_paths(override, defaults)
+        scanned = 0
+        for raw_path in files:
+            try:
+                stat = raw_path.stat()
+            except OSError:
+                continue
+            if (
+                cache.get(str(raw_path))
+                == f"{CACHE_VERSION}:{stat.st_mtime_ns}:{stat.st_size}"
+            ):
+                scanned += 1
+        declared = [os.environ[override]] if os.environ.get(override) else defaults
+        sources[source] = {
+            "globs": declared,
+            "files_declared": len(files),
+            "files_scanned": scanned,
+            "files_unknown": len(files) - scanned,
+            "files_with_prompts": len(
+                transcripts_by_source.get(source, set()) & {str(p) for p in files}
+            ),
+            "ledger_rows": rows_by_source.get(source, 0),
+            "parse_failures": sorted(
+                f"{k}: {v}" for k, v in failures.items() if k in {str(p) for p in files}
+            ),
+        }
+    undeclared = {
+        k: v for k, v in rows_by_source.items() if k not in {s[0] for s in SOURCES}
+    }
+    return {
+        "schema": "estate.founder-prompt-coverage.v1",
+        "at": now_iso(),
+        "ledger": str(path),
+        "added_this_run": added,
+        "ledger_rows": total,
+        "sources": sources,
+        "rows_from_other_producers": undeclared,
+    }
+
+
+def check(session: str) -> dict:
+    path = ledger_path()
+    collect_error = ""
+    try:
+        collect()
+    except PermissionError as exc:
+        collect_error = str(exc)
+        if not path.is_file() or time.time() - path.stat().st_mtime > 180:
+            raise ValueError(f"collector lock busy and ledger is stale: {exc}") from exc
+    rows = []
+    if path.is_file():
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("session") == session:
+                rows.append(row)
+    rows.sort(key=lambda row: row.get("occurred_at", ""))
+    proof_rows = [
+        {
+            "id": row.get("id"),
+            "occurred_at": row.get("occurred_at"),
+            "raw_sha256": row.get("raw_sha256"),
+        }
+        for row in rows
+    ]
+    digest = hashlib.sha256(
+        json.dumps(proof_rows, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return {
+        "session": session,
+        "count": len(rows),
+        "first_at": rows[0]["occurred_at"] if rows else None,
+        "last_at": rows[-1]["occurred_at"] if rows else None,
+        "ledger_sha256": digest,
+        "collector_state": "lock-busy-fresh-ledger" if collect_error else "fresh",
+    }
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("collect")
+    sub.add_parser("coverage")
+    check_p = sub.add_parser("check")
+    check_p.add_argument("--session", default="")
+    args = ap.parse_args(argv)
+    if args.cmd == "collect":
+        added, total = collect()
+        if optimus is not None:
+            optimus.emit(
+                optimus.metric(
+                    source="founder-prompt-collector",
+                    subject="founder-prompts",
+                    name="prompts.captured",
+                    value=added,
+                    unit="prompts",
+                    status="OK",
+                    window="tick",
+                    evidence=f"{total} prompt rows in {ledger_path()}",
+                    labels={"incremental": "true"},
+                )
+            )
+        print(json.dumps({"ok": True, "added": added, "total": total}, sort_keys=True))
+        return 0
+    if args.cmd == "coverage":
+        print(json.dumps(coverage(), indent=2, sort_keys=True))
+        return 0
+    session = args.session.strip() or plan.runtime_session_id()
+    if not session:
+        print("REFUSED founder-prompts: no session identity", file=sys.stderr)
+        return 1
+    result = check(session)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0 if result["count"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
