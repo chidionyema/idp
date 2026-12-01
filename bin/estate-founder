@@ -61,6 +61,23 @@ SESSION_RE = re.compile(r"Claude-Session: \S*/(session_\w+)")
 MODEL_RE = re.compile(r"Co-Authored-By: (Claude [^<\n]+?)\s*<")
 
 
+
+def _founder_gate_admits(kind: str, text: str, gate_path) -> tuple:
+    """idp#7771 (founder rule 6, 2026-11-30): nothing reaches the founder unless
+    bin/estate-founder-gate admits it. Returns (admitted, reasons); a gate that cannot judge
+    admits nothing."""
+    import importlib.machinery
+    import importlib.util
+
+    try:
+        loader = importlib.machinery.SourceFileLoader("estate_founder_gate", str(gate_path))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        verdict, reasons = module.judge(kind, text)
+    except Exception as exc:  # noqa: BLE001 -- blind is refused, never admitted
+        return False, [f"GATE_BLIND:{type(exc).__name__}"]
+    return verdict == "ADMIT", reasons
+
 def gh_json(args: list[str], run=subprocess.run) -> list:
     """`gh api --paginate` prints one JSON document per page; join them."""
     out = run(["gh", "api", "--paginate", *args], capture_output=True, text=True, check=True).stdout
@@ -250,6 +267,11 @@ def telegram_pin(text: str, urlopen=None) -> str:
         remembered = 0
     if remembered and edit(remembered):
         return str(remembered)
+    admitted, reasons = _founder_gate_admits(
+        "DIGEST", text, Path(__file__).resolve().with_name("estate-founder-gate")
+    )
+    if not admitted:
+        raise SystemExit(f"estate-founder --telegram: REFUSED by bin/estate-founder-gate: {', '.join(reasons)}")
     sent = call("sendMessage", text=text, disable_web_page_preview="true")
     try:
         state.parent.mkdir(parents=True, exist_ok=True)

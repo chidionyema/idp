@@ -2,7 +2,12 @@
 """Law 0 door of fleet comms: the inbox delivered to the founder's phone, not the laptop speaker.
 
     estate-fleet-telegram deliver     send my pending inbox to the home channel; ack ONLY if Telegram accepted it
-    estate-fleet-telegram send TEXT   send TEXT to the home channel
+    estate-fleet-telegram send TEXT   send TEXT to the home channel (judged as DONE: needs a Proof line)
+    estate-fleet-telegram send --kind ACTION|FAILED|DONE|DIGEST TEXT
+
+idp#7771 (founder ruling 2026-11-30): nothing reaches the founder unless bin/estate-founder-gate
+admits it. A refused message is never sent and never acked: it stays where it came from, and the
+refusal names the gate's reasons (exit 1).
 
 Same two variables as bin/estate-founder and platform/jit/broker/telegram.py:
 $TELEGRAM_BOT_TOKEN, $TELEGRAM_HOME_CHANNEL. $TELEGRAM_API_BASE overrides https://api.telegram.org (tests).
@@ -18,6 +23,24 @@ import urllib.request
 from pathlib import Path
 
 FLEET = Path(__file__).resolve().parent / "estate-fleet"
+
+
+def admit(kind, text):
+    """bin/estate-founder-gate's pure judge, loaded from beside this file: one gate, no copy."""
+    import importlib.machinery  # noqa: PLC0415 - only the sending path needs it
+    import importlib.util  # noqa: PLC0415 - only the sending path needs it
+
+    path = Path(__file__).resolve().with_name("estate-founder-gate")
+    loader = importlib.machinery.SourceFileLoader("estate_founder_gate", str(path))
+    module = importlib.util.module_from_spec(
+        importlib.util.spec_from_loader(loader.name, loader)
+    )
+    loader.exec_module(module)
+    verdict, reasons = module.judge(kind, text)
+    if verdict != "ADMIT":
+        sys.exit(
+            f"REFUSED estate-fleet-telegram  the founder gate refused a {kind}: {', '.join(reasons)}"
+        )
 
 
 def tg_send(text):
@@ -53,6 +76,7 @@ def tg_send(text):
 def relay():
     text = sys.stdin.read().strip()
     if text:
+        admit("DIGEST", "Fleet inbox\n" + text)
         tg_send("Fleet inbox\n" + text)
         print(
             f"ok      estate-fleet-telegram  delivered {len(text.splitlines())} message(s) to the phone and acked them"
@@ -87,7 +111,12 @@ def main(argv):
             ).returncode
         )
     elif argv and argv[0] == "send" and len(argv) > 1:
-        tg_send(" ".join(argv[1:]))
+        kind, words = "DONE", argv[1:]
+        if words[0] == "--kind" and len(words) > 2:
+            kind, words = words[1], words[2:]
+        text = " ".join(words)
+        admit(kind, text)
+        tg_send(text)
         print("ok      estate-fleet-telegram  sent")
     else:
         sys.exit(__doc__)

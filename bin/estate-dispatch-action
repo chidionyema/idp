@@ -353,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 raw = f.read_bytes()
             except OSError:
-                self._send(503, {"detail": "fleet not collected yet", "run": "estate-fleet"})
+                self._send(503, {"detail": "fleet not collected yet", "run": "estate-fleet-board"})
                 return
             self._send_raw(200, raw, ctype)
             return
