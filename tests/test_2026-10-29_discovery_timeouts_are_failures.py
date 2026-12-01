@@ -120,11 +120,23 @@ class ExecutorTimeoutRegression(unittest.TestCase):
             "_intent_budget": lambda intent: (1, "test caller deadline"),
             "_inject_from": lambda *args: None,
             "interpolate": lambda cmd, args: cmd,
+            # run_steps resolves a step through interpolate_parts (the command and the agent's raw
+            # text); the stub answers the same pair, with no agent text to judge.
+            "interpolate_parts": lambda cmd, args: (cmd, ""),
+            # The plan gate runs before every command; this regression is about what a timed-out
+            # step keeps, so the gate is open and records nothing.
+            "_session_identity": lambda *args: "",
+            "_plan_gate": lambda *args: (True, "plan_active", ""),
+            "_record_unplanned": lambda *args: None,
+            "_plan_refusal": lambda *args: None,
+            # The read/write boundary judges the agent's raw text; the probe carries none.
+            "check_command_allowed": lambda cmd: (True, ""),
+            "_run_composed": lambda *args, **kw: (1, ""),
             "log_step": lambda *args: None,
             "close_ticket": lambda *args: None,
             "log": print,
         }
-        exec(
+        exec(  # noqa: S102 -- runs one function this test just parsed out of the shipped script
             compile(ast.Module(body=[node], type_ignores=[]), "estate-execute", "exec"),
             namespace,
         )
@@ -167,7 +179,7 @@ class RuntimeAlertRegression(unittest.TestCase):
                 "time": time,
                 "subprocess": subprocess,
             }
-            exec(
+            exec(  # noqa: S102 -- runs one function this test just parsed out of the shipped script
                 compile(
                     ast.Module(body=[node], type_ignores=[]),
                     "estate-runtime-sync",

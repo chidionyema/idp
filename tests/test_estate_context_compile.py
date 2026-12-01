@@ -548,6 +548,10 @@ def test_the_cli_answers_json_and_exits_zero():
         text=True,
         timeout=300,
     )
+    if result.returncode != 0 and "ENGINE_UNREACHABLE" in result.stdout:
+        # The module docstring: this one test asks the REAL laptop daemon and is skipped, not
+        # silently passed, where the daemon is not installed (a CI runner, a fresh checkout).
+        pytest.skip("the laptop context daemon is not installed on this machine")
     assert result.returncode == 0, result.stderr[:800]
     payload = json.loads(result.stdout)
     assert payload["plan_hash"]
