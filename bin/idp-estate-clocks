@@ -191,6 +191,9 @@ def grade(obligation: dict, repo: str, now: dt.datetime, runs_for=None) -> dict:
         )
         return row
 
+    if obligation.get("kind") == "state-ref":
+        return _grade_state_ref(obligation, row, now, tolerance)
+
     if obligation.get("kind") != "github-workflow":
         row.update(verdict=UNKNOWN, age_minutes=None, note=f"unsupported kind {obligation.get('kind')!r}")
         return row
@@ -257,6 +260,51 @@ def grade(obligation: dict, repo: str, now: dt.datetime, runs_for=None) -> dict:
                 f"tolerance {tolerance}; declared {obligation.get('declares_human') or obligation.get('declares', '?')}"
             ),
         )
+    return row
+
+
+def _read_state_ref(ref: str, file: str) -> dict:
+    """One shallow, tokenless fetch of a published state ref (the way ARGON reads greenlane)."""
+    local = "refs/estate-probe/" + ref.replace("refs/", "", 1)
+    for cmd in (
+        ["git", "-C", str(IDP), "fetch", "-q", "--depth=1", "origin", f"+{ref}:{local}"],
+        ["git", "-C", str(IDP), "show", f"{local}:{file}"],
+    ):
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        if out.returncode != 0:
+            raise RuntimeError(f"{ref} unreadable: {(out.stderr or '').strip()[:160]}")
+    return json.loads(out.stdout)
+
+
+def _grade_state_ref(obligation: dict, row: dict, now: dt.datetime, tolerance, read=None) -> dict:
+    """A process that publishes a state ref every tick is graded by the age of its own stamp.
+
+    This is how Chronos supervises a reconciler that runs on another host: the supervisor reads
+    the ref from off that host, so a dead, stalled or corrupted reconciler is a MISSED verdict
+    here, not a silence there (founder 2026-12-01: reconciliation must itself be reconciled).
+    """
+    ref, file, field = obligation.get("ref"), obligation.get("file"), obligation.get("field")
+    row["workflow"] = ref or ""
+    if not (ref and file and field) or not isinstance(tolerance, (int, float)) or tolerance <= 0:
+        row.update(verdict=UNKNOWN, age_minutes=None, note="state-ref needs ref, file, field, max_age_minutes")
+        return row
+    try:
+        doc = (read or _read_state_ref)(ref, file)
+    except (RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        row.update(verdict=MISSED, age_minutes=None, note=f"never published or unreadable: {exc}")
+        return row
+    stamp = _parse_iso(str(doc.get(field) or ""))
+    if stamp is None:
+        row.update(verdict=MISSED, age_minutes=None, note=f"{field} missing from {ref}:{file}")
+        return row
+    age = (now - stamp).total_seconds() / 60.0
+    row.update(age_minutes=round(age, 1), last_scheduled=doc.get(field))
+    if doc.get("chain") not in (None, "intact"):
+        row.update(verdict=MISSED, note=f"published, but the ledger chain is {doc.get('chain')}")
+    elif age <= tolerance:
+        row.update(verdict=OK, note=f"published {row['age_minutes']} min ago, tolerance {tolerance}")
+    else:
+        row.update(verdict=MISSED, note=f"last published {row['age_minutes']} min ago, tolerance {tolerance}")
     return row
 
 

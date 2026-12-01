@@ -756,6 +756,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "instructions.conservation_breaks",
+      "measure": [
+        "python3",
+        "tests/test_instruction_ledger.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "Rules the instruction ledger breaks on its test case (the founder's twelve instructions of 2026-11-30): an instruction lost from the outstanding set, a chain that does not verify, a tampered record that verifies. 0 when immutability and conservation hold (founder constitutional law, 2026-12-01)."
     }
   ]
 }

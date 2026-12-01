@@ -104,7 +104,14 @@ def build_payload(board: dict) -> str:
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
 
-def publish(text: str, *, push: bool = True, ref: str = STATE_REF) -> str:
+def publish(
+    text: str,
+    *,
+    push: bool = True,
+    ref: str = STATE_REF,
+    file: str = STATE_FILE,
+    msg: str = STATE_MSG,
+) -> str:
     """Write the payload to the ref with compare-and-swap, as greenlane writes its own.
 
     force-with-lease, not a blind force push: two publishers racing must not silently drop one
@@ -125,8 +132,8 @@ def publish(text: str, *, push: bool = True, ref: str = STATE_REF) -> str:
         blob = run(["git", "hash-object", "-w", tmp])[1]
     finally:
         os.unlink(tmp)
-    tree = run(["git", "mktree"], stdin=f"100644 blob {blob}\t{STATE_FILE}\n")[1]
-    commit = run(["git", "commit-tree", tree, "-m", STATE_MSG])[1]
+    tree = run(["git", "mktree"], stdin=f"100644 blob {blob}\t{file}\n")[1]
+    commit = run(["git", "commit-tree", tree, "-m", msg])[1]
     run(["git", "update-ref", ref, commit])
     if not push:
         return commit

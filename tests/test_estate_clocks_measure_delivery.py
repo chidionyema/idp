@@ -335,7 +335,12 @@ def test_the_registry_validates_as_a_legion_manifest():
 def test_every_obligation_states_its_tolerance_and_its_evidence():
     manifest = json.loads(REGISTRY.read_text(encoding="utf-8"))
     for ob in manifest["obligations"]:
-        assert ob.get("workflow"), f"{ob.get('id')}: no workflow to measure"
+        if ob.get("kind") == "state-ref":
+            # a published state ref is measured by its own stamp (instruction-reconcile)
+            for k in ("ref", "file", "field"):
+                assert ob.get(k), f"{ob.get('id')}: a state-ref obligation needs {k}"
+        else:
+            assert ob.get("workflow"), f"{ob.get('id')}: no workflow to measure"
         tol = ob.get("max_age_minutes")
         assert isinstance(tol, (int, float)) and tol > 0, (
             f"{ob['id']}: needs a positive tolerance"

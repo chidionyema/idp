@@ -750,6 +750,27 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "instruction-lost-or-rewritten",
+      "first_seen": "2026-11-14",
+      "instances": [
+        "instruction-integrity A5 (2026-11-14) required a hash-chained, anchored, append-only record; ~/.estate/state/prompts.jsonl was appended with no chain, no anchor, no lifecycle and no reconciliation, and sovereign/engine/client.py names an 'Argon instruction_ledger' that does not exist in argon (847 files at 7be45ab, none an instruction ledger)"
+      ],
+      "gap": "an instruction's existence and state lived in files and tickets that could be edited, closed or lost, and nothing reconciled outstanding obligations, so the founder had to remember them",
+      "compensating_action": "platform/estate/governance/instruction_ledger.py: hash-chained append-only log captured at founder intake; reconcile() every minute across instruction, intent, obligation, execution, reality, temporal, constitutional and economic; refs/instructions/state published and graded by Chronos from off the host",
+      "falsifier": "tests/test_instruction_ledger.py: the 2026-11-30 day is conserved; edit or deletion breaks the chain; fulfilment needs independent passing evidence; a stalled or corrupted reconciler is MISSED",
+      "owner": "governance",
+      "surfaces": [
+        "intake",
+        "chronos",
+        "otto",
+        "beast"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-12-01"
+      ]
     }
   ]
 }

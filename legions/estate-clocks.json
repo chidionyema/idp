@@ -27,7 +27,6 @@
   "health": {
     "max_heartbeat_age_minutes": 45
   },
-
   "_comment": [
     "WHAT THIS FILE IS. Each entry under `obligations` is one clock the estate",
     "declares it runs. Nothing here schedules anything: Chronos reads the",
@@ -53,7 +52,6 @@
     "number here ever disagrees with the live board, the live board is right and",
     "this stanza is the thing to update -- that disagreement is itself a finding."
   ],
-
   "obligations": [
     {
       "id": "greenlane",
@@ -138,6 +136,20 @@
       "max_age_minutes": 180,
       "catch_up": "none - retired",
       "state": "retired"
+    },
+    {
+      "id": "instruction-reconcile",
+      "kind": "state-ref",
+      "ref": "refs/instructions/state",
+      "file": "state.json",
+      "field": "reconciledAt",
+      "declares": "* * * * *",
+      "declares_human": "every minute",
+      "owner": "estate",
+      "evidence": "The instruction ledger's reconciler (platform/estate/governance/instruction_ledger.py) publishes refs/instructions/state every minute from the host that holds the ledger. Chronos grades the stamp from off that host, so a stalled, failed or corrupted reconciler (chain broken) is MISSED here: reconciliation is itself reconciled (founder 2026-12-01). Tolerance 5 minutes: the estate SLA.",
+      "max_age_minutes": 5,
+      "catch_up": "next tick",
+      "state": "active"
     }
   ]
 }
