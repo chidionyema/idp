@@ -179,9 +179,13 @@ if [ -z "${CI:-}" ]; then workers="-n ${TESTS_FOR_WORKERS:-4}"; fi
 # idp#7771 (2026-12-01): lane-tests was cancelled at its 25-minute limit 10 times in 40 runs with
 # not one line of pytest output, because -q prints a dot only after a test ends and a line only
 # every ~70 dots. On a CI runner each test is named as it starts (-v), and a test still running
-# after 5 minutes has every thread's stack written to the log (pytest's faulthandler, which writes
+# after 2 minutes has every thread's stack written to the log (pytest's faulthandler, which writes
 # past output capture), so a hang names its own file and line.
-if [ -n "${CI:-}" ]; then workers="$workers -v -o faulthandler_timeout=300"; fi
+# Measured on the next run (2026-12-01, c87af68): even -v printed nothing in 25 minutes, because
+# Python block-buffers stdout into the tee pipe (8 KB) -- the log shows a test only after ~80 more
+# have run. Unbuffered, every test's start and end carry GitHub's own timestamp, so the job log
+# itself measures each test's duration, and the faulthandler bound is the slowest one we accept.
+if [ -n "${CI:-}" ]; then workers="$workers -v -o faulthandler_timeout=120"; export PYTHONUNBUFFERED=1; fi
 if [ -n "$root_sel" ]; then (cd "$IDP" && "$py" -m pytest -q $workers $root_sel) || rc=$?; fi
 # shellcheck disable=SC2086
 if [ -n "$sov_sel" ]; then (cd "$IDP/sovereign" && "$py" -m pytest -q $workers $sov_sel) || rc=$?; fi

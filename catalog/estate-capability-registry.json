@@ -57142,6 +57142,10 @@
         {
           "id": "cap:tool/idp-slow-tests",
           "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/start",
+          "edge": "invokes"
         }
       ],
       "metrics": [],
@@ -63605,6 +63609,7 @@
         "cap:tool/idp-sleep-ban",
         "cap:tool/idp-telemetry-coverage",
         "cap:tool/idp-tenant-split",
+        "cap:tool/idp-tests-for",
         "cap:tool/idp-truthteller-demo",
         "cap:tool/idp-up",
         "cap:tool/idp-vault-reads",
