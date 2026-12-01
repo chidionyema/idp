@@ -6,7 +6,7 @@
     "intent": 121,
     "layer": 337,
     "service": 123,
-    "tool": 554,
+    "tool": 555,
     "workflow": 116
   },
   "records": [
@@ -40952,6 +40952,53 @@
           "edge": "invokes"
         }
       ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:tool/idp-asset-check",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "idp-asset-check -- parse one declarative asset; the pre-push gate's per-type judge.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-asset-check",
+      "depends_on": [],
       "metrics": [],
       "blind": [
         "health",
