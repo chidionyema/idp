@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""The founder's Telegram replies, delivered to the agent that asked (idp#8914).
+
+The edge (platform/lifeboat, /webhook/notify) stores each reply at the live-state spine and
+serves them at /replies. This is a client of that: it asks for replies newer than its cursor,
+appends each to a local inbox, acks nothing (the edge already told the founder "delivered"),
+and resumes the Claude Code session the reply's ref names. The laptop is a client; with it
+off, replies wait at the edge and are delivered on the next run.
+
+    estate-founder-replies            one pass: fetch, record, resume, advance the cursor
+    estate-founder-replies --status   print the cursor and the inbox size
+
+The ref is the key the agent passed to estate-notify-done. A ref that holds the id of a Claude
+session on this machine resumes that session with the reply as its prompt. Any other ref stays
+in the inbox, named, for whoever owns it: nothing is dropped and nothing is guessed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME", "~")).expanduser()
+STATE = HOME / ".estate/founder-replies"
+ENV_FILE = HOME / ".config/estate/estate.env"
+SESSIONS = HOME / ".estate/harness/cc/projects"
+READ_LABEL = (
+    b"estate-notify-reply:read:v1"  # platform/lifeboat/src/replies.js READ_LABEL
+)
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def env_values() -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        if line and not line.lstrip().startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key.strip().removeprefix("export ").strip()] = value.strip().strip(
+                "'\""
+            )
+    return values
+
+
+def zone_from_config() -> str:
+    """The same one value bin/idp-otto-homes reads; the zone is never a literal here (LAW 46)."""
+    cfg = HOME / "Documents/code/idp/clusters/oke/estate-config.yaml"
+    try:
+        m = re.search(
+            r"^\s*ESTATE_ZONE:\s*['\"]?([A-Za-z0-9.-]+)", cfg.read_text(), re.M
+        )
+    except OSError:
+        return ""
+    return m.group(1) if m else ""
+
+
+def edge_url(values: dict[str, str]) -> str:
+    base = os.environ.get("FOUNDER_REPLIES_URL")
+    if base:
+        return base.rstrip("/")
+    zone = (
+        os.environ.get("ESTATE_ZONE")
+        or values.get("ESTATE_ZONE", "")
+        or zone_from_config()
+    )
+    if not zone:
+        raise SystemExit(
+            "BLIND   no ESTATE_ZONE and no FOUNDER_REPLIES_URL: the edge address is unknown"
+        )
+    return f"https://lifeboat-llm.{zone}"
+
+
+def bearer(bot_token: str) -> str:
+    return hmac.new(bot_token.encode(), READ_LABEL, hashlib.sha256).hexdigest()
+
+
+def fetch(base: str, token: str, after: int) -> list[dict]:
+    req = urllib.request.Request(  # noqa: S310 - https edge, or a test override
+        f"{base}/replies?after={after}",
+        headers={"authorization": f"Bearer {bearer(token)}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
+            body = json.load(resp)
+    except urllib.error.HTTPError as exc:
+        raise SystemExit(f"FAIL    edge answered {exc.code} for /replies") from exc
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise SystemExit(f"FAIL    edge unreachable: {exc}") from exc
+    if not body.get("ok"):
+        raise SystemExit(f"FAIL    edge refused: {body.get('error')}")
+    return body["replies"]
+
+
+def session_for(ref: str | None) -> str | None:
+    """The Claude session id inside the ref, only when that session exists on this machine."""
+    for sid in UUID.findall(ref or ""):
+        if any(SESSIONS.glob(f"*/{sid}.jsonl")):
+            return sid
+    return None
+
+
+def resume(sid: str, text: str) -> int:
+    """Detached: the session answers in its own time; this pass never waits on it."""
+    log = (STATE / "resume.log").open("ab")
+    proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+        [
+            shutil.which("claude") or str(HOME / ".local/bin/claude"),
+            "--resume",
+            sid,
+            "-p",
+            f"The founder replied on Telegram: {text}",
+        ],
+        stdout=log,
+        stderr=log,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return proc.pid
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--status", action="store_true")
+    args = parser.parse_args(argv)
+    STATE.mkdir(parents=True, exist_ok=True)
+    cursor_file, inbox = STATE / "cursor", STATE / "inbox.jsonl"
+    after = int(cursor_file.read_text()) if cursor_file.exists() else 0
+    if args.status:
+        n = len(inbox.read_text().splitlines()) if inbox.exists() else 0
+        print(f"ok      founder-replies  cursor={after} inbox={n}")
+        return 0
+    values = env_values()
+    token = values.get("TELEGRAM_BOT_TOKEN", "")
+    if not token:
+        raise SystemExit(
+            "BLIND   no TELEGRAM_BOT_TOKEN: cannot derive the edge read bearer"
+        )
+    replies = fetch(edge_url(values), token, after)
+    for r in replies:
+        sid = session_for(r.get("ref"))
+        pid = resume(sid, r["text"]) if sid else None
+        # Record before advancing: a crash between the two replays the reply, never loses it.
+        with inbox.open("a", encoding="utf-8") as fh:
+            fh.write(
+                json.dumps({**r, "session": sid, "resumed_pid": pid}, sort_keys=True)
+                + "\n"
+            )
+        cursor_file.write_text(str(r["seq"]))
+        where = (
+            f"resumed session {sid} pid={pid}"
+            if sid
+            else "kept in inbox (no local session)"
+        )
+        print(f"ok      founder-reply seq={r['seq']} ref={r.get('ref')} {where}")
+    if not replies:
+        print(f"ok      founder-replies  none after seq {after}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
