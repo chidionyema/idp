@@ -20,6 +20,7 @@ Acks are records on estate.fleet.ack.<seq>.<agent>, so "who applied this" surviv
 Identity: $ESTATE_AGENT. Bus: $ESTATE_NATS_URL (default nats://127.0.0.1:4222).
 Exit 0 ok, 1 FAIL, 2 BLIND (bus unreachable: never reported as an empty inbox).
 """
+
 import asyncio
 import json
 import os
@@ -49,14 +50,24 @@ async def connect():
         sys.exit(2)
 
     try:
-        nc = await nats.connect(URL, connect_timeout=3, max_reconnect_attempts=1)
+        # idp#7771 (2026-12-01): measured against nats-py with no broker, max_reconnect_attempts=0
+        # and allow_reconnect=False both retry the first connect forever; =1 gives up in 0.2 s.
+        # Whatever the client version does, the bound is ours: BLIND in 5 s, never a hang.
+        nc = await asyncio.wait_for(
+            nats.connect(URL, connect_timeout=3, max_reconnect_attempts=1),
+            timeout=5,
+        )
     except Exception as e:  # unreachable bus is BLIND, never an empty inbox
         print(f"BLIND   estate-fleet  cannot reach {URL}: {type(e).__name__}")
         sys.exit(2)
     js = nc.jetstream()
     try:
-        await js.add_stream(name=STREAM, subjects=["estate.fleet.>"], storage=StorageType.FILE,
-                            retention=RetentionPolicy.LIMITS)
+        await js.add_stream(
+            name=STREAM,
+            subjects=["estate.fleet.>"],
+            storage=StorageType.FILE,
+            retention=RetentionPolicy.LIMITS,
+        )
     except Exception:
         await js.stream_info(STREAM)  # already exists: fine
     return nc, js
@@ -64,25 +75,40 @@ async def connect():
 
 async def publish(subject, text, kind):
     nc, js = await connect()
-    body = json.dumps({
-        "id": uuid.uuid4().hex, "from": me(), "kind": kind, "text": text,
-        "channel": os.environ.get("ESTATE_FLEET_CHANNEL", "console"),
-        "reply_to": os.environ.get("ESTATE_FLEET_REPLY_TO") or None,
-        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    })
+    body = json.dumps(
+        {
+            "id": uuid.uuid4().hex,
+            "from": me(),
+            "kind": kind,
+            "text": text,
+            "channel": os.environ.get("ESTATE_FLEET_CHANNEL", "console"),
+            "reply_to": os.environ.get("ESTATE_FLEET_REPLY_TO") or None,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+    )
     ack = await js.publish(subject, body.encode())
     await nc.close()
     print(f"ok      estate-fleet  {kind} stored seq={ack.seq} on {subject}")
 
 
 def subjects(agent):
-    return {"broadcast": "estate.fleet.broadcast", "directive": "estate.fleet.directive",
-            "to": f"estate.fleet.to.{agent}"}
+    return {
+        "broadcast": "estate.fleet.broadcast",
+        "directive": "estate.fleet.directive",
+        "to": f"estate.fleet.to.{agent}",
+    }
 
 
 async def record_ack(js, seq, agent, outcome, note):
-    body = json.dumps({"seq": seq, "by": agent, "outcome": outcome, "note": note,
-                       "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+    body = json.dumps(
+        {
+            "seq": seq,
+            "by": agent,
+            "outcome": outcome,
+            "note": note,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+    )
     await js.publish(f"estate.fleet.ack.{seq}.{agent}", body.encode())
 
 
@@ -122,15 +148,21 @@ async def inbox(ack, pipe=None):
     n = 0
     held = []
     for kind, subj in subjects(agent).items():
-        sub = await js.pull_subscribe(subj, durable=f"{agent}-{kind}", stream=STREAM,
-                                      config=ConsumerConfig(ack_wait=ACK_WAIT))
+        sub = await js.pull_subscribe(
+            subj,
+            durable=f"{agent}-{kind}",
+            stream=STREAM,
+            config=ConsumerConfig(ack_wait=ACK_WAIT),
+        )
         try:
             msgs = await sub.fetch(100, timeout=1)
         except Exception:
             msgs = []
         for m in msgs:
             d = json.loads(m.data)
-            print(f"{d['kind']:<9} seq={m.metadata.sequence.stream} from={d['from']} {d['text']}")
+            print(
+                f"{d['kind']:<9} seq={m.metadata.sequence.stream} from={d['from']} {d['text']}"
+            )
             n += 1
             if pipe:
                 held.append((m, d))
@@ -144,21 +176,28 @@ async def inbox(ack, pipe=None):
         rc = subprocess.run(pipe, input=text, text=True).returncode
         if rc:
             await nc.close()
-            sys.exit(f"FAIL    estate-fleet  {pipe[0]} exited {rc}: {n} message(s) left un-acked")
+            sys.exit(
+                f"FAIL    estate-fleet  {pipe[0]} exited {rc}: {n} message(s) left un-acked"
+            )
         for m, _ in held:
             await record_ack(js, m.metadata.sequence.stream, agent, "applied", "")
             await m.ack()
     await nc.close()
-    print(f"ok      estate-fleet  {n} pending message(s) for {agent}" + ("" if ack else " (not acked: will be redelivered)"))
+    print(
+        f"ok      estate-fleet  {n} pending message(s) for {agent}"
+        + ("" if ack else " (not acked: will be redelivered)")
+    )
 
 
 async def watch():
     agent = me()
     nc, js = await connect()
     for subj in subjects(agent).values():
+
         async def cb(m):
             d = json.loads(m.data)
             print(f"{d['kind']} from={d['from']} {d['text']}", flush=True)
+
         await nc.subscribe(subj, cb=cb)
     await asyncio.sleep(10**9)
 
@@ -168,7 +207,9 @@ def main(argv):
         sys.exit(__doc__)
     c, rest = argv[0], argv[1:]
     if c == "send" and rest and rest[0].startswith("-"):
-        sys.exit(f"estate-fleet: send takes '<agent> <text>', not a flag ({rest[0]!r}); nothing was sent")
+        sys.exit(
+            f"estate-fleet: send takes '<agent> <text>', not a flag ({rest[0]!r}); nothing was sent"
+        )
     if c == "send" and len(rest) >= 2:
         asyncio.run(publish(f"estate.fleet.to.{rest[0]}", " ".join(rest[1:]), "to"))
     elif c == "broadcast" and rest:
@@ -177,9 +218,26 @@ def main(argv):
         text = " ".join(rest)
         asyncio.run(publish("estate.fleet.directive", text, "directive"))
         if not os.environ.get("ESTATE_FLEET_NO_MEMORY"):
-            subprocess.run(["growmos", "remember", f"directive-{int(time.time())}", "--type", "DECISION", "--desc", f"Founder directive via estate-fleet: {text}"], check=False)
+            subprocess.run(
+                [
+                    "growmos",
+                    "remember",
+                    f"directive-{int(time.time())}",
+                    "--type",
+                    "DECISION",
+                    "--desc",
+                    f"Founder directive via estate-fleet: {text}",
+                ],
+                check=False,
+            )
     elif c == "inbox" and "--pipe" in rest:
-        asyncio.run(inbox(False, rest[rest.index("--pipe") + 1 :] or sys.exit("FAIL    estate-fleet  --pipe needs a command")))
+        asyncio.run(
+            inbox(
+                False,
+                rest[rest.index("--pipe") + 1 :]
+                or sys.exit("FAIL    estate-fleet  --pipe needs a command"),
+            )
+        )
     elif c == "inbox":
         asyncio.run(inbox("--ack" in rest))
     elif c == "refuse" and len(rest) >= 2 and rest[0].isdigit():

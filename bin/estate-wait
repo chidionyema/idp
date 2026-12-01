@@ -80,12 +80,20 @@ async def connect():
     try:
         import nats
         from nats.js.api import RetentionPolicy, StorageType
-    except ImportError as exc:  # no bus client on this node is BLIND, never a crash (exit 1)
+    except (
+        ImportError
+    ) as exc:  # no bus client on this node is BLIND, never a crash (exit 1)
         print(f"BLIND   estate-wait  no NATS client here: {exc}", file=sys.stderr)
         sys.exit(EXIT_BLIND)
 
     try:
-        nc = await nats.connect(URL, connect_timeout=3, max_reconnect_attempts=1)
+        # idp#7771 (2026-12-01): measured against nats-py with no broker, max_reconnect_attempts=0
+        # and allow_reconnect=False both retry the first connect forever; =1 gives up in 0.2 s.
+        # Whatever the client version does, the bound is ours: BLIND in 5 s, never a hang.
+        nc = await asyncio.wait_for(
+            nats.connect(URL, connect_timeout=3, max_reconnect_attempts=1),
+            timeout=5,
+        )
     except Exception as exc:  # an unreachable bus is BLIND, never an empty inbox
         print(
             f"BLIND   estate-wait  cannot reach {URL}: {type(exc).__name__}",
