@@ -113,7 +113,7 @@ jobs:
                   continue
               # The nearest FAILED/ERROR header above this E line names its node.
               for back in range(i, max(-1, i - 400), -1):
-                  m = re.match(r"^_+ (\S+) _+$", lines[back].strip())
+                  m = re.match(r"^_+ (?:ERROR collecting )?(\S+) _+$", lines[back].strip())
                   if m:
                       node = m.group(1)
                       if node in failures and not failures[node]:
