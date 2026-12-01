@@ -1,6 +1,7 @@
 """Binds features/sovereign-bus/cp0_temporal_in_cluster.feature (crew#396 step 1). Rung 1/4:
 the invariants a redesign keeps (chart pinned, hooks off, one Postgres, nothing bundled)."""
 
+import importlib.util
 import shutil
 import subprocess
 from pathlib import Path
@@ -11,6 +12,13 @@ from pytest_bdd import given, scenarios, then, when
 
 scenarios("features/sovereign-bus/cp0_temporal_in_cluster.feature")
 IDP = Path(__file__).resolve().parents[3]
+
+_retry_spec = importlib.util.spec_from_file_location(
+    "estate_helm_retry", IDP / "bin/lib/helm_retry.py"
+)
+assert _retry_spec is not None and _retry_spec.loader is not None
+helm_retry = importlib.util.module_from_spec(_retry_spec)
+_retry_spec.loader.exec_module(helm_retry)
 
 
 @pytest.fixture
@@ -136,7 +144,9 @@ def _render(state: dict, tmp_path: Path) -> None:
     values = tmp_path / "values.yaml"
     values.write_text(yaml.safe_dump(hr["spec"]["values"]))
     spec = hr["spec"]["chart"]["spec"]
-    h = subprocess.run(
+    # Use the estate's existing bounded Helm retry policy; an exhausted
+    # transport failure remains a failed proof, never a skipped check.
+    h, attempts = helm_retry.template(
         [
             "helm",
             "template",
@@ -151,10 +161,9 @@ def _render(state: dict, tmp_path: Path) -> None:
             "-f",
             str(values),
         ],
-        capture_output=True,
-        text=True,
+        env=None,
     )
-    assert h.returncode == 0, h.stderr[:600]
+    assert h.returncode == 0, "\n".join(attempts)[-1800:]
     # helm-test hooks (the cluster-health Pod) are never applied by Flux (HelmRelease spec.test is off).
     rendered = [
         d
