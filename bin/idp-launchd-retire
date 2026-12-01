@@ -3,7 +3,7 @@
 
 crew#85 (2026-08-27): 39 of 43 schedule.yml jobs were still bootstrapped as launchd agents and
 fired from both schedulers: 2,109 launchd runs since boot on top of the Dagster runs, one of
-them the Fly poll every 60 s. STANDARDS row 46 makes Dagster the scheduler; the import (idp#12)
+them a retired host's poll every 60 s. STANDARDS row 46 makes Dagster the scheduler; the import (idp#12)
 wrote schedule.yml and left the plists loaded. Daemons (KeepAlive) never appear in schedule.yml,
 so they are never touched here.
 
