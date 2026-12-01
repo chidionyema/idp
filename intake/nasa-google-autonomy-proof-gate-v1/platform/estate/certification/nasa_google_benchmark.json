@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0.0",
+  "gate_id": "MERIDIAN-NASA-GOOGLE-FUND-RELEASE-GATE-V1",
+  "generated_at_utc": "2026-11-30T15:00:00Z",
+  "standards": [
+    "NASA-HDBK-4008 / JPL Flight Software FDIR (Fault Detection, Isolation & Recovery)",
+    "NASA DO-178C / Independent Verification & Validation (IV&V)",
+    "Google SRE (Tier-0 Error Budgets, Automatic Feature Freeze, Canary + 3/3 Blackbox Prober Yield, Tricorder Presubmit)"
+  ],
+  "live_empirical_blockers_2026_11_30": [
+    {
+      "id": "GAP-01",
+      "standard": "NASA FDIR / Google Green Trunk",
+      "issue": "chidionyema/idp#8896",
+      "symptom": "main (064bf0a) RED on greenlane (10:50Z); #8801 revert broke claim-gate for every catalog-registering lane (14:46Z)"
+    },
+    {
+      "id": "GAP-02",
+      "standard": "NASA Command-Loss Timer / Google Fault-Tolerant RPC",
+      "issue": "chidionyema/idp#8895",
+      "symptom": "lane-push-api exits BLIND on dropped transport EOF instead of bounded idempotent retry"
+    },
+    {
+      "id": "GAP-03",
+      "standard": "NASA Watchdog & Resource Hygiene / DARWIN_THIN_CLIENT",
+      "issue": "chidionyema/idp#8891",
+      "symptom": "177 estatedecoy orphan processes leaked on Founder Mac when parent harness died"
+    },
+    {
+      "id": "GAP-04",
+      "standard": "NASA Telemetry Integrity / Google Silent-Failure Prevention",
+      "issue": "chidionyema/idp#8888 & #8889",
+      "symptom": "incident-loop risked passing a full ledger or blind sensor as success; common-mode check failure across lanes"
+    },
+    {
+      "id": "GAP-05",
+      "standard": "Google Production Cutover & Operational Yield",
+      "issue": "chidionyema/idp#8856 & #8887",
+      "symptom": "Three dead Cloudflare edges holding DoF freeze; operational_yield == 0 across uncertified lanes"
+    }
+  ],
+  "mandatory_fund_release_gates": [
+    "G01_GREEN_TRUNK_AND_CLAIM_GATE",
+    "G02_TRANSPORT_EOF_IDEMPOTENT_RECOVERY",
+    "G03_ZERO_ORPHAN_PROCESS_AND_ZONE_A_QUARANTINE",
+    "G04_NON_SILENT_SENSOR_AND_LEDGER_HEADROOM",
+    "G05_THREE_CONVERGING_EXTERNAL_PROOFS",
+    "G06_OPERATIONAL_YIELD_3OF3_BLACKBOX_PROBER",
+    "G07_GROUPOID_SAVEPOINT_ROLLBACK_LT_10MS",
+    "G08_MONOTONIC_CAPABILITY_AND_INTEGER_ESCROW",
+    "G09_MULTI_VENDOR_CIRCUIT_BREAKER_FAILOVER",
+    "G10_FOUNDER_HARDWARE_PASSKEY_SEAL_FOR_CONSTITUTIONAL_EDITS"
+  ]
+}

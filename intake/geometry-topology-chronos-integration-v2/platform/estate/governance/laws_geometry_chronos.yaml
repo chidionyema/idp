@@ -1,0 +1,26 @@
+version: "1.1.0"
+laws:
+  - id: LAW_GEBURAH_RING_ISOLATION
+    severity: P0_BLOCKING
+    invariant: "Ring 3 private sanctum data must never flow to Rings 0..2; Ring 0 holds GET-only authority."
+    enforcer: "platform/estate/topology/topology_enforcer.py::check_denning_flow"
+  - id: LAW_ZONE_B_ONLY_TOPOLOGY
+    severity: P0_BLOCKING
+    invariant: "All Zone A loopback/Darwin paths (including 127.0.0.1:8799, 127.0.0.1:4200, ~/.estate) and unverified E2.1.Micro nodes are forbidden."
+    enforcer: "platform/estate/topology/topology_enforcer.py::check_zone_b_binding"
+  - id: LAW_CHRONOS_CLASS_B_INTENT_ONLY
+    severity: P0_BLOCKING
+    invariant: "Chronos and Dagster emit Class B FLOW intents only; execution requires AuthoritySequencer escrow lock, A_E <= A_M <= A_H, and green main (or main-remediation priority)."
+    enforcer: "platform/estate/topology/topology_enforcer.py::compile_chronos_obligation"
+  - id: LAW_RESERVED_CONSTITUTIONAL_SEAL
+    severity: P0_BLOCKING
+    invariant: "Constitutional gate/permit edits (#8834 class) emit schema-valid .genesis/outbox/telegram.jsonl DECISION records verified by platform/lifeboat/src/seal.js."
+    enforcer: "platform/estate/topology/topology_enforcer.py::triage_effect"
+  - id: LAW_GROUPOID_SAVEPOINT_INVERTIBILITY
+    severity: P0_BLOCKING
+    invariant: "Every genesis.db mutation verifies SHA256(T_n^-1(T_n(S_{n-1}))) == SHA256(S_{n-1}) in a dry-run SAVEPOINT before commit."
+    enforcer: "platform/estate/topology/topology_enforcer.py::verify_groupoid_invertibility"
+  - id: LAW_DYNAMIC_ROLE_MODEL_ALLOCATION
+    severity: P0_BLOCKING
+    invariant: "Subsystems request abstract roles; sovereign-router fails over across ordered_pool_json on HTTP 400/401/429/502/503 and degrades Ring 3 to zero-LLM survival mode."
+    enforcer: "platform/estate/topology/topology_enforcer.py::SovereignRoleRouter"

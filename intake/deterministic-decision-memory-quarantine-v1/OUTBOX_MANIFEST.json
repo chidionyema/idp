@@ -1,0 +1,46 @@
+{
+  "packet_id": "20261130-1521z-deterministic-decision-and-memory-quarantine",
+  "schema": "meridian.gemini-packet.v1",
+  "target_repository": "chidionyema/idp",
+  "base_branch": "main",
+  "target_branch": "submit/gemini-deterministic-decision-memory-quarantine-v1",
+  "harvester": "bin/gemini-outbox-pull",
+  "claim_header": "CLAIM agent=gemini-outbox-harvester paths=platform/estate/governance/,features/deterministic_decision_and_memory_quarantine.feature,tests/test_deterministic_decision_and_memory_quarantine.py",
+  "ship_contract": "SHIP-CONTRACT: ./bin/estate-gate == PASS && python3 -m unittest tests/test_deterministic_decision_and_memory_quarantine.py == PASS",
+  "operational_yield": 0,
+  "delivery_state": "FLOW_STAGED_IN_DRIVE_OUTBOX",
+  "self_test_receipt": {
+    "runner": "unittest",
+    "tests_run": 10,
+    "failures": 0,
+    "errors": 0,
+    "falsifier_tripped_as_expected": true
+  },
+  "files": [
+    {
+      "path": "features/deterministic_decision_and_memory_quarantine.feature",
+      "sha256": "a71a9ddbef200e92075321d62e1066622d0069f2a48ec91682944a8066d6288c",
+      "bytes": 1793
+    },
+    {
+      "path": "platform/estate/governance/deterministic_decision_gate.py",
+      "sha256": "91b6e816dd0cb767ad96dd1edddd032c856603cd9ac68baa9989fdbd7d11fb2f",
+      "bytes": 7533
+    },
+    {
+      "path": "platform/estate/governance/laws_deterministic_decision_and_memory_quarantine.yaml",
+      "sha256": "930a2686d42c8e090cfa0be5501bfc2732b5ffc4d740cbcedb674c813f09e0e2",
+      "bytes": 1452
+    },
+    {
+      "path": "platform/estate/governance/tombstone_registry.json",
+      "sha256": "789de86784b12e0b3475ba8f6b8c943ebed7049dab4f0038f7f9182e293578c4",
+      "bytes": 1663
+    },
+    {
+      "path": "tests/test_deterministic_decision_and_memory_quarantine.py",
+      "sha256": "e05c1ed9787e7fb795bb0014fbf6a16cbbb37c8031cc936c32de0ec08d50952b",
+      "bytes": 6030
+    }
+  ]
+}

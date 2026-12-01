@@ -1,0 +1,7 @@
+[package]
+name = "meridian-persistent-law"
+version = "0.1.0"
+edition = "2021"
+description = "Mechanical persistent-law enforcement for Meridian root-cause classes"
+
+[dependencies]
