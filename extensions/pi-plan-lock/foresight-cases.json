@@ -1,0 +1,1385 @@
+{
+ "_": "The anticipatory-assessment clause both copies must honour (idp#8414, #8835): platform/estate/memory/foresight.py and extensions/pi-plan-lock/foresight.ts replay every case and must agree with `expect`. A `validate` case checks one assessment (after `prev`, if given); an `events` case replays plan-tool and assess_foresight calls in order, then admits `tool` with `args`. `reason`, when given, must appear in the refusal. A `receipt_of` case pins the canonical digest and plan binding, so a receipt written by one runtime is the same receipt in the other.",
+ "cases": [
+  {
+   "name": "the routine template is a valid assessment",
+   "validate": {
+    "risk": "routine",
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "no_hazard_because": "local edit in a scratch branch, reverted by git"
+   },
+   "expect": true
+  },
+  {
+   "name": "no prediction is refused",
+   "validate": {
+    "risk": "routine",
+    "predictions": [],
+    "no_hazard_because": "local edit in a scratch branch, reverted by git"
+   },
+   "expect": false,
+   "reason": "I4"
+  },
+  {
+   "name": "no hazard and no reason is refused",
+   "validate": {
+    "risk": "routine",
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ]
+   },
+   "expect": false,
+   "reason": "no_hazard_because"
+  },
+  {
+   "name": "an unknown risk level is refused",
+   "validate": {
+    "risk": "low",
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "no_hazard_because": "local edit in a scratch branch, reverted by git"
+   },
+   "expect": false,
+   "reason": "risk"
+  },
+  {
+   "name": "a known infeasible path, excluded by an evidenced constraint, is accepted",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "the lane lands tonight",
+      "because": [
+       "c1"
+      ]
+     }
+    ]
+   },
+   "expect": true
+  },
+  {
+   "name": "a feasible-but-undesirable path with prevention and recovery is accepted",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ]
+   },
+   "expect": true
+  },
+  {
+   "name": "a hazard without a recovery is refused",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ]
+   },
+   "expect": false,
+   "reason": "I3"
+  },
+  {
+   "name": "unknown is not infeasible: an exclusion resting on an assumption is refused",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "assumptions": [
+     {
+      "id": "a1",
+      "statement": "nobody else touches this file"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "a merge conflict",
+      "because": [
+       "a1"
+      ]
+     }
+    ]
+   },
+   "expect": false,
+   "reason": "assumption"
+  },
+  {
+   "name": "the same unknown, held as uncertain with a resolver, is accepted",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "uncertain": [
+     {
+      "trajectory": "a merge conflict",
+      "resolve_by": "git merge-tree against origin/main"
+     }
+    ]
+   },
+   "expect": true
+  },
+  {
+   "name": "an exclusion whose constraint has no evidence is refused",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     },
+     {
+      "id": "c2",
+      "statement": "the runner has no nats server",
+      "evidence": "unknown"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "the bus answers",
+      "because": [
+       "c2"
+      ]
+     }
+    ]
+   },
+   "expect": false,
+   "reason": "I1"
+  },
+  {
+   "name": "an exclusion citing nothing is refused",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "the lane lands tonight",
+      "because": []
+     }
+    ]
+   },
+   "expect": false,
+   "reason": "uncertain"
+  },
+  {
+   "name": "infeasible and undesirable are never the same trajectory",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "because": [
+       "c1"
+      ]
+     }
+    ]
+   },
+   "expect": false,
+   "reason": "I2"
+  },
+  {
+   "name": "a material assessment without foresight is refused",
+   "validate": {
+    "risk": "material",
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "no_hazard_because": "local edit in a scratch branch, reverted by git",
+    "horizon": "today"
+   },
+   "expect": false,
+   "reason": "foresight"
+  },
+  {
+   "name": "a protected assessment without an evidenced constraint is refused",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ]
+   },
+   "expect": false,
+   "reason": "EVIDENCED"
+  },
+  {
+   "name": "a protected assessment cannot wave hazards away",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "no_hazard_because": "it is fine, really fine"
+   },
+   "expect": false,
+   "reason": "protected effect"
+  },
+  {
+   "name": "thirteen hazards exceed the bound",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "hazard number 0",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 1",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 2",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 3",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 4",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 5",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 6",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 7",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 8",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 9",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 10",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 11",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     },
+     {
+      "trajectory": "hazard number 12",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ]
+   },
+   "expect": false,
+   "reason": "I7"
+  },
+  {
+   "name": "a changed constraint reopens the path it excluded",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c9",
+      "statement": "main is green and unlocked",
+      "evidence": "dof/state reads L0 at 04:00Z"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ]
+   },
+   "expect": false,
+   "prev": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "the lane lands tonight",
+      "because": [
+       "c1"
+      ]
+     }
+    ]
+   },
+   "reason": "REOPENS"
+  },
+  {
+   "name": "a reopened path re-adjudicated as foresight is accepted",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c9",
+      "statement": "main is green and unlocked",
+      "evidence": "dof/state reads L0 at 04:00Z"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane lands tonight",
+      "consequence": "the fix reaches main"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ]
+   },
+   "expect": true,
+   "prev": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "the lane lands tonight",
+      "because": [
+       "c1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an unchanged constraint keeps its exclusion without restating it",
+   "validate": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ]
+   },
+   "expect": true,
+   "prev": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "the lane lands tonight",
+      "because": [
+       "c1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "no assessment: an edit is refused and the refusal names the call",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ]
+   ],
+   "tool": "Edit",
+   "args": {
+    "file_path": "/x"
+   },
+   "expect": false,
+   "reason": "assess_foresight"
+  },
+  {
+   "name": "no assessment: reads are never refused",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ]
+   ],
+   "tool": "Read",
+   "args": {
+    "file_path": "/x"
+   },
+   "expect": true
+  },
+  {
+   "name": "no assessment: a read-only shell command is never refused",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ]
+   ],
+   "tool": "Bash",
+   "args": {
+    "command": "git status"
+   },
+   "expect": true
+  },
+  {
+   "name": "no assessment: the assessment itself and the plan tools are never refused",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ]
+   ],
+   "tool": "mcp__estate-memory__assess_foresight",
+   "args": {},
+   "expect": true
+  },
+  {
+   "name": "no assessment: escalate is never refused",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ]
+   ],
+   "tool": "escalate",
+   "args": {},
+   "expect": true
+  },
+  {
+   "name": "the routine template admits an edit",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ],
+      "no_hazard_because": "local edit in a scratch branch, reverted by git"
+     }
+    ]
+   ],
+   "tool": "Edit",
+   "args": {
+    "file_path": "/x"
+   },
+   "expect": true
+  },
+  {
+   "name": "a routine assessment does not admit a push",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ],
+      "no_hazard_because": "local edit in a scratch branch, reverted by git"
+     }
+    ]
+   ],
+   "tool": "Bash",
+   "args": {
+    "command": "git push origin HEAD:refs/heads/lane/x"
+   },
+   "expect": false,
+   "reason": "protected"
+  },
+  {
+   "name": "a routine assessment does not admit opening a PR",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ],
+      "no_hazard_because": "local edit in a scratch branch, reverted by git"
+     }
+    ]
+   ],
+   "tool": "Bash",
+   "args": {
+    "command": "cd /r && gh pr create --fill"
+   },
+   "expect": false,
+   "reason": "protected"
+  },
+  {
+   "name": "a routine assessment does not admit a destructive delete",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ],
+      "no_hazard_because": "local edit in a scratch branch, reverted by git"
+     }
+    ]
+   ],
+   "tool": "Bash",
+   "args": {
+    "command": "rm -rf build/"
+   },
+   "expect": false,
+   "reason": "protected"
+  },
+  {
+   "name": "a protected assessment admits the push",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "protected",
+      "horizon": "within one Greenlane tick",
+      "constraints": [
+       {
+        "id": "c1",
+        "statement": "main is frozen by the DoF L2 lock",
+        "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+       }
+      ],
+      "foresight": [
+       {
+        "trajectory": "the lane waits in the queue",
+        "consequence": "nothing lands until unlock"
+       }
+      ],
+      "hazards": [
+       {
+        "trajectory": "a red lane reaches the founder's phone",
+        "prevention": "run lane-tests locally first",
+        "recovery": "revert the lane commit"
+       }
+      ],
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ]
+     }
+    ]
+   ],
+   "tool": "Bash",
+   "args": {
+    "command": "git push origin HEAD:refs/heads/lane/x"
+   },
+   "expect": true
+  },
+  {
+   "name": "a refused assessment records nothing",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": []
+     }
+    ]
+   ],
+   "tool": "Edit",
+   "args": {
+    "file_path": "/x"
+   },
+   "expect": false,
+   "reason": "assess_foresight"
+  },
+  {
+   "name": "revising the goal makes the assessment stale",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ],
+      "no_hazard_because": "local edit in a scratch branch, reverted by git"
+     }
+    ],
+    [
+     "revise_plan",
+     {
+      "goal": "ship a different feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ]
+   ],
+   "tool": "Edit",
+   "args": {
+    "file_path": "/x"
+   },
+   "expect": false,
+   "reason": "stale"
+  },
+  {
+   "name": "finishing a sub-goal does not make it stale",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       },
+       {
+        "id": "g2",
+        "text": "second step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ],
+      "no_hazard_because": "local edit in a scratch branch, reverted by git"
+     }
+    ],
+    [
+     "add_bdd",
+     {
+      "goal_id": "g1",
+      "given": "no button",
+      "when": "the page loads",
+      "then": "a button"
+     }
+    ],
+    [
+     "address_edgecases",
+     {
+      "goal_id": "g1",
+      "edgecases": [
+       "no user is signed in"
+      ]
+     }
+    ],
+    [
+     "address_2nd_order_effects",
+     {
+      "goal_id": "g1",
+      "effects": [
+       "none, because nothing reads it"
+      ]
+     }
+    ],
+    [
+     "complete_goal",
+     {
+      "goal_id": "g1"
+     }
+    ]
+   ],
+   "tool": "Edit",
+   "args": {
+    "file_path": "/x"
+   },
+   "expect": true
+  },
+  {
+   "name": "re-assessing after the revision admits the edit again",
+   "events": [
+    [
+     "declare_plan",
+     {
+      "goal": "ship the feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ],
+      "no_hazard_because": "local edit in a scratch branch, reverted by git"
+     }
+    ],
+    [
+     "revise_plan",
+     {
+      "goal": "ship a different feature",
+      "subgoals": [
+       {
+        "id": "g1",
+        "text": "first step"
+       }
+      ]
+     }
+    ],
+    [
+     "assess_foresight",
+     {
+      "risk": "routine",
+      "predictions": [
+       {
+        "claim": "the endpoint answers 200",
+        "observable": "curl -fsS localhost/health",
+        "disconfirmed_if": "any non-200 status"
+       }
+      ],
+      "no_hazard_because": "local edit in a scratch branch, reverted by git"
+     }
+    ]
+   ],
+   "tool": "Edit",
+   "args": {
+    "file_path": "/x"
+   },
+   "expect": true
+  },
+  {
+   "name": "with no plan the plan contract decides, not this clause",
+   "events": [],
+   "tool": "Edit",
+   "args": {
+    "file_path": "/x"
+   },
+   "expect": true
+  },
+  {
+   "name": "one receipt, one digest, in every copy (cross-harness inheritance)",
+   "receipt_of": {
+    "risk": "protected",
+    "horizon": "within one Greenlane tick",
+    "constraints": [
+     {
+      "id": "c1",
+      "statement": "main is frozen by the DoF L2 lock",
+      "evidence": "dof/state reads L2 at 03:00Z (gh api)"
+     }
+    ],
+    "foresight": [
+     {
+      "trajectory": "the lane waits in the queue",
+      "consequence": "nothing lands until unlock"
+     }
+    ],
+    "hazards": [
+     {
+      "trajectory": "a red lane reaches the founder's phone",
+      "prevention": "run lane-tests locally first",
+      "recovery": "revert the lane commit"
+     }
+    ],
+    "predictions": [
+     {
+      "claim": "the endpoint answers 200",
+      "observable": "curl -fsS localhost/health",
+      "disconfirmed_if": "any non-200 status"
+     }
+    ],
+    "excluded": [
+     {
+      "trajectory": "the lane lands tonight",
+      "because": [
+       "c1"
+      ]
+     }
+    ]
+   },
+   "plan": {
+    "goal": "ship the feature \u2014 na\u00efve caf\u00e9 \u2713",
+    "subgoals": [
+     {
+      "id": "g1",
+      "text": "first step"
+     }
+    ],
+    "instruction": "lane-submit"
+   },
+   "expect_bound": "c7f5c40d087e692e2f4bbe49d460781816f6ad552ac78472f5b3752ff2b97501",
+   "expect_digest": "eae8579a36d8651efefcd1a5632beda6d162db860155300e8ef70ff1e84cc96b",
+   "expect": true
+  }
+ ]
+}
