@@ -39,7 +39,45 @@ import door  # noqa: E402
 import focus  # noqa: E402
 import plan  # noqa: E402
 
+try:
+    # The anticipatory-assessment clause (idp#8414, #8835). Guarded: an installed copy that predates
+    # foresight.py keeps serving everything else, it only lacks this one tool.
+    import foresight  # noqa: E402
+except Exception:  # noqa: BLE001
+    foresight = None
+
 TOOLS = set(door.MANIFEST["tools"])
+
+# The assessment tool, as a runtime lists it. Loose item shapes on purpose: the contract validates
+# every field and names what is missing.
+_LOOSE = {"type": "array", "items": {"type": "object"}}
+FORESIGHT_SCHEMA = {
+    "name": "assess_foresight",
+    "description": (
+        "Foresight and Negative Foresight before material work (idp#8414): required before any "
+        "effect, and at risk=protected before a protected one (push, PR, deploy, destructive "
+        "delete, write API). Excluded paths cite EVIDENCED constraints (an assumption is not "
+        "evidence: unknown goes in `uncertain`); feasible-but-unacceptable outcomes go in "
+        "`hazards` with prevention and recovery; at least one falsifiable prediction. Revising "
+        "the plan makes it stale: assess again."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "risk": {"type": "string", "enum": ["routine", "material", "protected"]},
+            "horizon": {"type": "string"},
+            "constraints": _LOOSE,
+            "assumptions": _LOOSE,
+            "foresight": _LOOSE,
+            "excluded": _LOOSE,
+            "hazards": _LOOSE,
+            "uncertain": _LOOSE,
+            "predictions": _LOOSE,
+            "no_hazard_because": {"type": "string"},
+        },
+        "required": ["risk", "predictions"],
+    },
+}
 TIMEOUT_S = 30
 
 # A bridge is one process per session and lives for hours, so a module imported once at start is
@@ -63,7 +101,9 @@ def _fresh_door():
     try:
         stamp = os.stat(door.__file__).st_mtime_ns
     except OSError:
-        return door  # cannot stat it: serve what is loaded rather than fail the tool call
+        return (
+            door  # cannot stat it: serve what is loaded rather than fail the tool call
+        )
     if _DOOR_STAMP is None:
         _DOOR_STAMP = stamp
         return door
@@ -103,6 +143,7 @@ class Bridge:
         # the plan, and they are what is MIGRATED when a later pointer turns out to own the
         # session (see _adopt_parent_session).
         self.calls: list = []
+        self.receipt = None
 
     def _resolve_session(self) -> str:
         sid = (os.environ.get("ESTATE_SESSION_ID") or "").strip()
@@ -143,11 +184,11 @@ class Bridge:
         self.session_id = sid
         try:
             plan.sync_plan_calls(sid, self.calls)
-        except Exception:  # noqa: BLE001 - a broken ledger must not break the session
+        except Exception:  # noqa: BLE001, S110 - a broken ledger must not break the session
             pass
         try:
             plan.write_session_pointer(sid)
-        except Exception:  # noqa: BLE001 - a missing pointer must not break the session
+        except Exception:  # noqa: BLE001, S110 - a missing pointer must not break the session
             pass
 
     def _publish(self) -> None:
@@ -175,7 +216,7 @@ class Bridge:
             # plan. Last writer wins would put two ledgers behind one pointer, and the door
             # would read whichever survived.
             plan.publish_session(self.session_id, pid=parent, overwrite=False)
-        except Exception:  # noqa: BLE001 - a missing pointer must not break the session
+        except Exception:  # noqa: BLE001, S110 - a missing pointer must not break the session
             pass
 
     def session_plan_call(self, mid, name: str, args, meta) -> dict:
@@ -185,7 +226,9 @@ class Bridge:
         This mode is for the local stdio bridge, not a public effect door.
         """
         sid = meta.get("ai.opencode/sessionID") if isinstance(meta, dict) else None
-        if not isinstance(sid, str) or not re.fullmatch(r"ses_[A-Za-z0-9_-]{1,120}", sid):
+        if not isinstance(sid, str) or not re.fullmatch(
+            r"ses_[A-Za-z0-9_-]{1,120}", sid
+        ):
             return refuse(mid, "missing or invalid OpenCode session metadata")
         if not isinstance(args, dict):
             return refuse(mid, "plan arguments must be an object")
@@ -201,6 +244,48 @@ class Bridge:
             return refuse(mid, f"plan ledger unavailable: {type(exc).__name__}")
         return ok(mid, {"content": [{"type": "text", "text": result["message"]}]})
 
+    def assessment_call(self, mid, args, meta) -> dict:
+        """One assess_foresight call. With session metadata (V2) the ledger is authoritative, as
+        for the plan tools; otherwise this bridge's own plan and last receipt bind it (V1), and the
+        receipt is written to the session's ledger so the executor door admits by it."""
+        if not isinstance(args, dict):
+            return refuse(mid, "assessment arguments must be an object")
+        if meta is not None:
+            sid = meta.get("ai.opencode/sessionID") if isinstance(meta, dict) else None
+            if not isinstance(sid, str) or not re.fullmatch(
+                r"ses_[A-Za-z0-9_-]{1,120}", sid
+            ):
+                return refuse(mid, "missing or invalid OpenCode session metadata")
+            r = foresight.record(sid, args)
+        else:
+            r = foresight.validate(args, self.plan, self.receipt)
+            if r["ok"]:
+                if not self.plan:
+                    return refuse(
+                        mid, "Refused: no plan declared; an assessment is OF a plan"
+                    )
+                self.receipt = r["receipt"]
+                self.calls.append([foresight.TOOL, args])
+                try:
+                    self._adopt_parent_session()
+                    plan.append_plan_event(self.session_id, foresight.TOOL, args)
+                except Exception:  # noqa: BLE001, S110 - a broken ledger must not break the call
+                    pass
+        if not r["ok"]:
+            return refuse(mid, f"Refused: {r['reason']}")
+        rc = r["receipt"]
+        return ok(
+            mid,
+            {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"Assessment recorded ({rc['risk']}, {rc['digest'][:12]}).",
+                    }
+                ]
+            },
+        )
+
     def plan_call(self, mid, name: str, args) -> dict:
         r = plan.apply(self.plan, name, args)
         if not r["ok"]:
@@ -208,7 +293,9 @@ class Bridge:
         if "plan" not in r or "message" not in r:
             # A contract violation must cost this one call, not the process: one malformed
             # result killed the shared MCP server for every session (2026-11-22).
-            return refuse(mid, f"Refused: {name} returned an incomplete result; plan unchanged")
+            return refuse(
+                mid, f"Refused: {name} returned an incomplete result; plan unchanged"
+            )
         self.plan = r["plan"]
         # The durable ledger is the plan's home. The in-memory plan above is the same plan
         # (plan.apply is the only interpreter); this writes it where the door can read it, in
@@ -219,7 +306,7 @@ class Bridge:
             # event is written, so the event lands in the ledger the door will read.
             self._adopt_parent_session()
             plan.append_plan_event(self.session_id, name, args or {})
-        except Exception:  # noqa: BLE001 - a broken ledger must not break the declaration
+        except Exception:  # noqa: BLE001, S110 - a broken ledger must not break the declaration
             pass
         return ok(mid, {"content": [{"type": "text", "text": r["message"]}]})
 
@@ -256,6 +343,18 @@ class Bridge:
                 "error": {"code": -32601, "message": f"no method {method}"},
             }
         params = msg.get("params") or {}
+        if (
+            method == "tools/call"
+            and foresight is not None
+            and params.get("name") == foresight.TOOL
+        ):
+            meta = params.get("_meta")
+            explicit = isinstance(meta, dict) and "ai.opencode/sessionID" in meta
+            return self.assessment_call(
+                mid,
+                params.get("arguments") or {},
+                meta if (self.require_session_metadata or explicit) else None,
+            )
         if method == "tools/call" and params.get("name") in plan.PLAN_TOOLS:
             meta = params.get("_meta")
             explicit = isinstance(meta, dict) and "ai.opencode/sessionID" in meta
@@ -274,9 +373,11 @@ class Bridge:
             reply = self.forward(mid, msg)
             if "result" not in reply or reply["result"].get("isError"):
                 reply = ok(mid, {"tools": []})
-            reply["result"]["tools"] = [
-                t for t in reply["result"].get("tools", []) if t["name"] in TOOLS
-            ] + plan.TOOL_SCHEMAS
+            reply["result"]["tools"] = (
+                [t for t in reply["result"].get("tools", []) if t["name"] in TOOLS]
+                + plan.TOOL_SCHEMAS
+                + ([FORESIGHT_SCHEMA] if foresight is not None else [])
+            )
             return reply
         reply = self.forward(mid, msg)
         if "result" in reply and not reply["result"].get("isError"):
@@ -354,7 +455,9 @@ def refuse(mid, why: str) -> dict:
 def main() -> int:
     # V2 callers use the explicit per-request identity, never publish a shared PID
     # pointer at process startup. Legacy harnesses keep their existing bridge.
-    bridge = Bridge(require_session_metadata=os.environ.get("ESTATE_OPENCODE_V2") == "1")
+    bridge = Bridge(
+        require_session_metadata=os.environ.get("ESTATE_OPENCODE_V2") == "1"
+    )
     if not bridge.require_session_metadata:
         bridge._publish()
     for line in sys.stdin:
