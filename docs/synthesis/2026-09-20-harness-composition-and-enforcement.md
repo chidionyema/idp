@@ -1087,7 +1087,6 @@ Measured properties: hash-chained (`prior_hash`, `payload_hash`); tamper detecte
 | `capability_audit.py` | Capability audit — does the estate actually PRODUCE anything? |
 | `ceo_mode.py` | ceo_mode — phone defaults to cards for ops; free chat still reaches the agent. |
 | `check-daemon-staleness.py` | Is each long-lived daemon running the code that is on disk? |
-| `check_fly_apps.py` | Grade the estate's Fly apps against ~/.hermes/config/fly_apps_expected.tsv. |
 | `ci-watchdog.py` | CI watchdog — what is actually blocking the estate's pull requests. |
 | `ci_watchdog_core.py` | The CI watchdog's logic, separated from its I/O so it can be tested. |
 | `circuit_breaker.py` | Circuit breaker for self-healing operations. Stops infinite retry loops. |
@@ -1475,5 +1474,4 @@ Every number below was produced by a command on this machine on 2026-09-20, not 
 - Live outage at time of writing (`prospector/scripts/estate_map.py`):
   `api.mumchimp.com/catalog` → **HTTP 503** (wanted 200),
   `api.mumchimp.com/healthz/money-rail` → **503**,
-  `prospector-engine.fly.dev` → **404**,
   `mumchimp.com/` → **200**.

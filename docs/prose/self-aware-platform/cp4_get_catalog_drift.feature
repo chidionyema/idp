@@ -4,7 +4,7 @@ Feature: get_catalog_drift — dark matter is visible, on the laptop substrate
   annotations, never string-greps. Failure: dark matter, resources applied
   outside the catalog are invisible. Fix: get_catalog_drift() compares
   catalog vs live API and lists untracked resources." Substrate is the
-  laptop until k8s (fly-destroyed, oke-not-live): live state here is launchd
+  laptop until k8s (oke-not-live): live state here is launchd
   jobs, colima containers, and catalog/ports.yaml.
 
   Scenario: A launchd job with no catalog entity is reported as drift
