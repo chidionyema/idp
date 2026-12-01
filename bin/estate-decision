@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""estate-decision -- the estate's ONE decision log: every decision, from every surface, in one place.
+
+Founder, 2026-11-30: "centralise design and decision logging and route all decisions to a single
+point of reference." Measured that day, decisions lived in five places that never met: 97 ADRs
+(docs/decisions/*.md), the scored matrix (docs/decisions/decision-matrix.yaml), the decider
+register (policy/agent-decisions.json, 15 entries), the founder-decision door's state file on one
+laptop (~/.estate/sovereign/decisions.json), and prose in issue comments and chats ("not taken
+without the founder's word") that nothing indexed. A question asked in a chat was answered in
+the chat and lost.
+
+THE SINGLE POINT OF REFERENCE is the `decision` label on chidionyema/idp: one issue per decision,
+writable from every surface (an API call, no lane, so a frozen main cannot block a decision),
+linkable from every incident and lane. Open = asked, closed = decided. The body is one fixed
+block, so machines read it the same way people do:
+
+    DECISION dec-1a2b3c4d
+    status: asked | decided
+    question: <one sentence>
+    options: key: label; key2: label2
+    chosen: <key or ->
+    decider: judgment | model | machine          (ADR 0044: machine -> model -> judgment)
+    irreducibility: value-tradeoff | irreversible | novel | low-confidence-escalation | -
+    by: <founder | agent name>
+    surface: chat | telegram | issue | cli
+    refs: <#issue, lane, ADR path, ...>
+
+The design records stay where they are (ADRs, the matrix, the register); `index` lists them
+beside the live log, so there is one place to start. bin/founder-decision mirrors every ask and
+every answer here, and bin/estate-founder-gate refuses an ACTION to the founder that does not
+link its decision issue.
+
+    estate-decision ask    --question Q --options "a: x, b: y" --by agent --refs "#8856" \\
+                           [--decider judgment --irreducibility value-tradeoff] [--id dec-...]
+    estate-decision record --question Q --options ... --chosen a --by founder --surface chat ...
+    estate-decision answer --id dec-... --chosen a --by founder [--comment TEXT]
+    estate-decision show   --id dec-...
+    estate-decision index  [--json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = os.environ.get("ESTATE_DECISION_REPO", "chidionyema/idp")
+API = os.environ.get("ESTATE_DECISION_API", "https://api.github.com").rstrip("/")
+LABEL = "decision"
+DECIDERS = ("judgment", "model", "machine")
+IRREDUCIBLE = ("value-tradeoff", "irreversible", "novel", "low-confidence-escalation")
+SURFACES = ("chat", "telegram", "issue", "cli")
+ID_RE = re.compile(r"^dec-[0-9a-f]{8}$")
+FIELDS = (
+    "status",
+    "question",
+    "options",
+    "chosen",
+    "decider",
+    "irreducibility",
+    "by",
+    "surface",
+    "refs",
+)
+
+
+class Refused(Exception):
+    pass
+
+
+def _token() -> str:
+    for k in ("ESTATE_DECISION_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        if os.environ.get(k):
+            return os.environ[k]
+    try:
+        return subprocess.run(
+            ["gh", "auth", "token"], capture_output=True, text=True, check=False
+        ).stdout.strip()
+    except OSError:
+        return ""
+
+
+def api(method: str, path: str, body: dict | None = None):
+    data = json.dumps(body).encode() if body is not None else None
+    tok = _token()
+    for auth in ([tok] if tok else []) + [""]:
+        req = urllib.request.Request(f"{API}{path}", data=data, method=method)
+        req.add_header("Accept", "application/vnd.github+json")
+        req.add_header("Content-Type", "application/json")
+        if auth:
+            req.add_header("Authorization", f"Bearer {auth}")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 -- fixed https API base
+                raw = r.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and auth:
+                continue  # a stale token in the env: the node's own credential path may still answer
+            raise Refused(
+                f"GitHub {method} {path}: HTTP {e.code} {e.read()[:200]!r}"
+            ) from e
+        except (urllib.error.URLError, OSError) as e:
+            raise Refused(f"GitHub {method} {path} unreachable: {e}") from e
+    raise Refused(f"GitHub {method} {path}: no credential answered")
+
+
+def block(rec: dict) -> str:
+    lines = [f"DECISION {rec['id']}"] + [f"{k}: {rec.get(k) or '-'}" for k in FIELDS]
+    return "\n".join(lines)
+
+
+def parse(body: str) -> dict | None:
+    m = re.search(r"^DECISION (dec-[0-9a-f]{8})\s*$", body or "", re.M)
+    if not m:
+        return None
+    rec = {"id": m.group(1)}
+    for k in FIELDS:
+        f = re.search(rf"^{k}: (.*)$", body[m.end() :], re.M)
+        rec[k] = f.group(1).strip() if f else "-"
+    return rec
+
+
+def validate(rec: dict) -> None:
+    if not ID_RE.match(rec["id"]):
+        raise Refused(f"decision id {rec['id']!r} is not dec-<8 hex>")
+    if not rec.get("question") or rec["question"] == "-":
+        raise Refused("a decision states its question")
+    if rec.get("decider") not in DECIDERS:
+        raise Refused(f"decider must be one of {DECIDERS} (ADR 0044)")
+    if rec["decider"] == "judgment" and rec.get("irreducibility") not in IRREDUCIBLE:
+        raise Refused(
+            f"a judgment names why no rule or model can decide it: one of {IRREDUCIBLE}"
+        )
+    if rec.get("surface") not in SURFACES:
+        raise Refused(f"surface must be one of {SURFACES}")
+    if not rec.get("by") or rec["by"] == "-":
+        raise Refused("a decision names who asked or decided it")
+    keys = [
+        o.split(":", 1)[0].strip()
+        for o in rec.get("options", "").split(";")
+        if o.strip() and rec["options"] != "-"
+    ]
+    if (
+        rec.get("status") == "decided"
+        and keys
+        and rec.get("chosen") not in (*keys, "verbatim")
+    ):
+        raise Refused(f"chosen {rec.get('chosen')!r} is not one of the options {keys}")
+
+
+def norm_options(raw: str) -> str:
+    parts = [
+        p.strip() for p in re.split(r"[;,](?=\s*[\w-]+\s*:)", raw or "") if p.strip()
+    ]
+    return "; ".join(parts) or "-"
+
+
+def find(dec_id: str) -> dict | None:
+    page = 1
+    while True:
+        rows = api(
+            "GET",
+            f"/repos/{REPO}/issues?labels={LABEL}&state=all&per_page=100&page={page}",
+        )
+        for i in rows:
+            if f"DEC {dec_id}:" in i.get("title", ""):
+                return i
+        if len(rows) < 100:
+            return None
+        page += 1
+
+
+def _new(rec: dict) -> dict:
+    validate(rec)
+    if find(rec["id"]):
+        raise Refused(f"{rec['id']} is already logged: one record per decision")
+    issue = api(
+        "POST",
+        f"/repos/{REPO}/issues",
+        {
+            "title": f"DEC {rec['id']}: {rec['question'][:90]}",
+            "body": block(rec),
+            "labels": [LABEL],
+        },
+    )
+    if rec["status"] == "decided":
+        api(
+            "PATCH",
+            f"/repos/{REPO}/issues/{issue['number']}",
+            {"state": "closed", "state_reason": "completed"},
+        )
+    return {
+        "ok": True,
+        "id": rec["id"],
+        "status": rec["status"],
+        "url": issue.get("html_url"),
+        "number": issue.get("number"),
+    }
+
+
+def _rec(a, status: str) -> dict:
+    return {
+        "id": a.id or f"dec-{secrets.token_hex(4)}",
+        "status": status,
+        "question": a.question.strip(),
+        "options": norm_options(a.options),
+        "chosen": getattr(a, "chosen", "") or "-",
+        "decider": a.decider,
+        "irreducibility": a.irreducibility or "-",
+        "by": a.by,
+        "surface": a.surface,
+        "refs": a.refs or "-",
+    }
+
+
+def cmd_answer(a) -> dict:
+    issue = find(a.id)
+    if not issue:
+        raise Refused(f"{a.id} is not in the decision log")
+    rec = parse(issue.get("body", ""))
+    if rec is None:
+        raise Refused(f"{a.id}: issue #{issue['number']} has no DECISION block")
+    if rec["status"] == "decided":
+        raise Refused(
+            f"{a.id} is already decided ({rec['chosen']}); a new decision supersedes it, never an edit"
+        )
+    # A founder answer in his own words (no option key) is recorded verbatim, never coerced.
+    rec.update(status="decided", chosen=a.chosen or "verbatim")
+    if a.by:
+        rec["by"] = f"{rec['by']} -> {a.by}"
+    validate(rec)
+    api(
+        "PATCH",
+        f"/repos/{REPO}/issues/{issue['number']}",
+        {"body": block(rec), "state": "closed", "state_reason": "completed"},
+    )
+    note = f"DECIDED {a.id}: {rec['chosen']}" + (
+        f"\n\n{a.comment}" if a.comment else ""
+    )
+    api("POST", f"/repos/{REPO}/issues/{issue['number']}/comments", {"body": note})
+    return {
+        "ok": True,
+        "id": a.id,
+        "status": "decided",
+        "chosen": rec["chosen"],
+        "url": issue.get("html_url"),
+    }
+
+
+def cmd_index(as_json: bool) -> dict:
+    rows = []
+    page = 1
+    while page < 20:
+        got = api(
+            "GET",
+            f"/repos/{REPO}/issues?labels={LABEL}&state=all&per_page=100&page={page}",
+        )
+        rows += got
+        if len(got) < 100:
+            break
+        page += 1
+    live = [
+        parse(i.get("body", "")) | {"url": i.get("html_url")}
+        for i in rows
+        if parse(i.get("body", ""))
+    ]
+    out = {
+        "ok": True,
+        "log": f"https://github.com/{REPO}/issues?q=label%3A{LABEL}",
+        "open": [r for r in live if r["status"] == "asked"],
+        "decided": [r for r in live if r["status"] == "decided"],
+        "design_records": {
+            "adrs": len(list((ROOT / "docs" / "decisions").glob("*.md"))),
+            "matrix": "docs/decisions/decision-matrix.yaml",
+            "deciders": "policy/agent-decisions.json",
+        },
+    }
+    if not as_json:
+        print(f"decision log  {out['log']}")
+        print(f"open          {len(out['open'])}   decided {len(out['decided'])}")
+        for r in out["open"]:
+            print(f"  ASKED   {r['id']}  {r['question'][:80]}  {r['url']}")
+        print(
+            f"design        {out['design_records']['adrs']} ADRs in docs/decisions/, the matrix, the decider register"
+        )
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="estate-decision")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("ask", "record"):
+        p = sub.add_parser(name)
+        p.add_argument("--question", required=True)
+        p.add_argument("--options", default="")
+        p.add_argument("--by", required=True)
+        p.add_argument("--surface", default="cli")
+        p.add_argument("--decider", default="judgment")
+        p.add_argument("--irreducibility", default="")
+        p.add_argument("--refs", default="")
+        p.add_argument("--id", default="")
+        if name == "record":
+            p.add_argument("--chosen", required=True)
+    an = sub.add_parser("answer")
+    an.add_argument("--id", required=True)
+    an.add_argument("--chosen", default="")
+    an.add_argument("--by", default="")
+    an.add_argument("--comment", default="")
+    sh = sub.add_parser("show")
+    sh.add_argument("--id", required=True)
+    ix = sub.add_parser("index")
+    ix.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "ask":
+            out = _new(_rec(a, "asked"))
+        elif a.cmd == "record":
+            out = _new(_rec(a, "decided"))
+        elif a.cmd == "answer":
+            out = cmd_answer(a)
+        elif a.cmd == "show":
+            issue = find(a.id)
+            if not issue:
+                raise Refused(f"{a.id} is not in the decision log")
+            out = {
+                "ok": True,
+                **(parse(issue.get("body", "")) or {}),
+                "url": issue.get("html_url"),
+            }
+        else:
+            out = cmd_index(a.json)
+            if not a.json:
+                return 0
+    except Refused as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        return 1
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

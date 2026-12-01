@@ -23,6 +23,8 @@ Usage:
   quad issue --agent A --model M --pubkey HEX --session S --hours H --key PEM
                                                  prints a signed certificate (JSON)
   quad sign-message FILE --key FILE --cert FILE  adds Quad-Id / Quad-Cert / Quad-Sig trailers
+  quad resign BASE --key FILE --cert FILE        re-signs this agent's commits in BASE..HEAD whose
+                                                 proof an amend/rebase/cherry-pick invalidated
                                                  to a commit message for the staged tree
   quad verify COMMIT [--issuer PEM]              prints the verdict (JSON); exit 0 always
 """
@@ -316,6 +318,117 @@ def verify_message(
     }
 
 
+def _self_valid(message: str, tree: str, parents: list[str], when: str) -> dict | None:
+    """The commit's own Quad proof checked against its own certificate key (no issuer needed).
+
+    Returns the certificate when the signature covers exactly this tree, these parents and this
+    subject inside the certificate's window; None otherwise. The issuer check stays the door's.
+    """
+    fields = {}
+    for ln in message.splitlines():
+        for key in TRAILERS:
+            if ln.startswith(f"{key}: "):
+                fields[key] = ln.split(": ", 1)[1].strip()
+    if set(fields) != set(TRAILERS):
+        return None
+    try:
+        cert = json.loads(_unb64u(fields["Quad-Cert"]))["cert"]
+        at = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        lo = datetime.fromisoformat(cert["issued_at"].replace("Z", "+00:00"))
+        hi = datetime.fromisoformat(cert["expires_at"].replace("Z", "+00:00"))
+        good = lo <= at <= hi and ed_verify(
+            bytes.fromhex(cert["pubkey"]),
+            commit_payload(tree, parents, message),
+            _unb64u(fields["Quad-Sig"]),
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
+    return cert if good else None
+
+
+def resign(base: str, key: Path, cert_file: Path) -> int:
+    """Re-sign this session's commits in base..HEAD whose proof no longer holds; move HEAD.
+
+    idp#7771: an amend, a rebase onto a newer main or a cherry-pick changes a commit's tree or
+    parents, so the signature made at commit time no longer covers it and the door would call it
+    forged. The submit door runs this before every push, so whatever path the agent took to its
+    history, what leaves the node is signed as the agent that pushes it. Only commits with no
+    identity or with this agent's own are re-signed: another agent's commit is never claimed,
+    and keeps the proof it has. The trees are untouched, so the working tree does not change.
+    """
+    packed = json.loads(cert_file.read_text())
+    me = packed["cert"]["agent"]
+    seed = bytes.fromhex(key.read_text().strip())
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    hi = datetime.fromisoformat(packed["cert"]["expires_at"].replace("Z", "+00:00"))
+    if now >= hi:
+        print(
+            f"BLIND   quad  certificate expired at {packed['cert']['expires_at']}: run estate-session",
+            file=sys.stderr,
+        )
+        return 2
+    commits = _git("rev-list", "--reverse", "--topo-order", f"{base}..HEAD").split()
+    moved: dict[str, str] = {}
+    resigned = foreign = 0
+    for sha in commits:
+        raw = _git("cat-file", "commit", sha)
+        message = raw.split("\n\n", 1)[1] if "\n\n" in raw else ""
+        tree = _git("rev-parse", f"{sha}^{{tree}}")
+        old_parents = _git("log", "-1", "--format=%P", sha).split()
+        parents = [moved.get(p, p) for p in old_parents]
+        when = _git("log", "-1", "--format=%cI", sha)
+        cert = _self_valid(message, tree, parents, when)
+        if cert is not None and parents == old_parents:
+            continue
+        owner = cert["agent"] if cert else None
+        if owner is None:
+            for ln in message.splitlines():
+                if ln.startswith("Quad-Cert: "):
+                    try:
+                        owner = json.loads(_unb64u(ln.split(": ", 1)[1]))["cert"][
+                            "agent"
+                        ]
+                    except (ValueError, KeyError, TypeError):
+                        owner = None
+        env = dict(os.environ)
+        for who in ("AUTHOR", "COMMITTER"):
+            fmt = "%an%x00%ae%x00%aI" if who == "AUTHOR" else "%cn%x00%ce%x00%cI"
+            n, e, d = _git("log", "-1", f"--format={fmt}", sha).split("\x00")
+            env.update(
+                {f"GIT_{who}_NAME": n, f"GIT_{who}_EMAIL": e, f"GIT_{who}_DATE": d}
+            )
+        if owner in (None, me):
+            env["GIT_COMMITTER_DATE"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+            sig = ed_sign(seed, commit_payload(tree, parents, message))
+            body = [
+                ln
+                for ln in message.rstrip("\n").splitlines()
+                if not ln.startswith(TRAILERS)
+            ]
+            body += [
+                f"Quad-Id: {packed['cert']['quad_id']}",
+                f"Quad-Cert: {_b64u(canonical(packed))}",
+                f"Quad-Sig: {_b64u(sig)}",
+            ]
+            message = "\n".join(body) + "\n"
+            resigned += 1
+        else:
+            foreign += 1  # moved onto new parents; its own agent must re-sign it
+        args = ["git", "commit-tree", tree]
+        for p in parents:
+            args += ["-p", p]
+        moved[sha] = subprocess.run(
+            args, input=message, env=env, capture_output=True, text=True, check=True
+        ).stdout.strip()
+    if moved:
+        tip = moved.get(commits[-1], commits[-1])
+        _git("update-ref", "-m", "quad resign", "HEAD", tip)
+    print(
+        f"ok    quad  {len(commits)} commit(s) since {base}: {resigned} re-signed as {me}, {foreign} another agent's"
+    )
+    return 0
+
+
 def request(agent: str, model: str, session: str, home: Path, repo: str) -> int:
     """Ask the estate for an identity: new session key, quad-issue.yml signs, cert fetched.
 
@@ -398,6 +511,10 @@ def main(argv: list[str]) -> int:
     r.add_argument("--session", required=True)
     r.add_argument("--dir", default=str(Path.home() / ".quad"))
     r.add_argument("--repo", default="chidionyema/idp")
+    rs = sub.add_parser("resign")
+    rs.add_argument("base")
+    rs.add_argument("--key", required=True)
+    rs.add_argument("--cert", required=True)
     v = sub.add_parser("verify")
     v.add_argument("commits", nargs="+")
     v.add_argument("--issuer", default=str(ISSUER_PUB))
@@ -441,6 +558,8 @@ def main(argv: list[str]) -> int:
         ]
         Path(a.file).write_text("\n".join(lines) + "\n")
         return 0
+    if a.cmd == "resign":
+        return resign(a.base, Path(a.key), Path(a.cert))
     if a.cmd == "request":
         return request(a.agent, a.model, a.session, Path(a.dir), a.repo)
     issuer = Path(a.issuer).read_text() if Path(a.issuer).exists() else ""

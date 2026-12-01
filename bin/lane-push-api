@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bin/lane-push-api -- push files to a lane through the GitHub git-data API, judged first.
 
-    bin/lane-push-api --lane lane/<name> --claim owner/repo#N --agent <name> \
+    bin/lane-push-api --lane submit/<name> --claim owner/repo#N --agent <name> \
         --message-file MSG [--dir DIR] PATH...
 
 Why this exists (2026-11-28, measured): 32 Greenlane verdicts, 29 red. An API push runs no git
@@ -292,10 +292,32 @@ def judge_and_push(args) -> int:
 
     main_sha = api.r("git/ref/heads/main")["object"]["sha"]
     main_tree = api.tree(main_sha)
+    # idp#7771: this door writes submit/<name>, never lane/<name>. submit-gate runs the pinned
+    # fast-gate on the exact commit in the cloud and the estate App promotes it to lane/<name>,
+    # the same path every other door takes. The work builds on the agent's own pending submit
+    # head, else on the lane it already promoted, else on main.
+    submit_ref = None
     try:
-        lane_ref = api.r(f"git/ref/heads/{args.lane}")["object"]["sha"]
+        submit_ref = api.r(f"git/ref/heads/{args.submit}")["object"]["sha"]
     except Blind:
-        lane_ref = None  # a new lane starts from main
+        submit_ref = None
+    try:
+        promoted = api.r(f"git/ref/heads/{args.lane}")["object"]["sha"]
+    except Blind:
+        promoted = None  # a new lane starts from main
+    lane_ref = submit_ref or promoted
+    if submit_ref and promoted and submit_ref != promoted:
+        # Promotion force-writes lane/<name> to the submit head, so building on a submit head the
+        # lane has moved past would silently drop the lane's newer commits. Build on whichever
+        # contains the other; two histories that diverged are refused, never guessed between.
+        status = api.r(f"compare/{promoted}...{submit_ref}")["status"]
+        if status == "behind":
+            lane_ref = promoted
+        elif status == "diverged":
+            raise Refused(
+                f"{args.submit} and {args.lane} have diverged: rebuild {args.submit} on "
+                f"{args.lane} ({promoted[:9]}) so promotion cannot drop the lane's commits"
+            )
     head = lane_ref or main_sha
     head_tree = api.tree(head)
 
@@ -443,26 +465,69 @@ def judge_and_push(args) -> int:
         raise Refused("nothing changed")
     parent = api.r(f"git/commits/{head}")
     tree = api.r("git/trees", body={"base_tree": parent["tree"]["sha"], "tree": items})
+    message = quad_signed(
+        stamped(Path(args.message_file).read_text(), args.claim, args.agent),
+        tree["sha"],
+        [head],
+    )
     commit = api.r(
         "git/commits",
-        body={
-            "message": stamped(
-                Path(args.message_file).read_text(), args.claim, args.agent
-            ),
-            "tree": tree["sha"],
-            "parents": [head],
-        },
+        body={"message": message, "tree": tree["sha"], "parents": [head]},
     )
-    if lane_ref:
+    if submit_ref:
         api.r(
-            f"git/refs/heads/{args.lane}",
+            f"git/refs/heads/{args.submit}",
             body={"sha": commit["sha"], "force": False},
             method="PATCH",
         )
     else:
-        api.r("git/refs", body={"ref": f"refs/heads/{args.lane}", "sha": commit["sha"]})
-    print("PUSHED", commit["sha"], "on top of", head[:10])
+        api.r(
+            "git/refs", body={"ref": f"refs/heads/{args.submit}", "sha": commit["sha"]}
+        )
+    print("PUSHED", commit["sha"], "to", args.submit, "on top of", head[:10])
+    print(
+        f"        submit-gate judges it, then the estate App promotes it to {args.lane}"
+    )
     return 0
+
+
+def quad_signed(message: str, tree: str, parents: list[str]) -> str:
+    """idp#7771: sign the commit as this session's QUAD identity, as the git door's hook does.
+
+    No identity on this node leaves the commit unidentified, and submit-gate says so (refused
+    from QUAD_ENFORCE_FROM). The signature covers the tree and parents GitHub will record.
+    """
+    import importlib.machinery
+    import importlib.util
+
+    home = Path(os.environ.get("QUAD_HOME") or Path.home() / ".quad")
+    cur = home / "current"
+    if not cur.is_file():
+        return message
+    session = cur.read_text().strip()
+    key, cert = home / f"{session}.key", home / f"{session}.cert.json"
+    if not (key.is_file() and cert.is_file()):
+        return message
+    loader = importlib.machinery.SourceFileLoader(
+        "quad_mod", str(Path(__file__).resolve().with_name("quad"))
+    )
+    spec = importlib.util.spec_from_loader("quad_mod", loader)
+    quad = importlib.util.module_from_spec(spec)
+    loader.exec_module(quad)
+    packed = json.loads(cert.read_text())
+    seed = bytes.fromhex(key.read_text().strip())
+    sig = quad.ed_sign(seed, quad.commit_payload(tree, parents, message))
+    body = [
+        ln
+        for ln in message.rstrip("\n").splitlines()
+        if not ln.startswith(quad.TRAILERS)
+    ]
+    body += [
+        f"Quad-Id: {packed['cert']['quad_id']}",
+        f"Quad-Cert: {quad._b64u(quad.canonical(packed))}",
+        f"Quad-Sig: {quad._b64u(sig)}",
+    ]
+    return "\n".join(body) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -477,11 +542,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default="chidionyema/idp")
     parser.add_argument("paths", nargs="+")
     args = parser.parse_args(argv)
-    if not args.lane.startswith("lane/"):
+    name = (
+        args.lane.split("/", 1)[1] if args.lane.startswith(("lane/", "submit/")) else ""
+    )
+    if not name:
         print(
-            "REFUSED lane-push-api: the lane must be named lane/<name>", file=sys.stderr
+            "REFUSED lane-push-api: name the lane lane/<name> or submit/<name>",
+            file=sys.stderr,
         )
         return 1
+    args.lane, args.submit = f"lane/{name}", f"submit/{name}"
     if not args.agent:
         print(
             "BLIND lane-push-api: pass --agent <name> (or ESTATE_AGENT_NAME)",

@@ -88,6 +88,23 @@ _NEEDS_HUMAN = (
 )
 
 
+
+def _founder_gate_admits(kind: str, text: str, gate_path) -> tuple:
+    """idp#7771 (founder rule 6, 2026-11-30): nothing reaches the founder unless
+    bin/estate-founder-gate admits it. Returns (admitted, reasons); a gate that cannot judge
+    admits nothing."""
+    import importlib.machinery
+    import importlib.util
+
+    try:
+        loader = importlib.machinery.SourceFileLoader("estate_founder_gate", str(gate_path))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        verdict, reasons = module.judge(kind, text)
+    except Exception as exc:  # noqa: BLE001 -- blind is refused, never admitted
+        return False, [f"GATE_BLIND:{type(exc).__name__}"]
+    return verdict == "ADMIT", reasons
+
 def blind(why: str) -> int:
     """BLIND is a measured inability to look, never a pass.
 
@@ -171,6 +188,17 @@ def _page_founder(e: dict) -> str:
         f"needs: {str(e.get('do', ''))[:400]}\n"
         f'close: bin/pin-open resolve {e.get("id")} --proof "..."'
     )
+    # Rule 6: an agent reaches the founder only with a one-tap ACTION (a `Do:` line and a link).
+    issue = str(e.get("issue") or "")
+    link = issue if issue.startswith("http") else (
+        f"https://github.com/chidionyema/idp/issues/{issue.lstrip('#')}" if issue.lstrip("#").isdigit() else ""
+    )
+    text = f"An agent needs you: {str(e.get('do', ''))[:80]}\nDo: {link or 'no link given'}\n{str(e.get('error', ''))[:300]}"
+    admitted, reasons = _founder_gate_admits(
+        "ACTION", text, Path(__file__).resolve().with_name("estate-founder-gate")
+    )
+    if not admitted:
+        return f"not sent: REFUSED by bin/estate-founder-gate ({', '.join(reasons)}); the pin stays"
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chan = os.environ.get("TELEGRAM_HOME_CHANNEL")
     if not token or not chan:

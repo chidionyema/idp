@@ -80,7 +80,8 @@ pin="$(main_file greenlane/ferrari.py | sed -n 's/^TRUSTED_RUFF_VERSION = "\([0-
 changed_py="$(git diff --name-only --diff-filter=ACMR "$base_sha" "$head_sha" -- '*.py' 2>/dev/null)"
 if [ -n "$changed_py" ]; then
   ruff_bin=""
-  for cand in "${LANE_PREFLIGHT_RUFF:-}" "$(command -v ruff 2>/dev/null)" "$HOME/.local/bin/ruff" "$HOME"/.cache/estate-tools/*/bin/ruff; do
+  # idp#7771: bin/estate-tool provisions the pinned ruff by checksum (no pip, no agent).
+  for cand in "${LANE_PREFLIGHT_RUFF:-}" "$("$(dirname "$0")/estate-tool" ruff 2>/dev/null)" "$(command -v ruff 2>/dev/null)" "$HOME/.local/bin/ruff" "$HOME"/.cache/estate-tools/*/bin/ruff; do
     [ -n "$cand" ] && [ -x "$cand" ] || continue
     v="$("$cand" --version 2>/dev/null)"
     if [ -z "$pin" ] || [ "$v" = "ruff $pin" ]; then ruff_bin="$cand"; break; fi
@@ -88,7 +89,7 @@ if [ -n "$changed_py" ]; then
   if [ -z "$pin" ]; then
     blind "ruff: greenlane/ferrari.py on origin/main names no TRUSTED_RUFF_VERSION"
   elif [ -z "$ruff_bin" ]; then
-    blind "ruff: Greenlane pins ruff $pin and none is installed here; install it: python3 -m pip install ruff==$pin"
+    blind "ruff: Greenlane pins ruff $pin and bin/estate-tool could not provision it on this node (see its BLIND line)"
   else
     main_file pyproject.toml >"$tmp/pyproject.toml" || git show "$head_sha:pyproject.toml" >"$tmp/pyproject.toml" 2>/dev/null
     unformatted=""
