@@ -4,7 +4,7 @@
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
   "counts": {
     "intent": 121,
-    "layer": 337,
+    "layer": 338,
     "service": 123,
     "tool": 555,
     "workflow": 119
@@ -8839,6 +8839,7 @@
         "cap:layer/platform-estate-continuity-transitions",
         "cap:layer/platform-estate-governance-checks",
         "cap:layer/platform-estate-governance-executor_permission",
+        "cap:layer/platform-estate-governance-instruction_ledger",
         "cap:layer/platform-estate-governance-plan_links",
         "cap:layer/platform-estate-libexec-critical-watch",
         "cap:layer/platform-estate-libexec-delegate-build",
@@ -9414,6 +9415,10 @@
         "latency_class": "interactive",
         "depends_on": [
           {
+            "id": "cap:layer/platform-estate-governance-instruction_ledger",
+            "edge": "imports"
+          },
+          {
             "id": "cap:layer/platform-estate-governance-ledger",
             "edge": "imports"
           },
@@ -9574,6 +9579,72 @@
       "mirrors": []
     },
     {
+      "id": "cap:layer/platform-estate-governance-instruction_ledger",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "The instruction ledger: the estate's constitutional memory, append-only (founder, 2026-12-01).",
+      "contract": {
+        "inputs": [
+          "--path",
+          "--publish"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-estate-continuity-util",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-estate-governance-ledger",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-ledger",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-estate-governance-founder_intake"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/estate/governance/instruction_ledger.py",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:layer/platform-estate-governance-ledger",
       "schema_version": 1,
       "kind": "layer",
@@ -9607,6 +9678,7 @@
         "cap:layer/platform-estate-governance-executor_permission",
         "cap:layer/platform-estate-governance-founder_intake",
         "cap:layer/platform-estate-governance-freeze",
+        "cap:layer/platform-estate-governance-instruction_ledger",
         "cap:layer/platform-estate-governance-provider_renewal",
         "cap:layer/platform-estate-governance-state_page",
         "cap:layer/platform-estate-governance-supervisor",
@@ -18112,6 +18184,7 @@
         "cap:layer/platform-estate-governance-executor_permission",
         "cap:layer/platform-estate-governance-founder_intake",
         "cap:layer/platform-estate-governance-freeze",
+        "cap:layer/platform-estate-governance-instruction_ledger",
         "cap:layer/platform-estate-governance-provider_renewal",
         "cap:layer/platform-estate-governance-state_page",
         "cap:layer/platform-estate-governance-supervisor",

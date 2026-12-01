@@ -8,6 +8,21 @@
 # runs_on_ref names the crew item. tests/test_incident_crew516_every_schedule_names_where_it_runs.py
 # refuses a job without both, and a `cluster` job whose command names a Mac-only path.
 jobs:
+  # The law of instruction conservation (founder 2026-12-01): every minute, reconcile the
+  # instruction ledger against intake and evidence, and publish refs/instructions/state for
+  # Chronos to supervise from off this host (legions/estate-clocks.json instruction-reconcile).
+  ai.estate.instruction-reconcile:
+    description: Reconciles the append-only instruction ledger (capture, intent, obligation, execution, reality, temporal, constitutional) and publishes refs/instructions/state.
+    runs_on: mac
+    runs_on_ref: crew#516 CP4
+    command:
+    - python3
+    - -c
+    - import sys; sys.path.insert(0, sys.argv[1]); from governance import instruction_ledger as L; sys.exit(L.main(["reconcile", "--publish"]))
+    - $IDP/platform/estate
+    cron: '* * * * *'
+    skip_on_battery: false
+    timeout_s: 60
   # KARMA read-only observation through existing Chronos Dagster (not a new scheduler).
   ai.estate.karma-observe:
     description: KARMA observes CI execution and missing FLOW/QUAD-to-yield links; unverified is never settled.

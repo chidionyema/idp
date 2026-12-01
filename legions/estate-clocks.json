@@ -172,6 +172,20 @@
       "max_age_minutes": 720,
       "catch_up": "cloudflare and mac homes",
       "state": "active"
+    },
+    {
+      "id": "instruction-reconcile",
+      "kind": "state-ref",
+      "ref": "refs/instructions/state",
+      "file": "state.json",
+      "field": "reconciledAt",
+      "declares": "* * * * *",
+      "declares_human": "every minute",
+      "owner": "estate",
+      "evidence": "The instruction ledger's reconciler (platform/estate/governance/instruction_ledger.py) publishes refs/instructions/state every minute from the host that holds the ledger. Chronos grades the stamp from off that host, so a stalled, failed or corrupted reconciler (chain broken) is MISSED here: reconciliation is itself reconciled (founder 2026-12-01). Tolerance 5 minutes: the estate SLA.",
+      "max_age_minutes": 5,
+      "catch_up": "next tick",
+      "state": "active"
     }
   ],
   "coverage_floor": 6,

@@ -320,6 +320,23 @@ def intake(
     stored = dict(record)
     stored["text"] = text
     ledger._append(ledger.prompts_path(), stored)
+    # The law of instruction conservation (2026-12-01): a founder prompt is an instruction, and
+    # its existence is appended to the chained ledger before anything else may act on it.
+    from . import instruction_ledger
+
+    instruction_ledger.append(
+        instruction_ledger.default_path(),
+        "issued",
+        record["id"],
+        actor="founder-intake",
+        body={
+            "text": text,
+            "issuer": "founder",
+            "surface": source,
+            "authority": "founder",
+        },
+        at=record["ts"],
+    )
     if publish_to_memory:
         record["memory"] = publish(record)
     return record

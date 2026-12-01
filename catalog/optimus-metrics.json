@@ -804,6 +804,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "DoF components in catalog/dof-registry.json with no slaSeconds <= 300 or no exitCommands (the exact commands every refusal must print). 4 of 4 on main 064bf0a04; the test ratchets the ceiling down."
+    },
+    {
+      "name": "instructions.conservation_breaks",
+      "measure": [
+        "python3",
+        "tests/test_instruction_ledger.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "Rules the instruction ledger breaks on its test case (the founder's twelve instructions of 2026-11-30): an instruction lost from the outstanding set, a chain that does not verify, a tampered record that verifies. 0 when immutability and conservation hold (founder constitutional law, 2026-12-01)."
     }
   ]
 }
