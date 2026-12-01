@@ -511,7 +511,15 @@ def test_the_installer_writes_the_enforcement_hooks_once(tmp_path):
     assert run().returncode == 0
     hooks = json.loads((cfg / "settings.json").read_text())["hooks"]
     pre = [g for g in hooks["PreToolUse"] if "estate-memory-enforce" in json.dumps(g)]
-    assert len(pre) == 1 and pre[0]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit"
+    # runtimes.json declares two PreToolUse hooks, `pre` (edits only) and `plan` (every tool);
+    # the test said one and failed `2 == 1` on every lane that selected it (idp#8947). Each is
+    # written once, and the one with a matcher is the edit guard.
+    guard = [g for g in pre if g.get("matcher")]
+    plan = [g for g in pre if not g.get("matcher")]
+    assert len(pre) == 2 and len(guard) == 1 and len(plan) == 1
+    assert guard[0]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit"
+    assert json.dumps(guard[0]).count("estate-memory-enforce pre") == 1
+    assert json.dumps(plan[0]).count("estate-memory-enforce plan") == 1
     assert any(
         "keep-me" in json.dumps(g) for g in hooks["PreToolUse"]
     )  # others untouched
