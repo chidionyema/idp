@@ -68,6 +68,18 @@ jobs:
         # (#8905), "35 failed", every one "ruff is not installed".
         run: >-
           pip install -q -r sovereign/requirements-dev.txt "pytest-xdist==3.6.1" ruff==0.15.18
+      - name: regenerate the capability witness, as Greenlane does on the candidate
+        # The witness (catalog/estate-capability-registry.json) is derived from the tree, and
+        # Greenlane re-emits it on every candidate with the candidate's own tool
+        # (greenlane/github.py _regenerate_witness: --no-refresh emit --write, fresh HOME). A lane
+        # head has not had that done, so a lane that adds a capability graded red here on
+        # "1 record(s) added: cap:tool/lane-tests-verdict" (run 46564696085, 6 tests) while the
+        # candidate it becomes is green. The author was told to run `emit --write` by hand: a
+        # derived artifact left to an agent to remember. This grades the tree as it will land.
+        # Nothing is pushed: contents: read, the file changes only on this runner.
+        run: >-
+          python3 bin/capability-index --idp "$GITHUB_WORKSPACE" --home "$RUNNER_TEMP/home"
+          --no-refresh emit --write --out catalog/estate-capability-registry.json
       - name: the tests this lane's diff selects
         id: selected
         env:
