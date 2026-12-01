@@ -833,6 +833,23 @@
         "instruction-ledger"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "lane-push-blind-on-a-dropped-connection",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "of 10 runs of bin/lane-push-api in one session, 2 exited BLIND on `EOF` from api.github.com mid-push (reading the claim comments, writing a blob); each cost a full re-run of every rule, on a Mac at load 400 (measured 2026-11-30)"
+      ],
+      "gap": "Api.call made one gh api attempt and turned any non-zero exit into BLIND, so a dropped connection read the same as GitHub's verdict",
+      "compensating_action": "bin/lane-push-api retries only transport failures (EOF, reset, timeout, gateway 502/503/504), at most 3 attempts with backoff; a 4xx answer is never retried; writes are content-addressed and the ref update is never forced",
+      "falsifier": "tests/test_lane_push_api.py drives Api through a flaky gh shim: two EOFs then an answer must succeed in 3 calls, a persistent EOF must stay BLIND after 3, a 404 must be BLIND after 1; --optimus reads 2 against main and 0 against the fix",
+      "owner": "claude-code",
+      "surfaces": [
+        "lane",
+        "push",
+        "github-api"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }
