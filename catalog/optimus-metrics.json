@@ -804,6 +804,17 @@
       "better": "lower",
       "owner": "claude-code",
       "description": "of the firewall's real-world cases (honest turns that must pass, lies that must be blocked), how many the real bin/epistemic_firewall.py --stop-hook misjudges (idp#8894). Main read 4 of 18 when measured 2026-11-30; the fix reads 0."
+    },
+    {
+      "name": "live_state.registry_public_blind",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/registry-check.mjs"
+      ],
+      "unit": "subjects",
+      "better": "lower",
+      "owner": "estate",
+      "description": "BLIND subjects in the public capability registry view on the Cloudflare edge (https://live.meridianlabs.cloud/registry.json), plus 1 when no registry summary was ever published. The 15-minute GitHub Actions sweep publishes catalog/estate-capability-registry.json; a sweep that stops makes its records stale and this rises. An unreachable edge is BLIND (exit 1), never 0."
     }
   ]
 }
