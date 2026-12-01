@@ -1,6 +1,8 @@
 """Binds features/sovereign-bus/cp0_temporal_in_cluster.feature (crew#396 step 1). Rung 1/4:
 the invariants a redesign keeps (chart pinned, hooks off, one Postgres, nothing bundled)."""
 
+import importlib.machinery
+import importlib.util
 import shutil
 import subprocess
 from pathlib import Path
@@ -11,6 +13,19 @@ from pytest_bdd import given, scenarios, then, when
 
 scenarios("features/sovereign-bus/cp0_temporal_in_cluster.feature")
 IDP = Path(__file__).resolve().parents[3]
+
+# The chart is a GitHub release asset: the download is a redirect to a signed URL that the far end
+# refuses at random ("failed to fetch ... : 618 jwt:expired", 2026-12-01, batches b6591-b6598 and
+# b6632). One refusal is not a verdict about the chart, so this render asks again through the
+# estate's one retry (bin/lib/helm_retry.py, the module bin/idp-kyverno-render already uses).
+_spec = importlib.util.spec_from_loader(
+    "helm_retry",
+    importlib.machinery.SourceFileLoader(
+        "helm_retry", str(IDP / "bin" / "lib" / "helm_retry.py")
+    ),
+)
+helm_retry = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(helm_retry)
 
 
 @pytest.fixture
@@ -136,7 +151,7 @@ def _render(state: dict, tmp_path: Path) -> None:
     values = tmp_path / "values.yaml"
     values.write_text(yaml.safe_dump(hr["spec"]["values"]))
     spec = hr["spec"]["chart"]["spec"]
-    h = subprocess.run(
+    h, tried = helm_retry.template(
         [
             "helm",
             "template",
@@ -151,10 +166,11 @@ def _render(state: dict, tmp_path: Path) -> None:
             "-f",
             str(values),
         ],
-        capture_output=True,
-        text=True,
+        None,
     )
-    assert h.returncode == 0, h.stderr[:600]
+    assert h.returncode == 0, (
+        f"{len(tried)} attempt(s) failed: {tried}; {h.stderr[:600]}"
+    )
     # helm-test hooks (the cluster-health Pod) are never applied by Flux (HelmRelease spec.test is off).
     rendered = [
         d
