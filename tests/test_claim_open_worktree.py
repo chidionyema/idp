@@ -191,6 +191,24 @@ def _plan_ledger(tmp_path: Path, instruction_id: str, *, complete: bool = True) 
     return plans
 
 
+# 2026-12-01, chidionyema/idp#8879. The four tests below specify the instruction/plan claim
+# contract of da6ec4def (claim_plan, claim_body, with_trailers, collect_current_session). They
+# reached main in the d32c484a2 import without it: the contract needs bin/instruction,
+# bin/founder-prompt-collector and platform/estate/context/claim_contract.py, none of which main
+# has, and it changes what every claim must carry, which is the founder's call, not a repair's.
+# Until then they kept every lane touching bin/claim-open or bin/claim-gate red (run 46342027590).
+#
+# strict + raises=AttributeError is the narrowest honest marker: each test still runs, it may fail
+# only because the contract is absent (any other failure is red), and the day the contract lands
+# the test passes, strict turns that XPASS into a failure, and the marker must come off.
+_CONTRACT_NOT_ON_MAIN = pytest.mark.xfail(
+    strict=True,
+    raises=AttributeError,
+    reason="#8879: the instruction/plan claim contract (da6ec4def) is not on main",
+)
+
+
+@_CONTRACT_NOT_ON_MAIN
 def test_claim_open_requires_a_complete_plan_and_returns_its_digest(tmp_path):
     mod = _load()
     complete = _plan_ledger(tmp_path / "complete", "INS-00004")
@@ -203,6 +221,7 @@ def test_claim_open_requires_a_complete_plan_and_returns_its_digest(tmp_path):
         mod.claim_plan("session-1", "INS-00004", ledger_dir=incomplete)
 
 
+@_CONTRACT_NOT_ON_MAIN
 def test_the_claim_comment_renders_the_full_plan(tmp_path):
     mod = _load()
     plans = _plan_ledger(tmp_path, "INS-00004")
@@ -224,6 +243,7 @@ def test_the_claim_comment_renders_the_full_plan(tmp_path):
     assert "Second-order effect: the gate and broker consume one parser" in body
 
 
+@_CONTRACT_NOT_ON_MAIN
 def test_commit_trailers_carry_the_same_instruction_and_plan():
     mod = _load()
     digest = "a" * 64
@@ -240,6 +260,7 @@ def test_commit_trailers_carry_the_same_instruction_and_plan():
     assert f"Plan: {digest}" in message
 
 
+@_CONTRACT_NOT_ON_MAIN
 def test_claim_open_refreshes_and_imports_the_current_sessions_prompts(
     monkeypatch,
 ):

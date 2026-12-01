@@ -82,6 +82,38 @@ def shared_agent_refusal(name: str) -> str:
     )
 
 
+# 2026-12-01, chidionyema/idp#8879. Measured 2026-11-10: claim-open blocked in select() for 45 s
+# on a subprocess.run with no `timeout=`, printed nothing, and answered only when an external
+# alarm killed it. A claim door that can hang is a door every session learns to bypass by
+# hand-posting CLAIM comments (AGENTS.md section 9, principle 7: every loop has a budget). 20 s is
+# the machine's own ceiling for one whole foreground command (AGENTS.md, machine autonomy 2), so a
+# single subprocess that outlives it has stalled. It is defined here, above resolve_repo(), because
+# REPO = resolve_repo() runs at import and reads it.
+SUBPROCESS_BUDGET_S = 20
+
+
+class ClaimPreconditionError(ValueError):
+    """The claim cannot lawfully be made, and nothing was posted."""
+
+
+# The issue a CLAIM comment was posted to in this run, so a later stall cannot say "no claim
+# was posted" when one was.
+POSTED: list[int] = []
+
+
+def stalled(cmd: list[str], budget: float) -> ClaimPreconditionError:
+    """The door's own refusal for a command that did not finish inside its budget."""
+    done = (
+        f"the claim on #{POSTED[-1]} was already posted; the steps after it did not run"
+        if POSTED
+        else "no claim was posted"
+    )
+    return ClaimPreconditionError(
+        f"FAIL    claim-open  `{' '.join(cmd)}` did not finish within {budget}s; "
+        f"{done}. Run it by hand to see where it waits."
+    )
+
+
 def resolve_repo() -> str:
     """The checkout to measure and claim: the one you are standing in, not this script's repo.
 
@@ -101,9 +133,14 @@ def resolve_repo() -> str:
     explicit = os.environ.get("ESTATE_CLAIM_REPO", "").strip()
     if explicit:
         return os.path.abspath(explicit)
-    p = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-        [GIT, "rev-parse", "--show-toplevel"], capture_output=True, text=True
-    )
+    probe = [GIT, "rev-parse", "--show-toplevel"]
+    try:
+        p = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+            probe, capture_output=True, text=True, timeout=SUBPROCESS_BUDGET_S
+        )
+    except subprocess.TimeoutExpired:
+        # Not a fallback to IDP: claiming against the wrong tree is the 2026-10-22 defect above.
+        sys.exit(str(stalled(probe, SUBPROCESS_BUDGET_S)))
     root = p.stdout.strip()
     # Only a tree that can prove a claim is usable: a cwd inside some other repository (or no
     # repository) falls back rather than claiming against files this script cannot gate.
@@ -141,13 +178,22 @@ AGENT = re.compile(r"^Agent:\s*(\S+)\s*$", re.M)
 
 
 def run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 -- caller passes a fixed argv, never a shell string
-        cmd,  # noqa: S607
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        **kw,  # type: ignore[arg-type]
-    )
+    """Every subprocess this door starts, bounded. A stall raises ClaimPreconditionError.
+
+    A caller may pass its own `timeout=`; the budget is read at call time, not import time.
+    """
+    budget = kw.pop("timeout", None) or SUBPROCESS_BUDGET_S
+    try:
+        return subprocess.run(  # noqa: S603 -- caller passes a fixed argv, never a shell string
+            cmd,  # noqa: S607
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+            timeout=budget,
+            **kw,  # type: ignore[arg-type]
+        )
+    except subprocess.TimeoutExpired:
+        raise stalled(cmd, budget) from None
 
 
 def _resolve_tool(name: str) -> str:
@@ -232,7 +278,7 @@ def refresh_lane_refs() -> bool:
             ["git", "fetch", "-q", "--no-tags", "origin", f"+refs/heads/lane/*:{LANE_REFS}/*"],
             timeout=FETCH_SECONDS,
         )
-    except subprocess.TimeoutExpired:
+    except ClaimPreconditionError:
         return False
     return p.returncode == 0
 
@@ -461,6 +507,7 @@ def main() -> int:
         ensure_open(num)
         paths = sorted(set(paths) | set(lane_paths(num, a.agent, a.base)))
         post_claim(num, a.agent, paths)
+        POSTED.append(num)
         # With nothing committed yet, HEAD is main's commit: there is no commit of ours to stamp.
         if files:
             stamp_trailers(num, a.agent)
@@ -468,17 +515,20 @@ def main() -> int:
 
     repo_slug = repo()
     env = {**os.environ, "GITHUB_REPOSITORY": repo_slug}
-    p = subprocess.run(  # noqa: S603 -- fixed argv; GATE is a path in this repo
-        [GATE, base, "HEAD"],  # noqa: S607
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=env,
-    )
+    p = run([GATE, base, "HEAD"], env=env)  # bounded like every other call (#8879)
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
     return p.returncode
 
 
+def entry() -> int:
+    """main(), with a stall reported as the door's verdict instead of a traceback."""
+    try:
+        return main()
+    except ClaimPreconditionError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(entry())
