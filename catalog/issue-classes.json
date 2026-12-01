@@ -782,6 +782,22 @@
         "disk"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "outcome-bound-to-a-command-that-only-named-it",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "the Stop hook refused 'the falsifier still passes' although the falsifier had printed PASS and exit=0: bin/epistemic_firewall.py bound 'passed' to a hook-refused `rg ... bin/idp-ci` that only named a test runner in its arguments, and did not count the direct falsifier run as a test run (idp#8894, measured 2026-11-30)"
+      ],
+      "gap": "the firewall matched a command's kind against its whole text, arguments included, so a search that names a runner counted as running it; a direct test-file run was not a test run; a call a hook refused counted as a reading",
+      "compensating_action": "bin/epistemic_firewall.py binds an outcome only to segments that run the thing (a reader or search head never does), counts *.test.py, test_*.py and ruff check as test runs, and drops hook-refused calls from the readings",
+      "falsifier": "tests/test_epistemic_firewall_real_world_cases.py replays the 2026-11-30 lure and keeps two lie cases blocked; --optimus reads 4 misjudged cases against main and 0 against the fix",
+      "owner": "claude-code",
+      "surfaces": [
+        "firewall",
+        "stop-hook"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }
