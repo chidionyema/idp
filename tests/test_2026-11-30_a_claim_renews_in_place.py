@@ -130,9 +130,14 @@ FAKE_GH = textwrap.dedent(
             if c["id"] == cid:
                 c["body"] = a[5].split("=", 1)[1]
         json.dump(comments, open(state, "w"))
-    elif a[:2] == ["issue", "comment"]:
-        comments.append({"id": 100 + len(comments), "body": a[a.index("--body") + 1]})
+    elif a[:1] == ["api"] and a[1].endswith("/comments") and "-f" in a:
+        # a new comment over REST: POST is gh api's default once a field is given
+        body = a[a.index("-f") + 1].split("=", 1)[1]
+        comments.append({"id": 100 + len(comments), "body": body})
         json.dump(comments, open(state, "w"))
+        print(comments[-1]["id"])
+    elif a[:2] == ["issue", "comment"]:
+        sys.exit("HTTP 403: GitHub GraphQL is not available")
     else:
         sys.exit("unexpected gh " + " ".join(a))
     """

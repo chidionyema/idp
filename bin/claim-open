@@ -36,6 +36,7 @@ the reason: measure the claim against the thing, not against what the author rem
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -215,7 +216,12 @@ def gh(*a: str, check: bool = True) -> str:
 
 
 def repo() -> str:
-    return gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+    """owner/repo from origin's URL. `gh repo view` is GraphQL, refused in some sessions."""
+    url = git("remote", "get-url", "origin").strip()
+    m = re.search(r"[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url)
+    if not m:
+        sys.exit(f"FAIL    claim-open  cannot read owner/repo from origin ({url[:80]})")
+    return m.group(1)
 
 
 def changed_files(base: str) -> list[str]:
@@ -299,7 +305,7 @@ def sibling_lane_files(num: int, agent: str, base: str) -> list[str]:
 
 def prior_claim_paths(num: int, agent: str) -> list[str]:
     """The paths of this agent's newest CLAIM on the issue: the fallback when lanes cannot be read."""
-    out = gh("issue", "view", str(num), "--json", "comments", "-q", ".comments[].body")
+    out = "\n".join(c.get("body", "") for c in issue_comments(repo(), num))
     mine = [
         m
         for m in re.findall(r"^CLAIM agent=(\S+) paths=(\S*) heartbeat=\S+", out, re.M)
@@ -330,17 +336,18 @@ def find_issue(title: str | None, issue: int | None) -> int:
         )
     # Reuse an open issue with this exact title rather than opening a duplicate: re-running the
     # command, or a retried lane, must not litter the tracker with the same claim.
+    slug = repo()
     out = gh(
-        "issue",
-        "list",
-        "--state",
-        "open",
-        "--search",
-        title,
-        "--limit",
-        "5",
-        "--json",
-        "number,title",
+        "api",
+        "-X",
+        "GET",
+        "search/issues",
+        "-f",
+        f"q=repo:{slug} is:issue is:open in:title {title}",
+        "-f",
+        "per_page=5",
+        "--jq",
+        "[.items[] | {number, title}]",
     )
     for row in json.loads(out or "[]"):
         if row.get("title") == title:
@@ -354,18 +361,206 @@ def find_issue(title: str | None, issue: int | None) -> int:
         "open and to carry a live CLAIM comment covering the files the change touches.\n"
         "bin/claim-open makes both of those true in one command.\n"
     )
-    url = gh("issue", "create", "--title", title, "--body", body).strip()
-    num = int(url.rstrip("/").split("/")[-1])
+    num = int(
+        gh(
+            "api",
+            f"repos/{repo()}/issues",
+            "-f",
+            f"title={title}",
+            "-f",
+            f"body={body}",
+            "--jq",
+            ".number",
+        ).strip()
+    )
     print(f"ok      claim-open  opened issue #{num}")
     return num
 
 
 def ensure_open(num: int) -> None:
-    d = json.loads(gh("issue", "view", str(num), "--json", "state"))
-    if d.get("state") != "OPEN":
-        sys.exit(
-            f"FAIL    claim-open  issue #{num} is not open: a claim-gate claim must be open"
+    ensure_open_rest(repo(), num)
+
+
+# A claim is BOUND to one founder instruction and one complete plan (idp#8835, #7909): the claim
+# line names the instruction and the digest of the plan, the comment renders that plan, and every
+# commit trailer repeats both, so "what was this work for, and what did the agent say it would
+# do" is a fact on the claim and not a story told afterwards. The plan is the session's own
+# ledger replayed by platform/estate/memory/plan.py -- one definition of a plan, not a second.
+def _plan_module(ledger_dir=None):
+    sys.path.insert(0, os.path.join(IDP, "platform", "estate", "memory"))
+    import plan  # noqa: PLC0415 -- the one plan contract; a checkout without it cannot bind
+
+    if ledger_dir is not None:
+        plan.PLAN_LEDGER_DIR = str(ledger_dir)
+    return plan
+
+
+def claim_plan(session: str, instruction: str, ledger_dir=None) -> tuple[dict, str]:
+    """(plan, sha256 digest) of the plan this session declared for `instruction`.
+
+    Refused, naming what is missing, unless the plan declared this instruction and every sub-goal
+    has its BDD scenario, its edge cases and its second-order effects: a claim bound to half a
+    plan is the claim the founder cannot check."""
+    mod = _plan_module(ledger_dir)
+    calls = mod.ledger_calls(session)
+    declared = next(
+        (a for t, a in calls if mod.bare(t) == "declare_plan" and isinstance(a, dict)),
+        None,
+    )
+    if declared is None or not mod.replay(calls):
+        raise ClaimPreconditionError(
+            f"claim-open: session {session} has no declared plan; declare it first "
+            f"(bin/estate-plan --session {session} declare_plan '<json>')"
         )
+    have = str(declared.get("instruction_id") or declared.get("instruction") or "")
+    if have != instruction:
+        raise ClaimPreconditionError(
+            f"claim-open: the plan declares instruction {have or '(none)'}, not {instruction}"
+        )
+    state = mod.replay(calls)
+    for sub in state["subgoals"]:
+        sid = sub["id"]
+        for field, what in (
+            ("bdd", "a BDD scenario (add_bdd)"),
+            ("edgecases", "edge cases (address_edgecases)"),
+            ("effects", "second-order effects (address_2nd_order_effects)"),
+        ):
+            if not state.get(field, {}).get(sid):
+                raise ClaimPreconditionError(
+                    f"claim-open: sub-goal {sid} has no {what}: a claim binds a complete plan"
+                )
+    plan = {
+        "instruction_id": instruction,
+        "prompt": state.get("prompt", ""),
+        "goal": state["goal"],
+        "subgoals": state["subgoals"],
+        "bdd": state.get("bdd", {}),
+        "edgecases": state.get("edgecases", {}),
+        "effects": state.get("effects", {}),
+    }
+    canon = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return plan, hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+def claim_body(
+    agent: str,
+    instruction: str,
+    plan: dict,
+    digest: str,
+    paths: list[str],
+    heartbeat: str,
+    foresight: str = "",
+) -> str:
+    """The claim comment: the line claim-gate parses, then the whole plan it is bound to."""
+    fore = f" foresight={foresight}" if foresight else ""
+    lines = [
+        f"CLAIM agent={agent} instruction={instruction} plan={digest}{fore} "
+        f"paths={','.join(paths)} heartbeat={heartbeat}",
+        "",
+        plan_text(plan),
+    ]
+    return "\n".join(lines)
+
+
+def plan_text(plan: dict) -> str:
+    out = [f"Goal: {plan['goal']}"]
+    for sub in plan["subgoals"]:
+        sid = sub["id"]
+        out.append(f"Subgoal {sid}: {sub['text']}")
+        b = plan.get("bdd", {}).get(sid) or {}
+        if b:
+            out.append(
+                f"BDD {sid}: given {b.get('given', '')}; when {b.get('when', '')}; "
+                f"then {b.get('then', '')}"
+            )
+        out += [f"Edge case: {e}" for e in plan.get("edgecases", {}).get(sid, [])]
+        out += [
+            f"Second-order effect: {e}" for e in plan.get("effects", {}).get(sid, [])
+        ]
+    return "\n".join(out)
+
+
+def with_trailers(
+    message: str, num: int, agent: str, instruction: str, digest: str
+) -> str:
+    """The commit message with the claim, the agent, the instruction and the plan it answers."""
+    body = message.rstrip("\n")
+    for key, value in (
+        ("Claim", f"#{num}"),
+        ("Agent", agent),
+        ("Instruction", instruction),
+        ("Plan", digest),
+    ):
+        if not re.search(rf"^{key}:", body, re.M):
+            body += (
+                "\n\n" if "\n\n" not in body or key == "Claim" else "\n"
+            ) + f"{key}: {value}"
+    return body
+
+
+def collect_current_session(session: str) -> None:
+    """Bring this session's founder prompts into the instruction ledger before binding, so the
+    instruction a plan names resolves. A collector that fails is said, never fatal: the binding
+    judges the plan, and the ledger it reads is whatever the collector last wrote."""
+    for argv in (
+        [
+            sys.executable,
+            os.path.join(IDP, "bin", "founder-prompt-collector"),
+            "collect",
+        ],
+        [
+            sys.executable,
+            os.path.join(IDP, "bin", "instruction"),
+            "import-prompts",
+            "--session",
+            session,
+        ],
+    ):
+        p = run(argv)
+        if p.returncode != 0:
+            print(
+                f"warn    claim-open  {os.path.basename(argv[1])} {argv[2]} did not complete "
+                f"({(p.stderr or p.stdout).strip()[:100]}): binding uses the ledger as it stands"
+            )
+
+
+def bind_plan(session: str, instruction: str = "") -> dict | None:
+    """The binding for this session's claim, or None when it declared no instruction.
+
+    A plan that names an instruction must be complete (ClaimPreconditionError otherwise); one that
+    names none is a legacy claim, said out loud so it is a choice and not a gap."""
+    if not session:
+        return None
+    mod = _plan_module()
+    declared = next(
+        (a for t, a in mod.ledger_calls(session) if mod.bare(t) == "declare_plan"), {}
+    )
+    ins = instruction or str((declared or {}).get("instruction_id") or "")
+    if not ins:
+        print(
+            "warn    claim-open  this session's plan names no instruction_id: the claim is "
+            "not bound to a founder instruction"
+        )
+        return None
+    plan, digest = claim_plan(session, ins)
+    return {
+        "instruction": ins,
+        "digest": digest,
+        "text": plan_text(plan),
+        "foresight": _foresight_digest(session),
+    }
+
+
+def _foresight_digest(session: str) -> str:
+    """The digest of the plan's current anticipatory assessment (platform/estate/memory/
+    foresight.py), or "" when none was recorded or the module is not in this checkout."""
+    try:
+        import foresight  # noqa: PLC0415 -- optional: the claim binds the plan without it
+
+        _plan, receipt = foresight.ledger_state(session)
+        return str((receipt or {}).get("digest") or "")
+    except Exception:  # noqa: BLE001 - an unreadable assessment is no assessment, not a refusal
+        return ""
 
 
 # A claim is a LEASE: (holder, paths, expiry). Renewing one is a write to its expiry, not a new
@@ -380,14 +575,30 @@ def ensure_open(num: int) -> None:
 # The SAME pattern bin/claim-gate judges with (its CLAIM), plus a name for the optional model, so
 # "the last claim comment" here is exactly the claim the gate will read.
 CLAIM_LINE = re.compile(
-    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?:model=(?P<modelname>\S+)\s+)?paths=(?P<paths>\S+)\s+"
-    r"heartbeat=(?P<hb>\S+)\s*$",
+    r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?P<keys>(?:(?:model|instruction|plan|foresight)=\S+\s+)*)"
+    r"paths=(?P<paths>\S+)\s+heartbeat=(?P<hb>\S+)\s*$",
     re.M,
 )
+BOUND_KEYS = ("instruction", "plan", "foresight")
+
+
+def _keys_with(keys: str, bound: dict | None) -> str:
+    """The key=value fields of a claim line, with the bound ones replaced when `bound` is given
+    (the model, and any field not bound, survive)."""
+    if not bound:
+        return keys
+    kept = [t for t in keys.split() if t.split("=", 1)[0] not in BOUND_KEYS]
+    new = [f"{k}={bound[k]}" for k in BOUND_KEYS if bound.get(k)]
+    out = " ".join([*kept, *new])
+    return out + " " if out else ""
 
 
 def plan_stamp(
-    comments: list[dict], agent: str, paths: list[str], hb: str
+    comments: list[dict],
+    agent: str,
+    paths: list[str],
+    hb: str,
+    bound: dict | None = None,
 ) -> tuple[str, int | None, str]:
     """The one write that renews `agent`'s claim: ("edit", comment_id, body) or ("post", None, body).
 
@@ -401,8 +612,10 @@ def plan_stamp(
         c, m = last
         kept = [g for g in m["paths"].split(",") if g]
         union = list(dict.fromkeys([*kept, *paths]))
-        model = f" model={m['modelname']}" if m["modelname"] else ""
-        line = f"CLAIM agent={agent}{model} paths={','.join(union)} heartbeat={hb}"
+        line = (
+            f"CLAIM agent={agent} {_keys_with(m['keys'], bound)}"
+            f"paths={','.join(union)} heartbeat={hb}"
+        )
         body = c["body"]
         end = m.start() + len(
             m.group(0).rstrip()
@@ -417,7 +630,12 @@ def plan_stamp(
             if m["agent"] == agent
         ]
         paths = [g for g in mine[-1]["paths"].split(",") if g] if mine else []
-    return "post", None, f"CLAIM agent={agent} paths={','.join(paths)} heartbeat={hb}"
+    keys = _keys_with("", bound)
+    return (
+        "post",
+        None,
+        f"CLAIM agent={agent} {keys}paths={','.join(paths)} heartbeat={hb}",
+    )
 
 
 def issue_comments(slug: str, num: int) -> list[dict]:
@@ -442,9 +660,7 @@ def issue_comments(slug: str, num: int) -> list[dict]:
 def remote_slug() -> str:
     """owner/repo from origin's URL: no GraphQL (`gh repo view` and `gh issue view` are GraphQL,
     refused in some sessions -- measured 2026-11-30: HTTP 403 "GraphQL is not available")."""
-    url = git("remote", "get-url", "origin").strip()
-    m = re.search(r"[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url)
-    return m.group(1) if m else repo()
+    return repo()
 
 
 def ensure_open_rest(slug: str, num: int) -> None:
@@ -455,10 +671,30 @@ def ensure_open_rest(slug: str, num: int) -> None:
         )
 
 
-def post_claim(num: int, agent: str, paths: list[str], slug: str = "") -> None:
+def post_claim(
+    num: int, agent: str, paths: list[str], slug: str = "", binding: dict | None = None
+) -> None:
+    """Renew or post this agent's claim. `binding` is {instruction, plan, digest, text, foresight}
+    from bind_plan(): the claim then carries the instruction and the plan digest, and a NEW
+    comment also renders the whole plan under the claim line."""
     hb = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     slug = slug or repo()
-    action, cid, body = plan_stamp(issue_comments(slug, num), agent, paths, hb)
+    bound = (
+        {
+            "instruction": binding["instruction"],
+            "plan": binding["digest"],
+            "foresight": binding.get("foresight", ""),
+        }
+        if binding
+        else None
+    )
+    comments = issue_comments(slug, num)
+    action, cid, body = plan_stamp(comments, agent, paths, hb, bound)
+    if binding:
+        was = next((c.get("body", "") for c in comments if c.get("id") == cid), "")
+        # a new comment, or a renewal whose plan changed, shows the plan the claim is bound to
+        if action == "post" or f"plan={binding['digest']}" not in was:
+            body = body.split("\n\nGoal:")[0] + "\n\n" + binding["text"]
     declared = CLAIM_LINE.search(body)
     k = len([g for g in declared["paths"].split(",") if g]) if declared else len(paths)
     n = f"{k} path{'s' if k != 1 else ''}"
@@ -483,14 +719,22 @@ def post_claim(num: int, agent: str, paths: list[str], slug: str = "") -> None:
             f"warn    claim-open  in-place renewal refused ({p.stderr.strip()[:120]}): posting"
         )
         body = CLAIM_LINE.search(body).group(0)
-    gh("issue", "comment", str(num), "--body", body)
+    gh(
+        "api",
+        f"repos/{slug}/issues/{num}/comments",
+        "-f",
+        f"body={body}",
+        "--jq",
+        ".id",
+    )
     print(f"ok      claim-open  claimed #{num} as {agent} ({n})")
 
 
-def stamp_trailers(num: int, agent: str) -> None:
+def stamp_trailers(num: int, agent: str, binding: dict | None = None) -> None:
     msg = git("log", "-1", "--format=%B")
     have_claim = CLAIM_REF.search(msg)
     have_agent = AGENT.search(msg)
+    bound = bool(binding) and not re.search(r"^Plan:", msg, re.M)
     if have_claim and have_agent:
         if have_claim.group(2) != str(num) or have_agent.group(1) != agent:
             sys.exit(
@@ -498,15 +742,19 @@ def stamp_trailers(num: int, agent: str) -> None:
                 f"{have_agent.group(1)}, not #{num} as {agent}.\n"
                 "                    Amend deliberately; do not silently re-point a commit's claim."
             )
-        print(
-            f"ok      claim-open  commit already carries Claim: #{num} and Agent: {agent}"
-        )
-        return
-    body = msg.rstrip("\n")
-    if not have_claim:
-        body += f"\n\nClaim: #{num}"
-    if not have_agent:
-        body += f"\nAgent: {agent}"
+        if not bound:
+            print(
+                f"ok      claim-open  commit already carries Claim: #{num} and Agent: {agent}"
+            )
+            return
+    if binding:
+        body = with_trailers(msg, num, agent, binding["instruction"], binding["digest"])
+    else:
+        body = msg.rstrip("\n")
+        if not have_claim:
+            body += f"\n\nClaim: #{num}"
+        if not have_agent:
+            body += f"\nAgent: {agent}"
     # --amend rewrites the message only; the tree is untouched, so this cannot lose work.
     p = run(["git", "commit", "--amend", "-q", "-m", body])
     if p.returncode != 0:
@@ -561,6 +809,16 @@ def main() -> int:
         help="write nothing; only run claim-gate over this range",
     )
     ap.add_argument(
+        "--session",
+        default=os.environ.get("ESTATE_SESSION_ID", ""),
+        help="the session whose declared plan the claim is bound to; default: $ESTATE_SESSION_ID",
+    )
+    ap.add_argument(
+        "--instruction",
+        default="",
+        help="the founder instruction this claim answers; default: the plan's instruction_id",
+    )
+    ap.add_argument(
         "--stamp",
         action="store_true",
         help="renew this agent's lease on --issue only: no diff, no trailers, no gate run",
@@ -589,7 +847,13 @@ def main() -> int:
             ap.error("--stamp needs --issue")
         slug = remote_slug()
         ensure_open_rest(slug, a.issue)
-        post_claim(a.issue, a.agent, [g for g in a.paths.split(",") if g], slug)
+        post_claim(
+            a.issue,
+            a.agent,
+            [g for g in a.paths.split(",") if g],
+            slug,
+            bind_plan(a.session, a.instruction),
+        )
         return 0
 
     if not os.path.exists(GATE):
@@ -620,10 +884,13 @@ def main() -> int:
         num = find_issue(a.title, a.issue)
         ensure_open(num)
         paths = sorted(set(paths) | set(lane_paths(num, a.agent, a.base)))
-        post_claim(num, a.agent, paths)
+        if a.session:
+            collect_current_session(a.session)
+        binding = bind_plan(a.session, a.instruction)
+        post_claim(num, a.agent, paths, binding=binding)
         # With nothing committed yet, HEAD is main's commit: there is no commit of ours to stamp.
         if files:
-            stamp_trailers(num, a.agent)
+            stamp_trailers(num, a.agent, binding)
         note_claim(num)
 
     repo_slug = repo()

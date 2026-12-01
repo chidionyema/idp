@@ -406,10 +406,15 @@ def test_lanes_that_cannot_be_read_keep_the_last_claim_and_say_so(
 ) -> None:
     mod = _mod_in(fleet)
     mod.refresh_lane_refs = lambda: False
-    mod.gh = lambda *a, **k: (
-        "CLAIM agent=someone-else paths=x.txt heartbeat=2026-11-28T00:00:00Z\n"
-        "CLAIM agent=claude-live-spine paths=a.txt,b.txt heartbeat=2026-11-28T01:00:00Z\n"
-        "no claim here\n"
+    # The claim comments come over REST, one {id, body} JSON object a line (bin/claim-open
+    # issue_comments): the GraphQL `gh issue view` is refused in some sessions.
+    bodies = [
+        "CLAIM agent=someone-else paths=x.txt heartbeat=2026-11-28T00:00:00Z",
+        "CLAIM agent=claude-live-spine paths=a.txt,b.txt heartbeat=2026-11-28T01:00:00Z",
+        "no claim here",
+    ]
+    mod.gh = lambda *a, **k: "\n".join(
+        json.dumps({"id": i, "body": b}) for i, b in enumerate(bodies)
     )
     assert mod.lane_paths(8705, "claude-live-spine", "origin/main") == [
         "a.txt",
