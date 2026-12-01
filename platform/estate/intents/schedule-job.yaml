@@ -1,0 +1,18 @@
+name: schedule-job
+description: >
+  Run something every minute, hour, night or week: add ONE row to scheduler/schedule.yml (Dagster
+  is the estate's one scheduler, founder 2026-09-07 and 2026-12-01) and land it through the lane.
+  Never a launchd job, a crontab line or a CronJob: the hook refuses them (ERR_LAUNCHD_JOB_FORBIDDEN)
+  and bin/idp-one-scheduler fails a PR that adds a ledger row. Owner: Dagster, runs_on mac|cluster.
+  First safe step: this intent grades the schedule as it stands and prints the row shape.
+  Proof of success: the row is on main, Dagster's schedule list shows it, and its job logs a run.
+  Fallback: a job that must run with the laptop off is runs_on cluster or a GitHub Actions cron.
+tools: []
+models: []
+halt_on_failure: true
+max_turns: 1
+steps:
+  - cmd: "python3 ~/Documents/code/idp/bin/idp-one-scheduler"
+    on_fail: halt
+  - cmd: "echo 'add under jobs: in scheduler/schedule.yml -> <label>: {description, runs_on: mac|cluster, runs_on_ref: <issue>, command: [python3, $IDP/bin/<tool>], cron: <expr>, timeout_s: <n>}; then lane-push-api. See docs/onboarding/dagster.md'"
+    on_fail: halt
