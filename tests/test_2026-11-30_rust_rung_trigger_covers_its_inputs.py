@@ -94,31 +94,53 @@ def test_the_trigger_runs_on_the_macs_bash_3_2():
     assert "touched $_rust_triggers" in src
 
 
-def swallowed_manifests(root: Path, manifests: list[str]) -> list[str]:
-    """Manifests the root [workspace] captures without owning, or that cannot be parsed.
+def _matches(crate: str, pattern: str) -> bool:
+    """Cargo glob: each path segment matches its own pattern segment, `*` never crosses a `/`."""
+    parts, pats = crate.split("/"), pattern.strip("/").split("/")
+    return len(parts) == len(pats) and all(
+        fnmatch.fnmatchcase(a, b) for a, b in zip(parts, pats, strict=True)
+    )
 
-    Cargo refuses a crate under a workspace root that neither lists it (members), excludes it
-    (exclude) nor makes it a root of its own ([workspace] in its manifest): "current package
-    believes it's in a workspace when it's not". This is that rule, read from the files.
+
+def _parse(path: Path) -> dict | None:
+    try:
+        return tomllib.loads(path.read_text())
+    except (tomllib.TOMLDecodeError, OSError):
+        return None
+
+
+def swallowed_manifests(root: Path, manifests: list[str]) -> list[str]:
+    """Manifests the ROOT [workspace] captures without owning, or that cannot be parsed.
+
+    Cargo walks up from a crate to the nearest Cargo.toml holding a [workspace]. If that is the
+    root, the crate must be listed (members), excluded (exclude), or hold a [workspace] of its
+    own; otherwise cargo refuses: "current package believes it's in a workspace when it's not".
+    A crate whose nearest workspace is a nested one is that workspace's business, not the root's.
     """
-    top = tomllib.loads((root / "Cargo.toml").read_text()).get("workspace")
+    top = (_parse(root / "Cargo.toml") or {}).get("workspace")
     if top is None:
         return []
     claimed = [*top.get("members", []), *top.get("exclude", [])]
+    parsed = {rel: _parse(root / rel) for rel in manifests}
     swallowed = []
     for rel in sorted(manifests):
         if rel == "Cargo.toml":
             continue
         crate = rel.removesuffix("/Cargo.toml")
-        if any(fnmatch.fnmatch(crate, pattern) for pattern in claimed):
-            continue
-        try:
-            own = tomllib.loads((root / rel).read_text())
-        except (tomllib.TOMLDecodeError, OSError):
+        own = parsed[rel]
+        if own is None:
             swallowed.append(rel)
             continue
-        if "workspace" not in own:
-            swallowed.append(rel)
+        if "workspace" in own or any(_matches(crate, p) for p in claimed):
+            continue
+        nearer = [
+            f"{a.as_posix()}/Cargo.toml"
+            for a in Path(crate).parents
+            if a.as_posix() != "." and f"{a.as_posix()}/Cargo.toml" in parsed
+        ]
+        if any("workspace" in (parsed[n] or {}) for n in nearer):
+            continue
+        swallowed.append(rel)
     return swallowed
 
 
@@ -157,6 +179,27 @@ def test_a_root_that_is_not_a_workspace_swallows_nothing(tmp_path):
         {"platform/a/Cargo.toml": '[package]\nname = "a"\n'},
     )
     assert swallowed_manifests(tmp_path, manifests) == []
+
+
+def test_a_crate_under_a_nested_workspace_is_not_the_roots_to_refuse(tmp_path):
+    """Measured on the real tree: nested-workspace members were counted as swallowed."""
+    manifests = _tree(
+        tmp_path,
+        '[workspace]\nmembers = ["crates/*"]\n',
+        {
+            "crates/a/Cargo.toml": '[package]\nname = "a"\n',
+            "crates/a/deep/Cargo.toml": '[package]\nname = "deep"\n',
+            "eng/Cargo.toml": '[workspace]\nmembers = ["crates/m"]\n',
+            "eng/crates/m/Cargo.toml": '[package]\nname = "m"\n',
+            "lone/Cargo.toml": '[package]\nname = "lone"\n',
+        },
+    )
+    # `crates/*` claims crates/a only (a `*` never crosses a `/`); crates/a/deep has no nearer
+    # workspace, so the root swallows it; eng/crates/m belongs to eng's workspace.
+    assert swallowed_manifests(tmp_path, manifests) == [
+        "crates/a/deep/Cargo.toml",
+        "lone/Cargo.toml",
+    ]
 
 
 if __name__ == "__main__" and "--optimus" in sys.argv:
