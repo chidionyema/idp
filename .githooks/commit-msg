@@ -103,3 +103,17 @@ if [ -x "$HOME/.estate/bin/door-gate" ]; then
     exit 1
   }
 fi
+
+# QUAD (idp#7771): a session that joined through bin/estate-session holds its own estate-issued
+# identity in ~/.quad; every commit it makes is signed as itself, with no step for the agent to
+# remember or skip. This runs LAST: the signature covers the final message, so nothing may change
+# it afterwards. No identity here -> the commit is unidentified, and submit-gate says so.
+quad_home="${QUAD_HOME:-$HOME/.quad}"
+if [ -s "$quad_home/current" ]; then
+  quad_s="$(tr -d '[:space:]' < "$quad_home/current")"
+  if [ -s "$quad_home/$quad_s.key" ] && [ -s "$quad_home/$quad_s.cert.json" ]; then
+    python3 "$(git rev-parse --show-toplevel)/bin/quad" sign-message "$msg_file" \
+      --key "$quad_home/$quad_s.key" --cert "$quad_home/$quad_s.cert.json" \
+      || echo "WARN  quad  this commit could not be signed; it will be unidentified" >&2
+  fi
+fi
