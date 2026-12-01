@@ -25,6 +25,7 @@ the brief get the same page.
 
 from __future__ import annotations
 
+from pathlib import Path
 import json
 import os
 import sys
@@ -35,6 +36,27 @@ from . import ledger, provider_renewal, registry
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+
+
+def _founder_gate_admits(kind: str, text: str, gate_path) -> tuple:
+    """idp#7771 (founder rule 6, 2026-11-30): nothing reaches the founder unless
+    bin/estate-founder-gate admits it. Returns (admitted, reasons); a gate that cannot judge
+    admits nothing."""
+    import importlib.machinery
+    import importlib.util
+
+    try:
+        loader = importlib.machinery.SourceFileLoader(
+            "estate_founder_gate", str(gate_path)
+        )
+        module = importlib.util.module_from_spec(
+            importlib.util.spec_from_loader(loader.name, loader)
+        )
+        loader.exec_module(module)
+        verdict, reasons = module.judge(kind, text)
+    except Exception as exc:  # noqa: BLE001 -- blind is refused, never admitted
+        return False, [f"GATE_BLIND:{type(exc).__name__}"]
+    return verdict == "ADMIT", reasons
 
 
 def page_path() -> str:
@@ -254,6 +276,13 @@ def telegram(page: str) -> Dict[str, Any]:
     import urllib.request
 
     text = page[:3500]
+    gate = Path(__file__).resolve().parents[3] / "bin" / "estate-founder-gate"
+    admitted, reasons = _founder_gate_admits("DIGEST", text, gate)
+    if not admitted:
+        return {
+            "ok": False,
+            "reason": f"REFUSED by bin/estate-founder-gate: {', '.join(reasons)}",
+        }
     data = urllib.parse.urlencode({"chat_id": channel, "text": text}).encode()
     try:
         with urllib.request.urlopen(  # noqa: S310 - https, fixed host

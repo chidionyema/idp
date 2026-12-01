@@ -11,6 +11,43 @@ import { SUBMIT_REF, safeSourcePath, validateFiles, gitBlobSha, admittedMode, ad
 
 export const REPO = "chidionyema/idp";
 export const LANE = SUBMIT_REF; // The producer MUST enter the trusted submit/** pre-gate.
+
+// idp#7771: one edge door for every web agent, each under its own identity. A key names exactly
+// one agent (WEB_AGENT_KEYS_JSON = {"<agent-id>": "<sha256 hex of its key>"}; only digests are held
+// here), the agent's work lands on its own `submit/web-<agent>` branch, and submit-gate judges it
+// like any other submit/** push. The original shared AI Studio secret still means agent
+// "aistudio" on the original branch, so nothing that works today stops working.
+export const AGENT_ID = /^[a-z][a-z0-9-]{1,39}$/;
+export const LEGACY_AGENT = "aistudio";
+
+export function laneFor(agent) {
+  if (agent === LEGACY_AGENT) return LANE;
+  if (!AGENT_ID.test(agent || "")) throw new IngestError(403, "AGENT_ID_INVALID");
+  return `submit/web-${agent}`;
+}
+
+function sameText(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function resolveAgent(presented, env = {}) {
+  if (!presented) return null;
+  const legacy = env.AI_STUDIO_INGEST_SECRET || "";
+  if (legacy && sameText(presented, legacy)) return LEGACY_AGENT;
+  let keys;
+  try { keys = JSON.parse(env.WEB_AGENT_KEYS_JSON || "{}"); } catch { return null; }
+  if (!keys || typeof keys !== "object") return null;
+  const digest = await sha256Hex(new TextEncoder().encode(presented));
+  for (const [agent, want] of Object.entries(keys)) {
+    if (AGENT_ID.test(agent) && agent !== LEGACY_AGENT && sameText(digest, String(want).toLowerCase())) {
+      return agent;
+    }
+  }
+  return null;
+}
 export const INTAKE_RULE = "59effb8f4";
 export const OMNIFLOW_ISSUE = 8133;
 export const INTAKE_PATH = "/api/ingest/stream";
@@ -221,8 +258,8 @@ async function gh(fetchImpl, lease, path, init = {}) {
   catch { throw new IngestError(502, "GITHUB_API_MALFORMED"); }
 }
 
-async function laneHead(fetchImpl, env) {
-  const ref = await gh(fetchImpl, env, `/repos/${REPO}/git/ref/heads/${LANE}`, {
+async function laneHead(fetchImpl, env, lane = LANE) {
+  const ref = await gh(fetchImpl, env, `/repos/${REPO}/git/ref/heads/${lane}`, {
     allow404: true,
   });
   return ref?.object?.sha || null;
@@ -246,7 +283,7 @@ async function laneTree(fetchImpl, env, head) {
   return { sha: commit.tree.sha, files };
 }
 
-async function commitFiles(fetchImpl, env, accepted, base, release) {
+async function commitFiles(fetchImpl, env, accepted, base, release, lane = LANE) {
   // Guard ALL modes before a single write-capable GitHub POST.
   const staged = accepted.map((file) => ({
     ...file,
@@ -277,14 +314,14 @@ async function commitFiles(fetchImpl, env, accepted, base, release) {
   });
 
   if (base.submitHead) {
-    await gh(fetchImpl, env, `/repos/${REPO}/git/refs/heads/${LANE}`, {
+    await gh(fetchImpl, env, `/repos/${REPO}/git/refs/heads/${lane}`, {
       method: "PATCH",
       body: JSON.stringify({ sha: commit.sha, force: false }),
     });
   } else {
     await gh(fetchImpl, env, `/repos/${REPO}/git/refs`, {
       method: "POST",
-      body: JSON.stringify({ ref: `refs/heads/${LANE}`, sha: commit.sha }),
+      body: JSON.stringify({ ref: `refs/heads/${lane}`, sha: commit.sha }),
     });
   }
   return { commit: commit.sha, tree: tree.sha };
@@ -318,7 +355,8 @@ async function commentAssignment(fetchImpl, env, packet) {
   });
 }
 
-export async function ingest(payload, env = {}, fetchImpl = fetch) {
+export async function ingest(payload, env = {}, fetchImpl = fetch, agent = LEGACY_AGENT) {
+  const lane = laneFor(agent);
   const source = payload?.source === "drive" ? "drive" : "stream";
   const files = Array.isArray(payload?.files) ? payload.files : [];
   if (files.length === 0) throw new IngestError(422, "NO_FILES");
@@ -353,6 +391,10 @@ export async function ingest(payload, env = {}, fetchImpl = fetch) {
   } catch (error) {
     throw new IngestError(409, "PUBLIC_SOURCE_RELEASE_HELD", { reason: String(error.message) });
   }
+  // The key says who is speaking; the reviewed release says whose work this is. They must agree.
+  if (agent !== LEGACY_AGENT && release.agent !== agent) {
+    throw new IngestError(403, "AGENT_RELEASE_MISMATCH", { key: agent, release: release.agent });
+  }
   const lease = await acquireGithubLease(fetchImpl, env, release);
   const ghAuth = { token: lease.token, expiresAt: lease.expiresAt };
   const mainHead = await trustedMainHead(fetchImpl, ghAuth);
@@ -360,7 +402,7 @@ export async function ingest(payload, env = {}, fetchImpl = fetch) {
   catch (error) {
     throw new IngestError(409, "PUBLIC_SOURCE_RELEASE_HELD", { reason: String(error.message) });
   }
-  const submitHead = await laneHead(fetchImpl, ghAuth);
+  const submitHead = await laneHead(fetchImpl, ghAuth, lane);
   const parentHead = admittedBase(submitHead, mainHead);
   const base = await laneTree(fetchImpl, ghAuth, parentHead);
   const unchanged =
@@ -370,7 +412,7 @@ export async function ingest(payload, env = {}, fetchImpl = fetch) {
   let commit = parentHead;
   let tree = base.sha;
   if (!unchanged) {
-    const landed = await commitFiles(fetchImpl, ghAuth, prepared.accepted, { ...base, head: parentHead, submitHead }, release);
+    const landed = await commitFiles(fetchImpl, ghAuth, prepared.accepted, { ...base, head: parentHead, submitHead }, release, lane);
     commit = landed.commit;
     tree = landed.tree;
   }
@@ -387,7 +429,7 @@ export async function ingest(payload, env = {}, fetchImpl = fetch) {
     mission: "aistudio-preseal",
     source,
     repo: REPO,
-    lane: LANE,
+    lane,
     commit,
     deduped: unchanged,
     intake_rule: INTAKE_RULE,
@@ -403,7 +445,7 @@ export async function ingest(payload, env = {}, fetchImpl = fetch) {
     ok: true,
     source,
     repo: REPO,
-    lane: LANE,
+    lane,
     deduped: unchanged,
     commit,
     tree,
@@ -414,7 +456,7 @@ export async function ingest(payload, env = {}, fetchImpl = fetch) {
     omniflow: { issue: OMNIFLOW_ISSUE, event: "OMNIFLOW-EVENT/v1", kind: "ASSIGN" },
     broadcast: broadcastResult,
     dispatch,
-    custody: submissionReceipt({ commit, deduped: unchanged }),
+    custody: submissionReceipt({ commit, deduped: unchanged, submitRef: lane }),
   };
 }
 
@@ -422,16 +464,17 @@ export async function handleIngest(request, env = {}, fetchImpl = fetch) {
   if (request.method !== "POST") return json({ ok: false, error: "METHOD_NOT_ALLOWED" }, 405);
 
   const secret = env.AI_STUDIO_INGEST_SECRET || "";
-  if (!secret) return json({ ok: false, error: "INGEST_SECRET_ABSENT" }, 503);
+  if (!secret && !env.WEB_AGENT_KEYS_JSON) return json({ ok: false, error: "INGEST_SECRET_ABSENT" }, 503);
 
   const presented = request.headers.get("x-genesis-ingest-token") || bearer(request);
-  if (presented !== secret) return json({ ok: false, error: "UNAUTHORIZED" }, 401);
+  const agent = await resolveAgent(presented, env);
+  if (!agent) return json({ ok: false, error: "UNAUTHORIZED" }, 401);
 
   const path = new URL(request.url).pathname;
   if (path === DRIVE_PATH) {
     const state = request.headers.get("x-goog-resource-state") || "";
     if (state === "sync") return json({ ok: true, sync: true });
-    if ((request.headers.get("x-goog-channel-token") || "") !== secret) {
+    if (agent !== LEGACY_AGENT || !sameText(request.headers.get("x-goog-channel-token") || "", secret)) {
       return json({ ok: false, error: "UNAUTHORIZED" }, 401);
     }
   }
@@ -444,7 +487,7 @@ export async function handleIngest(request, env = {}, fetchImpl = fetch) {
   }
 
   try {
-    return json(await ingest(payload, env, fetchImpl));
+    return json(await ingest(payload, env, fetchImpl, agent));
   } catch (error) {
     if (error instanceof IngestError) {
       return json({ ok: false, error: error.code, detail: error.detail }, error.status);

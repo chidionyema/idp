@@ -77,12 +77,12 @@ export function admittedBase(submitHead, mainHead) {
   return submitHead || mainHead;
 }
 
-export function submissionReceipt({ commit, deduped = false }) {
+export function submissionReceipt({ commit, deduped = false, submitRef = SUBMIT_REF }) {
   if (!HEX40.test(commit)) throw new Error("MISSING_COMMIT_RECEIPT");
   return {
     phase: "SUBMIT_SOURCE_ONLY",
     commit,
-    submit_ref: SUBMIT_REF,
+    submit_ref: submitRef,
     gate_verified: false,
     greenlane_landed: false,
     operational_yield: false,
