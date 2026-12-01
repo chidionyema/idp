@@ -6,7 +6,7 @@
     "intent": 121,
     "layer": 337,
     "service": 123,
-    "tool": 555,
+    "tool": 556,
     "workflow": 116
   },
   "records": [
@@ -35778,6 +35778,67 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/estate-founder-replies",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "The founder's Telegram replies, delivered to the agent that asked (idp#8914).",
+      "contract": {
+        "inputs": [
+          "--resume",
+          "--status"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/estate-runtime-sync"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/estate-founder-replies",
+      "depends_on": [
+        {
+          "id": "cap:tool/estate-notify-done",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-otto-homes",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/estate-freeze",
       "schema_version": 1,
       "kind": "tool",
@@ -37488,6 +37549,10 @@
         },
         {
           "id": "cap:tool/estate-founder-intake",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-founder-replies",
           "edge": "invokes"
         },
         {
@@ -52027,6 +52092,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/estate-founder-replies",
         "cap:tool/idp-estate-homes",
         "cap:workflow/gha-otto-lifeboat"
       ],
@@ -52038,6 +52104,10 @@
       "writer": "repo",
       "path": "bin/idp-otto-homes",
       "depends_on": [
+        {
+          "id": "cap:tool/estate-notify-done",
+          "edge": "invokes"
+        },
         {
           "id": "cap:tool/estate-zone-gate",
           "edge": "invokes"
