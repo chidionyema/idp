@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Record an anticipatory assessment through the shell (idp#8414, #8835).
+
+    estate-foresight [--session <id>] '<assessment-json>'
+    estate-foresight [--session <id>] --show
+
+Effects are admitted on a fresh assessment of the session's plan (Foresight and Negative
+Foresight: platform/estate/memory/foresight.py). The assessment normally arrives as the
+`assess_foresight` tool; this is the door that is always there, for a runtime without the tool,
+so the clause can never leave an agent with no way to comply. The call is CHECKED against this
+session's own plan and last receipt, then written into the session's ledger -- the ledger every
+surface replays, so the executor door admits the effect a moment later, in any runtime.
+
+Exit codes: 0 recorded (or shown); 1 refused (the reason is on stderr); 2 used wrongly.
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(
+    0,
+    os.path.join(
+        os.path.dirname(os.path.realpath(__file__)),
+        "..",
+        "platform",
+        "estate",
+        "memory",
+    ),
+)
+import foresight  # noqa: E402
+
+
+def main(argv: list) -> int:
+    sid = ""
+    if argv[:1] == ["--session"] and len(argv) >= 2:
+        sid, argv = argv[1], argv[2:]
+    sid = foresight._sid(sid)
+    if not sid:
+        print(
+            "estate-foresight: no session: pass --session <id> or set ESTATE_SESSION_ID",
+            file=sys.stderr,
+        )
+        return 2
+    if argv == ["--show"]:
+        plan, receipt = foresight.ledger_state(sid)
+        fresh = bool(
+            plan and receipt and receipt.get("bound") == foresight.plan_binding(plan)
+        )
+        print(
+            json.dumps(
+                {
+                    "session": sid,
+                    "plan": bool(plan),
+                    "receipt": receipt,
+                    "fresh": fresh,
+                },
+                indent=1,
+            )
+        )
+        return 0
+    if len(argv) != 1:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    try:
+        args = json.loads(argv[0])
+    except ValueError as e:
+        print(f"estate-foresight: the assessment is not JSON: {e}", file=sys.stderr)
+        return 2
+    r = foresight.record(sid, args)
+    if not r["ok"]:
+        print(f"refused: {r['reason']}", file=sys.stderr)
+        return 1
+    print(
+        f"recorded {r['receipt']['risk']} assessment {r['receipt']['digest'][:12]} for session {sid}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
