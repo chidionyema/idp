@@ -815,6 +815,18 @@
       "better": "lower",
       "owner": "estate",
       "description": "BLIND subjects in the public capability registry view on the Cloudflare edge (https://live.meridianlabs.cloud/registry.json), plus 1 when no registry summary was ever published. The 15-minute GitHub Actions sweep publishes catalog/estate-capability-registry.json; a sweep that stops makes its records stale and this rises. An unreachable edge is BLIND (exit 1), never 0."
+    },
+    {
+      "name": "greenlane.base_blamed_reds_learned",
+      "measure": [
+        "python3",
+        "tests/test_greenlane_base_blame.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "greenlane",
+      "description": "Of the 2026-11-29/30 freeze's 31 single-lane reds in one job on one never-landing base, how many the adaptive batch policy still counts as lane failures. 31 on main fdc70d878 (pass probability 0.605 -> batch 2; 53 of the last 60 batches held one lane); 0 with base blame (the replayed state chooses 4)."
     }
   ]
 }

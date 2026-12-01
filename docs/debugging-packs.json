@@ -423,6 +423,16 @@
       "remedy": "the six manifests fixed, not re-dated: the four CronJobs carry their container's identity at pod level (runAsNonRoot, uid/gid 1000, RuntimeDefault seccomp), spend-velocity-check's init step and spiffe-proof's fetch container set readOnlyRootFilesystem, and both expired waivers are deleted. The registered measure prints each waiver that binds within 14 days, so the next deadline is seen before it reaches a caller.",
       "status": "fixed",
       "law": "AGENTS.md section 0 (a failure the platform could have predicted must never reach a caller: forecast before it binds) and section 9 principle 3 (gate-reds-on-time-not-the-lane was opened by idp#8602 on 2026-11-27 and its sweep covered only the facts rung)"
+    },
+    {
+      "id": "DBG-045",
+      "title": "After a red base is repaired the Greenlane lands one lane at a time",
+      "symptom": "main is green again but batches hold one lane; tens of lanes wait for a day",
+      "cause": "MEASURED 2026-12-01: the adaptive batch policy learned the frozen base's 31 reds as lane failures (pass probability 0.605, batch 2)",
+      "falsifier": "python3 tests/test_greenlane_base_blame.py --optimus prints optimus.greenlane.base_blamed_reds_learned=0",
+      "remedy": "greenlane/learning.py base_blamed() attributes same-job reds on a never-landing base to the base",
+      "status": "diagnosed",
+      "law": "a failure is attributed to its cause before anything learns from it"
     }
   ]
 }

@@ -798,6 +798,24 @@
         "stop-hook"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "base-failure-blamed-on-lanes",
+      "first_seen": "2026-12-01",
+      "instances": [
+        "refs/greenlane/state 2026-12-01T02:30Z: 31 single-lane reds on base 064bf0a04 (security-scan after the trivy waivers expired), none landed on it; choose_batch_size learned pass_probability 0.605 and chose 2; 53 of the last 60 batches were one lane, landing ~3.3 lanes/hour with 92 queued"
+      ],
+      "gap": "the batch policy treated every single-lane red as evidence about the lane, so a red base was learned as unreliable lanes and throughput collapsed after the base was repaired",
+      "compensating_action": "greenlane/learning.py base_blamed(): three or more distinct lanes red alone in the same job on a base nothing landed on are the base's failures and do not train the policy",
+      "falsifier": "tests/test_greenlane_base_blame.py: the freeze teaches the policy nothing; a lane failing its own job still counts; one landing clears the base",
+      "owner": "greenlane",
+      "surfaces": [
+        "greenlane"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-12-01"
+      ]
     }
   ]
 }

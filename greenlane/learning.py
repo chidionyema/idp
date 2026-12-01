@@ -79,6 +79,47 @@ def _expected_checks(batch: int, p: float) -> float:
     return checks
 
 
+BASE_BLAME_LANES = 3
+_JOB = re.compile(r"--\s*([A-Za-z0-9_./ -]+?)\s*>")
+
+
+def failing_job(reason: str) -> str:
+    """The job a red candidate failed in ("security-scan", "lane-tests"), or "" when unnamed."""
+    m = _JOB.search(reason or "")
+    return m.group(1).strip().lower() if m else ""
+
+
+def base_blamed(history: Sequence[Mapping]) -> frozenset[tuple[str, str]]:
+    """(base, failing job) pairs whose reds measure the base, not the lanes (2026-12-01).
+
+    Main froze at 064bf0a04 for 35 hours: 31 single-lane candidates went red on that one base,
+    most in the same job (security-scan, once the base's trivy waivers expired), and none
+    landed on it. Counted as lane failures they taught the policy pass_probability 0.605 and a
+    batch of 2, and the queue drained mostly one lane at a time (53 of the last 60 batches).
+    When at least BASE_BLAME_LANES distinct lanes fail ALONE in the SAME job on the SAME base
+    and nothing landed on that base, the common cause is the base: those reds say nothing
+    about any lane. A lane failing a job no other lane fails still counts against itself, and
+    one landing on the base clears it, because then the base could pass.
+    """
+    lanes: dict[tuple[str, str], set[str]] = {}
+    landed: set[str] = set()
+    for row in history:
+        base, names = row.get("base_full"), row.get("members")
+        if not isinstance(base, str) or not isinstance(names, list) or not names:
+            continue
+        if row.get("outcome") == "landed":
+            landed.add(base)
+        elif row.get("outcome") in ("red", "land-refused") and len(names) == 1:
+            job = failing_job(str(row.get("reason") or ""))
+            if job:
+                lanes.setdefault((base, job), set()).add(str(names[0]))
+    return frozenset(
+        key
+        for key, ls in lanes.items()
+        if len(ls) >= BASE_BLAME_LANES and key[0] not in landed
+    )
+
+
 def choose_batch_size(history: Sequence[Mapping], waiting: int, ceiling: int, overhead: float = 0.30) -> Decision:
     """Evaluate bounded alternative sizes on one observation per exact lane/head/base.
 
@@ -88,6 +129,7 @@ def choose_batch_size(history: Sequence[Mapping], waiting: int, ceiling: int, ov
     """
     cap = max(1, min(waiting, ceiling))
     observations: dict[tuple[str, str, str], bool] = {}
+    blamed = base_blamed(history[-_HISTORY:])
     for row in history[-_HISTORY:]:
         names, heads, base = row.get("members"), row.get("heads"), row.get("base_full")
         if (not isinstance(names, list) or not names
@@ -101,7 +143,11 @@ def choose_batch_size(history: Sequence[Mapping], waiting: int, ceiling: int, ov
             # survivor/selection bias: only isolated failure-heads trained.
             for name, head in zip(names, heads):
                 observations.setdefault((str(name), str(head), base), True)
-        elif outcome in ("red", "land-refused") and len(names) == 1:
+        elif (
+            outcome in ("red", "land-refused")
+            and len(names) == 1
+            and (base, failing_job(str(row.get("reason") or ""))) not in blamed
+        ):
             # A failing multi-head batch does NOT identify which head failed.
             observations.setdefault((str(names[0]), str(heads[0]), base), False)
     n = len(observations)
