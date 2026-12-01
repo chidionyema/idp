@@ -186,6 +186,10 @@ if [ -z "${CI:-}" ]; then workers="-n ${TESTS_FOR_WORKERS:-4}"; fi
 # have run. Unbuffered, every test's start and end carry GitHub's own timestamp, so the job log
 # itself measures each test's duration, and the faulthandler bound is the slowest one we accept.
 if [ -n "${CI:-}" ]; then workers="$workers -v -o faulthandler_timeout=120"; export PYTHONUNBUFFERED=1; fi
+# And the run after that (56edc76) printed pytest's header, then nothing for 24.5 minutes: the hang
+# is in collection, where pytest captures fd 2. fd 9 is the real stderr, untouched by capture; the
+# root conftest writes every thread's stack to it every 2 minutes (IDP_HANG_FD).
+if [ -n "${CI:-}" ]; then exec 9>&2; export IDP_HANG_FD=9; fi
 if [ -n "$root_sel" ]; then (cd "$IDP" && "$py" -m pytest -q $workers $root_sel) || rc=$?; fi
 # shellcheck disable=SC2086
 if [ -n "$sov_sel" ]; then (cd "$IDP/sovereign" && "$py" -m pytest -q $workers $sov_sel) || rc=$?; fi
