@@ -61,6 +61,9 @@ HISTORY_KEEP = (
 BOT_LANE = "flux/image-updates"  # the platform's own image lane: written by the image controller
 
 
+FAULT_LIMIT = 3  # consecutive identical faults of one phase/subject before it is quarantined (idp#8936)
+
+
 class UnavailableLaneObject(RuntimeError):
     """Expected exact lane SHA unavailable to this runner; no merge conflict was proven."""
 
@@ -133,6 +136,9 @@ class State:
     )  # founder 2026-11-20: landed is not operational. lane -> {head, tip, batch, landed}: a
     # landed lane stays here until its ship contract is proven live, or fails with evidence.
     failure_epochs: dict[str, dict] = field(default_factory=dict)
+    phase_faults: dict[str, dict] = field(default_factory=dict)
+    # "phase:subject" -> {"fp": error fingerprint, "n": consecutive count}. One persistent
+    # exception for one subject used to kill every later tick before it saved (idp#8936).
 
     def dumps(self) -> str:
         d = asdict(self)
@@ -161,6 +167,10 @@ class State:
         st.landings = [dict(r) for r in d.get("landings") or []][-HISTORY_KEEP:]
         st.verifying = {str(k): dict(v) for k, v in (d.get("verifying") or {}).items()}
         st.failure_epochs = normalize_epochs(d.get("failure_epochs"))
+        st.phase_faults = {
+            str(k): {"fp": str(v.get("fp", "")), "n": int(v.get("n", 0))}
+            for k, v in (d.get("phase_faults") or {}).items()
+        }
         if d.get("batch"):
             b = d["batch"]
             st.batch = Batch(
@@ -279,6 +289,104 @@ class Engine:
                 return self.s
             self._judge_batch()
             return self.s
+        # idp#8936, the class: every phase below ran bare, so ONE persistent exception for ONE
+        # subject (a candidate tip gone, a lane whose API call always raises, a landed lane
+        # whose probe always raises) killed every later tick before it saved, and the queue
+        # died with it. Each phase now runs behind a guard that counts identical faults per
+        # subject and quarantines the subject at FAULT_LIMIT; the tick always reaches its save.
+        self._guard("relane", "*", self._relane_foreign)
+        self._guard("observe", "*", self._observe_lanes)
+        self._guard("retire", "*", self._retire_stale_lanes)
+        if self.s.batch is not None:
+            self._guard(
+                "judge",
+                self.s.batch.id,
+                self._judge_batch,
+                lambda fp: self._void_batch(
+                    "phase-fault", f"judge faulted {FAULT_LIMIT}x: {fp}"
+                ),
+            )
+        if self.s.batch is None:
+            self._guard("start", "*", self._start_batch)
+        self._guard("heartbeat", "*", self._heartbeat_lanes)
+        self._guard("verify", "*", self._verify_landed)
+        return self.s
+
+    def _fault(self, key: str, exc: BaseException) -> int:
+        """Count one more identical fault for `key`; a different error starts again at 1."""
+        fp = f"{type(exc).__name__}: {str(exc)[:200]}"
+        rec = self.s.phase_faults.get(key)
+        n = rec["n"] + 1 if rec and rec["fp"] == fp else 1
+        self.s.phase_faults[key] = {"fp": fp, "n": n}
+        self.log.append(f"fault {key} ({n}/{FAULT_LIMIT}): {fp}")
+        return n
+
+    def _clear_fault(self, key: str) -> None:
+        self.s.phase_faults.pop(key, None)
+
+    def _guard(self, phase, subject, fn, quarantine=None) -> bool:
+        """Run fn(); on an exception count it per (phase, subject), quarantine at FAULT_LIMIT.
+
+        Returns True when fn ran clean. A clean run clears the counter. Below the limit the
+        fault is logged and the tick carries on to the next phase and its save.
+        """
+        key = f"{phase}:{subject}"
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 -- the point of the guard
+            n = self._fault(key, exc)
+            if n >= FAULT_LIMIT:
+                fp = self.s.phase_faults[key]["fp"]
+                self.log.append(f"quarantine {key}: {fp}")
+                if quarantine is not None:
+                    quarantine(fp)
+                self._clear_fault(key)
+            return False
+        self._clear_fault(key)
+        return True
+
+    def _guard_each(self, phase, subject, fn, quarantine) -> bool:
+        """_guard for one subject inside a loop; a quarantine here is mandatory."""
+        return self._guard(phase, subject, fn, quarantine)
+
+    def _void_batch(self, outcome: str, why: str) -> None:
+        """A batch whose judging faults FAULT_LIMIT times is not retried as it stands.
+
+        One member: that lane is the cause, so it is quarantined and the queue moves on.
+        Several: the batch is split in halves (the bisection the queue already knows) so the
+        faulting lane is isolated in log2(n) cycles and the others still land.
+        """
+        b = self.s.batch
+        if b is None:
+            return
+        live = [
+            m[0]
+            for m in b.members
+            if m[0] in self.s.lanes and self.s.lanes[m[0]].head == m[1]
+        ]
+        self.log.append(f"batch {b.id}: voided ({why})")
+        self._record(b, outcome)
+        self.s.batch = None
+        if len(live) == 1:
+            self._quarantine_lane(live[0], why)
+            return
+        half = len(live) // 2
+        for group in (live[half:], live[:half]):
+            self._requeue(group)
+
+    def _quarantine_lane(self, name: str, why: str) -> None:
+        """Park one lane RED with the fault text; a new head re-arms it (I4: keep the branch)."""
+        lane = self.s.lanes.get(name)
+        if lane is None:
+            return
+        lane.status, lane.reason, lane.judged_on = RED, f"quarantined: {why}", ""
+        self.log.append(f"quarantined lane {name}: {why}")
+        try:
+            self.b.report(name, lane.head, RED, lane.reason)
+        except Exception as exc:  # noqa: BLE001 -- reporting must never undo the quarantine
+            self.log.append(f"quarantine report for {name} failed: {exc}")
+
+    def _relane_foreign(self) -> None:
         for pr in self.b.foreign_prs():
             self.b.relane(pr)
             self.log.append(
@@ -293,15 +401,6 @@ class Engine:
                 self.log.append(
                     f"closed adopted PR #{number}: its lane carries the work"
                 )
-        self._observe_lanes()
-        self._retire_stale_lanes()
-        if self.s.batch is not None:
-            self._judge_batch()
-        if self.s.batch is None:
-            self._start_batch()
-        self._heartbeat_lanes()
-        self._verify_landed()
-        return self.s
 
     VERIFY_DEADLINE_MIN = 180.0
 
@@ -319,7 +418,19 @@ class Engine:
             rec = self.s.verifying[name]
             # Both backend.now() and rec["landed"] are already in minutes.
             age = now - float(rec.get("landed", now))
-            verdict, evidence = verify(name, rec)
+            box: list = []
+            if not self._guard(
+                "verify",
+                name,
+                lambda name=name, rec=rec, box=box: box.append(verify(name, rec)),
+                lambda fp, rec=rec: rec.update(
+                    state="recovery_required",
+                    last=f"verify faulted {FAULT_LIMIT}x: {fp}",
+                    next_action="recover_via_authorised_executor",
+                ),
+            ):
+                continue
+            verdict, evidence = box[0]
             if verdict == "pending" and age < float(
                 rec.get("deadline_min", self.VERIFY_DEADLINE_MIN)
             ):
@@ -428,69 +539,83 @@ class Engine:
             seen[head] = self.b.now()
         return seen[head]
 
+    def _park_head(self, name: str, head: str, fp: str) -> None:
+        """A head whose admission always faults is parked; a different head is a new claim."""
+        self.s.retired[name] = head
+        self.s.lanes.pop(name, None)
+        self.log.append(
+            f"parked {name} {head[:12]}: observe faulted {FAULT_LIMIT}x: {fp}"
+        )
+
+    def _observe_head(self, name: str, head: str) -> None:
+        if self.s.retired.get(name) == head:
+            # Parked (idp#5953). This exact head was retired and the branch was kept; it is
+            # not ours to work until a NEW head appears, which is a new claim. Re-adding it
+            # here was the defect: `arrived` was reset to now and the RED reason overwritten
+            # with `queued`, so a retirement lasted one tick and the timer restarted forever.
+            return
+        if name in self.s.retired:
+            del self.s.retired[name]  # a different head is a new claim
+        lane = self.s.lanes.get(name)
+        if (
+            lane is not None
+            and lane.head == head
+            and lane.status == RED
+            and lane.reason.startswith(("trusted DoF [", "learned hold ["))
+            and lane.judged_on
+            and (
+                lane.judged_on != self.b.main()
+                or (
+                    lane.reason.startswith("trusted DoF [")
+                    and os.environ.get("GITHUB_EVENT_NAME") == "issues"
+                )
+            )
+        ):
+            # A changed main or incident issue event may invalidate DoF's
+            # proof. Re-evaluate in the normal admission path, never assume
+            # an issue change itself authorizes this lane. No re-push needed.
+            lane.status, lane.reason = PENDING, ""
+            lane.attempts = 0
+            lane.judged_on = ""
+        if lane is None or lane.head != head:
+            # idp#5819: publish the lane before the work. This tick shares the single
+            # `greenlane` concurrency slot with every completion on main, so it is usually
+            # cancelled inside its own work (measured 2026-10-12: 82 of the last 100 runs
+            # cancelled), and before this line a tick killed here left the handover with
+            # nothing at all on its head -- an agent could not tell a live lane from a lost
+            # one, and the backstop that should have covered it fires every 3-9 hours, not
+            # every five minutes (#5918). The batch that picks the lane up overwrites this
+            # with `testing in <batch> at <tip>`, so the line is replaced by the truth the
+            # moment there is a truth to replace it.
+            self.b.report(name, head, TESTING, "queued: the lane has not judged it yet")
+        if lane is None:
+            self.s.seq += 1
+            self.s.lanes[name] = Lane(
+                name, head, seq=self.s.seq, arrived=self._first_timed(name, head)
+            )
+        elif lane.head != head:
+            self.s.seq += 1
+            self.s.lanes[name] = Lane(
+                name, head, seq=self.s.seq, arrived=self._first_timed(name, head)
+            )  # a new head is a new claim
+        else:
+            # The lane is already here, so the arrival this engine has been carrying is the
+            # clock it has been given. Handing it over is what makes a state file written
+            # before `timed` existed safe from a wipe (idp#5953); a lane from before `arrived`
+            # existed (0.0) is migrated by _retire_stale_lanes, the one place that reads the
+            # clock, and is not timed here.
+            if lane.arrived:
+                self.s.timed.setdefault(name, {}).setdefault(head, lane.arrived)
+
     def _observe_lanes(self) -> None:
         heads = self.b.lanes()
         for name, head in heads.items():
-            if self.s.retired.get(name) == head:
-                # Parked (idp#5953). This exact head was retired and the branch was kept; it is
-                # not ours to work until a NEW head appears, which is a new claim. Re-adding it
-                # here was the defect: `arrived` was reset to now and the RED reason overwritten
-                # with `queued`, so a retirement lasted one tick and the timer restarted forever.
-                continue
-            if name in self.s.retired:
-                del self.s.retired[name]  # a different head is a new claim
-            lane = self.s.lanes.get(name)
-            if (
-                lane is not None
-                and lane.head == head
-                and lane.status == RED
-                and lane.reason.startswith(("trusted DoF [", "learned hold ["))
-                and lane.judged_on
-                and (
-                    lane.judged_on != self.b.main()
-                    or (
-                        lane.reason.startswith("trusted DoF [")
-                        and os.environ.get("GITHUB_EVENT_NAME") == "issues"
-                    )
-                )
-            ):
-                # A changed main or incident issue event may invalidate DoF's
-                # proof. Re-evaluate in the normal admission path, never assume
-                # an issue change itself authorizes this lane. No re-push needed.
-                lane.status, lane.reason = PENDING, ""
-                lane.attempts = 0
-                lane.judged_on = ""
-            if lane is None or lane.head != head:
-                # idp#5819: publish the lane before the work. This tick shares the single
-                # `greenlane` concurrency slot with every completion on main, so it is usually
-                # cancelled inside its own work (measured 2026-10-12: 82 of the last 100 runs
-                # cancelled), and before this line a tick killed here left the handover with
-                # nothing at all on its head -- an agent could not tell a live lane from a lost
-                # one, and the backstop that should have covered it fires every 3-9 hours, not
-                # every five minutes (#5918). The batch that picks the lane up overwrites this
-                # with `testing in <batch> at <tip>`, so the line is replaced by the truth the
-                # moment there is a truth to replace it.
-                self.b.report(
-                    name, head, TESTING, "queued: the lane has not judged it yet"
-                )
-            if lane is None:
-                self.s.seq += 1
-                self.s.lanes[name] = Lane(
-                    name, head, seq=self.s.seq, arrived=self._first_timed(name, head)
-                )
-            elif lane.head != head:
-                self.s.seq += 1
-                self.s.lanes[name] = Lane(
-                    name, head, seq=self.s.seq, arrived=self._first_timed(name, head)
-                )  # a new head is a new claim
-            else:
-                # The lane is already here, so the arrival this engine has been carrying is the
-                # clock it has been given. Handing it over is what makes a state file written
-                # before `timed` existed safe from a wipe (idp#5953); a lane from before `arrived`
-                # existed (0.0) is migrated by _retire_stale_lanes, the one place that reads the
-                # clock, and is not timed here.
-                if lane.arrived:
-                    self.s.timed.setdefault(name, {}).setdefault(head, lane.arrived)
+            self._guard(
+                "observe",
+                name,
+                lambda name=name, head=head: self._observe_head(name, head),
+                lambda fp, name=name, head=head: self._park_head(name, head, fp),
+            )
         for name in list(self.s.lanes):
             if name not in heads:
                 del self.s.lanes[name]  # branch gone: nothing to prove
@@ -613,13 +738,20 @@ class Engine:
         question is answered from state instead of asked again over the network.
         """
         now = self.b.now()
-        for lane in self.s.lanes.values():
+        for lane in list(self.s.lanes.values()):
             if self.final(lane):
                 continue
             if lane.stamped and now - lane.stamped < HEARTBEAT_EVERY_MIN:
                 continue
-            self.b.heartbeat(lane.name, lane.head)
-            lane.stamped = now
+            if self._guard(
+                "heartbeat",
+                lane.name,
+                lambda lane=lane: self.b.heartbeat(lane.name, lane.head),
+                lambda fp, lane=lane: self._quarantine_lane(
+                    lane.name, f"heartbeat faulted {FAULT_LIMIT}x: {fp}"
+                ),
+            ):
+                lane.stamped = now
 
     def _judge_batch(self) -> None:
         b = self.s.batch
