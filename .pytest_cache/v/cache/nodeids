@@ -1,0 +1,3 @@
+[
+  "tests/test_lightspeed_promoter_worker.py::LightspeedPromoterWorker::test_package_falsifiers_pass_under_node"
+]

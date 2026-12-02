@@ -1,0 +1,32 @@
+name = "lightspeed-promoter"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+# Its own worker. Event driven: GitHub webhooks and authenticated calls wake it, there is no cron
+# trigger and no polling. New surfaces live on the Cloudflare edge (AGENTS.md, infrastructure
+# strategy). Its own worker, not a route on meridian-router-edge or estate-live-state: a fault here
+# must not be able to take the model router or the live state down.
+
+[vars]
+MODE = "shadow"                       # shadow | canary. There is no mode that moves main.
+TARGET_BRANCH = "canary/lightspeed"   # must start with canary/ or the Durable Object refuses to start
+REPO = "chidionyema/idp"
+COMMIT_SHA = "dev-local"
+# docs/keys/founder.pub (a public key, not a secret)
+FOUNDER_PUBLIC_KEY_PEM = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA2EjNXBPwj05UZjeI7CxTOpEzo9JH4Z0g8g8Z37H4Wp0=\n-----END PUBLIC KEY-----\n"
+
+[[routes]]
+pattern = "lightspeed.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[durable_objects.bindings]]
+name = "PROMOTER"
+class_name = "PromoterDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PromoterDO"]
+
+# Secrets, by name only, never in this file:
+#   VERIFIER_KEY, WEBHOOK_SECRET, ADMIT_TOKEN, PROMOTE_TOKEN, GITHUB_TOKEN

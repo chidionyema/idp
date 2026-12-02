@@ -930,6 +930,18 @@
       "better": "lower",
       "owner": "greenlane",
       "description": "How many known polling, worktree, daemon and local-heavy-build payloads the MITP PreToolUse gate (platform/estate/hooks/mitp-gate) admits. 4 before this lane (every `while/until/for ...; sleep N; done` loop passed the separator-bounded regex); 0 with it."
+    },
+    {
+      "name": "lightspeed.promoter_failing_falsifiers",
+      "measure": [
+        "python3",
+        "tests/test_lightspeed_promoter_worker.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-sonnet-ls",
+      "description": "How many of the 24 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 24 minus the passing count, so a test that executes nothing reads 24, never 0."
     }
   ]
 }
