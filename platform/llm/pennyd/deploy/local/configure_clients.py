@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Point local model clients at pennyd without changing their stored credentials."""
+"""Point local model clients at Pennyd / Meridian Router Edge (#8373, #8196).
+
+Canonical identity: provider `pennyd` (or `estate` in pi/dsh), model `pennyd/glm`,
+and credential env var `PENNYD_API_KEY`. Legacy LiteLLM provider blocks are migrated
+out and never reintroduced.
+"""
 
 from __future__ import annotations
 
@@ -21,19 +26,25 @@ def backup(path: Path) -> None:
 def write_json(path: Path, data) -> None:
     backup(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def configure_opencode(path: Path, base_url: str) -> bool:
     if not path.is_file():
         return False
-    data = json.loads(path.read_text())
-    provider = data.setdefault("provider", {}).setdefault("litellm", {})
+    data = json.loads(path.read_text(encoding="utf-8"))
+    providers = data.setdefault("provider", {})
+    # Migrate any legacy LiteLLM provider entry into canonical `pennyd`
+    legacy = providers.pop("litellm", None)
+    provider = providers.setdefault(
+        "pennyd", legacy if isinstance(legacy, dict) else {}
+    )
     provider.setdefault("options", {})["baseURL"] = f"{base_url}/v1"
+    provider["options"]["apiKey"] = "{env:PENNYD_API_KEY}"
     models = provider.setdefault("models", {})
     models["glm"] = {"name": "GLM 5.3 via pennyd"}
     models["reliable-chat"] = {"name": "MiniMax failover via pennyd"}
-    data["model"] = "litellm/glm"
+    data["model"] = "pennyd/glm"
     write_json(path, data)
     return True
 
@@ -41,9 +52,10 @@ def configure_opencode(path: Path, base_url: str) -> bool:
 def configure_pi(path: Path, base_url: str) -> bool:
     if not path.is_file():
         return False
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     provider = data.setdefault("providers", {}).setdefault("estate", {})
     provider["baseUrl"] = f"{base_url}/v1"
+    provider["apiKey"] = "PENNYD_API_KEY"
     models = provider.setdefault("models", [])
     ids = {model.get("id") for model in models}
     if "glm" not in ids:
@@ -57,13 +69,14 @@ def configure_pi(path: Path, base_url: str) -> bool:
 def configure_dsh(path: Path, base_url: str) -> bool:
     if not path.is_file():
         return False
-    rows = json.loads(path.read_text())
+    rows = json.loads(path.read_text(encoding="utf-8"))
     for row in rows:
         ident = row.get("id")
         config = row.get("config", {})
         if ident == "llm-pi-ai":
             provider = config.setdefault("providers", {}).setdefault("estate", {})
             provider["baseURL"] = f"{base_url}/v1"
+            provider["apiKeyEnv"] = "PENNYD_API_KEY"
             models = provider.setdefault("models", [])
             ids = {model.get("id") for model in models}
             if "glm" not in ids:
