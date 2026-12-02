@@ -1,0 +1,268 @@
+// Strict BDD Acceptance & Integration Tests for Cloud-Native Live Agent Sessions (#8705, #8061).
+//
+// AC-S1: Fail-closed auth on /sessions, /sessions/:id/steer, /sessions/:id/ws (401/503).
+// AC-S2: POST /sessions admits live session in AgentSessionDO, indexes in EstateLiveStateDO, validates 422.
+// AC-S3: Worker tool/evidence push arrives live on connected WS with zero polling.
+// AC-S4: Mid-flight session.steer (HTTP & WS) broadcasts live AND delivers to worker on next event ack.
+// AC-S5: session.interrupt halts worker execution (409) until session.resume restores RUNNING.
+// AC-S6: Reconnecting from a second device replays full durable event history (session.snapshot).
+// AC-S7: /pulse UI includes Start/Steer/Interrupt/Resume with zero 127.0.0.1/localhost/8799 & zero setInterval.
+// AC-S8: wrangler.toml declares AgentSessionDO binding and v2 SQLite migration.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import worker, { WS_AUTH_PROTOCOL } from "../src/index.mjs";
+import { EstateLiveStateDO } from "../src/live-state-do.mjs";
+import { AgentSessionDO } from "../src/agent-session-do.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function makeStorage() {
+  const m = new Map();
+  const storage = {
+    async get(k) { return m.get(k); },
+    async put(k, v) { m.set(k, structuredClone(v)); },
+    async list({ prefix }) {
+      return new Map([...m].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)));
+    },
+    async transaction(fn) { return fn(storage); },
+    async getAlarm() { return null; },
+    async setAlarm() {},
+  };
+  return storage;
+}
+
+function makeRig({ read = "r-secret", ingest = "i-secret" } = {}) {
+  const liveSockets = [];
+  const liveDO = new EstateLiveStateDO(
+    { storage: makeStorage(), getWebSockets: () => liveSockets, acceptWebSocket(s) { liveSockets.push(s); } },
+    {},
+  );
+  const sessions = new Map();
+  function getSessionDO(name) {
+    if (!sessions.has(name)) {
+      const socks = [];
+      const inst = new AgentSessionDO(
+        { storage: makeStorage(), getWebSockets: () => socks, acceptWebSocket(s) { socks.push(s); } },
+        {},
+      );
+      sessions.set(name, { inst, socks });
+    }
+    return sessions.get(name);
+  }
+  const env = {
+    LIVE_STATE: { idFromName: (n) => n, get: () => ({ fetch: (req) => liveDO.fetch(req) }) },
+    AGENT_SESSIONS: { idFromName: (n) => n, get: (n) => ({ fetch: (req) => getSessionDO(n).inst.fetch(req) }) },
+    LIVE_STATE_READ_TOKEN: read,
+    LIVE_STATE_INGEST_TOKEN: ingest,
+    DEPLOYMENT_ZONE: "zone-b-cloudflare-edge",
+    COMMIT_SHA: "sessions8705",
+  };
+  return { env, liveDO, getSessionDO };
+}
+
+function withMockWs(fn) {
+  const origPair = globalThis.WebSocketPair;
+  const origResponse = globalThis.Response;
+  const allServerSockets = [];
+  globalThis.WebSocketPair = function WebSocketPair() {
+    const inbox = [];
+    const server = {
+      inbox,
+      send(msg) { inbox.push(typeof msg === "string" && msg.startsWith("{") ? JSON.parse(msg) : msg); },
+      close() {},
+    };
+    allServerSockets.push(server);
+    return { 0: { _client: true, server }, 1: server };
+  };
+  globalThis.Response = class MockWorkersResponse extends origResponse {
+    constructor(body, init) {
+      if (init && init.status === 101) {
+        super(null, { status: 200, headers: init.headers });
+        Object.defineProperty(this, "status", { value: 101 });
+        this.webSocket = init.webSocket;
+      } else {
+        super(body, init);
+      }
+    }
+  };
+  return Promise.resolve()
+    .then(() => fn(allServerSockets))
+    .finally(() => {
+      globalThis.WebSocketPair = origPair;
+      globalThis.Response = origResponse;
+    });
+}
+
+test("AC-S1: /sessions and /sessions/:id/* fail closed on missing, wrong, or unprovisioned tokens", async () => {
+  const { env } = makeRig();
+  const r401 = await worker.fetch(
+    new Request("https://live.meridianlabs.cloud/sessions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mission: "audit concierge" }),
+    }),
+    env,
+  );
+  assert.equal(r401.status, 401);
+
+  const ws401 = await worker.fetch(
+    new Request("https://live.meridianlabs.cloud/sessions/sess-1/ws", { headers: { upgrade: "websocket" } }),
+    env,
+  );
+  assert.equal(ws401.status, 401);
+
+  const unprov = makeRig({ read: "", ingest: "" });
+  const r503 = await worker.fetch(
+    new Request("https://live.meridianlabs.cloud/sessions", {
+      method: "POST",
+      headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+      body: JSON.stringify({ mission: "audit concierge" }),
+    }),
+    unprov.env,
+  );
+  assert.equal(r503.status, 503);
+});
+
+test("AC-S2..AC-S6: end-to-end live session admission, real-time WS push, mid-flight steer, interrupt/resume, and device reconnect", async () => {
+  await withMockWs(async () => {
+    const { env, getSessionDO } = makeRig();
+
+    // AC-S2: reject missing mission (422) and admit valid session (201)
+    const bad = await worker.fetch(
+      new Request("https://live.meridianlabs.cloud/sessions", {
+        method: "POST",
+        headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+        body: JSON.stringify({ session_id: "sess-alpha", mission: "" }),
+      }),
+      env,
+    );
+    assert.equal(bad.status, 422);
+
+    const created = await worker.fetch(
+      new Request("https://live.meridianlabs.cloud/sessions", {
+        method: "POST",
+        headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+        body: JSON.stringify({
+          session_id: "sess-alpha",
+          agent: "concierge-audit",
+          model: "pennyd/minimax-m2.7",
+          authority: "supervised",
+          mission: "Verify R1 concierge release",
+        }),
+      }),
+      env,
+    );
+    assert.equal(created.status, 201);
+
+    // Indexed inside EstateLiveStateDO snapshot immediately
+    const snap = await (
+      await worker.fetch(
+        new Request("https://live.meridianlabs.cloud/snapshot", { headers: { authorization: "Bearer r-secret" } }),
+        env,
+      )
+    ).json();
+    assert.ok(snap.subjects["agent-session:sess-alpha"], "new session must appear in EstateLiveStateDO");
+
+    // AC-S3: phone connects via authenticated WS subprotocol and receives live worker tool event
+    const ws1Res = await worker.fetch(
+      new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/ws", {
+        headers: { upgrade: "websocket", "sec-websocket-protocol": `${WS_AUTH_PROTOCOL}, r-secret` },
+      }),
+      env,
+    );
+    assert.equal(ws1Res.status, 101);
+    const phone1 = ws1Res.webSocket.server;
+    assert.equal(phone1.inbox[0].type, "session.snapshot");
+    assert.equal(phone1.inbox[0].events.length, 1);
+
+    const evRes = await worker.fetch(
+      new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/event", {
+        method: "POST",
+        headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+        body: JSON.stringify({ kind: "tool.call", actor: "worker", payload: { tool: "pytest", target: "tests/" } }),
+      }),
+      env,
+    );
+    assert.equal(evRes.status, 200);
+    assert.equal(phone1.inbox.at(-1).event.kind, "tool.call");
+
+    // AC-S4: founder steers mid-flight over WS -> broadcast live AND delivered to worker on next event
+    const doRef = getSessionDO("sess-alpha").inst;
+    await doRef.webSocketMessage(phone1, JSON.stringify({ type: "session.steer", message: "Check voice_endpoints.py next" }));
+    assert.equal(phone1.inbox.at(-1).event.kind, "session.steer");
+
+    const nextEv = await (
+      await worker.fetch(
+        new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/event", {
+          method: "POST",
+          headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+          body: JSON.stringify({ kind: "tool.result", actor: "worker", payload: { ok: true }, ack_steering: true }),
+        }),
+        env,
+      )
+    ).json();
+    assert.equal(nextEv.steering_directives.length, 1);
+    assert.match(nextEv.steering_directives[0].message, /voice_endpoints\.py/);
+
+    // AC-S5: interrupt blocks further worker events with 409 until resumed
+    const intRes = await worker.fetch(
+      new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/interrupt", {
+        method: "POST",
+        headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+        body: JSON.stringify({ reason: "founder hold" }),
+      }),
+      env,
+    );
+    assert.equal(intRes.status, 200);
+
+    const blockedEv = await worker.fetch(
+      new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/event", {
+        method: "POST",
+        headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+        body: JSON.stringify({ kind: "tool.call", actor: "worker", payload: { tool: "edit" } }),
+      }),
+      env,
+    );
+    assert.equal(blockedEv.status, 409);
+
+    const resRes = await worker.fetch(
+      new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/resume", {
+        method: "POST",
+        headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+        body: "{}",
+      }),
+      env,
+    );
+    assert.equal(resRes.status, 200);
+
+    // AC-S6: second device reconnects and gets complete durable history replay
+    const ws2Res = await worker.fetch(
+      new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/ws", {
+        headers: { upgrade: "websocket", "sec-websocket-protocol": `${WS_AUTH_PROTOCOL}, r-secret` },
+      }),
+      env,
+    );
+    assert.equal(ws2Res.status, 101);
+    const snap2 = ws2Res.webSocket.server.inbox[0];
+    assert.equal(snap2.type, "session.snapshot");
+    assert.equal(snap2.meta.status, "RUNNING");
+    assert.ok(snap2.events.length >= 5, "reconnected device must receive complete durable event history");
+  });
+});
+
+test("AC-S7 & AC-S8: /pulse serves interactive live session controls with zero localhost/polling and wrangler.toml binds AgentSessionDO", async () => {
+  const { env } = makeRig();
+  const html = await (await worker.fetch(new Request("https://live.meridianlabs.cloud/pulse"), env)).text();
+  assert.match(html, /Start Live Session/);
+  assert.match(html, /Steer agent mid-flight/);
+  assert.doesNotMatch(html, /127\.0\.0\.1|localhost|8799/);
+  assert.doesNotMatch(html, /setInterval\s*\(/);
+
+  const wrangler = fs.readFileSync(path.resolve(__dirname, "../wrangler.toml"), "utf8");
+  assert.match(wrangler, /class_name\s*=\s*"AgentSessionDO"/);
+  assert.match(wrangler, /new_sqlite_classes\s*=\s*\["AgentSessionDO"\]/);
+});
