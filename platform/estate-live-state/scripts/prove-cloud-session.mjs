@@ -134,7 +134,7 @@ export async function proveCloudSession({
       return { ok: false, code: 1, error: `POST /steer returned ${steerRes.status}` };
     }
     const steerFrame = await waitForFrame(
-      (f) => f.type === "session.steer" && f.event?.payload?.message === steerMsg,
+      (f) => f.type === "session.event" && f.event?.kind === "session.steer" && f.event?.payload?.message === steerMsg,
       "session.steer",
     );
     const steerPushMs = steerFrame._received_ms - steerStart;
@@ -146,7 +146,10 @@ export async function proveCloudSession({
       body: JSON.stringify({ reason: "cloud-proof pause", actor: "founder" }),
     });
     if (intRes.status !== 200) return { ok: false, code: 1, error: `POST /interrupt returned ${intRes.status}` };
-    await waitForFrame((f) => f.type === "session.interrupted", "session.interrupted");
+    await waitForFrame(
+      (f) => f.type === "session.event" && f.event?.kind === "session.interrupted",
+      "session.interrupted",
+    );
 
     const resRes = await fetchImpl(`${cleanBase}/sessions/${encodeURIComponent(sessionId)}/resume`, {
       method: "POST",
@@ -154,7 +157,10 @@ export async function proveCloudSession({
       body: JSON.stringify({ reason: "cloud-proof resume", actor: "founder" }),
     });
     if (resRes.status !== 200) return { ok: false, code: 1, error: `POST /resume returned ${resRes.status}` };
-    await waitForFrame((f) => f.type === "session.resumed", "session.resumed");
+    await waitForFrame(
+      (f) => f.type === "session.event" && f.event?.kind === "session.resumed",
+      "session.resumed",
+    );
 
     // 7. Read durable state back over HTTPS
     const stateRes = await fetchImpl(`${cleanBase}/sessions/${encodeURIComponent(sessionId)}`, {
