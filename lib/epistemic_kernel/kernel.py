@@ -551,3 +551,54 @@ class EpistemicKernel:
             verified_receipt_ids=sorted(matching_proofs),
             details={"independent_authorities": sorted(independent_authorities)},
         )
+
+
+def convergent_result(proposition, results, contract):
+    """Compute typed convergence only; caller authenticates witnesses and contract."""
+    axes = {'subject', 'predicate', 'phase', 'scope', 'unit', 'kind'}
+    def deny(reason):
+        raise EpistemicError('ERR_CONVERGENCE', reason)
+    def integer(x):
+        return type(x) is int and -(2**63) <= x < 2**63
+    if type(contract) is not dict or set(contract) != axes | {'max_width'}:
+        deny('invalid contract schema')
+    if type(proposition) is not dict or set(proposition) != axes | {'revision', 'observation_window', 'value'}:
+        deny('invalid proposition schema')
+    if any(type(contract[k]) is not str or not contract[k].strip() or proposition[k] != contract[k] for k in axes):
+        deny('contract axis mismatch')
+    width = contract['max_width']
+    if not integer(width) or width < 0:
+        deny('invalid precision')
+    revision = proposition['revision']
+    if type(revision) is not str or not re.fullmatch(r'[0-9a-f]{40}', revision):
+        deny('invalid revision')
+    window = proposition['observation_window']
+    if type(window) is not dict or set(window) != {'start', 'end'}:
+        deny('invalid observation window')
+    if parse_utc(window['start']) > parse_utc(window['end']):
+        deny('reversed observation window')
+    if type(results) is not list or len(results) != 3:
+        deny('exactly three witness results required')
+    value = proposition['value']
+    if contract['kind'] == 'exact':
+        if width != 0 or not (type(value) is bool or integer(value) or (type(value) is str and value.strip())):
+            deny('invalid exact proposition')
+        if any(type(v) is not type(value) or v != value for v in results):
+            deny('exact results disagree')
+        return value
+    if contract['kind'] != 'bounded_integer':
+        deny('unknown result kind')
+    def interval(v):
+        if type(v) is not list or len(v) != 2 or not all(integer(x) for x in v) or v[0] > v[1]:
+            deny('invalid interval')
+        if v[1] - v[0] > width:
+            deny('precision exceeded')
+        return v
+    lower, upper = interval(value)
+    intervals = [interval(v) for v in results]
+    if any(lo < lower or hi > upper for lo, hi in intervals):
+        deny('witness does not entail asserted bound')
+    lo, hi = max(v[0] for v in intervals), min(v[1] for v in intervals)
+    if lo > hi:
+        deny('empty intersection')
+    return [lo, hi]
