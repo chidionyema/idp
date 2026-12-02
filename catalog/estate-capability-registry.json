@@ -4,7 +4,7 @@
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
   "counts": {
     "intent": 121,
-    "layer": 339,
+    "layer": 340,
     "service": 123,
     "tool": 557,
     "workflow": 116
@@ -13135,6 +13135,58 @@
       "rung": null,
       "writer": "repo",
       "path": "platform/estate/memory/focus.py",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-estate-memory-fresh",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "Hand a running session the lessons other agents recorded since its last tool call (idp#8860).",
+      "contract": {
+        "inputs": [
+          "--namespace",
+          "--session",
+          "--transcript"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/estate/memory/fresh.py",
       "depends_on": [],
       "metrics": [],
       "blind": [
@@ -36688,6 +36740,10 @@
         },
         {
           "id": "cap:tool/estate-plan",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/start",
           "edge": "invokes"
         }
       ],
@@ -63113,6 +63169,7 @@
         "cap:tool/estate-face-avatar",
         "cap:tool/estate-local-maintenance",
         "cap:tool/estate-memory-enforce",
+        "cap:tool/estate-memory-install",
         "cap:tool/estate-memory-mcp",
         "cap:tool/estate-patch",
         "cap:tool/estate-read",
