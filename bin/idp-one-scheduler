@@ -14,10 +14,13 @@ fails too, so the list can only shrink and cannot rot.
 
   idp-one-scheduler [ROOT]
 """
+
 from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 import yaml
@@ -41,7 +44,9 @@ def found(root: str) -> dict[str, str]:
                 continue
             text = open(os.path.join(workflows, name), errors="replace").read()
             # `on: schedule:` with a cron entry -- a workflow that fires on a clock, not on a push.
-            if re.search(r"^\s*schedule:\s*$", text, re.M) and re.search(r"-\s*cron:", text):
+            if re.search(r"^\s*schedule:\s*$", text, re.M) and re.search(
+                r"-\s*cron:", text
+            ):
                 jobs[f".github/workflows/{name}"] = "GitHub Actions cron"
     for base in ("platform", "clusters"):
         for dirpath, _, names in os.walk(os.path.join(root, base)):
@@ -55,30 +60,72 @@ def found(root: str) -> dict[str, str]:
     return jobs
 
 
+def base_ledger(root: str, ref: str) -> set[str] | None:
+    """The ledger's job ids as `ref` has them, or None when git cannot say (never a pass)."""
+    done = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [shutil.which("git") or "git", "-C", root, "show", f"{ref}:{LEDGER}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        return None
+    rows = (yaml.safe_load(done.stdout) or {}).get("still_outside_dagster", [])
+    return {row["job"] for row in rows}
+
+
 def main() -> int:
     root = sys.argv[1] if len(sys.argv) > 1 else ROOT
     if not os.path.isabs(root):
         root = os.path.join(os.getcwd(), root)
     path = os.path.join(root, LEDGER)
     if not os.path.exists(path):
-        print(f"FAIL  sched    no {LEDGER}: the estate cannot say which jobs are still outside Dagster")
+        print(
+            f"FAIL  sched    no {LEDGER}: the estate cannot say which jobs are still outside Dagster"
+        )
         return 1
     ledger = yaml.safe_load(open(path)) or {}
     recorded = {row["job"]: row for row in ledger.get("still_outside_dagster", [])}
     live = found(root)
+
+    ref = os.environ.get("ONE_SCHEDULER_BASE", "origin/main")
+    if ref != "none":
+        base = base_ledger(root, ref)
+        if base is None:
+            print(
+                f"FAIL  sched    BLIND: cannot read {LEDGER} at {ref}, so a new row cannot be told from an old one"
+            )
+            return 1
+        added = sorted(set(recorded) - base)
+        if added:
+            print(
+                "FAIL  sched    the ledger may only shrink: a new row is how a recurring job gets around Dagster"
+            )
+            for job in added:
+                print(
+                    f"      ROW ADDED  {job} -- declare it in scheduler/schedule.yml instead; "
+                    "no agent adds a launchd job, cron, or CronJob (founder, 2026-12-01)"
+                )
+            return 1
 
     new = sorted(set(live) - set(recorded))
     gone = sorted(set(recorded) - set(live))
     if new or gone:
         print("FAIL  sched    the estate's scheduling is not what the ledger says")
         for job in new:
-            print(f"      NEW OUTSIDE DAGSTER  {job} ({live[job]}) -- declare it as a Dagster "
-                  f"schedule in scheduler/, or add it to {LEDGER} with the reason")
+            print(
+                f"      NEW OUTSIDE DAGSTER  {job} ({live[job]}) -- declare it as a Dagster "
+                f"schedule in scheduler/, or add it to {LEDGER} with the reason"
+            )
         for job in gone:
-            print(f"      LEDGER ROW IS STALE  {job} no longer exists; delete its row from {LEDGER}")
+            print(
+                f"      LEDGER ROW IS STALE  {job} no longer exists; delete its row from {LEDGER}"
+            )
         return 1
-    print(f"ok    sched    Dagster is the one scheduler; {len(live)} declaration(s) still outside it, "
-          f"every one recorded in {LEDGER}")
+    print(
+        f"ok    sched    Dagster is the one scheduler; {len(live)} declaration(s) still outside it, "
+        f"every one recorded in {LEDGER}"
+    )
     return 0
 
 
