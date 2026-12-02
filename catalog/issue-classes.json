@@ -877,6 +877,25 @@
         "thin-client"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "nested-cargo-package-swallowed-by-root-workspace",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "c4150dbfb (#8744) added a repo-root Cargo.toml workspace with two members; nine standalone crates below it were refused by cargo and offline-gate went red on main (idp#8948, idp#8864)"
+      ],
+      "gap": "a repo-root [workspace] landed with no check that the crates it did not list still resolve to a workspace",
+      "compensating_action": "every crate not a member of the root workspace carries its own [workspace] table (or is excluded); the optimus metric rust.workspace_orphan_packages counts any tracked Cargo.toml package its chosen workspace does not own",
+      "falsifier": "catalog/optimus-metrics.json rust.workspace_orphan_packages measure: prints 10 on main 2bfcb69, 0 with this change",
+      "owner": "ci",
+      "surfaces": [
+        "ci",
+        "offline-gate"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-12-02"
+      ]
     }
   ]
 }

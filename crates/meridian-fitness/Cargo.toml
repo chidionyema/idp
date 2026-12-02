@@ -16,3 +16,7 @@ path = "src/main.rs"
 # bare-python shape tests/legion_fitness_gate.py already relies on, and the HTTP call is made by
 # the python3 the estate already requires.
 serde_json = "1"
+
+# Its own workspace root, as it was before the repo-root workspace (#8744) existed;
+# without this table Cargo treats the root as this crate's workspace and refuses it (idp#8948).
+[workspace]
