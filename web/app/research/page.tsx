@@ -6,13 +6,16 @@ import styles from "./research.module.css";
 
 export const metadata: Metadata = {
   title: "Research laboratory",
-  description: "Meridian Intelligence investigates reusable reasoning, generative systems and dependable autonomous execution.",
+  description: "Meridian Intelligence investigates multidimensional reasoning, collective learning, behavioural simulation, mathematical synthesis and verified autonomy.",
 };
+// Public research agenda; project records are provenance, not peer-reviewed results.
 const programmes = [
-  { title: "Executable intelligence", question: "Can reasoning become a reusable, testable programme?", method: "Compare fresh inference with typed transformations; measure cost per verified outcome.", stage: "Hypothesis" },
-  { title: "Generative systems", question: "Can persistent structures emerge from interacting processes?", method: "Study composition, feedback and constrained dynamics in bounded simulations.", stage: "Prototype research" },
-  { title: "Collective learning", question: "Can independent agents inherit knowledge without inheriting errors?", method: "Preserve source material, trace derived claims and test retrieval on held-out tasks.", stage: "Corpus experiment" },
-  { title: "Dependable autonomy", question: "Can a system recover without losing its original objective?", method: "Inject failures and test execution boundaries against observed outcomes.", stage: "Prototype audit" },
+  { title: "Multidimensional reasoning", question: "When does exploring several independent formulations produce better decisions than a single reasoning path?", method: "Compare structured reasoning, branching search and multi-agent deliberation under matched token, time and tool budgets. Measure accuracy, cost and failure modes.", stage: "Experimental design", area: "01 / Cognition" },
+  { title: "Living knowledge and collective learning", question: "Can a validated lesson improve another agent's performance on its first encounter with a related task?", method: "Compare shared memory with event-driven lesson delivery; use held-out tasks, traceable evidence and explicit retractions.", stage: "Active investigation", area: "02 / Knowledge" },
+  { title: "Behavioural twins of AI agents", question: "Can inexpensive executable surrogates reproduce meaningful patterns of agent behaviour?", method: "Evaluate trace-derived models on unseen sequences and separate behavioural fidelity from policy alignment and actual task success.", stage: "Experimental design", area: "03 / Simulation" },
+  { title: "Adaptive specialist intelligence", question: "Which situations benefit from adapting a model or learned state rather than retrieving more context?", method: "Compare frozen baselines, retrieval, inference-time search and bounded adaptation under matched resources. Separate weight updates from contextual learning.", stage: "Experimental design", area: "04 / Learning" },
+  { title: "Verified autonomy and control", question: "Can coordinated agents continue useful work when infrastructure, authority or observations fail?", method: "Study supervisory control, bounded recovery, authenticated evidence and end-to-end effect verification using adversarial cases.", stage: "Prototype investigation", area: "05 / Systems" },
+  { title: "Mathematical synthesis and scientific discovery", question: "Which structures survive translation between different domains and representations?", method: "Define representation-preserving transformations, compare candidate abstractions and search for counterexamples before generalising.", stage: "Research hypothesis", area: "06 / Mathematics" },
 ];
 const records = [
   { title: "Knowledge recovery and indexing", kind: "Bounded experiment", a: "19", al: "Text sources", b: "6,081", bl: "Source lines", detail: "Seven original assets were preserved and hashed. The index supports lexical retrieval with links to source material.", limit: "A sample corpus, not full historical coverage or proof of semantic understanding." },
@@ -25,7 +28,7 @@ export default function ResearchPage() {
         <div className={styles.heroCopy}>
           <span className="mi-eyebrow">MERIDIAN / RESEARCH LABORATORY</span>
           <h1 id="research-title" aria-label="Intelligence is an open question."><span>Intelligence</span><span>is an <em>open</em></span><span>question.</span></h1>
-          <p>We investigate how intelligence can accumulate, compose and act under real constraints. Our work connects mathematics with software engineering, from a hypothesis to a falsifiable experiment.</p>
+          <p>Our research asks how intelligence can accumulate knowledge, coordinate independent systems and translate scientific insight into dependable action. We pursue mathematical foundations and empirical tests together.</p>
           <div className={styles.actions}><a className="mi-button mi-button-gold" href="#programmes">Research programmes <span aria-hidden="true">&#8595;</span></a><Link className="mi-button mi-button-outline" href="/consulting">Work with the lab <span aria-hidden="true">&#8594;</span></Link></div>
         </div>
         <figure className={styles.figure}>
@@ -43,13 +46,13 @@ export default function ResearchPage() {
         </figure>
       </div>
     </section>
-    <section className={`mi-shell ${styles.section}`} aria-labelledby="evidence-title">
-      <div className={styles.sectionHead}><span className="mi-eyebrow">01 / RESEARCH RECORD</span><h2 id="evidence-title">What we have tested.</h2><p>Selected internal experiments with explicit scope and limitations.</p></div>
-      <div className={styles.evidenceGrid}>{records.map(r=><article key={r.title} className={styles.evidence}><div className={styles.recordMeta}><time dateTime="2026-11-30">30 NOV 2026</time><span>{r.kind}</span></div><h3>{r.title}</h3><div className={styles.metrics}><div><strong>{r.a}</strong><span>{r.al}</span></div><div><strong>{r.b}</strong><span>{r.bl}</span></div></div><p>{r.detail}</p><p className={styles.limit}>{r.limit}</p></article>)}</div>
-    </section>
     <section id="programmes" className={`mi-shell ${styles.section}`} aria-labelledby="programme-title">
-      <div className={styles.sectionHead}><span className="mi-eyebrow">02 / OPEN INQUIRY</span><h2 id="programme-title">Four questions.<br/>Many disciplines.</h2></div>
-      <div className={styles.programmes}>{programmes.map((r,i)=><article key={r.title} className={styles.programme}><div className={styles.recordMeta}><span>0{i+1} / STUDY</span><span>{r.stage}</span></div><h3>{r.title}</h3><p className={styles.question}>{r.question}</p><p>{r.method}</p></article>)}</div>
+      <div className={styles.sectionHead}><span className="mi-eyebrow">01 / CURRENT RESEARCH AGENDA</span><h2 id="programme-title">Six frontiers.<br/>One scientific method.</h2></div>
+      <p className={styles.agendaIntro}>Updated 2 December 2026. These programmes state our current questions and proposed methods, not validated performance claims. Publication of findings follows evidence review and protection of unpublished intellectual property.</p><div className={styles.programmes}>{programmes.map(r=><article key={r.title} className={styles.programme}><div className={styles.recordMeta}><span>{r.area}</span><span>{r.stage}</span></div><h3>{r.title}</h3><p className={styles.question}>{r.question}</p><p>{r.method}</p></article>)}</div>
+    </section>
+    <section className={`mi-shell ${styles.section}`} aria-labelledby="evidence-title">
+      <div className={styles.sectionHead}><span className="mi-eyebrow">02 / RESEARCH RECORD</span><h2 id="evidence-title">What we have tested.</h2><p>Selected earlier internal experiments (30 November 2026). These are retained as historical records, not presented as the latest findings.</p></div>
+      <div className={styles.evidenceGrid}>{records.map(r=><article key={r.title} className={styles.evidence}><div className={styles.recordMeta}><time dateTime="2026-11-30">30 NOV 2026</time><span>{r.kind}</span></div><h3>{r.title}</h3><div className={styles.metrics}><div><strong>{r.a}</strong><span>{r.al}</span></div><div><strong>{r.b}</strong><span>{r.bl}</span></div></div><p>{r.detail}</p><p className={styles.limit}>{r.limit}</p></article>)}</div>
     </section>
     <section className={`mi-shell ${styles.section}`} aria-labelledby="methods-title"><div className={styles.sectionHead}><span className="mi-eyebrow">03 / ENGINEERING METHODS</span><h2 id="methods-title">Research in practice.</h2></div><div className={styles.methods}>{site.research.map(r=><article key={r.title}><span className="mi-eyebrow">{r.kind}</span><h3>{r.title}</h3><p>{r.blurb}</p><Link href={r.href || "/contact"}>{r.href ? "Read the note" : "Discuss the research"} <span aria-hidden="true">&#8594;</span></Link></article>)}</div></section>
     <section className="mi-proof-band"><div className="mi-shell"><span className="mi-eyebrow">OUR SCIENTIFIC METHOD</span><div className="mi-proof-grid"><div><h3>Hypothesise.</h3><p>Define the question and comparison before an experiment.</p></div><div><h3>Falsify.</h3><p>Seek evidence against our assumptions and retain negative findings.</p></div><div><h3>Translate.</h3><p>Turn supported findings into engineering decisions and new questions.</p></div></div></div></section>

@@ -58,3 +58,14 @@
 @media(max-width:760px) { .figure { width:100%; } .heroCopy h1 { font-size:clamp(2.65rem,10vw,5rem); } .actions > a { min-width:0; gap:12px; white-space:normal; } }
 
 .lab .heroCopy h1 > span { display:block; }
+
+/* Current agenda: editorial hierarchy, accessible reading widths, clear research maturity. */
+.agendaIntro { max-width: 70ch; margin: -8px 0 32px; color: var(--ink-2); line-height: 1.75; }
+.programmes { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; background: transparent; border: 0; }
+.programme { border: 1px solid var(--rule); border-radius: 3px; padding: clamp(22px,2.8vw,38px); display:flex; flex-direction:column; }
+.programme h3 { font-family:var(--sans); letter-spacing:-.035em; font-weight:650; }
+.programme .recordMeta { align-items:flex-start; min-height:40px; }
+.programme .recordMeta span:last-child { font-size:9px; color:#455867; }
+.programme p { line-height:1.7; }
+@media(max-width:1080px){ .programmes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:760px){ .programmes { grid-template-columns:minmax(0,1fr); } .programme .recordMeta { min-height:0; } }

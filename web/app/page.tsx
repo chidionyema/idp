@@ -29,7 +29,7 @@ export default function HomePage() {
                 INTELLIGENCE<span className="mi-hero-comma">,</span><br/>
                 <span className="mi-hero-outline">MADE</span> REAL<span className="mi-gold-stop">.</span>
               </h1>
-              <p className="mi-hero-intro">One method, three outcomes: investigate with measurable experiments, engineer reliable systems for clients, and develop ventures when the evidence supports them.</p>
+              <p className="mi-hero-intro">We investigate the foundations of intelligence, build dependable autonomous systems, and translate scientific discovery into useful technology.</p>
               <div className="mi-hero-actions">
                 <Link href="/consulting" className="mi-button mi-button-gold">Work with us <span aria-hidden="true">→</span></Link>
                 <Link href="/research" className="mi-button mi-button-outline">Enter the laboratory <span aria-hidden="true">→</span></Link>
@@ -57,7 +57,7 @@ export default function HomePage() {
         <div className="mi-shell mi-manifesto-grid">
           <p className="mi-eyebrow">01 / MANIFESTO</p>
           <div>
-            <h2 id="mi-manifesto-title">Not another AI pitch.<br/><em>Real intelligence. Real work.</em></h2>
+            <h2 id="mi-manifesto-title">Intelligence as a discipline.<br/><em>Science with purpose.</em></h2>
             <p>Meridian exists at the intersection of science and commerce. We experiment continuously, build for real-world constraints and develop our own companies. The laboratory creates the advantage. Consulting brings it to clients. Products take it into new markets.</p>
           </div>
           <div className="mi-manifesto-symbol" aria-hidden="true">M</div>
@@ -83,14 +83,14 @@ export default function HomePage() {
           <div className="mi-lab-copy">
             <span className="mi-eyebrow">03 / THE LABORATORY</span>
             <h2 id="mi-lab-heading">Curiosity<br/>is an <em>operating</em><br/>principle.</h2>
-            <p>We compare candidate models and agent architectures against explicit baselines. Each experiment records parameters, quality, failure cases, latency, and cost. Results guide engineering decisions; experiments are not presented as production deployments.</p>
+            <p>Our laboratory investigates multidimensional reasoning, collective learning, behavioural simulation and the mathematics of dependable autonomy. Experiments are measured against explicit baselines; negative findings are part of the record.</p>
             <Link href="/research" className="mi-button mi-button-gold">Explore research <span aria-hidden="true">→</span></Link>
           </div>
           <div className="mi-lab-board">
             <div className="mi-lab-board-head"><span><i className="mi-live-dot"/> RESEARCH PROGRAMMES</span><span>MERIDIAN / LAB</span></div>
-            <div className="mi-lab-programme"><span>03.1</span><div><h3>Autonomous intelligence</h3><p>Agent execution, bounded recovery, human escalation, and outcome evidence</p></div></div>
-            <div className="mi-lab-programme"><span>03.2</span><div><h3>AI systems & evaluation</h3><p>Baseline comparisons, adversarial test sets, quality, latency, and cost</p></div></div>
-            <div className="mi-lab-programme"><span>03.3</span><div><h3>Trust & infrastructure</h3><p>Workload identity, traceability, recovery, and release verification</p></div></div>
+            <div className="mi-lab-programme"><span>03.1</span><div><h3>Autonomous intelligence</h3><p>Supervisory control, bounded recovery, and verified effects</p></div></div>
+            <div className="mi-lab-programme"><span>03.2</span><div><h3>AI systems & evaluation</h3><p>Multidimensional reasoning, specialist models, and matched-budget evaluation</p></div></div>
+            <div className="mi-lab-programme"><span>03.3</span><div><h3>Collective learning</h3><p>Living knowledge, behavioural twins, and cross-agent transfer</p></div></div>
             <div className="mi-lab-board-foot"><span>METHOD / HYPOTHESIS → EXPERIMENT → EVIDENCE</span></div>
           </div>
         </div>
