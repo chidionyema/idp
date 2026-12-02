@@ -75,11 +75,15 @@ jobs:
           [ "$MODE" = repair ] && script=platform/oci/recovery/host-repair.sh
           # The host script is larger than OCI's 4096-character Run Command limit, so the
           # transport is chunked by the repository-owned helper, not inlined here (#7525).
-          # Identify is a read-only probe. An OCI agent that does not answer
-          # within 3 minutes per command must be BLIND, not a one-hour hang.
-          # Copy/repair retain their original explicit long budgets.
+          # Identify is a read-only probe: a silent OCI agent must be BLIND, not a one-hour
+          # hang. The bound is the agent's measured pickup latency, not a guess. Run
+          # 46164202519 (2026-11-28, VM.Standard.E2.1.Micro): chunk0 SUCCEEDED 44s after
+          # create, chunk1 246s after create, each running in under 10ms. A 180s bound
+          # declared that healthy host BLIND 66s before it answered (idp#7387). 600s is
+          # 2.4x the worst measured pickup; tests/estate/test_recovery_identify_budget.py
+          # holds it there. Copy/repair retain their original explicit long budgets.
           probe_budget=3600
-          if [ "$MODE" = identify ]; then probe_budget=180; fi
+          if [ "$MODE" = identify ]; then probe_budget=600; fi
           python3 platform/oci/recovery/run-command.py \
             --script "$script" \
             --mode "$MODE" \
