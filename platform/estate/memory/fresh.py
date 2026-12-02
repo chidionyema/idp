@@ -240,9 +240,14 @@ def deliver(
         return "", []
 
     delivery_id = f"DLV-{int(time.time())}-{secrets.token_hex(6)}"
+    rendered_sha = hashlib.sha256(
+        render(out_items, delivery_id=delivery_id).encode("utf-8")
+    ).hexdigest()
     state["pending"] = {
         "delivery_id": delivery_id,
         "delivered_at": int(time.time()),
+        "rendered_sha256": rendered_sha,
+        "stage": "delivered",
         "retries": 1,
         "target_cursor": {
             "updated_at": last["updated_at"],
@@ -253,6 +258,132 @@ def deliver(
     }
     _write_state(cpath, state)
     return delivery_id, out_items
+
+
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def ack_context_applied(
+    session: str, delivery_id: str, context_sha256: str, harness_event_id: str
+) -> Dict[str, Any]:
+    """Commit cursor ONLY on machine-observed rendered context digest + harness event ID (review 6160751218)."""
+    digest = str(context_sha256 or "").strip().lower()
+    if not HEX64_RE.fullmatch(digest):
+        raise ValueError("ERR_ACK_CONTEXT_SHA256_REQUIRED")
+    if not str(harness_event_id or "").strip():
+        raise ValueError("ERR_ACK_HARNESS_EVENT_ID_REQUIRED")
+    cpath = _cursor_path(session)
+    state = _read_state(cpath)
+    if not state or not isinstance(state.get("pending"), dict):
+        raise ValueError("ERR_NO_PENDING_DELIVERY")
+    pending = state["pending"]
+    if pending.get("delivery_id") != delivery_id:
+        raise ValueError("ERR_DELIVERY_ID_MISMATCH")
+    expected = str(pending.get("rendered_sha256") or "")
+    if expected and digest != expected:
+        raise ValueError("ERR_CONTEXT_DIGEST_MISMATCH")
+    tc = pending["target_cursor"]
+    if "updated_at" in tc:
+        state["updated_at"] = tc["updated_at"]
+    if "version" in tc:
+        state["version"] = int(tc["version"])
+    if "rowid" in tc:
+        state["rowid"] = int(tc["rowid"])
+    if "edge_seq" in tc:
+        state["edge_seq"] = max(int(state.get("edge_seq") or 0), int(tc["edge_seq"]))
+    state["pending"] = None
+    state["acked_deliveries"] = int(state.get("acked_deliveries") or 0) + 1
+    state["last_context_apply"] = {
+        "delivery_id": delivery_id,
+        "stage": "context_applied",
+        "context_sha256": digest,
+        "harness_event_id": str(harness_event_id).strip(),
+        "at": int(time.time()),
+    }
+    _write_state(cpath, state)
+    return {"ok": True, "stage": "context_applied", **state["last_context_apply"]}
+
+
+def ack_verified_use(
+    session: str, delivery_id: str, effect_sha256: str, verifier_id: str
+) -> Dict[str, Any]:
+    """Record independent observer proof of downstream use distinct from receipt/context apply."""
+    digest = str(effect_sha256 or "").strip().lower()
+    if not HEX64_RE.fullmatch(digest):
+        raise ValueError("ERR_VERIFIED_USE_SHA256_REQUIRED")
+    if not str(verifier_id or "").strip():
+        raise ValueError("ERR_VERIFIER_ID_REQUIRED")
+    cpath = _cursor_path(session)
+    state = _read_state(cpath)
+    if not state:
+        raise ValueError("ERR_UNKNOWN_SESSION_CURSOR")
+    last_ctx = state.get("last_context_apply") or {}
+    if last_ctx.get("delivery_id") != delivery_id:
+        raise ValueError("ERR_CONTEXT_APPLY_MUST_PRECEDE_VERIFIED_USE")
+    state["last_verified_use"] = {
+        "delivery_id": delivery_id,
+        "stage": "verified_use",
+        "effect_sha256": digest,
+        "verifier_id": str(verifier_id).strip(),
+        "at": int(time.time()),
+    }
+    _write_state(cpath, state)
+    return {"ok": True, "stage": "verified_use", **state["last_verified_use"]}
+
+
+def record_outbox_event(outbox_path: Path, event: Dict[str, Any]) -> Dict[str, Any]:
+    """Durably persist a committed memory event before publish so commit->publish crashes recover."""
+    op_id = str(event.get("operation_id") or "").strip()
+    if not op_id:
+        raise ValueError("ERR_OUTBOX_OPERATION_ID_REQUIRED")
+    outbox_path.parent.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "operation_id": op_id,
+        "status": "pending",
+        "recorded_at": int(time.time()),
+        "event": event,
+    }
+    with outbox_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
+    return rec
+
+
+def replay_outbox(
+    outbox_path: Path,
+    publish_fn: Callable[[Dict[str, Any]], bool],
+) -> Dict[str, Any]:
+    """Replay every unacknowledged outbox event (recovers crashes between commit and publish)."""
+    if not outbox_path.is_file():
+        return {"replayed": 0, "remaining": 0}
+    latest: Dict[str, Dict[str, Any]] = {}
+    for line in outbox_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        op_id = str(rec.get("operation_id") or "")
+        if op_id:
+            latest[op_id] = rec
+    replayed = 0
+    remaining = 0
+    for op_id, rec in latest.items():
+        if rec.get("status") == "published":
+            continue
+        if publish_fn(rec["event"]):
+            ack = {
+                "operation_id": op_id,
+                "status": "published",
+                "published_at": int(time.time()),
+                "event": rec["event"],
+            }
+            with outbox_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(ack, sort_keys=True, separators=(",", ":")) + "\n")
+            replayed += 1
+        else:
+            remaining += 1
+    return {"replayed": replayed, "remaining": remaining}
 
 
 def ack_applied(

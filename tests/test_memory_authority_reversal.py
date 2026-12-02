@@ -392,3 +392,264 @@ def test_decisive_two_host_edge_propagation_revision_and_reconnect_recovery(
         )
     finally:
         srv.shutdown()
+
+
+# ---- Review 6160751218 falsifiers (strict authority, error classes, cache isolation, outbox, 409 quarantine, machine ACK) ----
+
+
+def test_review_6160751218_strict_cloud_and_error_classification(tmp_path, monkeypatch):
+    door = _load("door")
+    monkeypatch.setenv("ESTATE_MEMORY_DB", str(tmp_path / "m.db"))
+    monkeypatch.setenv("ESTATE_MEMORY_ALLOW_LOOPBACK_HTTP", "1")
+    monkeypatch.setenv("ESTATE_MEMORY_REQUIRE_CLOUD", "1")
+    monkeypatch.setenv("ESTATE_MEMORY_MODE", "local-only")
+
+    msg = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "remember", "arguments": {"content": "strict cloud rule"}},
+    }
+    with pytest.raises(RuntimeError, match="LOCAL_ONLY_FORBIDDEN"):
+        door.post(msg, "k-secret")
+
+    # Classify AUTH_REFUSED (401) vs AMBIGUOUS_COMMIT (503/timeout on write) vs TRANSPORT_UNAVAILABLE (525)
+    monkeypatch.setenv("ESTATE_MEMORY_REQUIRE_CLOUD", "0")
+    monkeypatch.setenv("ESTATE_MEMORY_MODE", "")
+    status_box = {"code": 401}
+
+    class _ErrSrv(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.send_response(status_box["code"])
+            self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), _ErrSrv)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    monkeypatch.setenv("ESTATE_MEMORY_URL", f"http://127.0.0.1:{srv.server_port}/mcp")
+    try:
+        # 401 must NEVER silently fall back to local SQLite
+        reply_401, _ = door.post(msg, "bad-key")
+        assert reply_401["result"]["isError"] is True
+        assert reply_401["result"]["structuredContent"]["error_class"] == "AUTH_REFUSED"
+        assert reply_401["result"]["structuredContent"]["retryable"] is False
+
+        # 503 on write -> AMBIGUOUS_COMMIT with stable operation_id
+        status_box["code"] = 503
+        reply_503, _ = door.post(msg, "ok-key")
+        sc_503 = reply_503["result"]["structuredContent"]
+        assert sc_503["error_class"] == "AMBIGUOUS_COMMIT"
+        assert sc_503["commit_ambiguous"] is True
+        assert sc_503["operation_id"].startswith("op-")
+
+        # 525 -> TRANSPORT_UNAVAILABLE with identical deterministic operation_id
+        status_box["code"] = 525
+        reply_525, _ = door.post(msg, "ok-key")
+        sc_525 = reply_525["result"]["structuredContent"]
+        assert sc_525["error_class"] == "TRANSPORT_UNAVAILABLE"
+        assert sc_525["commit_ambiguous"] is False
+        assert sc_525["operation_id"] == sc_503["operation_id"]
+    finally:
+        srv.shutdown()
+
+
+def test_review_6160751218_post_commit_cache_error_never_reverses_cloud_commit(
+    tmp_path, monkeypatch
+):
+    door = _load("door")
+    monkeypatch.setenv("ESTATE_MEMORY_ALLOW_LOOPBACK_HTTP", "1")
+    seen_idem: list[str] = []
+
+    class _CloudOK(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            seen_idem.append(self.headers.get("Idempotency-Key") or "")
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            payload = {
+                "written": True,
+                "key": "k.committed.v7",
+                "version": 7,
+                "content_hash": "a" * 64,
+            }
+            resp = {
+                "jsonrpc": "2.0",
+                "id": req["id"],
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(payload)}],
+                    "structuredContent": payload,
+                    "isError": False,
+                },
+            }
+            raw = json.dumps(resp).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = HTTPServer(("127.0.0.1", 0), _CloudOK)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    monkeypatch.setenv("ESTATE_MEMORY_URL", f"http://127.0.0.1:{srv.server_port}/mcp")
+
+    def _broken_mirror(*args, **kwargs):
+        raise OSError("local sqlite disk full")
+
+    monkeypatch.setattr(door, "_mirror_cloud_remember", _broken_mirror)
+    try:
+        reply, _ = door.post(
+            {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": "remember",
+                    "arguments": {"content": "authoritative cloud write"},
+                },
+            },
+            "valid-key",
+        )
+        sc = reply["result"]["structuredContent"]
+        assert sc["cloud_committed"] is True
+        assert sc["storage"] == "cloud-primary"
+        assert sc["authority"] == "cloud-postgres"
+        assert sc["authority_degraded"] is False
+        assert sc["version"] == 7
+        assert "disk full" in sc["local_cache_warning"]
+        assert seen_idem and seen_idem[0].startswith("op-")
+    finally:
+        srv.shutdown()
+
+
+def test_review_6160751218_offline_drain_quarantines_http_409_conflicts(
+    tmp_path, monkeypatch
+):
+    door = _load("door")
+    db_path = tmp_path / "m.db"
+    monkeypatch.setenv("ESTATE_MEMORY_DB", str(db_path))
+    monkeypatch.setenv("ESTATE_MEMORY_ALLOW_LOOPBACK_HTTP", "1")
+    store = door._store()
+    store.save(
+        "estate",
+        "k.clean",
+        {"content": "clean offline fact", "trust_tier": "raw_source", "provenance": {}},
+        None,
+    )
+    store.save(
+        "estate",
+        "k.conflict",
+        {
+            "content": "conflicting offline fact",
+            "trust_tier": "raw_source",
+            "provenance": {},
+        },
+        None,
+    )
+
+    class _DrainSrv(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            if "k.conflict" in str(req.get("id", "")):
+                self.send_response(409)
+                self.end_headers()
+                return
+            payload = {"written": True, "key": "k.clean", "version": 2}
+            resp = {
+                "jsonrpc": "2.0",
+                "id": req["id"],
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(payload)}],
+                    "structuredContent": payload,
+                    "isError": False,
+                },
+            }
+            raw = json.dumps(resp).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = HTTPServer(("127.0.0.1", 0), _DrainSrv)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    monkeypatch.setenv("ESTATE_MEMORY_URL", f"http://127.0.0.1:{srv.server_port}/mcp")
+    try:
+        receipt = door.drain_offline_outbox(
+            "drain-key", conflict_dir=tmp_path / "conflicts"
+        )
+        assert receipt["drained"] == 1
+        assert receipt["remaining"] == 0
+        assert len(receipt["quarantined_conflicts"]) == 1
+        qpath = Path(receipt["quarantined_conflicts"][0]["path"])
+        assert qpath.is_file()
+        qdoc = json.loads(qpath.read_text(encoding="utf-8"))
+        assert qdoc["key"] == "k.conflict"
+        assert qdoc["reason"] == "HTTP_409_VERSION_CONFLICT"
+    finally:
+        srv.shutdown()
+
+
+def test_review_6160751218_outbox_crash_replay_and_machine_context_ack(
+    tmp_path, monkeypatch
+):
+    fresh = _load("fresh")
+    monkeypatch.setenv("ESTATE_MEMORY_CURSORS", str(tmp_path / "cursors"))
+
+    # 1. Crash between commit and publish -> outbox replay recovers cleanly and is idempotent
+    outbox = tmp_path / "outbox.jsonl"
+    fresh.record_outbox_event(
+        outbox, {"operation_id": "op-crash-1", "key": "k.crash", "version": 3}
+    )
+    published: list[str] = []
+    r1 = fresh.replay_outbox(outbox, lambda ev: published.append(ev["key"]) or True)
+    assert r1 == {"replayed": 1, "remaining": 0}
+    assert published == ["k.crash"]
+    r2 = fresh.replay_outbox(outbox, lambda ev: published.append(ev["key"]) or True)
+    assert r2 == {"replayed": 0, "remaining": 0}
+
+    # 2. Machine-observed context apply & verified use refuse arbitrary prose / wrong digest
+    db = tmp_path / "m.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE memories (id TEXT PRIMARY KEY, namespace TEXT, key TEXT, content TEXT, "
+        "content_hash TEXT, provenance TEXT, version INTEGER, created_at TEXT, updated_at TEXT)"
+    )
+    con.execute(
+        "INSERT INTO memories VALUES ('1','estate','k.0','init','h0','{}',1,'2026-12-02T00:00:00Z','2026-12-02T00:00:00Z')"
+    )
+    con.commit()
+    con.close()
+
+    assert fresh.deliver("s-machine", db, "estate") == ("", [])
+    con = sqlite3.connect(db)
+    con.execute(
+        "INSERT INTO memories VALUES ('2','estate','k.1','new fact','h1','{}',1,'2026-12-02T00:01:00Z','2026-12-02T00:01:00Z')"
+    )
+    con.commit()
+    con.close()
+
+    dlv, items = fresh.deliver("s-machine", db, "estate")
+    assert dlv.startswith("DLV-") and len(items) == 1
+    with pytest.raises(ValueError, match="SHA256_REQUIRED"):
+        fresh.ack_context_applied("s-machine", dlv, "arbitrary prose", "evt-1")
+    with pytest.raises(ValueError, match="CONTEXT_DIGEST_MISMATCH"):
+        fresh.ack_context_applied("s-machine", dlv, "0" * 64, "evt-1")
+
+    rendered = fresh.render(items, delivery_id=dlv)
+    good_sha = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+    ctx_ack = fresh.ack_context_applied("s-machine", dlv, good_sha, "hook-evt-42")
+    assert ctx_ack["ok"] is True and ctx_ack["stage"] == "context_applied"
+
+    use_ack = fresh.ack_verified_use("s-machine", dlv, "f" * 64, "observer-host-b")
+    assert use_ack["ok"] is True and use_ack["stage"] == "verified_use"
