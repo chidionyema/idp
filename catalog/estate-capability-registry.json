@@ -36058,8 +36058,12 @@
       "summary": "The founder's Telegram replies, delivered to the agent that asked (idp#8914).",
       "contract": {
         "inputs": [
+          "--answer",
+          "--direct",
+          "--key",
           "--resume",
-          "--status"
+          "--status",
+          "--text"
         ],
         "outputs": [
           "stdout",
