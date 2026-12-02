@@ -877,6 +877,22 @@
         "thin-client"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "promoter-control-plane-unfalsified-before-authority",
+      "first_seen": "2026-12-02",
+      "instances": [
+        "idp#8986: the LIGHTSPEED promoter would replace the Greenlane's merge authority; its CAS ref advance, exact-tree certificate and single-use seal had no falsifier a CI run executes"
+      ],
+      "gap": "the Worker's node tests ran nowhere in CI, so a regression in the ref-advance or seal path could reach the authority swap unjudged",
+      "compensating_action": "tests/test_lightspeed_promoter_worker.py runs the package's falsifiers under node in the existing tests/*.py CI door and registers the failing-falsifier count as an optimus metric",
+      "falsifier": "tests/test_lightspeed_promoter_worker.py (optimus lightspeed.promoter_failing_falsifiers)",
+      "owner": "claude-sonnet-ls",
+      "surfaces": [
+        "platform",
+        "cloudflare-edge"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }
