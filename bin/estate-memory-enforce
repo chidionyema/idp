@@ -4,6 +4,7 @@
     estate-memory-enforce pre     PreToolUse on Edit|Write|MultiEdit|NotebookEdit
     estate-memory-enforce plan    PreToolUse on every tool
     estate-memory-enforce stop    Stop
+    estate-memory-enforce fresh   PreToolUse on every tool (delivers, never refuses)
 
 Why (idp#6543 follow-on, 2026-10-19). Memory and focus were advice in a CLAUDE.md: an agent that
 never called `brief` and never claimed work lost nothing, and the estate learned of it from a
@@ -24,6 +25,9 @@ duplicated change days later. AGENTS.md says enforcement is in the hooks, which 
   stop  Once per turn, if the session changed durable files and never wrote anything back
         (`remember`, or `growmos remember|journal`), refuse to stop and say what to write.
         A later session cannot use what this one did not record.
+  fresh The other half of `stop`: what another session recorded reaches this one at its next
+        tool call, as additionalContext, without this session asking (idp#8860). The rules are
+        platform/estate/memory/fresh.py; this mode only prints them in the hook's shape.
 
   lockdown  Refuse any durable edit while this session is under lockdown. A session that
                    repeated a violation class was terminated and relaunched with a
@@ -64,6 +68,13 @@ sys.path.insert(
 )
 import focus  # noqa: E402
 import handback  # noqa: E402
+
+# The lesson feed is delivery, not enforcement: a deployed copy that lacks fresh.py must cost the
+# feed, never the pre/plan/stop gates that share this file.
+try:
+    import fresh  # noqa: E402
+except Exception:  # noqa: BLE001
+    fresh = None
 import plan  # noqa: E402
 
 # The memory door is imported DEFENSIVELY (founder order, 2026-11-10).
@@ -831,8 +842,36 @@ def stop(data: dict) -> int:
     return 0
 
 
+def fresh_gate(data: dict) -> int:
+    """Print the lessons other sessions recorded since this one's last tool call (idp#8860)."""
+    if fresh is None:
+        return 0
+    sid = data.get("session_id", "")
+    namespace = getattr(door, "_LOCAL_NAMESPACE", None) or os.environ.get(
+        "ESTATE_MEMORY_NAMESPACE", "estate"
+    )
+    items = fresh.take(
+        sid, fresh.default_db(), namespace, lambda: transcript_text(data) or ""
+    )
+    block = fresh.render(items)
+    if not block:
+        return 0
+    record("fresh", "deliver", f"{len(items)} item(s)", session=sid)
+    print(
+        json.dumps(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "additionalContext": block,
+                }
+            }
+        )
+    )
+    return 0
+
+
 def main(argv: list) -> int:
-    modes = {"pre": pre, "plan": plan_gate, "stop": stop}
+    modes = {"pre": pre, "plan": plan_gate, "stop": stop, "fresh": fresh_gate}
     if len(argv) != 1 or argv[0] not in modes:
         print(__doc__.split("\n")[0], file=sys.stderr)
         return 2
