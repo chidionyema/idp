@@ -23,7 +23,6 @@ import argparse
 import json
 import os
 import subprocess
-import sys
 import time
 
 HOME = os.path.expanduser("~")
@@ -31,17 +30,32 @@ DEFAULT_ROOT = os.path.join(HOME, "Documents/code")
 THRESHOLD_S = 600
 
 
+class MeasurementError(RuntimeError):
+    """A Git observation was unavailable; this is never an empty inventory."""
+
+
+def error_row(worktree: str, detail: str) -> dict:
+    return {
+        "worktree": worktree,
+        "measurement_status": "BLIND",
+        "error": detail,
+        "unpushed_commits": None,
+        "oldest_unpushed_age_s": None,
+    }
+
+
 def git(cwd: str, *args: str) -> tuple[int, str]:
     try:
         p = subprocess.run(
             ["git", "-C", cwd, *args], capture_output=True, text=True, timeout=20
         )
-        return p.returncode, (p.stdout or "").strip()
+        detail = p.stdout if p.returncode == 0 else p.stderr or p.stdout
+        return p.returncode, (detail or "").strip()
     except (OSError, subprocess.SubprocessError) as exc:
         return 2, str(exc)
 
 
-def worktrees(root: str) -> list[str]:
+def worktrees(root: str, errors: list[dict] | None = None) -> list[str]:
     """Every worktree path of every repo under root, plus root itself if it is a repo."""
     paths: list[str] = []
     if os.path.isdir(os.path.join(root, ".git")) or os.path.isfile(
@@ -58,6 +72,10 @@ def worktrees(root: str) -> list[str]:
     for repo in repos:
         code, out = git(repo, "worktree", "list", "--porcelain")
         if code != 0:
+            detail = f"git worktree list exited {code}: {out}"
+            if errors is None:
+                raise MeasurementError(detail)
+            errors.append(error_row(repo, detail))
             candidates = [repo]
         else:
             candidates = [
@@ -65,28 +83,44 @@ def worktrees(root: str) -> list[str]:
                 for line in out.splitlines()
                 if line.startswith("worktree ")
             ]
+            if not candidates:
+                detail = "git worktree list returned no worktree paths"
+                if errors is None:
+                    raise MeasurementError(detail)
+                errors.append(error_row(repo, detail))
+                candidates = [repo]
         for path in candidates:
             if path in seen:
                 continue
-            # A directory can carry a stale .git file and still not be a checkout. A path that
-            # cannot answer `rev-parse` is skipped, not reported as a failure: it is not work.
-            if git(path, "rev-parse", "--git-dir")[0] != 0:
+            code, out = git(path, "rev-parse", "--git-dir")
+            if code != 0:
+                detail = f"git rev-parse --git-dir exited {code}: {out}"
+                if errors is None:
+                    raise MeasurementError(detail)
+                errors.append(error_row(path, detail))
+                seen.add(path)
                 continue
             seen.add(path)
             paths.append(path)
     return paths
 
 
-def upstream(wt: str) -> str | None:
-    code, out = git(wt, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-    return out if code == 0 and out else None
+def upstream(wt: str, branch: str) -> str | None:
+    if branch == "HEAD":
+        return None
+    code, out = git(
+        wt, "for-each-ref", "--format=%(upstream:short)", f"refs/heads/{branch}"
+    )
+    if code != 0:
+        raise MeasurementError(f"git upstream observation exited {code}: {out}")
+    return out or None
 
 
 def unpushed_ages(wt: str) -> list[int]:
-    """Age in seconds of every commit on HEAD that no remote ref contains."""
+    """Timestamp of every commit on HEAD that no remote ref contains."""
     code, out = git(wt, "rev-list", "HEAD", "--not", "--remotes", "--format=%ct")
     if code != 0:
-        return []
+        raise MeasurementError(f"git rev-list exited {code}: {out}")
     ages = []
     for line in out.splitlines():
         line = line.strip()
@@ -94,23 +128,44 @@ def unpushed_ages(wt: str) -> list[int]:
             continue
         try:
             ages.append(int(line))
-        except ValueError:
-            continue
+        except ValueError as exc:
+            raise MeasurementError(
+                "git rev-list returned a malformed timestamp"
+            ) from exc
+    if out.strip() and not ages:
+        raise MeasurementError("git rev-list returned no commit timestamps")
     return ages
 
 
 def measure(wt: str, now: int) -> dict | None:
     head_code, head = git(wt, "rev-parse", "--short", "HEAD")
     if head_code != 0:
-        # An initialised repo with no commit is not work that can be stranded.
-        return None
+        count_code, count = git(wt, "rev-list", "--all", "--count")
+        symbolic_code, symbolic = git(wt, "symbolic-ref", "--quiet", "HEAD")
+        if count_code == 0 and count == "0" and symbolic_code == 0 and symbolic:
+            # Zero commits plus a symbolic HEAD proves an unborn repository, rather
+            # than mistaking an unreadable or corrupt detached HEAD for no work.
+            return {
+                "worktree": wt,
+                "measurement_status": "MEASURED",
+                "branch": symbolic.removeprefix("refs/heads/"),
+                "upstream": "",
+                "head": "",
+                "unpushed_commits": 0,
+                "oldest_unpushed_age_s": 0,
+                "unborn": True,
+            }
+        raise MeasurementError(f"git HEAD observation exited {head_code}: {head}")
     branch_code, branch = git(wt, "rev-parse", "--abbrev-ref", "HEAD")
-    up = upstream(wt)
+    if branch_code != 0:
+        raise MeasurementError(f"git branch observation exited {branch_code}: {branch}")
+    up = upstream(wt, branch)
     ages = unpushed_ages(wt)
-    oldest = max(ages) if ages else 0
+    oldest = min(ages) if ages else 0
     return {
         "worktree": wt,
-        "branch": branch if branch_code == 0 else "HEAD",
+        "measurement_status": "MEASURED",
+        "branch": branch,
         "upstream": up or "",
         "head": head,
         "unpushed_commits": len(ages),
@@ -140,24 +195,38 @@ def main(argv: list[str] | None = None) -> int:
     roots = [a.path] if a.path else [a.root]
     rows: list[dict] = []
     for root in roots:
-        for wt in worktrees(os.path.abspath(root)):
+        discovery_errors: list[dict] = []
+        try:
+            found = worktrees(os.path.abspath(root), errors=discovery_errors)
+        except (OSError, MeasurementError) as exc:
+            rows.append(error_row(os.path.abspath(root), str(exc)))
+            continue
+        rows.extend(discovery_errors)
+        for wt in found:
             if not os.path.isdir(wt):
+                rows.append(
+                    error_row(wt, "discovered worktree directory is unavailable")
+                )
                 continue
-            row = measure(wt, now)
+            try:
+                row = measure(wt, now)
+            except MeasurementError as exc:
+                row = error_row(wt, str(exc))
             if row is not None:
                 rows.append(row)
 
     stranded = [
         r
         for r in rows
-        if r.get("oldest_unpushed_age_s", 0) > a.max_age
+        if not r.get("error")
+        and r.get("oldest_unpushed_age_s", 0) > a.max_age
         and r.get("unpushed_commits", 0) > 0
     ]
     errors = [r for r in rows if r.get("error")]
     payload = {
         "ok": not stranded and not errors,
         "threshold_s": a.max_age,
-        "scanned": len(rows),
+        "scanned": len({row["worktree"] for row in rows}),
         "stranded": stranded,
         "errors": errors,
     }
