@@ -1,4 +1,7 @@
-"""Voice to intent: an utterance that names a committed estate intent runs it through
+"""Voice to command proposal: exact reserved expressions name committed intents.
+
+Historical executor helpers below remain subject to the separate effect door.
+Previously an utterance that named a committed estate intent ran it through
 estate-execute. Deterministic (no LLM). None = not an intent; the brain answers.
 
 ARGUMENTS (2026-10-22, EPIC-IDP-090 S1). Until this file knew about arguments, `execute()` called
@@ -14,6 +17,7 @@ scalars, the name must be a committed intent, and the READ_ONLY/confirmation rul
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
 import subprocess
@@ -49,6 +53,7 @@ _CUES = {
     "cancelled": ("comet_spawn", "info"),
     # An utterance whose confirmation window closed: said out loud, never silence (2026-10-23).
     "expired": ("comet_spawn", "warn"),
+    "proposal": ("shield_flash", "info"),
 }
 _PENDING: dict[str, tuple[str, float, dict[str, str] | None]] = {}
 _PENDING_TASK: dict[str, str] = {}
@@ -368,25 +373,97 @@ def catalogue(directory: str | Path | None = None) -> list[dict]:
             "read_only": name in READ_ONLY,
             "args": intent_args(name, directory),
             "inputSchema": input_schema(name, directory),
+            "invocation": f"MERIDIAN :: 1 :: {name}",
+            "execution_authority": "separate-governed-admission",
         }
         for name in load_catalog(directory)
     ]
 
 
 def match(text: str, catalog: list[str]) -> str | None:
-    words = set(normalise(text).split())
-    best = None
-    best_key = None
+    proposal = compile_proposal(text, catalog)
+    return proposal["intent"] if proposal else None
+
+
+# Aliases are explicit, versioned semantic source. Never derive them by replacing
+# punctuation: ci.status and ci-status may be different committed capabilities.
+COMMAND_ALIASES_V1 = {
+    "ci status": "ci-status",
+    "ci errors": "ci.errors",
+    "git log": "git-log",
+    "cost today": "cost-today",
+    "router status": "router-status",
+}
+_COMMAND_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_WIRE_COMMAND = re.compile(r"(?i:MERIDIAN) :: 1 :: ([A-Za-z0-9][A-Za-z0-9._-]{0,63})")
+_SPOKEN_COMMAND = re.compile(
+    r"(?i:meridian command version one) ([a-zA-Z0-9]+(?: [a-zA-Z0-9]+)*)"
+)
+
+
+def _proposal_digest(body: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            body, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
+
+
+def compile_proposal(
+    text: str,
+    catalog: list[str],
+    *,
+    aliases: dict[str, str] | None = None,
+) -> dict | None:
+    """Recognise the whole reserved v1 expression. Return data, never authority.
+
+    Conversation, quotation, conditionals and generic confirmation have no command
+    meaning. Unknown versions and unsupported compositions fail closed. Catalog and
+    alias ambiguity is a configuration error; choosing a longest match hides it.
+    """
+    names: dict[str, str] = {}
     for name in catalog:
-        tokens = name_tokens(name)
-        if not tokens:
-            continue
-        if set(tokens) <= words:
-            key = (len(tokens), len(name))
-            if best_key is None or key > best_key:
-                best_key = key
-                best = name
-    return best
+        if not isinstance(name, str) or not _COMMAND_NAME.fullmatch(name):
+            raise ValueError("invalid command catalog name")
+        key = name.casefold()
+        if key in names:
+            raise ValueError(f"command catalog collision: {name}")
+        names[key] = name
+    resolved_aliases: dict[str, str] = {}
+    for alias, target in (aliases or {}).items():
+        if (
+            not isinstance(alias, str)
+            or not re.fullmatch(r"[a-zA-Z0-9]+(?: [a-zA-Z0-9]+)*", alias)
+            or not isinstance(target, str)
+            or target not in catalog
+        ):
+            raise ValueError("alias must name an exact committed command")
+        key = alias.casefold()
+        if key in resolved_aliases or (key in names and names[key] != target):
+            raise ValueError(f"command alias collision: {alias}")
+        resolved_aliases[key] = target
+    if not isinstance(text, str) or len(text) > 512:
+        return None
+    # Only outer horizontal whitespace is insignificant. A newline cannot hide
+    # another instruction in what the founder sees as a single invocation.
+    expression = text.strip(" \t")
+    wire = _WIRE_COMMAND.fullmatch(expression)
+    spoken = _SPOKEN_COMMAND.fullmatch(expression)
+    name = names.get(wire[1].casefold()) if wire else None
+    if name is None and spoken:
+        name = resolved_aliases.get(spoken[1].casefold())
+    if name is None:
+        return None
+    body = {
+        "schema": "meridian/command-proposal-v1",
+        "intent": name,
+        "args": {},
+        "catalog_sha256": _proposal_digest(
+            {"version": 1, "names": sorted(catalog), "aliases": resolved_aliases}
+        ),
+        "authority": None,
+    }
+    return {**body, "proposal_sha256": _proposal_digest(body)}
 
 
 def result(intent: str, status: str, text: str) -> dict:
@@ -758,101 +835,71 @@ def _audit(session_id, utterance, intent, status, rc, duration_ms, args=None) ->
 
 
 def handle(text: str, session_id: str, args: dict | None = None) -> dict | None:
-    """One utterance (or one deck command) to an intent result.
+    """Compile one reserved expression to a proposal for the governed gateway.
 
-    `args` is how a caller that is not speaking fills an intent's declared arguments -- the Face's
-    deck, or a controller. It never widens what may run: the name must still be a committed intent,
-    the intent must still declare each argument, and a non-read-only intent still waits for a
-    spoken yes, which is now read back with its arguments so the founder hears what they are
-    confirming.
+    Recognition is not admission. No voice turn, deck click, forwarded confirmation
+    or stale in-memory pending item can dispatch an effect from this function.
+    The current exact invocation is advertised by catalogue().
     """
-    norm = normalise(text)
-    now = time.monotonic()
     with _LOCK:
-        pend = _PENDING.pop(session_id, None)
-        pend_task = _PENDING_TASK.pop(session_id, "")
-    if pend and now - pend[1] > PENDING_TTL_S:
-        # A yes that arrives after the window is the founder answering something the estate has
-        # already forgotten. Falling through answered it with silence: measured 2026-10-23T07:47Z
-        # on the public path, an intent+args confirmation went unanswered for two minutes, then
-        # "yes" returned HTTP 204 and an empty body -- which reads as a broken microphone, not as
-        # an expiry. PENDING_TTL_S is 60 s, so this is easy to hit while speaking.
-        if norm in YES or norm in NO:
-            name = pend[0]
-            pend_args = pend[2] if len(pend) > 2 else None
-            _audit(session_id, text, name, "expired", None, 0, pend_args)
-            return result(
-                name,
-                "expired",
-                f"That confirmation expired before I heard you. Say {_spoken(name)} again and "
-                "I will ask once more.",
-            )
-        pend = None
-    if pend and now - pend[1] <= PENDING_TTL_S:
-        name = pend[0]
-        pend_args = pend[2] if len(pend) > 2 else None
-        if name == AGENT_JOB and norm in YES:
-            return _send_agent_job(session_id, text, pend_task)
-        if name == CONCIERGE and norm in YES:
-            return _send_concierge(session_id, text, pend_task)
-        if norm in YES:
-            status, msg, rc, dur = execute(name, pend_args, session_id=session_id)
-            _audit(session_id, text, name, status, rc, dur, pend_args)
-            return result(name, status, msg)
-        if norm in NO:
-            _audit(session_id, text, name, "cancelled", None, 0, pend_args)
-            return result(name, "cancelled", f"Cancelled {_spoken(name)}.")
-
-    url = laptop_url() if executor() is None else ""
-    with _LOCK:
-        remote_since = _REMOTE_PENDING.pop(session_id, None)
-    if url and remote_since is not None and now - remote_since <= PENDING_TTL_S:
-        if norm in YES or norm in NO:
-            return _on_laptop(url, text, session_id, "intent", now)
-    if url and remote_since is not None and (norm in YES or norm in NO):
-        # The laptop held the confirmation and has since dropped it; the pod still remembers asking.
+        _PENDING.pop(session_id, None)
+        _PENDING_TASK.pop(session_id, None)
+        _REMOTE_PENDING.pop(session_id, None)
+    if normalise(text) in YES:
         return result(
             "intent",
-            "expired",
-            "That confirmation expired before I heard you. Say the command again and I will ask "
-            "once more.",
+            "error",
+            "Confirmation alone grants no execution authority. Use the governed command proposal.",
         )
-
-    task = agent_job_task(text)
-    if task is not None:
-        return _agent_job(session_id, text, task, now)
-    task = concierge_task(text)
-    if task is not None:
-        return _concierge(session_id, text, task, now)
-
-    catalog = load_catalog()
-    name = match(text, catalog)
-    if name is None and args:
-        # a caller that brings the values may name an intent the spoken path cannot reach, because
-        # speech alone cannot supply a required argument. Still a committed name, never free words.
-        name = match(text, load_all())
-    if name is None:
+    if normalise(text) in NO:
+        return result("intent", "cancelled", "Cancelled the command proposal.")
+    catalog = load_all() if args else load_catalog()
+    aliases = {
+        key: value for key, value in COMMAND_ALIASES_V1.items() if value in catalog
+    }
+    try:
+        proposal = compile_proposal(text, catalog, aliases=aliases)
+    except ValueError as exc:
+        return result("intent", "error", str(exc))
+    if proposal is None:
         return None
-    if args:
-        declared = intent_args(name)
-        bad = sorted(k for k in args if k not in declared)
-        if bad:
-            _audit(session_id, text, name, "error", 2, 0, args)
-            return result(name, "error", f"{_spoken(name)} takes no {bad[0]}.")
-    if url:
-        return _on_laptop(url, text, session_id, name, now, args)
-
-    if name not in READ_ONLY:
-        with _LOCK:
-            _PENDING[session_id] = (name, now, args or None)
-        _audit(session_id, text, name, "pending_confirmation", None, 0, args)
-        with_what = ""
-        if args:
-            with_what = " with " + ", ".join(f"{k} {args[k]}" for k in sorted(args))
+    name = proposal["intent"]
+    if args is not None and not isinstance(args, dict):
+        return result(name, "error", "Command arguments must be an object.")
+    supplied = args or {}
+    declared = intent_args(name)
+    for key, value in supplied.items():
+        if key not in declared or arg_value(value) is None:
+            return result(
+                name, "error", "An argument is undeclared or is not a scalar."
+            )
+    missing = [
+        key
+        for key, spec in declared.items()
+        if "default" not in spec and key not in supplied
+    ]
+    if missing:
         return result(
-            name, "pending_confirmation", f"Run {name}{with_what}? Say yes to confirm."
+            name,
+            "error",
+            "Required command arguments are missing: " + ", ".join(sorted(missing)),
         )
-
-    status, msg, rc, dur = execute(name, args, session_id=session_id)
-    _audit(session_id, text, name, status, rc, dur, args)
-    return result(name, status, msg)
+    proposal["args"] = dict(supplied)
+    # Bind the actual loaded definition as well as the vocabulary. An unchanged
+    # name must not conceal changed operational meaning between agents.
+    proposal["intent_definition_sha256"] = _proposal_digest(intent_doc(name))
+    try:
+        proposal["proposal_sha256"] = _proposal_digest(
+            {k: v for k, v in proposal.items() if k != "proposal_sha256"}
+        )
+    except (ValueError, TypeError):
+        return result(name, "error", "Arguments must be finite JSON scalar values.")
+    _audit(session_id, text, name, "proposal", None, 0, supplied)
+    return {
+        **result(
+            name,
+            "proposal",
+            f"Proposed {name}. Execution requires separate governed admission.",
+        ),
+        "proposal": proposal,
+    }
