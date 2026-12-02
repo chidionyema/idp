@@ -38,7 +38,7 @@ def test_catalog_is_aliases_then_every_discovered_model():
 
 
 def test_projected_default_route_is_cloud_only():
-    assert rc.DEFAULT_ROUTER == "https://llm.mumchimp.com/v1"
+    assert rc.DEFAULT_ROUTER == "https://llm.meridianlabs.cloud/v1"
     assert rc.ROUTER.startswith("https://")
     assert rc.cloud_router_url(rc.DEFAULT_ROUTER) == rc.DEFAULT_ROUTER
     assert "127.0.0.1" not in rc.ROUTER
@@ -54,7 +54,7 @@ def test_explicit_remote_https_override_keeps_path():
     "url",
     [
         "",
-        "http://llm.mumchimp.com/v1",
+        "http://llm.meridianlabs.cloud/v1",
         "http://127.0.0.1:4000/v1",
         "https://localhost:4000/v1",
         "https://agent.localhost/v1",
@@ -75,12 +75,12 @@ def test_local_or_insecure_router_is_refused(url):
 def test_opencode_gets_every_model_and_keeps_its_other_settings(tmp_path):
     cfg = tmp_path / ".config/opencode/opencode.jsonc"
     cfg.parent.mkdir(parents=True)
-    cfg.write_text(json.dumps({"model": "litellm/deepseek", "theme": "x"}))
+    cfg.write_text(json.dumps({"model": "pennyd/deepseek", "theme": "x"}))
     assert rc.opencode(CATALOG, tmp_path) == "5 models"
     data = json.loads(cfg.read_text())
-    assert (data["model"], data["theme"]) == ("litellm/deepseek", "x")
-    assert list(data["provider"]["litellm"]["models"]) == EXPECTED
-    assert data["provider"]["litellm"]["options"]["baseURL"] == rc.ROUTER
+    assert (data["model"], data["theme"]) == ("pennyd/deepseek", "x")
+    assert list(data["provider"]["pennyd"]["models"]) == EXPECTED
+    assert data["provider"]["pennyd"]["options"]["baseURL"] == rc.ROUTER
 
 
 LISTED = """\
@@ -165,7 +165,7 @@ def test_pi_gets_an_estate_provider_and_keeps_others(tmp_path, monkeypatch):
     data = json.loads(cfg.read_text())
     assert data["providers"]["ollama"] == {"baseUrl": "x"}
     assert [m["id"] for m in data["providers"]["estate"]["models"]] == EXPECTED
-    assert data["providers"]["estate"]["apiKey"] == "$LITELLM_API_KEY"
+    assert data["providers"]["estate"]["apiKey"] == "$PENNYD_API_KEY"
 
 
 def test_pi_is_told_the_routers_working_window_not_its_own_default(
@@ -211,7 +211,11 @@ def test_a_config_with_comments_is_never_rewritten(tmp_path):
 
 
 def test_an_absent_harness_is_not_created(tmp_path):
-    assert rc.sync(CATALOG, tmp_path) == {"opencode": "absent", "pi": "absent"}
+    assert rc.sync(CATALOG, tmp_path) == {
+        "opencode": "absent",
+        "pi": "absent",
+        "dsh": "absent",
+    }
     assert list(tmp_path.iterdir()) == []
 
 
@@ -247,7 +251,7 @@ class _Plan(http.server.BaseHTTPRequestHandler):
 
 
 def test_a_plan_lane_lists_what_the_plan_answers_from_its_own_endpoint(monkeypatch):
-    """#5697: the menu is the plan's own listing less what the plan refuses -- never LiteLLM's
+    """#5697: the menu is the plan's own listing less what the plan refuses -- never a
     static list, which missed glm-5-turbo and named models the plan never served."""
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Plan)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -261,3 +265,62 @@ def test_a_plan_lane_lists_what_the_plan_answers_from_its_own_endpoint(monkeypat
         srv.shutdown()
     # flashx is refused by the plan; flaky's 500 is the endpoint's trouble, so it stays.
     assert got == {"zai": ["zai/glm-5-turbo", "zai/glm-5.3", "zai/glm-flaky"]}
+
+
+class _Pennyd(http.server.BaseHTTPRequestHandler):
+    """pennyd's GET /v1/models: ids already carry their provider prefix."""
+
+    def do_GET(self):
+        ids = ["deepseek/deepseek-v4-pro", "zai/glm-5.3", "zai/glm-5.3-flash"]
+        body = json.dumps({"data": [{"id": i} for i in ids]}).encode()
+        self.send_response(200 if self.headers["Authorization"] == "Bearer k" else 401)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def test_every_harness_shows_exactly_what_pennyds_models_endpoint_lists():
+    """One source: the router's own listing, grouped by provider, with no provider library."""
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Pennyd)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        got = rc.router_models("k", f"http://127.0.0.1:{srv.server_port}/v1")
+    finally:
+        srv.shutdown()
+    assert got == {
+        "deepseek": ["deepseek/deepseek-v4-pro"],
+        "zai": ["zai/glm-5.3", "zai/glm-5.3-flash"],
+    }
+
+
+def test_no_harness_provider_or_key_is_named_after_litellm():
+    """Falsifier: the estate has one router, pennyd. A `litellm` provider key, key variable or
+    import in the catalog writer is the stale name that made opencode list 111 models pennyd
+    does not serve."""
+    src = (ROOT / "platform/llm/router_catalog.py").read_text().lower()
+    assert "litellm" not in src
+    assert rc.KEY_ENV == "PENNYD_API_KEY"
+
+
+def test_dsh_lists_exactly_the_routers_models_at_the_catalogs_router(tmp_path):
+    cfg = tmp_path / ".dsh/profiles/web/cordis.patch.yml"
+    cfg.parent.mkdir(parents=True)
+    stale = {"providers": {"estate": {"models": [{"id": "stale"}]}}}
+    cfg.write_text(
+        json.dumps(
+            [
+                {"id": "llm-pi-ai", "config": stale},
+                {"id": "agent-default-model", "config": {"model": "keep"}},
+            ]
+        )
+    )
+    catalog = rc.build({}, {"zai": ["zai/glm-5.3"]}, "http://127.0.0.1:4200/v1")
+    assert rc.dsh(catalog, tmp_path) == "1 models"
+    rows = json.loads(cfg.read_text())
+    est = rows[0]["config"]["providers"]["estate"]
+    assert [m["id"] for m in est["models"]] == ["zai/glm-5.3"]
+    assert est["baseURL"] == "http://127.0.0.1:4200/v1"
+    assert rows[1]["config"]["model"] == "keep"

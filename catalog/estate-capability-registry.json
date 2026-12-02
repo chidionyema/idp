@@ -8983,6 +8983,7 @@
         "cap:layer/platform-llm-callbacks-pobr_gate",
         "cap:layer/platform-llm-callbacks-pobr_gate_wrapper",
         "cap:layer/platform-llm-efficiency_gateway",
+        "cap:layer/platform-llm-pennyd-deploy-local-configure_clients",
         "cap:layer/platform-submitqueue-jev_plan"
       ],
       "cost": {
@@ -19042,7 +19043,7 @@
       "id": "cap:layer/platform-llm-pennyd-deploy-local-configure_clients",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "Point local model clients at pennyd without changing their stored credentials.",
+      "summary": "Point every local harness at the pennyd on BASE_URL.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -19054,7 +19055,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-estate-continuity-util",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",

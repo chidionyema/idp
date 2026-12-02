@@ -1,11 +1,11 @@
 """Router catalog: every model the router serves, asked of the providers themselves, written into
 every installed harness so each harness's picker is exactly the router.
 
-bin/litellm-local starts this in the background next to the router; it never blocks the router.
+Run it as `python3 platform/llm/router_catalog.py`: the router is pennyd, and its own
+GET /v1/models is the one list every harness shows. It never blocks the router.
 
-  providers -> catalog   lanes.json names each derived provider and its key variables; each
-                         provider's own /models endpoint lists what it serves (LiteLLM's static
-                         list when the provider has no listing endpoint). A lane pinned to its own
+  router -> catalog      pennyd's GET /v1/models lists every model it serves, and nothing else
+                         is asked: no provider library, no static list. A lane pinned to its own
                          endpoint (lanes.json "bases", e.g. a subscription plan) is listed from
                          that endpoint, and a model stays only if it answers a one-token call:
                          Z.ai's plan /models lists glm-5.3-flashx, which the plan refuses (#5697).
@@ -27,7 +27,7 @@ from pathlib import Path
 
 # Project cloud routing into clients. The Mac never hosts inference or fallback.
 # An explicit override must also be a remote HTTPS endpoint (#8061).
-DEFAULT_ROUTER = "https://llm.mumchimp.com/v1"
+DEFAULT_ROUTER = "https://llm.meridianlabs.cloud/v1"
 
 
 def cloud_router_url(raw: str) -> str:
@@ -59,7 +59,7 @@ def cloud_router_url(raw: str) -> str:
 
 
 ROUTER = cloud_router_url(os.environ.get("ESTATE_ROUTER_URL") or DEFAULT_ROUTER)
-KEY_ENV = "LITELLM_API_KEY"  # the one key every harness presents to the router
+KEY_ENV = "PENNYD_API_KEY"  # the one key every harness presents to the router
 DISCOVER_TIMEOUT_S = 30
 
 
@@ -105,6 +105,14 @@ def listed(base: str, key: str) -> list[str]:
     return [m for m in ids if answers(base, key, m)]  # one at a time: never a burst
 
 
+def router_models(key: str, base: str | None = None) -> dict[str, list[str]]:
+    """provider -> "<provider>/<model>" ids, from pennyd's own GET /v1/models."""
+    out: dict[str, list[str]] = {}
+    for m in _http((base or ROUTER).rstrip("/") + "/models", key)["data"]:
+        out.setdefault(m["id"].split("/", 1)[0], []).append(m["id"])
+    return {p: sorted(ids) for p, ids in out.items()}
+
+
 def discover(
     providers: dict[str, list[str]], bases: dict[str, str] | None = None
 ) -> dict[str, list[str]]:
@@ -115,20 +123,7 @@ def discover(
         if p in bases:
             ids = listed(bases[p].rstrip("/"), os.environ.get(var, ""))
         else:
-            # LAZY (2026-10-29): litellm is imported here, not at the top of the function.
-            # A provider that answers its own listing needs no litellm at all, and the
-            # unconditional import made the catalogue unusable where litellm is not
-            # installed -- measured on the CI runner (idp candidate run 40876656109, job
-            # 123457294303): "ModuleNotFoundError: No module named 'litellm'" failed the
-            # test that proves a plan lane lists what the plan answers from its own
-            # endpoint. The import belongs to the one branch that calls litellm.
-            import litellm  # noqa: PLC0415 -- the branch that needs it, and only that one
-
-            ids = litellm.get_valid_models(
-                check_provider_endpoint=True,
-                custom_llm_provider=p,
-                api_key=os.environ.get(var),
-            )
+            ids = router_models(os.environ.get(KEY_ENV, "")).get(p, [])
         return p, sorted({m if m.startswith(p + "/") else f"{p}/{m}" for m in ids})
 
     out: dict[str, list[str]] = {}
@@ -174,10 +169,12 @@ def opencode(catalog: dict, home: Path) -> str:
     data = _load_json(path)
     if data is None:
         return f"skipped: {path} is not plain JSON"
-    prov = data.setdefault("provider", {}).setdefault("litellm", {})
+    prov = data.setdefault("provider", {}).setdefault("pennyd", {})
     prov.setdefault("npm", "@ai-sdk/openai-compatible")
-    prov.setdefault("name", "Estate Router")
-    prov.setdefault("options", {}).update(baseURL=ROUTER, apiKey="{env:%s}" % KEY_ENV)
+    prov.setdefault("name", "pennyd")
+    prov.setdefault("options", {}).update(
+        baseURL=catalog["router"], apiKey="{env:%s}" % KEY_ENV
+    )
     prov["models"] = {m: {"name": m} for m in all_models(catalog)}
     _write_json(path, data)
     return f"{len(prov['models'])} models"
@@ -190,7 +187,7 @@ def working_window() -> int:
     default (pi: 128000), compacts against that, and meets the router's refusal at a different
     size than it planned for."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import request_ceiling  # noqa: PLC0415 -- sibling module; importable without litellm
+    import request_ceiling  # noqa: PLC0415 -- sibling module; importable on its own
 
     return request_ceiling.MAX_INPUT_TOKENS
 
@@ -267,7 +264,7 @@ def pi(catalog: dict, home: Path) -> str:
     models = [{"id": m, "contextWindow": window} for m in all_models(catalog)]
     providers = data.setdefault("providers", {})
     providers["estate"] = {
-        "baseUrl": ROUTER,
+        "baseUrl": catalog["router"],
         "api": "openai-completions",
         "apiKey": "$" + KEY_ENV,
         "models": models,
@@ -301,13 +298,37 @@ def pi(catalog: dict, home: Path) -> str:
     return f"{len(models)} models, {capped} direct capped"
 
 
-ADAPTERS = {"opencode": opencode, "pi": pi}
+def dsh(catalog: dict, home: Path) -> str:
+    """dsh's web profile: the estate provider lists exactly the router's models."""
+    path = home / ".dsh" / "profiles" / "web" / "cordis.patch.yml"
+    if not path.is_file():
+        return "absent"
+    rows = _load_json(path)
+    if not isinstance(rows, list):
+        return f"skipped: {path} is not a JSON list"
+    window = working_window()
+    models = [
+        {"id": m, "name": m, "contextWindow": window} for m in all_models(catalog)
+    ]
+    for row in rows:
+        if row.get("id") == "llm-pi-ai":
+            provider = row.setdefault("config", {}).setdefault("providers", {})
+            est = provider.setdefault("estate", {})
+            est["baseURL"] = catalog["router"]
+            est["models"] = models
+    _write_json(path, rows)
+    return f"{len(models)} models"
 
 
-def build(lanes: dict, discovered: dict[str, list[str]]) -> dict:
+ADAPTERS = {"opencode": opencode, "pi": pi, "dsh": dsh}
+
+
+def build(
+    lanes: dict, discovered: dict[str, list[str]], router: str | None = None
+) -> dict:
     return {
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "router": ROUTER,
+        "router": router or ROUTER,
         "aliases": sorted(m for m in lanes.get("served", []) if "*" not in m),
         "models": discovered,
     }
@@ -323,11 +344,17 @@ def sync(catalog: dict, home: Path) -> dict[str, str]:
     return result
 
 
-def main(lanes_path: str) -> int:
-    lanes = json.loads(Path(lanes_path).read_text())
-    catalog = build(lanes, discover(lanes.get("providers", {}), lanes.get("bases", {})))
+def main(lanes_path: str | None = None) -> int:
+    lanes = json.loads(Path(lanes_path).read_text()) if lanes_path else {}
+    if lanes.get("providers"):
+        discovered = discover(lanes["providers"], lanes.get("bases", {}))
+    else:
+        discovered = router_models(os.environ.get(KEY_ENV, ""))
+    catalog = build(lanes, discovered)
     catalog["harnesses"] = sync(catalog, Path.home())
-    _write_json(Path(lanes_path).with_name("catalog.json"), catalog)
+    out = Path(lanes_path) if lanes_path else Path.home() / ".estate/pennyd/lanes.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(out.with_name("catalog.json"), catalog)
     n = sum(len(v) for v in catalog["models"].values())
     print(
         f"catalog {n} models from {len(catalog['models'])} providers; harnesses {catalog['harnesses']}"
@@ -336,4 +363,4 @@ def main(lanes_path: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else None))
