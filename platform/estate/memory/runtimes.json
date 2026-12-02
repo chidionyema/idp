@@ -34,6 +34,10 @@
         "arg": "plan"
       },
       {
+        "event": "PreToolUse",
+        "arg": "fresh"
+      },
+      {
         "event": "Stop",
         "arg": "stop"
       }
