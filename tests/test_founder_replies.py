@@ -33,6 +33,15 @@ class FakeEdge:
                 pass
 
             def do_GET(self):  # noqa: N802
+                if (
+                    self.path == "/health"
+                ):  # the readiness probe: the reply door is wired
+                    body = json.dumps({"ok": True, "replies": True}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 owner.seen.append((self.path, self.headers.get("authorization")))
                 after = int(self.path.split("after=")[1])
                 body = json.dumps(
