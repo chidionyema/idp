@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import { metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
 import { registryBlind, registryEvents } from "./registry-lib.mjs";
+import { proveCloudSession } from "./prove-cloud-session.mjs";
 
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
@@ -46,4 +47,21 @@ if (dry) process.exit(0);
 const { code, out, err } = await post({ base, token: process.env.LIVE_STATE_INGEST_TOKEN, events });
 for (const l of out) console.log(l);
 for (const l of err) console.error(l);
-process.exit(code);
+if (code !== 0) process.exit(code);
+
+// On the real Cloudflare Edge deployment, also prove live remote AgentSessionDO admission,
+// authenticated WSS event push, mid-flight session.steer, interrupt, and resume (#8705).
+if (base.startsWith("https://live.meridianlabs.cloud") && process.env.PROVE_CLOUD_SESSION !== "0") {
+  const proof = await proveCloudSession({ base, token: process.env.LIVE_STATE_INGEST_TOKEN });
+  if (!proof.ok) {
+    console.error(`FAIL    cloud-session  ${proof.error}`);
+    process.exit(proof.code ?? 1);
+  }
+  const s = proof.summary;
+  console.log(
+    `ok      cloud-session  ${s.base}/sessions/${s.session_id} status=${s.final_status} seq=${s.final_seq} ` +
+    `admit=${s.admit_ms}ms event_ws=${s.event_push_ms}ms steer_ws=${s.steer_push_ms}ms ` +
+    `steers=${s.steering_queue_len} frames=${s.ws_frames_received} sha256=${s.receipt_sha256.slice(0, 16)}`
+  );
+}
+process.exit(0);
