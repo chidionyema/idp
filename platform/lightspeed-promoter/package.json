@@ -1,0 +1,11 @@
+{
+  "name": "lightspeed-promoter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "LIGHTSPEED promoter: single-writer Durable Object, CAS ref advance via the Git Data API, canary branch only",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "probe": "node scripts/probe.mjs"
+  }
+}

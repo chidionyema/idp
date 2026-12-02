@@ -433,6 +433,16 @@
       "remedy": "cargo test --manifest-path crates/capability-admission/Cargo.toml --offline -- --nocapture; read PUSHBACK-RECEIPT; keep every decide_* free of Pressure",
       "status": "active",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-044",
+      "title": "The LIGHTSPEED promoter's falsifiers fail or do not run",
+      "symptom": "python3 tests/test_lightspeed_promoter_worker.py fails, or --optimus prints optimus.lightspeed.promoter_failing_falsifiers above 0",
+      "cause": "a change to platform/lightspeed-promoter broke the CAS ref advance, the exact-tree certificate or the single-use seal, or node on the runner cannot strip TypeScript types",
+      "falsifier": "tests/test_lightspeed_promoter_worker.py asserts at least 24 node falsifiers pass and none fail; a run that finds no *.test.ts refuses rather than passes",
+      "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
+      "status": "active",
+      "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
     }
   ]
 }
