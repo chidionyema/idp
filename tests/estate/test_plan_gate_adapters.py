@@ -491,6 +491,9 @@ def test_the_bridge_keeps_its_own_pointer_when_the_owner_already_wrote_one(
 def test_the_bridge_appends_the_plan_call_in_order(ledger, monkeypatch):
     bridge = _bridge(monkeypatch)
     instance = bridge.Bridge.__new__(bridge.Bridge)
+    # __new__ skips __init__, so every attribute handle() reads is set here; the opencode v2
+    # session flag joined __init__ later and this stub missed it (#8860).
+    instance.require_session_metadata = False
     instance.plan = None
     instance.session_id = "sess-bridge"
     instance.calls = []
@@ -569,6 +572,9 @@ def test_the_mcp_bridge_never_forwards_a_plan_tool_to_the_gateway(ledger, monkey
     """Plan tools are the bridge's own; the gateway has no such tool to call."""
     bridge = _bridge(monkeypatch)
     instance = bridge.Bridge.__new__(bridge.Bridge)
+    # __new__ skips __init__, so every attribute handle() reads is set here; the opencode v2
+    # session flag joined __init__ later and this stub missed it (#8860).
+    instance.require_session_metadata = False
     instance.plan = None
     instance.session_id = "sess-bridge"
     instance.calls = []
