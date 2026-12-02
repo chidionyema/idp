@@ -8,6 +8,16 @@
 # runs_on_ref names the crew item. tests/test_incident_crew516_every_schedule_names_where_it_runs.py
 # refuses a job without both, and a `cluster` job whose command names a Mac-only path.
 jobs:
+  ai.estate.founder-replies:
+    description: The founder's Telegram replies, delivered to the agent that asked and answered back (idp#8914). One bounded pass per minute; the resumed session runs detached.
+    runs_on: mac
+    runs_on_ref: chidionyema/idp#8914
+    command:
+    - python3
+    - $IDP/bin/estate-founder-replies
+    cron: '* * * * *'
+    skip_on_battery: false
+    timeout_s: 60
   # KARMA read-only observation through existing Chronos Dagster (not a new scheduler).
   ai.estate.karma-observe:
     description: KARMA observes CI execution and missing FLOW/QUAD-to-yield links; unverified is never settled.

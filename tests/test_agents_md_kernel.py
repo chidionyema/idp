@@ -26,6 +26,34 @@ def test_the_substrate_authority_is_line_one():
     assert first == "<!-- ESTATE_SUBSTRATE_AUTHORITY_START -->", first
 
 
+def test_the_infrastructure_strategy_names_where_things_run():
+    """Founder, 2026-11-30: every agent must load the infra strategy first, every session.
+
+    The lure this closes: a founder-named `127.0.0.1` URL led an agent to build a registry view as
+    a launchd job on the laptop, while `live.meridianlabs.cloud` was the declared home. Deleting
+    any clause below from the Turn-1 block fails here.
+    """
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    start, end = (
+        "<!-- ESTATE_SUBSTRATE_AUTHORITY_START -->",
+        "<!-- ESTATE_SUBSTRATE_AUTHORITY_END -->",
+    )
+    block = " ".join(text[text.index(start) : text.index(end)].split())
+    for clause in (
+        "No device is a home",
+        "`127.0.0.1` URL is a client or fallback",
+        "where they look, not where it runs",
+        "`llm.meridianlabs.cloud` router",
+        "`live.meridianlabs.cloud` live state",
+        "GitHub Actions (jobs that must run with the laptop off)",
+        "ARM k3s (ADR 0048, operational only once inventory and a real probe verify it)",
+        "A host is a home only while its probe answers 200",
+        "OKE is retired",
+        "Delivery is GitHub Actions and Greenlane only",
+    ):
+        assert clause in block, f"the infra strategy lost: {clause!r}"
+
+
 def test_every_route_resolves_and_every_law_file_is_routed():
     routes = _routes()
     assert routes, "AGENTS.md has no route table: the moved law is unreachable"

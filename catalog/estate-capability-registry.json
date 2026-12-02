@@ -4,9 +4,9 @@
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
   "counts": {
     "intent": 121,
-    "layer": 339,
+    "layer": 340,
     "service": 123,
-    "tool": 556,
+    "tool": 557,
     "workflow": 116
   },
   "records": [
@@ -13135,6 +13135,58 @@
       "rung": null,
       "writer": "repo",
       "path": "platform/estate/memory/focus.py",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-estate-memory-fresh",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "Hand a running session the lessons other agents recorded since its last tool call (idp#8860).",
+      "contract": {
+        "inputs": [
+          "--namespace",
+          "--session",
+          "--transcript"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/estate/memory/fresh.py",
       "depends_on": [],
       "metrics": [],
       "blind": [
@@ -31588,6 +31640,95 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/beast-dispatch",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "beast-dispatch -- Zero-Discretion Machine Pre-Dispatch Brain & Lease Authority.",
+      "contract": {
+        "inputs": [
+          "--accept",
+          "--allow-s4-reflex",
+          "--changed-file",
+          "--consult-digest",
+          "--consume-tool",
+          "--decision-id",
+          "--dependencies",
+          "--dry-run",
+          "--effect-class",
+          "--error-line",
+          "--eta-minutes",
+          "--failing-assertions",
+          "--falsifier-cmd",
+          "--file",
+          "--gate-name",
+          "--gate-refused",
+          "--goal",
+          "--heads",
+          "--help",
+          "--instruction-id",
+          "--invariant",
+          "--is-failure",
+          "--json",
+          "--limit"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/beast-dispatch",
+      "depends_on": [
+        {
+          "id": "cap:tool/estate-memory-enforce",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-auth",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-ci-guarded-paths",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-guarded-paths",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/bind-audit",
       "schema_version": 1,
       "kind": "tool",
@@ -35917,8 +36058,12 @@
       "summary": "The founder's Telegram replies, delivered to the agent that asked (idp#8914).",
       "contract": {
         "inputs": [
+          "--answer",
+          "--direct",
+          "--key",
           "--resume",
-          "--status"
+          "--status",
+          "--text"
         ],
         "outputs": [
           "stdout",
@@ -36489,6 +36634,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/beast-dispatch",
         "cap:tool/claim-open",
         "cap:tool/estate-memory-required",
         "cap:tool/estate-surface-map",
@@ -36598,6 +36744,10 @@
         },
         {
           "id": "cap:tool/estate-plan",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/start",
           "edge": "invokes"
         }
       ],
@@ -41290,6 +41440,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/beast-dispatch",
         "cap:tool/idp-auth-verify",
         "cap:tool/idp-ci-guarded-paths",
         "cap:tool/idp-guarded-paths",
@@ -43170,6 +43321,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/beast-dispatch",
         "cap:tool/idp-auth",
         "cap:tool/idp-guarded-paths",
         "cap:tool/pr-parity",
@@ -47645,6 +47797,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/beast-dispatch",
         "cap:tool/idp-ci-guarded-paths",
         "cap:tool/web_agent_bridge.py"
       ],
@@ -63020,6 +63173,7 @@
         "cap:tool/estate-face-avatar",
         "cap:tool/estate-local-maintenance",
         "cap:tool/estate-memory-enforce",
+        "cap:tool/estate-memory-install",
         "cap:tool/estate-memory-mcp",
         "cap:tool/estate-patch",
         "cap:tool/estate-read",

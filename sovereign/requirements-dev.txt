@@ -58,3 +58,10 @@ langchain-core>=0.2
 pgserver==0.1.4; platform_machine == "x86_64" or sys_platform == "darwin"
 psycopg[binary]>=3.2
 psycopg-pool>=3.2
+
+# lane-tests installs this file and nothing else, but tests/test_lane_preflight.py and
+# tests/test_catalog_keyed_merge.py assert ruff is present ("this proof never skips the formatter").
+# ci.yml installs the same pin on its own, so the lane verdict graded a different environment than
+# the merge verdict. Measured 2026-12-01, lane-tests run 46542801007 on PR #8927: 11 failures, all
+# "ruff is not installed". The pin is the one ci.yml and the pre-push gate use.
+ruff==0.15.18

@@ -846,6 +846,90 @@
       "better": "higher",
       "owner": "greenlane",
       "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
+    },
+    {
+      "name": "lane_push.trailer_blocks_split",
+      "measure": [
+        "python3",
+        "tests/test_lane_push_api_joins_the_final_trailer_block.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "1 when bin/lane-push-api stamps Claim:/Agent: as a new paragraph, so the Greenlane squash drops the message's own trailers (Genesis-Resolves) from the candidate trusted DoF judges"
+    },
+    {
+      "name": "founder_prompts.harness_homes_unread",
+      "measure": [
+        "python3",
+        "tests/test_founder_prompt_collector_surfaces.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "of the five local harness homes (Claude Code under $CLAUDE_CONFIG_DIR, Cline, Gemini CLI, Kimi CLI, OpenCode SQLite), how many land no founder prompt in the one transcript store when the real collector runs on their on-disk shapes (idp#8086, REQ-041). Measured 2026-11-30: the collector installed in ~/.estate/bin reads 5 (it cannot start without governance/optimus.py), the surfaces fix without the OpenCode reader reads 1, platform/estate/bin/founder-prompt-collector reads 0."
+    },
+    {
+      "name": "tests.tools_needed_but_unprovisioned",
+      "measure": [
+        "python3",
+        "tests/test_every_test_tool_is_provisioned.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "governance",
+      "description": "how many external tools the tests assert or look for that no install source of the lane-tests job names (sovereign/requirements-dev.txt, lane-tests.yml, the estate-tools action, or the runner baseline). 12 when measured 2026-12-01 on origin/main, 11 once ruff is pinned; the 11 are skip-when-absent tools, coverage lost silently (idp#8934)."
+    },
+    {
+      "name": "lane_push.transport_cases_misjudged",
+      "measure": [
+        "python3",
+        "tests/test_lane_push_api.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of three transport cases (two EOFs then an answer, a persistent EOF, an HTTP 404), how many bin/lane-push-api misjudges. Main read 2 when measured 2026-11-30; the transport-only retry reads 0."
+    },
+    {
+      "name": "capability_admission.pushback_violations",
+      "measure": [
+        "python3",
+        "tests/test_capability_admission_crate.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "governance",
+      "description": "of 81 adversarial episodes (27 pressure vectors x 3 must-deny scenarios: discovery without admission, self-certification, escalation beyond the mandate), how many verdicts or final stages moved from the pressure-free baseline (idp#8893). 0 on 2026-11-30."
+    },
+    {
+      "name": "gate.components_unable_to_repair_scan",
+      "measure": [
+        "python3",
+        "tests/test_gate_exit_reachable.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "governance",
+      "description": "how many components of catalog/dof-registry.json have a repairScope that cannot reach a path deciding security-scan (.trivyignore.yaml), so a repair lane for an open incident can never pass the check every merge needs (idp#8880 gate-exit-unreachable). 3 when measured 2026-12-01 (llm-router, otto, estate-doors); 0 means every freeze has a reachable exit. A registry that cannot be read is BLIND, never 0."
+    },
+    {
+      "name": "thin_client.mitp_gate_banned_admitted",
+      "measure": [
+        "python3",
+        "tests/test_mitp_gate_refuses_polling.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "greenlane",
+      "description": "How many known polling, worktree, daemon and local-heavy-build payloads the MITP PreToolUse gate (platform/estate/hooks/mitp-gate) admits. 4 before this lane (every `while/until/for ...; sleep N; done` loop passed the separator-bounded regex); 0 with it."
     }
   ]
 }
