@@ -49,17 +49,17 @@ test("proveCloudSession proves full admission, tool.call, mid-flight steer, inte
     if (u.pathname.endsWith("/steer")) {
       const body = JSON.parse(opts.body);
       seq++;
-      queueMicrotask(() => emit("message", { data: JSON.stringify({ type: "session.steer", event: { seq, payload: body } }) }));
+      queueMicrotask(() => emit("message", { data: JSON.stringify({ type: "session.event", event: { seq, kind: "session.steer", payload: body } }) }));
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
     if (u.pathname.endsWith("/interrupt")) {
       seq++;
-      queueMicrotask(() => emit("message", { data: JSON.stringify({ type: "session.interrupted", seq }) }));
+      queueMicrotask(() => emit("message", { data: JSON.stringify({ type: "session.event", event: { seq, kind: "session.interrupted", payload: { status: "INTERRUPTED" } } }) }));
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
     if (u.pathname.endsWith("/resume")) {
       seq++;
-      queueMicrotask(() => emit("message", { data: JSON.stringify({ type: "session.resumed", seq }) }));
+      queueMicrotask(() => emit("message", { data: JSON.stringify({ type: "session.event", event: { seq, kind: "session.resumed", payload: { status: "RUNNING" } } }) }));
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
     if (u.pathname === "/sessions/cloud-proof-test") {
