@@ -19042,7 +19042,7 @@
       "id": "cap:layer/platform-llm-pennyd-deploy-local-configure_clients",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "Point local model clients at pennyd without changing their stored credentials.",
+      "summary": "Point local model clients at Pennyd / Meridian Router Edge (#8373, #8196).",
       "contract": {
         "inputs": [],
         "outputs": [
