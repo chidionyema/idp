@@ -195,6 +195,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-control"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "meridian-greenlane"
 version = "1.0.0"
 dependencies = [
