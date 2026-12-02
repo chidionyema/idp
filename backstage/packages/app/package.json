@@ -56,7 +56,7 @@
     "kokoro-js": "patch:kokoro-js@npm%3A1.2.1#~/.yarn/patches/kokoro-js-npm-1.2.1-04fbbbeaff.patch",
     "react": "^18.0.2",
     "react-dom": "^18.0.2",
-    "react-router": "^6.30.2",
+    "react-router": "^7.18.5",
     "react-router-dom": "^6.30.2",
     "three": "0.158.0"
   },
