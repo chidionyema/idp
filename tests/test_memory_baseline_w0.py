@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[1]
 INVENTORY = REPO / "docs/specs/2026-11-15-one-estate-memory/baseline-inventory.json"
 OBSOLETE = REPO / "tests/fixtures/memory/baseline/obsolete-oke.json"
 
-DOOR_SHA256 = "009dcf808982bd6793ef89c293cbb12b9e3ac945c6c919cb4993b5beca007100"
+DOOR_SHA256 = "724d43cce463856bcb2e3fbfb4a032dd315110b0c697548818adb7d18bc01a45"
 
 
 class ObsoleteRoute(RuntimeError):

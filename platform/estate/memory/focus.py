@@ -110,11 +110,16 @@ def load_json(path: str) -> dict:
 
 
 def save_json(path: str, data: dict) -> None:
-    # a cache is an optimisation, never a dependency
-    with contextlib.suppress(Exception):
+    # a cache is an optimisation, never a dependency; atomic replace avoids empty files on full disk (#7397)
+    tmp = path + f".{os.getpid()}.tmp"
+    try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f)
+        os.replace(tmp, path)
+    except Exception:
+        with contextlib.suppress(Exception):
+            os.unlink(tmp)
 
 
 def resolve_tool(name: str) -> str:
@@ -309,13 +314,58 @@ def mark_stuck(rows: list, progress_fn=None, now: float = 0.0) -> list:
     return rows
 
 
-def live_focus(path: str = "", now: float = 0.0):
+def age_rows(rows: list, seconds: float) -> list:
+    """Register rows read `seconds` ago, aged to now (#7397)."""
+    seconds = max(0, int(seconds))
+    out = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        r = dict(r)
+        age = r.get("heartbeat_age_s")
+        age = None if age is None else int(age) + seconds
+        r["heartbeat_age_s"] = age
+        r["live"] = age is not None and age < LAPSE_S
+        r["stale_s"] = seconds
+        out.append(r)
+    return out
+
+
+def last_register(path: str = "", now: float = 0.0):
+    """Newest register on disk or in the memory snapshot, aged to now, or None (#7397)."""
+    now = now or time.time()
+    hit = load_json(path or focus_cache_path())
+    best = (hit.get("at", 0), hit.get("rows"))
+    with contextlib.suppress(Exception):
+        import snapshot  # noqa: PLC0415
+
+        snap = snapshot.read_local()
+        if snap and float(snap.get("focus_at") or 0) > best[0]:
+            best = (float(snap["focus_at"]), snap.get("focus"))
+    at, rows = best
+    if not isinstance(rows, list) or now - at >= LAPSE_S:
+        return None
+    return age_rows(rows, now - at)
+
+
+def live_focus(
+    path: str = "", now: float = 0.0, timeout: float = 0.0, fallback: bool = False
+):
     """The register as a list of rows, or None when the ledger could not be read (unknown)."""
     path = path or focus_cache_path()
     now = now or time.time()
     hit = load_json(path)
-    if _is_fresh(hit.get("at", 0), now, FOCUS_TTL_S) and isinstance(hit.get("rows"), list):
+    if _is_fresh(hit.get("at", 0), now, FOCUS_TTL_S) and isinstance(
+        hit.get("rows"), list
+    ):
         return hit["rows"]
+    rows = _read_ledger(path, now, timeout or FOCUS_TIMEOUT_S)
+    if rows is None and fallback:
+        return last_register(path, now)
+    return rows
+
+
+def _read_ledger(path: str, now: float, timeout: float):
     # A heartbeat is a comment, and a comment updates its issue: every live claim is on an issue
     # touched inside the lapse window. Asking only for those, newest first, keeps the answer
     # complete under the cap. Unfiltered, 130+ claimed issues came back in best-match order and
@@ -336,7 +386,7 @@ def live_focus(path: str = "", now: float = 0.0):
             "--json",
             "number,title,comments",
         ],
-        FOCUS_TIMEOUT_S,
+        timeout,
     )
     if out is None:
         return None
