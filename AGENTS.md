@@ -1,15 +1,15 @@
 <!-- ESTATE_SUBSTRATE_AUTHORITY_START -->
-## Current infrastructure authority
+## Infrastructure strategy (current authority)
 
-OKE is retired. The declared replacement is ARM k3s. A declared home is operational
-only after current inventory and a real service probe verify it. GitHub Actions and
-Greenlane handle delivery. Read this repository's agent instructions and the
-infrastructure decision before selecting an incident action. Historical runbooks,
-search matches, old incident labels, and stale catalog entries provide history only.
-Verify the target service, the current runtime, and the authorized action together.
-If they disagree, the current sources below decide: act on them.
-
-Current sources: IDP [infrastructure decision 0048](https://github.com/chidionyema/idp/blob/main/docs/decisions/0048-the-estate-runs-on-one-node-with-an-admission-list.md) and [recovery authority #7387](https://github.com/chidionyema/idp/issues/7387).
+No device is a home (founder, 2026-11-17 and 2026-11-30). A laptop process, launchd job or
+`127.0.0.1` URL is a client or fallback, never where an estate function lives; a laptop URL the
+founder names is where they look, not where it runs. Homes, in order: Cloudflare edge
+(`llm.meridianlabs.cloud` router, `live.meridianlabs.cloud` live state: new surfaces go here),
+GitHub Actions (jobs that must run with the laptop off), ARM k3s (ADR 0048, operational only
+once inventory and a real probe verify it). A host is a home only while its probe answers 200.
+OKE is retired. Delivery is GitHub Actions and Greenlane only. Sources, in idp: decisions 0048,
+2026-11-17 (no single device), 2026-11-28 (open infra) and issue #7387; they beat runbooks,
+search hits and old labels.
 <!-- ESTATE_SUBSTRATE_AUTHORITY_END -->
 
 # AGENTS.md — estate-wide. Every agent on this machine, and every product.
