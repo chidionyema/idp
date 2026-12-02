@@ -147,3 +147,51 @@ def test_catalog_advertises_only_current_invocations(monkeypatch):
     for row in vi.catalogue():
         assert row["invocation"] == f"MERIDIAN :: 1 :: {row['name']}"
         assert row["execution_authority"] == "separate-governed-admission"
+
+
+def test_programmatic_mutation_cannot_borrow_service_authority(monkeypatch, tmp_path):
+    intents = tmp_path / "intents"
+    intents.mkdir()
+    (intents / "flux-reconcile.yaml").write_text("name: flux-reconcile\nsteps: []\n")
+    monkeypatch.setattr(vi, "executor", lambda: "/trusted/estate-execute")
+    monkeypatch.setenv("BEAST_DECISION_ID", "ambient-service-lease")
+    with patch.object(vi.subprocess, "run") as run:
+        answer = vi.execute_programmatic("flux-reconcile", directory=intents)
+        assert answer["ok"] is False
+        assert answer["exit_code"] == 403
+        assert "AUTHORITY" in answer["stderr"]
+        run.assert_not_called()
+
+
+def test_direct_voice_executor_also_requires_bound_authority(monkeypatch, tmp_path):
+    (tmp_path / "flux-reconcile.yaml").write_text("name: flux-reconcile\nsteps: []\n")
+    monkeypatch.setattr(vi, "executor", lambda: "/trusted/estate-execute")
+    with patch.object(vi.subprocess, "run") as run:
+        status, text, code, _ = vi.execute("flux-reconcile", directory=tmp_path)
+        assert status == "error" and code == 403
+        assert "AUTHORITY" in text
+        run.assert_not_called()
+
+
+def test_agent_job_refuses_before_github_dispatch(monkeypatch):
+    from fleetview_backend import agent_jobs
+
+    with (
+        patch.object(agent_jobs, "_gh") as gh,
+        patch.object(agent_jobs, "_recent_runs"),
+    ):
+        with pytest.raises(agent_jobs.JobRefused, match="AUTHORITY"):
+            agent_jobs.submit("bounded test task", "pi")
+        gh.assert_not_called()
+
+
+def test_concierge_refuses_before_any_process_or_log_creation(monkeypatch, tmp_path):
+    from fleetview_backend import concierge_tasks
+
+    monkeypatch.setattr(concierge_tasks, "executor", lambda: "/trusted/estate-execute")
+    monkeypatch.setenv("FLEETVIEW_CONCIERGE_DIR", str(tmp_path / "not-created"))
+    with patch.object(concierge_tasks.subprocess, "Popen") as popen:
+        with pytest.raises(concierge_tasks.TaskRefused, match="AUTHORITY"):
+            concierge_tasks.start("observe isolated test target")
+        popen.assert_not_called()
+    assert not (tmp_path / "not-created").exists()
