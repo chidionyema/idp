@@ -62,3 +62,55 @@
 .mi-vision-detail small { display:block; color:#52636e; margin-top:18px; font:400 .72rem var(--mono); }
 @media(max-width:850px){ .mi-vision-grid { grid-template-columns:minmax(0,1fr); } .mi-hero .mi-hero-title {font-size:clamp(2.2rem,10vw,5.75rem);} }
 @media(max-width:620px){ .mi-hero .mi-hero-title {font-size:clamp(2rem,9.5vw,3.7rem);} .mi-vision-tabs { gap:6px; } .mi-vision-tab {font-size:.78rem;} }
+
+/* Editorial system v3: a bespoke scientific illustration and calm, consistent hierarchy. */
+:root { --mi-night:#0b1521; --mi-paper:#f7f6f1; --mi-brass:#e2bf7f; --mi-ink:#172a38; }
+.mi-header .logo-word { font-weight:650; letter-spacing:-.045em; }
+.mi-nav-link { font-size:14px; letter-spacing:0; color:#c3cbd2; }
+.mi-nav-cta,.mi-button { border-radius:3px; font-size:14px; min-height:50px; }
+.mi-editorial-hero { background:var(--mi-night); color:#f5f3ec; position:relative; overflow:hidden; }
+.mi-editorial-kicker,.mi-editorial-footer { display:flex; justify-content:space-between; gap:16px; color:#b0bfca; font:500 10px/1.6 var(--mono); letter-spacing:.12em; padding:22px 0; border-bottom:1px solid #b8c8d12b; }
+.mi-editorial-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.05fr); align-items:center; gap:clamp(28px,4vw,72px); padding:clamp(42px,5.6vw,82px) 0; }
+.mi-editorial-copy { min-width:0; }
+.mi-editorial-overline { color:var(--mi-brass); font:500 11px/1.6 var(--mono); letter-spacing:.14em; margin-bottom:26px; }
+.mi-editorial-copy h1 { font:500 clamp(3.1rem,6.7vw,7.2rem)/.99 var(--serif); color:#f5f3ec; letter-spacing:-.065em; margin:0; }
+.mi-editorial-copy h1 em { color:var(--mi-brass); font-weight:400; }
+.mi-editorial-intro { color:#c3ced8; font-size:clamp(1rem,1.3vw,1.18rem); line-height:1.75; max-width:49ch; margin-top:26px; }
+.mi-editorial-copy .mi-hero-actions { margin-top:30px; gap:10px; }
+.mi-editorial-copy .mi-button { gap:18px; }
+.mi-study { min-width:0; margin:0; padding:18px; background:linear-gradient(145deg,#182c3d,#0e1b29); border:1px solid #8ca3b34d; }
+.mi-study-head,.mi-study figcaption { display:flex; justify-content:space-between; gap:12px; color:#b9c6d0; font:400 10px/1.6 var(--mono); letter-spacing:.06em; }
+.mi-study-head { border-bottom:1px solid #9eb3c33b; padding-bottom:14px; }
+.mi-study-head span:first-child { color:var(--mi-brass); }
+.mi-study svg { display:block; width:100%; height:auto; }
+.mi-study-annotation { fill:#c1cbd1; font:10px var(--mono); letter-spacing:.12em; }
+.mi-study figcaption { border-top:1px solid #9eb3c33b; padding-top:12px; }
+.mi-editorial-footer { border-bottom:0; border-top:1px solid #b8c8d12b; }
+.mi-editorial-footer a { color:#f1e5ce; display:inline-flex; gap:12px; align-items:center; min-height:28px; }
+.mi-frontiers { color:var(--mi-ink); background:var(--mi-paper); border-bottom:1px solid #d5dad8; }
+.mi-frontiers-inner { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); gap:clamp(30px,7vw,110px); padding-block:clamp(42px,6vw,85px); }
+.mi-frontiers h2 { font:500 clamp(2rem,3.4vw,3.6rem)/1.08 var(--serif); letter-spacing:-.04em; margin:18px 0; }
+.mi-frontiers-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:center; column-gap:28px; }
+.mi-frontiers-links a { border-top:1px solid #cbd2d1; min-height:70px; display:grid; grid-template-columns:22px 1fr 14px; gap:8px; align-items:center; font-weight:600; font-size:15px; line-height:1.4; }
+.mi-frontiers-links a span { font:500 10px var(--mono); color:#6a736f; }
+.mi-frontiers-links a:hover { color:#85612e; }
+.mi-frontiers-links a:focus-visible { outline:2px solid #946d30; outline-offset:3px; }
+.mi-manifesto { background:#eeeae2; padding-block:clamp(62px,8vw,110px); }
+.mi-manifesto h2 { font:500 clamp(2.4rem,4.7vw,4.8rem)/1.1 var(--serif); letter-spacing:-.045em; }
+.mi-manifesto h2 em { color:#536675; font-style:italic; }
+.mi-section { padding-block:clamp(66px,8vw,110px); }
+.mi-service-card { min-height:275px; gap:26px; padding:clamp(22px,2.5vw,34px); border-color:#d9dedb; }
+.mi-service-card h3 { font-weight:650; font-size:clamp(1.4rem,2vw,2rem); }
+.mi-service-card p { font-size:15px; }
+.mi-lab-board { box-shadow:none; background:#142738; padding:clamp(20px,3vw,36px); }
+.mi-lab-programme { grid-template-columns:32px minmax(0,1fr); }
+.mi-lab-programme p { font-size:14px; }
+.mi-lab-board-foot span:last-child { font-size:10px; letter-spacing:.08em; }
+.mi-page-hero h1 { font-size:clamp(2.9rem,6.4vw,6.7rem); line-height:1.03; letter-spacing:-.055em; text-wrap:balance; }
+.mi-interior .mi-page-hero { background:linear-gradient(135deg,#0b1521,#172d3d); }
+.mi-venture { border-radius:3px; }
+.mi-close h2 { font-size:clamp(3.2rem,8vw,8.5rem); line-height:1; }
+.mi-footer-giant { font-size:clamp(4rem,14vw,15rem); letter-spacing:-.065em; line-height:.95; }
+@media(max-width:960px){ .mi-editorial-grid { grid-template-columns:1fr; gap:34px; } .mi-editorial-copy h1 { font-size:clamp(3.5rem,9vw,6.7rem); } .mi-study { width:100%; max-width:650px; } .mi-frontiers-inner { grid-template-columns:1fr; gap:28px; } }
+@media(max-width:620px){ .mi-editorial-kicker,.mi-editorial-footer { font-size:9px; letter-spacing:.04em; } .mi-editorial-kicker span:last-child { display:none; } .mi-editorial-grid { padding:36px 0; gap:28px; } .mi-editorial-copy h1 { font-size:clamp(2.8rem,10.5vw,4.2rem); } .mi-editorial-overline { font-size:10px; margin-bottom:18px; } .mi-editorial-intro { margin-top:20px; } .mi-study { padding:10px; } .mi-study-head,.mi-study figcaption { font-size:8px; letter-spacing:0; flex-wrap:wrap; } .mi-frontiers-links { grid-template-columns:1fr; } .mi-frontiers-links a { min-height:54px; } .mi-page-hero h1 { font-size:clamp(2.35rem,9vw,3.8rem); } }
+@media(prefers-reduced-motion:reduce){ .mi-editorial-hero *, .mi-frontiers * { animation:none!important; transition:none!important; } }
