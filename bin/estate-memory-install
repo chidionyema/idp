@@ -130,6 +130,7 @@ def home_files() -> list[str]:
         # estate-brief imports session_end since #8634; the copied brief died without it.
         f"{memory}/session_end.py",
         f"{memory}/plan.py",
+        f"{memory}/snapshot.py",
         f"{memory}/runtimes.json",
         *links,
         *tools,
@@ -343,8 +344,15 @@ def plan(name: str, rt: dict, root: Path) -> list[tuple[str, Path, object]]:
 def commits_behind_main() -> int:
     """How far this checkout is behind origin/main; 0 when git cannot say."""
     try:
-        out = subprocess.run(
-            ["git", "-C", str(HERE), "rev-list", "--count", "HEAD..origin/main"],
+        out = subprocess.run(  # noqa: S603
+            [
+                shutil.which("git") or "/usr/bin/git",
+                "-C",
+                str(HERE),
+                "rev-list",
+                "--count",
+                "HEAD..origin/main",
+            ],
             capture_output=True,
             text=True,
             timeout=10,

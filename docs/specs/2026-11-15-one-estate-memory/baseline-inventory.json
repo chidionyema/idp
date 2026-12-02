@@ -31,8 +31,8 @@
       "kind": "store-door",
       "path": "platform/estate/memory/door.py",
       "owner": "platform/estate/memory",
-      "sha256": "009dcf808982bd6793ef89c293cbb12b9e3ac945c6c919cb4993b5beca007100",
-      "bytes": 13172,
+      "sha256": "724d43cce463856bcb2e3fbfb4a032dd315110b0c697548818adb7d18bc01a45",
+      "bytes": 18699,
       "status": "present"
     },
     {
@@ -49,8 +49,8 @@
       "kind": "plan",
       "path": "platform/estate/memory/plan.py",
       "owner": "platform/estate/memory",
-      "sha256": "13e71d316b0bb0bc0b6ca750ae2cda96897e2799eab066b127e717c2921fe4da",
-      "bytes": 54642,
+      "sha256": "ee3d2e1dc27a277b1b659871c8abc565137735ddd4007c086cb77765758b402c",
+      "bytes": 59235,
       "status": "present"
     },
     {
@@ -95,10 +95,26 @@
     }
   ],
   "surfaces": [
-    {"class": "opencode", "route": "~/.config/opencode/plugin/estate-memory.js", "status": "present"},
-    {"class": "claude_code", "route": "~/.claude/settings.json SessionStart -> estate-session", "status": "present"},
-    {"class": "codex", "route": null, "status": "no memory injection found in this pass"},
-    {"class": "gemini_cli", "route": null, "status": "no memory injection found in this pass"}
+    {
+      "class": "opencode",
+      "route": "~/.config/opencode/plugin/estate-memory.js",
+      "status": "present"
+    },
+    {
+      "class": "claude_code",
+      "route": "~/.claude/settings.json SessionStart -> estate-session",
+      "status": "present"
+    },
+    {
+      "class": "codex",
+      "route": null,
+      "status": "no memory injection found in this pass"
+    },
+    {
+      "class": "gemini_cli",
+      "route": null,
+      "status": "no memory injection found in this pass"
+    }
   ],
   "unresolved": [
     {
