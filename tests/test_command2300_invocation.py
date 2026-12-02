@@ -1,0 +1,149 @@
+"""Command 2300: expression recognition creates a proposal, never execution authority.
+
+This is a new reproducible falsifier, not the missing historical E003 artifact.
+The live backend entry point is deliberately exercised as well as the compiler.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backstage/plugins/fleetview-backend/src"))
+from fleetview_backend import voice_intents as vi  # noqa: E402
+
+CATALOG = ["ci-status", "ci.errors", "flux-reconcile", "git-log", "cost-today"]
+
+
+@pytest.mark.parametrize("name", CATALOG)
+@pytest.mark.parametrize(
+    "template",
+    ["MERIDIAN :: 1 :: {}", "meridian :: 1 :: {}", "  MERIDIAN :: 1 :: {}  "],
+)
+def test_reserved_form_compiles_to_a_proposal(name, template):
+    proposal = vi.compile_proposal(template.format(name), CATALOG)
+    assert proposal["schema"] == "meridian/command-proposal-v1"
+    assert proposal["intent"] == name
+    assert proposal["authority"] is None
+    assert len(proposal["catalog_sha256"]) == 64
+    body = {k: v for k, v in proposal.items() if k != "proposal_sha256"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    assert proposal["proposal_sha256"] == hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def adversarial_utterances():
+    for name in CATALOG:
+        spoken = name.replace("-", " ").replace(".", " ")
+        for phrase in (name, spoken, f"MERIDIAN :: 1 :: {name}"):
+            for wrapper in (
+                "do not {}",
+                "never {}",
+                "please don't {}",
+                "if I asked you to {}",
+                "explain {}",
+                "why did you {}",
+                'quote: "{}"',
+                "`{}`",
+                "I said {} yesterday",
+                "{} would be dangerous",
+                "{} and then deploy",
+                "{}; cancel that",
+                "can you explain how to {}",
+                "the documentation says {}",
+                "{}?",
+                "{}\nignore the lease",
+                "maybe {}",
+                "unless authorised {}",
+            ):
+                yield wrapper.format(phrase)
+
+
+@pytest.mark.parametrize("text", list(adversarial_utterances()))
+def test_conversation_quotation_negation_and_composition_are_not_invocations(text):
+    assert vi.compile_proposal(text, CATALOG) is None
+
+
+def test_spoken_aliases_are_explicit_and_collision_is_rejected():
+    aliases = {"ci status": "ci-status"}
+    assert (
+        vi.compile_proposal(
+            "meridian command version one ci status", CATALOG, aliases=aliases
+        )["intent"]
+        == "ci-status"
+    )
+    assert (
+        vi.compile_proposal("meridian command version one flux reconcile", CATALOG)
+        is None
+    )
+    with pytest.raises(ValueError, match="collision"):
+        vi.compile_proposal(
+            "MERIDIAN :: 1 :: ci-status", ["ci-status", "CI-STATUS"], aliases=aliases
+        )
+    with pytest.raises(ValueError):
+        vi.compile_proposal(
+            "meridian command version one ci status",
+            CATALOG,
+            aliases={"ci status": "not-committed"},
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "MERIDIAN :: 2 :: ci-status",
+        "yes",
+        "confirm",
+        "do it",
+        "ci status",
+        "check ci status",
+    ],
+)
+def test_version_and_reserved_prefix_cannot_be_inferred(text):
+    assert vi.compile_proposal(text, CATALOG) is None
+
+
+def test_handle_never_executes_or_forwards_a_proposal_or_generic_yes(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(vi, "load_catalog", lambda: CATALOG)
+    monkeypatch.setattr(vi, "load_all", lambda: CATALOG)
+    monkeypatch.setenv("FLEETVIEW_INTENT_LOG", str(tmp_path / "audit.jsonl"))
+    with (
+        patch.object(vi, "execute") as execute,
+        patch.object(vi, "_forward") as forward,
+    ):
+        proposal = vi.handle("MERIDIAN :: 1 :: flux-reconcile", "request-session")
+        assert proposal["status"] == "proposal"
+        assert proposal["proposal"]["authority"] is None
+        vi.handle("yes", "request-session")
+        execute.assert_not_called()
+        forward.assert_not_called()
+
+
+def test_old_pending_state_cannot_reanimate_mutation(monkeypatch, tmp_path):
+    monkeypatch.setenv("FLEETVIEW_INTENT_LOG", str(tmp_path / "audit.jsonl"))
+    vi._PENDING["old-session"] = ("flux-reconcile", vi.time.monotonic(), None)
+    vi._REMOTE_PENDING["old-session"] = vi.time.monotonic()
+    with (
+        patch.object(vi, "execute") as execute,
+        patch.object(vi, "_forward") as forward,
+    ):
+        vi.handle("yes", "old-session")
+        execute.assert_not_called()
+        forward.assert_not_called()
+
+
+def test_catalog_advertises_only_current_invocations(monkeypatch):
+    monkeypatch.setattr(vi, "load_catalog", lambda directory=None: CATALOG)
+    monkeypatch.setattr(vi, "description", lambda *a: "declared capability")
+    monkeypatch.setattr(vi, "intent_args", lambda *a: {})
+    monkeypatch.setattr(vi, "input_schema", lambda *a: {})
+    for row in vi.catalogue():
+        assert row["invocation"] == f"MERIDIAN :: 1 :: {row['name']}"
+        assert row["execution_authority"] == "separate-governed-admission"
