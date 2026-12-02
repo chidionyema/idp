@@ -877,6 +877,23 @@
         "thin-client"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "one-persistent-fault-kills-the-queue",
+      "first_seen": "2026-12-01",
+      "instances": [
+        "greenlane tick() ran relane, observe, retire, judge, start, heartbeat and verify bare and saved only at the end; a persisted batch whose candidate tip was gone made checks() raise on every tick and ~94 lanes stood behind it (idp#8936, CLS-QUEUE-001)",
+        "the same shape existed for any lane whose heartbeat/report call always raised, and for any landed lane whose operational probe always raised"
+      ],
+      "gap": "no phase or subject of the Greenlane tick was isolated, so one exception recurring for one subject aborted every later phase and the state save, for every other lane",
+      "compensating_action": "Engine._guard runs each phase, and each lane or verifying entry inside it, behind a fault counter persisted in state.phase_faults; at FAULT_LIMIT identical faults the subject is quarantined (single-member batch: lane RED; multi-member batch: split in halves; verifying entry: recovery_required; observed head: parked) and the tick always reaches its save",
+      "falsifier": "tests/test_greenlane_one_persistent_fault_never_kills_the_queue.py (5 proofs): against greenlane/engine.py from main every one fails with the persistent RuntimeError or the missing phase_faults key; with the guard all pass and the next lane lands within 3*FAULT_LIMIT+6 ticks",
+      "owner": "claude-opus-f177f831",
+      "surfaces": [
+        "greenlane",
+        "queue"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

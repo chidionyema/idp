@@ -148,6 +148,10 @@ _JOB_URL = re.compile(r"https://github\.com/[^\s/]+/[^\s/]+/actions/runs/\d+/job
 _CLAIM = re.compile(r"^Claim:\s*(?:([\w.-]+/[\w.-]+))?#(\d+)\s*$", re.M)
 _AGENT = re.compile(r"^Agent:\s*(\S+)\s*$", re.M)
 VERDICT_MARK = "<!-- greenlane-verdict"
+# idp#8936: nats-py reads max_reconnect_attempts=0 as "retry forever", so with no bus on the
+# runner (a GitHub runner has none) _announce never returned and report() hung every caller.
+# The whole publish is bounded; a bus that does not answer in this long is a missing bus.
+ANNOUNCE_BUDGET_S = 5.0
 
 RED_CONCLUSIONS = {
     "failure",
@@ -1312,30 +1316,23 @@ class GitHubBackend:
 
     def push_candidate(self, batch_id: str, tip: str) -> None:
         # A force-push that leaves the ref at the sha it already had still emits a push
-        # event, with before == after -- and a content-identical rebase (main moved, the
-        # candidate rebased to the same tree under a new sha) is the same zero-delta
-        # push under a new sha. The verifier grades the push as `git diff <before>...HEAD`,
-        # sees an empty diff and refuses ("BLIND verifier: empty diff"), reding the
-        # required portal-app and ci contexts -- the green batch requeues, the next
-        # formation re-pushes the same content, forever. Measured 2026-10-17:
-        # queue/b2991 16:55Z before == HEAD == 08455b9b7; queue/b2993 17:11Z
-        # before=4e24a6cfd, tip moved to cd172ce55, portal-app+ci red on the empty-diff
-        # guard while every required check on the content was green. Skip when origin
-        # already sits at the tip, or at a different sha with the same tree: the runs
-        # already on that content stay the ones that judge it.
+        # event, with before == after, and the verifier grades `git diff <before>...HEAD`,
+        # sees an empty diff and refuses ("BLIND verifier: empty diff"). So skip only when
+        # origin already sits at exactly this tip.
+        #
+        # idp#8936: it used to skip also when origin sat at a DIFFERENT sha with the same tree
+        # (a content-identical rebase under a new sha). The engine records `tip` in the state,
+        # so the state then named a sha that was never pushed: checks(tip) answered 422 "No
+        # commit found for SHA" on every later tick and the queue stopped (2026-12-01, b6630:
+        # state tip 56e98c7b, origin queue/b6630 at effd503ca0ee, 95 lanes waiting). A tip the
+        # state names must exist at origin, so a different sha is replaced below, by
+        # delete-then-create, whose push event has before=zeros and so is graded against main.
         want = f"refs/heads/queue/{batch_id}"
         out = self.git("ls-remote", "-q", "origin", want)
         at = out.split()[0] if out.strip() else ""
         if at == tip:
             return
         if at:
-            try:
-                old_tree = self.git("rev-parse", f"{at}^{{tree}}").strip()
-                new_tree = self.git("rev-parse", f"{tip}^{{tree}}").strip()
-                if old_tree == new_tree:
-                    return
-            except Exception:  # noqa: S110 -- old sha not resolvable locally; fall through and push
-                pass
             # New content on a ref that already exists: the push event carries
             # before=<old candidate>, and the verifier grades
             # `git diff <before>...HEAD` -- the delta between two queue
@@ -1369,12 +1366,22 @@ class GitHubBackend:
         latest: dict[str, dict] = {}
         page_num = 1
         while True:
-            page = (
-                self.gh(
-                    f"commits/{tip}/check-runs?per_page=100&filter=latest&page={page_num}"
+            try:
+                page = (
+                    self.gh(
+                        f"commits/{tip}/check-runs?per_page=100&filter=latest&page={page_num}"
+                    )
+                    or {}
                 )
-                or {}
-            )
+            except RuntimeError as exc:
+                # 2026-12-01 (idp#8936): a candidate tip that was garbage-collected or whose ref
+                # was deleted answers 404 here. That is an unreadable candidate, not a verdict:
+                # raising a bare RuntimeError killed every later tick and no lane was judged.
+                if "No commit found for SHA" in str(exc):
+                    raise UnavailableLaneObject(
+                        f"candidate tip {tip[:12]} no longer exists"
+                    ) from exc
+                raise
             runs = page.get("check_runs", [])
             for r in runs:
                 name = r.get("name", "")
@@ -2969,7 +2976,7 @@ class GitHubBackend:
                 await nc.close()
 
         try:
-            asyncio.run(_pub())
+            asyncio.run(asyncio.wait_for(_pub(), ANNOUNCE_BUDGET_S))
         except Exception as e:  # a missing bus must not fail a landing
             print(
                 f"WARN    greenlane  verdict for {lane} not published: {type(e).__name__}",

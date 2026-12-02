@@ -61,6 +61,9 @@ HISTORY_KEEP = (
 BOT_LANE = "flux/image-updates"  # the platform's own image lane: written by the image controller
 
 
+FAULT_LIMIT = 3  # consecutive identical faults of one phase/subject before it is quarantined (idp#8936)
+
+
 class UnavailableLaneObject(RuntimeError):
     """Expected exact lane SHA unavailable to this runner; no merge conflict was proven."""
 
@@ -133,6 +136,9 @@ class State:
     )  # founder 2026-11-20: landed is not operational. lane -> {head, tip, batch, landed}: a
     # landed lane stays here until its ship contract is proven live, or fails with evidence.
     failure_epochs: dict[str, dict] = field(default_factory=dict)
+    phase_faults: dict[str, dict] = field(default_factory=dict)
+    # "phase:subject" -> {"fp": error fingerprint, "n": consecutive count}. One persistent
+    # exception for one subject used to kill every later tick before it saved (idp#8936).
 
     def dumps(self) -> str:
         d = asdict(self)
@@ -161,6 +167,10 @@ class State:
         st.landings = [dict(r) for r in d.get("landings") or []][-HISTORY_KEEP:]
         st.verifying = {str(k): dict(v) for k, v in (d.get("verifying") or {}).items()}
         st.failure_epochs = normalize_epochs(d.get("failure_epochs"))
+        st.phase_faults = {
+            str(k): {"fp": str(v.get("fp", "")), "n": int(v.get("n", 0))}
+            for k, v in (d.get("phase_faults") or {}).items()
+        }
         if d.get("batch"):
             b = d["batch"]
             st.batch = Batch(
@@ -279,6 +289,104 @@ class Engine:
                 return self.s
             self._judge_batch()
             return self.s
+        # idp#8936, the class: every phase below ran bare, so ONE persistent exception for ONE
+        # subject (a candidate tip gone, a lane whose API call always raises, a landed lane
+        # whose probe always raises) killed every later tick before it saved, and the queue
+        # died with it. Each phase now runs behind a guard that counts identical faults per
+        # subject and quarantines the subject at FAULT_LIMIT; the tick always reaches its save.
+        self._guard("relane", "*", self._relane_foreign)
+        self._guard("observe", "*", self._observe_lanes)
+        self._guard("retire", "*", self._retire_stale_lanes)
+        if self.s.batch is not None:
+            self._guard(
+                "judge",
+                self.s.batch.id,
+                self._judge_batch,
+                lambda fp: self._void_batch(
+                    "phase-fault", f"judge faulted {FAULT_LIMIT}x: {fp}"
+                ),
+            )
+        if self.s.batch is None:
+            self._guard("start", "*", self._start_batch)
+        self._guard("heartbeat", "*", self._heartbeat_lanes)
+        self._guard("verify", "*", self._verify_landed)
+        return self.s
+
+    def _fault(self, key: str, exc: BaseException) -> int:
+        """Count one more identical fault for `key`; a different error starts again at 1."""
+        fp = f"{type(exc).__name__}: {str(exc)[:200]}"
+        rec = self.s.phase_faults.get(key)
+        n = rec["n"] + 1 if rec and rec["fp"] == fp else 1
+        self.s.phase_faults[key] = {"fp": fp, "n": n}
+        self.log.append(f"fault {key} ({n}/{FAULT_LIMIT}): {fp}")
+        return n
+
+    def _clear_fault(self, key: str) -> None:
+        self.s.phase_faults.pop(key, None)
+
+    def _guard(self, phase, subject, fn, quarantine=None) -> bool:
+        """Run fn(); on an exception count it per (phase, subject), quarantine at FAULT_LIMIT.
+
+        Returns True when fn ran clean. A clean run clears the counter. Below the limit the
+        fault is logged and the tick carries on to the next phase and its save.
+        """
+        key = f"{phase}:{subject}"
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 -- the point of the guard
+            n = self._fault(key, exc)
+            if n >= FAULT_LIMIT:
+                fp = self.s.phase_faults[key]["fp"]
+                self.log.append(f"quarantine {key}: {fp}")
+                if quarantine is not None:
+                    quarantine(fp)
+                self._clear_fault(key)
+            return False
+        self._clear_fault(key)
+        return True
+
+    def _guard_each(self, phase, subject, fn, quarantine) -> bool:
+        """_guard for one subject inside a loop; a quarantine here is mandatory."""
+        return self._guard(phase, subject, fn, quarantine)
+
+    def _void_batch(self, outcome: str, why: str) -> None:
+        """A batch whose judging faults FAULT_LIMIT times is not retried as it stands.
+
+        One member: that lane is the cause, so it is quarantined and the queue moves on.
+        Several: the batch is split in halves (the bisection the queue already knows) so the
+        faulting lane is isolated in log2(n) cycles and the others still land.
+        """
+        b = self.s.batch
+        if b is None:
+            return
+        live = [
+            m[0]
+            for m in b.members
+            if m[0] in self.s.lanes and self.s.lanes[m[0]].head == m[1]
+        ]
+        self.log.append(f"batch {b.id}: voided ({why})")
+        self._record(b, outcome)
+        self.s.batch = None
+        if len(live) == 1:
+            self._quarantine_lane(live[0], why)
+            return
+        half = len(live) // 2
+        for group in (live[half:], live[:half]):
+            self._requeue(group)
+
+    def _quarantine_lane(self, name: str, why: str) -> None:
+        """Park one lane RED with the fault text; a new head re-arms it (I4: keep the branch)."""
+        lane = self.s.lanes.get(name)
+        if lane is None:
+            return
+        lane.status, lane.reason, lane.judged_on = RED, f"quarantined: {why}", ""
+        self.log.append(f"quarantined lane {name}: {why}")
+        try:
+            self.b.report(name, lane.head, RED, lane.reason)
+        except Exception as exc:  # noqa: BLE001 -- reporting must never undo the quarantine
+            self.log.append(f"quarantine report for {name} failed: {exc}")
+
+    def _relane_foreign(self) -> None:
         for pr in self.b.foreign_prs():
             self.b.relane(pr)
             self.log.append(
@@ -293,15 +401,6 @@ class Engine:
                 self.log.append(
                     f"closed adopted PR #{number}: its lane carries the work"
                 )
-        self._observe_lanes()
-        self._retire_stale_lanes()
-        if self.s.batch is not None:
-            self._judge_batch()
-        if self.s.batch is None:
-            self._start_batch()
-        self._heartbeat_lanes()
-        self._verify_landed()
-        return self.s
 
     VERIFY_DEADLINE_MIN = 180.0
 
@@ -319,7 +418,19 @@ class Engine:
             rec = self.s.verifying[name]
             # Both backend.now() and rec["landed"] are already in minutes.
             age = now - float(rec.get("landed", now))
-            verdict, evidence = verify(name, rec)
+            box: list = []
+            if not self._guard(
+                "verify",
+                name,
+                lambda name=name, rec=rec, box=box: box.append(verify(name, rec)),
+                lambda fp, rec=rec: rec.update(
+                    state="recovery_required",
+                    last=f"verify faulted {FAULT_LIMIT}x: {fp}",
+                    next_action="recover_via_authorised_executor",
+                ),
+            ):
+                continue
+            verdict, evidence = box[0]
             if verdict == "pending" and age < float(
                 rec.get("deadline_min", self.VERIFY_DEADLINE_MIN)
             ):
@@ -428,69 +539,83 @@ class Engine:
             seen[head] = self.b.now()
         return seen[head]
 
+    def _park_head(self, name: str, head: str, fp: str) -> None:
+        """A head whose admission always faults is parked; a different head is a new claim."""
+        self.s.retired[name] = head
+        self.s.lanes.pop(name, None)
+        self.log.append(
+            f"parked {name} {head[:12]}: observe faulted {FAULT_LIMIT}x: {fp}"
+        )
+
+    def _observe_head(self, name: str, head: str) -> None:
+        if self.s.retired.get(name) == head:
+            # Parked (idp#5953). This exact head was retired and the branch was kept; it is
+            # not ours to work until a NEW head appears, which is a new claim. Re-adding it
+            # here was the defect: `arrived` was reset to now and the RED reason overwritten
+            # with `queued`, so a retirement lasted one tick and the timer restarted forever.
+            return
+        if name in self.s.retired:
+            del self.s.retired[name]  # a different head is a new claim
+        lane = self.s.lanes.get(name)
+        if (
+            lane is not None
+            and lane.head == head
+            and lane.status == RED
+            and lane.reason.startswith(("trusted DoF [", "learned hold ["))
+            and lane.judged_on
+            and (
+                lane.judged_on != self.b.main()
+                or (
+                    lane.reason.startswith("trusted DoF [")
+                    and os.environ.get("GITHUB_EVENT_NAME") == "issues"
+                )
+            )
+        ):
+            # A changed main or incident issue event may invalidate DoF's
+            # proof. Re-evaluate in the normal admission path, never assume
+            # an issue change itself authorizes this lane. No re-push needed.
+            lane.status, lane.reason = PENDING, ""
+            lane.attempts = 0
+            lane.judged_on = ""
+        if lane is None or lane.head != head:
+            # idp#5819: publish the lane before the work. This tick shares the single
+            # `greenlane` concurrency slot with every completion on main, so it is usually
+            # cancelled inside its own work (measured 2026-10-12: 82 of the last 100 runs
+            # cancelled), and before this line a tick killed here left the handover with
+            # nothing at all on its head -- an agent could not tell a live lane from a lost
+            # one, and the backstop that should have covered it fires every 3-9 hours, not
+            # every five minutes (#5918). The batch that picks the lane up overwrites this
+            # with `testing in <batch> at <tip>`, so the line is replaced by the truth the
+            # moment there is a truth to replace it.
+            self.b.report(name, head, TESTING, "queued: the lane has not judged it yet")
+        if lane is None:
+            self.s.seq += 1
+            self.s.lanes[name] = Lane(
+                name, head, seq=self.s.seq, arrived=self._first_timed(name, head)
+            )
+        elif lane.head != head:
+            self.s.seq += 1
+            self.s.lanes[name] = Lane(
+                name, head, seq=self.s.seq, arrived=self._first_timed(name, head)
+            )  # a new head is a new claim
+        else:
+            # The lane is already here, so the arrival this engine has been carrying is the
+            # clock it has been given. Handing it over is what makes a state file written
+            # before `timed` existed safe from a wipe (idp#5953); a lane from before `arrived`
+            # existed (0.0) is migrated by _retire_stale_lanes, the one place that reads the
+            # clock, and is not timed here.
+            if lane.arrived:
+                self.s.timed.setdefault(name, {}).setdefault(head, lane.arrived)
+
     def _observe_lanes(self) -> None:
         heads = self.b.lanes()
         for name, head in heads.items():
-            if self.s.retired.get(name) == head:
-                # Parked (idp#5953). This exact head was retired and the branch was kept; it is
-                # not ours to work until a NEW head appears, which is a new claim. Re-adding it
-                # here was the defect: `arrived` was reset to now and the RED reason overwritten
-                # with `queued`, so a retirement lasted one tick and the timer restarted forever.
-                continue
-            if name in self.s.retired:
-                del self.s.retired[name]  # a different head is a new claim
-            lane = self.s.lanes.get(name)
-            if (
-                lane is not None
-                and lane.head == head
-                and lane.status == RED
-                and lane.reason.startswith(("trusted DoF [", "learned hold ["))
-                and lane.judged_on
-                and (
-                    lane.judged_on != self.b.main()
-                    or (
-                        lane.reason.startswith("trusted DoF [")
-                        and os.environ.get("GITHUB_EVENT_NAME") == "issues"
-                    )
-                )
-            ):
-                # A changed main or incident issue event may invalidate DoF's
-                # proof. Re-evaluate in the normal admission path, never assume
-                # an issue change itself authorizes this lane. No re-push needed.
-                lane.status, lane.reason = PENDING, ""
-                lane.attempts = 0
-                lane.judged_on = ""
-            if lane is None or lane.head != head:
-                # idp#5819: publish the lane before the work. This tick shares the single
-                # `greenlane` concurrency slot with every completion on main, so it is usually
-                # cancelled inside its own work (measured 2026-10-12: 82 of the last 100 runs
-                # cancelled), and before this line a tick killed here left the handover with
-                # nothing at all on its head -- an agent could not tell a live lane from a lost
-                # one, and the backstop that should have covered it fires every 3-9 hours, not
-                # every five minutes (#5918). The batch that picks the lane up overwrites this
-                # with `testing in <batch> at <tip>`, so the line is replaced by the truth the
-                # moment there is a truth to replace it.
-                self.b.report(
-                    name, head, TESTING, "queued: the lane has not judged it yet"
-                )
-            if lane is None:
-                self.s.seq += 1
-                self.s.lanes[name] = Lane(
-                    name, head, seq=self.s.seq, arrived=self._first_timed(name, head)
-                )
-            elif lane.head != head:
-                self.s.seq += 1
-                self.s.lanes[name] = Lane(
-                    name, head, seq=self.s.seq, arrived=self._first_timed(name, head)
-                )  # a new head is a new claim
-            else:
-                # The lane is already here, so the arrival this engine has been carrying is the
-                # clock it has been given. Handing it over is what makes a state file written
-                # before `timed` existed safe from a wipe (idp#5953); a lane from before `arrived`
-                # existed (0.0) is migrated by _retire_stale_lanes, the one place that reads the
-                # clock, and is not timed here.
-                if lane.arrived:
-                    self.s.timed.setdefault(name, {}).setdefault(head, lane.arrived)
+            self._guard(
+                "observe",
+                name,
+                lambda name=name, head=head: self._observe_head(name, head),
+                lambda fp, name=name, head=head: self._park_head(name, head, fp),
+            )
         for name in list(self.s.lanes):
             if name not in heads:
                 del self.s.lanes[name]  # branch gone: nothing to prove
@@ -613,13 +738,20 @@ class Engine:
         question is answered from state instead of asked again over the network.
         """
         now = self.b.now()
-        for lane in self.s.lanes.values():
+        for lane in list(self.s.lanes.values()):
             if self.final(lane):
                 continue
             if lane.stamped and now - lane.stamped < HEARTBEAT_EVERY_MIN:
                 continue
-            self.b.heartbeat(lane.name, lane.head)
-            lane.stamped = now
+            if self._guard(
+                "heartbeat",
+                lane.name,
+                lambda lane=lane: self.b.heartbeat(lane.name, lane.head),
+                lambda fp, lane=lane: self._quarantine_lane(
+                    lane.name, f"heartbeat faulted {FAULT_LIMIT}x: {fp}"
+                ),
+            ):
+                lane.stamped = now
 
     def _judge_batch(self) -> None:
         b = self.s.batch
@@ -646,7 +778,17 @@ class Engine:
             self._requeue([m[0] for m in live])
             self.s.batch = None
             return
-        verdict, reason = self.b.checks(b.tip)
+        try:
+            verdict, reason = self.b.checks(b.tip)
+        except UnavailableLaneObject as exc:
+            # idp#8936: the candidate itself is gone, so its verdict can never arrive and the
+            # persisted batch would raise on every tick. Void it like a member change: requeue
+            # the live lanes uncounted, clear the batch, and let the next batch be built.
+            self.log.append(f"batch {b.id}: candidate tip gone ({exc}); requeued")
+            self._record(b, "tip-gone")
+            self._requeue([m[0] for m in live])
+            self.s.batch = None
+            return
         outcome = "red"
         if verdict == "pending":
             if self.b.now() - b.started > self.timeout:
@@ -977,6 +1119,12 @@ class Engine:
 
     def _start_batch(self) -> None:
         base = self.b.main()
+        if self.s.batch is None:
+            # idp#8936: a lane left TESTING with no batch is stranded (only PENDING lanes are
+            # selected). Nothing is testing it, so it goes back to the line.
+            for stranded in self.s.lanes.values():
+                if stranded.status == TESTING:
+                    stranded.status, stranded.reason = PENDING, ""
         # Refresh stale lanes before testing: a lane judged against an older main tip
         # will fail the rebase check against the current main even though it could land
         # cleanly. Re-computing the effective HEAD fixes this.
@@ -1035,104 +1183,155 @@ class Engine:
             return
         tip, members = base, []
         for n in names:
-            lane = self.s.lanes[n]
-            # First: does this lane apply to MAIN? That is the only question CONFLICT may answer.
-            #
-            # This loop used to ask `rebase(lane.head, tip)` FIRST, with tip accumulating every
-            # batch-mate accepted before it, and brand the lane CONFLICT when that returned None.
-            # A lane that rebases perfectly onto main but overlaps a sibling in the SAME batch
-            # was therefore called "does not rebase onto {tip}" -- the batch-mate's sha, which no
-            # human or engine recognises as main -- and `judged_on` was set to `base`, so
-            # _observe_lanes believed it had been judged against main and would only retry when
-            # main moved. Parked, permanently, at REJUDGE_LIMIT=1. Measured on
-            # refs/greenlane/state 2026-10-05: 18 of 30 lanes sat exactly there, holding proven
-            # work main never received; the mic fix 51eca9766 was one of them and landed only
-            # after a hand rebase. The reason string read like staleness, which is why it was
-            # misdiagnosed as "main moved" for so long: by the time anyone read the sha, it was
-            # an ancestor of a later main.
-            #
-            # So the two questions are asked separately, and answered honestly:
-            #   rebase(head, base) is None -> the lane does not apply to main. CONFLICT, judged
-            #                                 against main, exactly as judged_on says.
-            #   rebase(head, tip)  is None -> it applies to main but not alongside the batch-mate
-            #                                 already ahead of it. That is a batch-order collision,
-            #                                 not a conflict with main: leave it PENDING so it gets
-            #                                 its own batch, and it lands on the next tick.
-            #
-            # The lane's NAME goes with the head, because the name carries the class: a
-            # generated flux/* lane is projected onto main from its image tags (idp#7140), and
-            # a lane whose history carries anything else would otherwise never apply at all.
-            try:
-                on_main = self.b.rebase(lane.head, base, n)
-            except UnavailableLaneObject as exc:
-                # Isolate incomplete runner state to this one lane, not all of Greenlane.
-                lane.reason = f"waiting for exact Git object: {exc}"
-                self.b.report(n, lane.head, TESTING, lane.reason)
-                self.log.append(f"deferred {n}: {exc}")
+            # idp#8936: one lane whose formation always faults (rebase, preflight, report) is
+            # isolated here; the others still form a batch and land.
+            box: list = []
+            if not self._guard(
+                "start",
+                n,
+                lambda n=n, tip=tip, box=box: box.append(
+                    self._prepare_member(n, base, tip)
+                ),
+                lambda fp, n=n: self._quarantine_lane(
+                    n, f"formation faulted {FAULT_LIMIT}x: {fp}"
+                ),
+            ):
                 continue
-            if on_main is None:
-                # Genuine conflict with main. Charge the retry HERE, where the grade actually
-                # failed, so the count is consecutive failures against successive mains and not
-                # merely the number of times main happened to move past the lane.
-                lane.rejudged += 1
-                lane.status, lane.reason = (
-                    CONFLICT,
-                    f"does not rebase onto main {base[:12]}",
-                )
-                lane.judged_on = base
-                self.b.report(n, lane.head, CONFLICT, lane.reason)
-                # counted, not recorded: no candidate ran, and a lane re-judged on every main
-                # move would fill the ring (167 of 200 records in a 500-lane simulation)
-                self.s.conflicts += 1
+            if box[0] is None:
                 continue
-            # Ferrari / #7738: the existing trusted-base DoF gate can prove this
-            # exact on-main candidate CANNOT pass before expensive CI begins.
-            # No model inference or untrusted candidate script decides admission.
-            # An unreadable preflight is UNKNOWN and goes through full CI.
-            preflight = getattr(self.b, "preflight", None)
-            if preflight is not None:
-                admitted, why = preflight(base, on_main)
-                if not admitted and why.startswith(FORMAT_REFUSAL):
-                    # Shift left: format-only is repaired here, not handed back to the author.
-                    # The pushed head re-arms the lane on the next tick.
-                    fixer = getattr(self.b, "format_fix", None)
-                    fixed = fixer(n, lane.head, base) if fixer is not None else ""
-                    if fixed:
-                        why = f"{why} -- Greenlane formatted it and pushed {fixed[:12]}"
-                if not admitted:
-                    lane.status, lane.reason = RED, why
-                    lane.judged_on = base
-                    self.b.report(n, lane.head, RED, why)
-                    self.log.append(f"preflight held {n} against {base[:12]}: {why}")
-                    continue
-            try:
-                new = self.b.rebase(lane.head, tip, n)
-            except UnavailableLaneObject as exc:
-                lane.reason = f"waiting for exact Git object: {exc}"
-                self.b.report(n, lane.head, TESTING, lane.reason)
-                self.log.append(f"deferred {n}: {exc}")
-                continue
-            if new is None:
-                # batch-order collision: main would take it, a batch-mate would not. Not a
-                # conflict -- it stays PENDING and is tried again, on its own if need be.
-                self.log.append(
-                    f"batch: {n} applies to main {base[:12]} but not after {tip[:12]}; "
-                    "deferring to its own batch"
-                )
-                continue
-            members.append((n, lane.head, new))
-            tip = new
+            members.append(box[0])
+            tip = box[0][2]
         if not members:
             return
-        self.s.candidates += 1
-        bid = f"b{self.s.candidates}"
+        self._guard(
+            "open",
+            ",".join(m[0] for m in members),
+            lambda: self._open_batch(base, tip, members, policy_receipt),
+            lambda fp, members=members: self._split_members(
+                [m[0] for m in members], fp
+            ),
+        )
+
+    def _open_batch(self, base, tip, members, policy_receipt) -> None:
+        """Publish the candidate, then the batch, then the reports (idp#8936).
+
+        The state is set before any report() is made, so a report that raises can never leave
+        lanes TESTING with no batch (only PENDING lanes are ever selected: they would be
+        stranded for good). push_candidate runs first and the counter moves only after it, so a
+        failed push leaves nothing behind.
+        """
+        bid = f"b{self.s.candidates + 1}"
         self.b.push_candidate(bid, tip)
-        for n, head, _ in members:
+        self.s.candidates += 1
+        for n, _head, _ in members:
             self.s.lanes[n].status = TESTING
             self.s.lanes[n].reason = f"testing in {bid}"
-            self.b.report(n, head, TESTING, f"testing in {bid} at {tip[:12]}")
         self.s.batch = Batch(bid, base, tip, members, self.b.now(), policy_receipt)
         self.log.append(
             f"batch {bid}: {len(members)} lane(s) on {base[:12]} -> candidate {tip[:12]} "
             f"policy={policy_receipt}"
         )
+        for n, head, _ in members:
+            try:
+                self.b.report(n, head, TESTING, f"testing in {bid} at {tip[:12]}")
+            except Exception as exc:  # noqa: BLE001 -- the batch is already real
+                self.log.append(f"report for {n} in {bid} failed: {exc}")
+
+    def _split_members(self, names: list[str], why: str) -> None:
+        """A batch that cannot be opened FAULT_LIMIT times is split so the culprit runs alone."""
+        if len(names) == 1:
+            self._quarantine_lane(names[0], f"batch open faulted {FAULT_LIMIT}x: {why}")
+            return
+        self.s.queued[0:0] = [[n] for n in names]
+        self.log.append(
+            f"batch of {','.join(names)} would not open; split into singletons"
+        )
+
+    def _prepare_member(self, n: str, base: str, tip: str):
+        """The per-lane formation work; returns (name, head, new tip) or None to skip it."""
+        lane = self.s.lanes[n]
+        # First: does this lane apply to MAIN? That is the only question CONFLICT may answer.
+        #
+        # This loop used to ask `rebase(lane.head, tip)` FIRST, with tip accumulating every
+        # batch-mate accepted before it, and brand the lane CONFLICT when that returned None.
+        # A lane that rebases perfectly onto main but overlaps a sibling in the SAME batch
+        # was therefore called "does not rebase onto {tip}" -- the batch-mate's sha, which no
+        # human or engine recognises as main -- and `judged_on` was set to `base`, so
+        # _observe_lanes believed it had been judged against main and would only retry when
+        # main moved. Parked, permanently, at REJUDGE_LIMIT=1. Measured on
+        # refs/greenlane/state 2026-10-05: 18 of 30 lanes sat exactly there, holding proven
+        # work main never received; the mic fix 51eca9766 was one of them and landed only
+        # after a hand rebase. The reason string read like staleness, which is why it was
+        # misdiagnosed as "main moved" for so long: by the time anyone read the sha, it was
+        # an ancestor of a later main.
+        #
+        # So the two questions are asked separately, and answered honestly:
+        #   rebase(head, base) is None -> the lane does not apply to main. CONFLICT, judged
+        #                                 against main, exactly as judged_on says.
+        #   rebase(head, tip)  is None -> it applies to main but not alongside the batch-mate
+        #                                 already ahead of it. That is a batch-order collision,
+        #                                 not a conflict with main: leave it PENDING so it gets
+        #                                 its own batch, and it lands on the next tick.
+        #
+        # The lane's NAME goes with the head, because the name carries the class: a
+        # generated flux/* lane is projected onto main from its image tags (idp#7140), and
+        # a lane whose history carries anything else would otherwise never apply at all.
+        try:
+            on_main = self.b.rebase(lane.head, base, n)
+        except UnavailableLaneObject as exc:
+            # Isolate incomplete runner state to this one lane, not all of Greenlane.
+            lane.reason = f"waiting for exact Git object: {exc}"
+            self.b.report(n, lane.head, TESTING, lane.reason)
+            self.log.append(f"deferred {n}: {exc}")
+            return None
+        if on_main is None:
+            # Genuine conflict with main. Charge the retry HERE, where the grade actually
+            # failed, so the count is consecutive failures against successive mains and not
+            # merely the number of times main happened to move past the lane.
+            lane.rejudged += 1
+            lane.status, lane.reason = (
+                CONFLICT,
+                f"does not rebase onto main {base[:12]}",
+            )
+            lane.judged_on = base
+            self.b.report(n, lane.head, CONFLICT, lane.reason)
+            # counted, not recorded: no candidate ran, and a lane re-judged on every main
+            # move would fill the ring (167 of 200 records in a 500-lane simulation)
+            self.s.conflicts += 1
+            return None
+        # Ferrari / #7738: the existing trusted-base DoF gate can prove this
+        # exact on-main candidate CANNOT pass before expensive CI begins.
+        # No model inference or untrusted candidate script decides admission.
+        # An unreadable preflight is UNKNOWN and goes through full CI.
+        preflight = getattr(self.b, "preflight", None)
+        if preflight is not None:
+            admitted, why = preflight(base, on_main)
+            if not admitted and why.startswith(FORMAT_REFUSAL):
+                # Shift left: format-only is repaired here, not handed back to the author.
+                # The pushed head re-arms the lane on the next tick.
+                fixer = getattr(self.b, "format_fix", None)
+                fixed = fixer(n, lane.head, base) if fixer is not None else ""
+                if fixed:
+                    why = f"{why} -- Greenlane formatted it and pushed {fixed[:12]}"
+            if not admitted:
+                lane.status, lane.reason = RED, why
+                lane.judged_on = base
+                self.b.report(n, lane.head, RED, why)
+                self.log.append(f"preflight held {n} against {base[:12]}: {why}")
+                return None
+        try:
+            new = self.b.rebase(lane.head, tip, n)
+        except UnavailableLaneObject as exc:
+            lane.reason = f"waiting for exact Git object: {exc}"
+            self.b.report(n, lane.head, TESTING, lane.reason)
+            self.log.append(f"deferred {n}: {exc}")
+            return None
+        if new is None:
+            # batch-order collision: main would take it, a batch-mate would not. Not a
+            # conflict -- it stays PENDING and is tried again, on its own if need be.
+            self.log.append(
+                f"batch: {n} applies to main {base[:12]} but not after {tip[:12]}; "
+                "deferring to its own batch"
+            )
+            return None
+        return (n, lane.head, new)
