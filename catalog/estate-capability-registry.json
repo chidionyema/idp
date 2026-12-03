@@ -13373,7 +13373,7 @@
       "id": "cap:layer/platform-estate-memory-door",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "The memory door, from any runtime: one manifest, one key lookup, one call (#6156).",
+      "summary": "The memory door, from any runtime: cloud-primary authority with honest local fallback (#6156, #8061).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -13387,7 +13387,15 @@
         "latency_class": "interactive",
         "depends_on": [
           {
+            "id": "cap:layer/platform-estate-memory-fresh",
+            "edge": "imports"
+          },
+          {
             "id": "cap:layer/platform-estate-memory-local_store",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
           },
           {
@@ -13498,9 +13506,11 @@
       "id": "cap:layer/platform-estate-memory-fresh",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "Hand a running session the lessons other agents recorded since its last tool call (idp#8860).",
+      "summary": "Real-time memory learning distribution with update tracking, apply-ACK, and NATS push (#8860, #8061).",
       "contract": {
         "inputs": [
+          "--ack",
+          "--evidence",
           "--namespace",
           "--session",
           "--transcript"
@@ -13515,6 +13525,10 @@
         "cost_class": "cheap",
         "latency_class": "interactive",
         "depends_on": [
+          {
+            "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
           {
             "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
@@ -13533,7 +13547,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:layer/platform-estate-memory-door"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -18731,6 +18747,8 @@
         "cap:layer/platform-estate-libexec-router-doctor",
         "cap:layer/platform-estate-libexec-telegram-agent-doctor",
         "cap:layer/platform-estate-libexec-voice-doctor",
+        "cap:layer/platform-estate-memory-door",
+        "cap:layer/platform-estate-memory-fresh",
         "cap:layer/platform-executor-fleetview_register",
         "cap:layer/platform-intent-observer",
         "cap:layer/platform-jit-broker-collector",
