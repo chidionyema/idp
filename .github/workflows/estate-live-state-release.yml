@@ -49,6 +49,7 @@ jobs:
           echo "read=$read_t" >> "$GITHUB_OUTPUT"; echo "ingest=$ingest_t" >> "$GITHUB_OUTPUT"
           echo "ok      tokens  derived read and ingest tokens (values not printed)"
       - name: Mint the ephemeral Workers token (R52 - one root, code mints the rest)
+        if: github.event_name != 'schedule'
         id: mint
         env:
           ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
@@ -58,6 +59,26 @@ jobs:
           set -euo pipefail
           API=https://api.cloudflare.com/client/v4
           cf() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
+          # Reap expired tokens and prior estate-live-state-release ephemeral tokens (safe under
+          # concurrency group estate-live-state-release) so Cloudflare's 50-token cap (12144)
+          # can never deadlock edge deploys.
+          reaped=0
+          for page in 1 2; do
+            list=$(cf "$ROOT" "$API/user/tokens?per_page=50&page=$page")
+            ids=$(jq -r --arg cur "$GITHUB_RUN_ID" '
+              (.result // [])[] |
+              select(
+                (.status == "expired") or
+                ((.name | startswith("estate-live-state-release ")) and ((.name | endswith(" " + $cur)) | not))
+              ) | .id' <<<"$list")
+            [ -n "$ids" ] || break
+            while IFS= read -r tid; do
+              [ -n "$tid" ] || continue
+              cf "$ROOT" -X DELETE "$API/user/tokens/$tid" >/dev/null || true
+              reaped=$((reaped + 1))
+            done <<<"$ids"
+          done
+          echo "ok      cloudflare  reaped $reaped expired/stale ephemeral token(s)"
           groups=$(cf "$ROOT" "$API/user/tokens/permission_groups")
           gid() { jq -r --arg n "$1" --arg s "$2" '.result[] | select(.name==$n and (.scopes|index($s))) | .id' <<<"$groups" | head -1; }
           WS=$(gid "Workers Scripts Write" com.cloudflare.api.account)
@@ -82,8 +103,10 @@ jobs:
                {effect:"allow", resources:{("com.cloudflare.api.account.zone."+$z):"*"}, permission_groups:[{id:$zr},{id:$wr}]}]}')
           out=$(cf "$ROOT" -X POST -d "$body" "$API/user/tokens")
           jq -e '.success' <<<"$out" >/dev/null || { echo "FAIL    cloudflare  Workers token mint refused:"; jq -c '.errors' <<<"$out"; exit 1; }
+          tid=$(jq -r .result.id <<<"$out")
           value=$(jq -r .result.value <<<"$out")
           echo "::add-mask::$value"
+          echo "id=$tid" >> "$GITHUB_OUTPUT"
           echo "token=$value" >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  Workers token minted (Scripts@account + ZoneRead/Routes@$ZONE_NAME), expires $expires"
 
@@ -102,6 +125,17 @@ jobs:
           ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA"
           printf '%s' "$READ_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_READ_TOKEN
           printf '%s' "$INGEST_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_INGEST_TOKEN
+      - name: Revoke ephemeral Workers token (prevent Cloudflare 50-token quota exhaustion)
+        if: always() && steps.mint.outputs.id != ''
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          API=https://api.cloudflare.com/client/v4
+          curl -sS -X DELETE -H "Authorization: Bearer $ROOT" "$API/user/tokens/${{ steps.mint.outputs.id }}" \
+            | jq -e '.success' >/dev/null \
+            && echo "ok      cloudflare  revoked ephemeral Workers token" \
+            || echo "WARN    cloudflare  ephemeral Workers token revocation returned non-success"
       - name: Sweep every Optimus metric into the live state (the first producer)
         env:
           LIVE_STATE_URL: https://live.meridianlabs.cloud
