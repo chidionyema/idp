@@ -38,7 +38,7 @@ export const PROBE_TARGETS = Object.freeze([
   {
     entity_id: "edge:mcp.meridianlabs.cloud",
     url: "https://mcp.meridianlabs.cloud/health",
-    expectStatus: [200, 503],
+    expectStatus: [200],
     capability_id: "cap:service/mcp-edge-front",
   },
   {
