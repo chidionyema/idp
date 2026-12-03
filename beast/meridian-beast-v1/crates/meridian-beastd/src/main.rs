@@ -3,13 +3,23 @@
 use ed25519_dalek::SigningKey;
 use meridian_beast_core::{
     thinking, BeastDeny, BeastEngine, BeastReflex, BeastSignal, BillingClass, DomainBulkhead,
-    DofLevel, LaneSlot, ProcessClass, SovereignMark,
+    DofLevel, LaneSlot, MerkleWal, ProcessClass, ResourceCapability, ResourceStatus, SovereignMark,
 };
 use serde_json::json;
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-fn serve_jsonl(mut beast: BeastEngine) -> ExitCode {
+fn serve_jsonl(mut beast: BeastEngine, wal_path: Option<PathBuf>) -> ExitCode {
+    if let Some(ref path) = wal_path {
+        match MerkleWal::load_jsonl(path) {
+            Ok(loaded) => beast.wal = loaded,
+            Err(err) => {
+                eprintln!("meridian-beastd: REFUSED_TAMPERED_WAL: {err}");
+                return ExitCode::from(3);
+            }
+        }
+    }
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -21,6 +31,7 @@ fn serve_jsonl(mut beast: BeastEngine) -> ExitCode {
         if trimmed.is_empty() {
             continue;
         }
+        let prev_len = beast.wal.len();
         let reflex = match serde_json::from_str::<serde_json::Value>(trimmed) {
             Ok(val) => {
                 let now_utc = val.get("now_utc").and_then(|v| v.as_u64());
@@ -50,6 +61,16 @@ fn serve_jsonl(mut beast: BeastEngine) -> ExitCode {
                 },
             },
         };
+        if let Some(ref path) = wal_path {
+            if beast.wal.len() > prev_len {
+                if let Some(entry) = beast.wal.last() {
+                    if let Err(err) = MerkleWal::append_entry_to_file(entry, path) {
+                        eprintln!("meridian-beastd: WAL_PERSIST_FAILED: {err}");
+                        return ExitCode::from(4);
+                    }
+                }
+            }
+        }
         let receipt = json!({
             "wal_seq": beast.wal.len() as u64,
             "wal_head": beast.wal.head_hash(),
@@ -114,9 +135,38 @@ fn main() -> ExitCode {
     );
 
     let mut beast = BeastEngine::new(vec![issuer_pk], vec![idp, prospector]);
+    beast.register_resource(ResourceCapability {
+        id: "router-edge".to_string(),
+        resource_class: "models".to_string(),
+        status: ResourceStatus::Operational,
+        mobilisable: true,
+        authority_scope: "ci-secrets:cloudflare-router".to_string(),
+        actuator: "https://llm.meridianlabs.cloud/v1/chat/completions".to_string(),
+    });
+    beast.register_resource(ResourceCapability {
+        id: "live-state-edge".to_string(),
+        resource_class: "infrastructure".to_string(),
+        status: ResourceStatus::Operational,
+        mobilisable: true,
+        authority_scope: "ci-secrets:live-state-write-token".to_string(),
+        actuator: "https://live.meridianlabs.cloud/event".to_string(),
+    });
+    beast.register_resource(ResourceCapability {
+        id: "opaque-web-sessions".to_string(),
+        resource_class: "web-agents".to_string(),
+        status: ResourceStatus::Uncontrollable,
+        mobilisable: false,
+        authority_scope: "REFUSED:no-authorised-control-interface".to_string(),
+        actuator: "none".to_string(),
+    });
 
-    if std::env::args().any(|a| a == "--serve-jsonl") {
-        return serve_jsonl(beast);
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--serve-jsonl") {
+        let wal_path = args
+            .windows(2)
+            .find(|w| w[0] == "--wal-path")
+            .map(|w| PathBuf::from(&w[1]));
+        return serve_jsonl(beast, wal_path);
     }
 
     // 1. Unmarked execution rejected immediately (No Mark, No Buy/Sell)
@@ -260,7 +310,26 @@ fn main() -> ExitCode {
         && beast.domains.get("idp-core").map(|d| d.settled_yield_count == 1).unwrap_or(false)
         && beast.wal.verify_full_chain().is_ok();
 
-    let ok = c1 && c2 && c3 && c4 && c5 && c6 && c7 && c8;
+    // 7. Universal resource mobilisation: operational dispatches actuator, opaque web session refused
+    let c9_ok = matches!(
+        beast.process_signal(1_010, BeastSignal::MobiliseResource {
+            domain_id: "idp-core".to_string(),
+            resource_id: "router-edge".to_string(),
+            instruction_id: "INS-MOB-1".to_string(),
+        }),
+        BeastReflex::ActuatorDispatched { .. }
+    );
+    let c9_refused = matches!(
+        beast.process_signal(1_011, BeastSignal::MobiliseResource {
+            domain_id: "idp-core".to_string(),
+            resource_id: "opaque-web-sessions".to_string(),
+            instruction_id: "INS-MOB-2".to_string(),
+        }),
+        BeastReflex::RejectedFailClosed { deny: BeastDeny::UncontrollableResource { .. }, .. }
+    );
+    let c9 = c9_ok && c9_refused && beast.wal.verify_full_chain().is_ok();
+
+    let ok = c1 && c2 && c3 && c4 && c5 && c6 && c7 && c8 && c9;
     println!("optimus.beast.sovereign_kernel_operational={}", if ok { 1 } else { 0 });
     if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
