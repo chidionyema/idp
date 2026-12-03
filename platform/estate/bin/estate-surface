@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+"""estate-surface -- the founder's one window, served from versioned source.
+
+v4: topology and the agent's-eye journey, on top of v3's meta-level truth.
+This surface renders the projections the estate actually emits:
+  - topology: the estate as a flow -- candidates, pending, testing, verifying,
+              landed, red, conflicts -- with blocked lanes bucketed by the
+              gate their reason points at (labeled inference).
+  - journey:  the delivery gauntlet through an agent's eyes -- declare,
+              claim, push, pickup, gates, land -- with each agent's real
+              position and the lanes holding them. Land is always UNKNOWN.
+  - agents:   who is inside the estate right now -- presence (LIVE/STALE/GONE)
+              off the heartbeat each agent stamps in its CLAIM line, keyed to
+              the estate's own 15-minute claim-lapse law. A RELEASE reads GONE.
+  - engine:   Greenlane depth -- seq, pending lanes with reasons, verifying
+              state buckets, batch-history outcomes.
+An older v1 feed still renders fully; the meta sections then say plainly that
+the feed carries no agents/engine projection rather than implying zero agents.
+Doctrine unchanged and enforced in the browser: UNKNOWN over green -- a
+missing, malformed, stale, or failed feed renders UNKNOWN with the reason
+named, never a fabricated green and never a cached success presented as live.
+
+Usage:
+  estate-surface [--port 8799] [--feed estate-pulse.json] [--max-age 180]
+
+Zero dependencies beyond Python 3.9+ stdlib. Pairs with estate-pulse, which
+writes the feed; this process never fetches anything itself.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SCHEMA = "estate-pulse.v2"
+ACCEPTED = ("estate-pulse.v1", "estate-pulse.v2")
+
+# The shell is one self-contained page: markup, styles and the live client.
+# __MAX_AGE__ is stamped from the CLI at serve time so the browser applies the
+# exact same verdict ladder the poller and the tests agree on.
+SHELL = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estate Observatory</title>
+<style>
+:root { color-scheme: dark; --bg:#07090c; --panel:#0d1117; --line:#1d232c; --ink:#d7dce2;
+  --dim:#7d8690; --faint:#4c545e; --live:#4ade80; --stale:#fbbf24; --unk:#9aa3ad;
+  --red:#f87171; --redbg:rgba(248,113,113,.08); }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink);
+  font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-variant-numeric: tabular-nums; }
+a { color:inherit; }
+header { position:sticky; top:0; z-index:5; background:rgba(7,9,12,.92); backdrop-filter:blur(6px);
+  display:flex; align-items:center; gap:14px; padding:12px 20px; border-bottom:1px solid var(--line); }
+h1 { font-size:13px; margin:0; letter-spacing:.18em; text-transform:uppercase; font-weight:600; }
+.sub { color:var(--faint); font-size:11px; letter-spacing:.06em; }
+.spacer { flex:1; }
+.clock { color:var(--dim); font-size:12px; }
+.pill { display:inline-flex; align-items:center; gap:7px; font-size:11px; font-weight:600;
+  letter-spacing:.12em; padding:4px 12px; border-radius:99px; border:1px solid var(--line); }
+.dot { width:8px; height:8px; border-radius:50%; background:currentColor; }
+.pill.LIVE { color:var(--live); border-color:rgba(74,222,128,.35); background:rgba(74,222,128,.07); }
+.pill.LIVE .dot { animation:pulse 2s infinite; }
+.pill.STALE { color:var(--stale); border-color:rgba(251,191,36,.35); background:rgba(251,191,36,.07); }
+.pill.UNKNOWN, .pill.GONE { color:var(--unk); border-color:#3a3f46; background:rgba(154,163,173,.06); }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.25} }
+main { padding:18px 20px 30px; max-width:1240px; margin:0 auto; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:8px; margin-bottom:16px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; position:relative; }
+.card .num { font-size:24px; font-weight:600; line-height:1.15; }
+.card .num.warn { color:var(--red); }
+.card .lbl { font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; margin-top:2px; }
+.card .delta { position:absolute; top:10px; right:11px; font-size:11px; color:var(--faint); }
+.card .delta.up { color:var(--red); } .card .delta.down { color:var(--live); }
+section { margin-bottom:18px; }
+h2 { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.12em;
+  border-bottom:1px solid var(--line); padding-bottom:6px; margin:0 0 8px; font-weight:500;
+  display:flex; justify-content:space-between; }
+h2 .n { color:var(--faint); }
+.table-wrap { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:12px; }
+th,td { text-align:left; padding:6px 9px; border-bottom:1px solid #141a21; vertical-align:top; }
+th { color:var(--faint); font-weight:500; text-transform:uppercase; font-size:10px; letter-spacing:.07em; }
+td.lane { color:var(--red); white-space:nowrap; }
+td.agent { color:var(--ink); white-space:nowrap; font-weight:600; }
+td.model { color:var(--dim); white-space:nowrap; }
+td.paths { color:var(--faint); overflow:hidden; text-overflow:ellipsis; max-width:380px; white-space:nowrap; }
+td.paths:hover { white-space:normal; }
+td.reason { color:var(--dim); overflow:hidden; text-overflow:ellipsis; max-width:520px; white-space:nowrap; }
+td.reason:hover { white-space:normal; }
+tbody tr:hover { background:var(--redbg); }
+.presence { display:inline-flex; align-items:center; gap:6px; font-size:10px; font-weight:600;
+  letter-spacing:.1em; padding:2px 9px; border-radius:99px; border:1px solid var(--line); white-space:nowrap; }
+.presence .dot { width:6px; height:6px; }
+.presence.LIVE { color:var(--live); border-color:rgba(74,222,128,.35); background:rgba(74,222,128,.07); }
+.presence.LIVE .dot { animation:pulse 2s infinite; }
+.presence.STALE { color:var(--stale); border-color:rgba(251,191,36,.35); background:rgba(251,191,36,.07); }
+.presence.GONE, .presence.UNKNOWN { color:var(--unk); border-color:#3a3f46; background:rgba(154,163,173,.06); }
+.bars { display:grid; gap:5px; }
+.bar-row { display:grid; grid-template-columns:minmax(120px,320px) 1fr 42px; gap:10px; align-items:center; font-size:11.5px; }
+.bar-row .name { color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bar-track { height:8px; background:#12171d; border-radius:4px; overflow:hidden; }
+.bar-fill { height:100%; background:linear-gradient(90deg,#31503a,#4ade80); border-radius:4px;
+  transition:width .5s ease; }
+.bar-fill.red { background:linear-gradient(90deg,#5a2b2b,#f87171); }
+.bar-row .val { text-align:right; color:var(--ink); }
+.strip { display:flex; flex-wrap:wrap; gap:6px 18px; padding:9px 12px; background:var(--panel);
+  border:1px solid var(--line); border-radius:8px; font-size:11px; color:var(--dim); margin-bottom:16px; }
+.strip b { color:var(--ink); font-weight:600; }
+.spark-wrap { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px; }
+.spark { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+.spark .lbl { font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; margin-bottom:4px;
+  display:flex; justify-content:space-between; }
+.spark canvas { width:100%; height:36px; display:block; }
+.unknown-box { border:1px dashed #3f454d; border-radius:10px; padding:52px 24px; text-align:center;
+  color:var(--unk); margin:34px auto; max-width:640px; }
+.unknown-box .big { font-size:26px; letter-spacing:.28em; margin-bottom:12px; font-weight:600; }
+.unknown-box .why { color:var(--dim); margin-bottom:14px; word-break:break-word; }
+.unknown-box .creed { color:var(--faint); font-size:12px; }
+.banner { border:1px solid rgba(251,191,36,.35); background:rgba(251,191,36,.06); color:var(--stale);
+  border-radius:8px; padding:9px 13px; font-size:12px; margin-bottom:16px; }
+.note { color:var(--faint); font-size:11.5px; padding:8px 2px; }
+.topo { display:flex; flex-wrap:wrap; align-items:stretch; gap:6px; margin-bottom:14px; }
+.tnode { background:var(--panel); border:1px solid var(--line); border-radius:8px;
+  padding:8px 12px; min-width:96px; text-align:center; }
+.tnode .num { font-size:18px; font-weight:600; }
+.tnode .lbl { font-size:9.5px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; }
+.tnode.hot { border-color:rgba(248,113,113,.45); }
+.tnode.hot .num { color:var(--red); }
+.tnode.warm { border-color:rgba(251,191,36,.4); }
+.tnode.warm .num { color:var(--stale); }
+.tnode.cool .num { color:var(--live); }
+.tarrow { align-self:center; color:var(--faint); font-size:14px; }
+.gate-row { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+.gate-chip { font-size:10.5px; padding:4px 10px; border-radius:99px; border:1px solid var(--line);
+  color:var(--dim); }
+.gate-chip.hot { color:var(--red); border-color:rgba(248,113,113,.45); background:rgba(248,113,113,.07); }
+.stepper { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; margin:8px 0 10px; }
+.step { border:1px solid var(--line); border-radius:8px; padding:7px 9px; font-size:10px;
+  text-transform:uppercase; letter-spacing:.08em; color:var(--faint); }
+.step .st { display:block; font-size:9px; margin-top:3px; letter-spacing:.05em; }
+.step.pass { color:var(--live); border-color:rgba(74,222,128,.35); }
+.step.fail { color:var(--red); border-color:rgba(248,113,113,.45); background:rgba(248,113,113,.06); }
+.step.wait { color:var(--stale); border-color:rgba(251,191,36,.35); }
+.step.unknown { color:var(--unk); border-style:dashed; }
+.jcard { background:var(--panel); border:1px solid var(--line); border-radius:8px;
+  padding:10px 12px; margin-bottom:10px; }
+.jhead { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.jhead .agent { font-weight:600; }
+.jhead .note { padding:0; }
+@media (max-width:560px){
+  .stepper { grid-template-columns:repeat(3,1fr); }
+}
+footer { padding:12px 20px; color:var(--faint); font-size:10.5px; border-top:1px solid var(--line);
+  display:flex; gap:8px 20px; flex-wrap:wrap; }
+@media (max-width:560px){
+  td.reason { max-width:140px; }
+  td.paths { max-width:150px; }
+  .bar-row { grid-template-columns:minmax(80px,140px) 1fr 34px; }
+  main { padding:12px 12px 22px; }
+}
+</style></head><body>
+<header>
+  <div><h1>Estate Observatory</h1><div class="sub">one truth &middot; unknown over green</div></div>
+  <div class="spacer"></div>
+  <span class="clock" id="clock">--:--:--</span>
+  <span class="pill UNKNOWN" id="pill"><span class="dot"></span><span id="pill-txt">BOOT</span></span>
+</header>
+<main id="app">
+  <div class="unknown-box"><div class="big">BOOTING</div>
+  <div class="why">first poll in flight&hellip;</div></div>
+</main>
+<footer>
+  <span>source <b id="f-src">--</b></span>
+  <span>seq <b id="f-seq">--</b></span>
+  <span>generated <b id="f-gen">--</b></span>
+  <span>poll <b id="f-poll">--</b></span>
+  <span>estate-surface v4 &middot; no data, no claim</span>
+</footer>
+<noscript><main><div class="unknown-box"><div class="big">UNKNOWN</div>
+<div class="why">JavaScript is disabled; the observatory cannot verify the feed, and unverified is UNKNOWN.</div>
+<div class="creed">The estate does not fabricate green.</div></div></main></noscript>
+<script>
+"use strict";
+const CFG = { feed: "/pulse.json", pollMs: 5000, maxAge: __MAX_AGE__ };
+const SCHEMAS = ["estate-pulse.v1", "estate-pulse.v2"];
+const hist = [];                 // ring buffer of samples for sparklines + deltas
+const HIST_MAX = 240;            // ~20 min at 5s
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "?").replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function verdictOf(payload, fetchErr, ageS) {
+  if (fetchErr)   return ["UNKNOWN", fetchErr];
+  if (!payload || SCHEMAS.indexOf(payload.schema) < 0)
+                  return ["UNKNOWN", "feed missing or unknown schema"];
+  if (payload.ok !== true)
+                  return ["UNKNOWN", payload.error || "feed producer reported failure"];
+  if (ageS == null || !isFinite(ageS))
+                  return ["UNKNOWN", "feed timestamp missing or malformed"];
+  if (ageS <= CFG.maxAge)     return ["LIVE", ""];
+  if (ageS <= 3 * CFG.maxAge) return ["STALE", "feed is " + Math.floor(ageS) + "s old (max " + CFG.maxAge + "s)"];
+  return ["UNKNOWN", "feed is " + Math.floor(ageS) + "s old -- beyond 3x max age; treating as absent"];
+}
+
+function ageOf(p) {
+  const t = Date.parse(p.generated_at || "");
+  return isNaN(t) ? null : (Date.now() - t) / 1000;
+}
+
+function fmtAge(sec) {
+  if (sec == null || !isFinite(sec)) return "--";
+  if (sec < 60) return Math.floor(sec) + "s";
+  if (sec < 3600) return Math.floor(sec / 60) + "m";
+  return Math.floor(sec / 3600) + "h" + Math.floor((sec % 3600) / 60) + "m";
+}
+
+function sample(p) {
+  const s = { t: Date.now(),
+    active: p.lanes?.active ?? null, pending: p.lanes?.by_status?.pending ?? 0,
+    red: p.lanes?.by_status?.red ?? 0, landed: p.counters?.landed ?? null };
+  hist.push(s); if (hist.length > HIST_MAX) hist.shift();
+  return s;
+}
+
+function delta(key, cur) {
+  if (hist.length < 2 || cur == null) return "";
+  const prev = hist[hist.length - 2][key];
+  if (prev == null) return "";
+  const d = cur - prev; if (!d) return "";
+  const cls = key === "landed" ? (d > 0 ? "down" : "up") : (d > 0 ? "up" : "down");
+  return `<span class="delta ${cls}">${d > 0 ? "&#9650;" : "&#9660;"}${Math.abs(d)}</span>`;
+}
+
+function spark(id, key, color) {
+  const c = $(id); if (!c) return;
+  const ctx = c.getContext("2d");
+  const W = c.width = c.offsetWidth * 2, H = c.height = 72;
+  ctx.clearRect(0, 0, W, H);
+  const pts = hist.map(h => h[key]).filter(v => v != null);
+  if (pts.length < 2) { ctx.fillStyle = "#4c545e"; ctx.font = "20px monospace";
+    ctx.fillText("gathering" + String.fromCharCode(0x2026), 8, H / 2 + 6); return; }
+  const min = Math.min(...pts), max = Math.max(...pts), span = (max - min) || 1;
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath();
+  pts.forEach((v, i) => {
+    const x = (i / (pts.length - 1)) * (W - 8) + 4;
+    const y = H - 6 - ((v - min) / span) * (H - 12);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.stroke();
+}
+
+function card(label, val, key, warn) {
+  return `<div class="card"><div class="num${warn ? " warn" : ""}">${esc(val ?? "?")}</div>` +
+         `<div class="lbl">${esc(label)}</div>${delta(key, typeof val === "number" ? val : null)}</div>`;
+}
+
+function renderAgents(p) {
+  const a = p.agents;
+  if (!a)  // v1 feed: no projection carried at all -- say so, never imply zero.
+    return `<section><h2>Agents</h2><div class="note">feed carries no agents projection (estate-pulse v1); ` +
+           `run the v2 poller for meta-level presence.</div></section>`;
+  if (a.available !== true)
+    return `<section><h2>Agents</h2><div class="note">agents projection unavailable: ${esc(a.reason || "no reason given")}</div></section>`;
+  const agents = a.agents || [];
+  const live = agents.filter(x => x.presence === "LIVE").length;
+  const rows = agents.map(x => {
+    const hb = x.presence === "GONE" && x.event === "RELEASE"
+      ? "released" : (x.heartbeat ? fmtAge(x.age_seconds) + " ago" : "--");
+    return `<tr><td class="agent">${esc(x.agent)}</td><td class="model">${esc(x.model || "--")}</td>` +
+      `<td><span class="presence ${esc(x.presence)}"><span class="dot"></span>${esc(x.presence)}</span></td>` +
+      `<td>${esc(hb)}</td>` +
+      `<td>${x.issue ? esc("#" + x.issue) : "--"}</td>` +
+      `<td class="paths" title="${esc((x.paths || []).join(", "))}">${esc((x.paths || []).join(", ") || "--")}</td></tr>`;
+  }).join("");
+  const note = a.malformed ? `<div class="note">${a.malformed} malformed claim line(s) skipped</div>` : "";
+  const body = agents.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Agent</th><th>Model</th><th>Presence</th>` +
+      `<th>Heartbeat</th><th>Issue</th><th>Claimed paths</th></tr></thead><tbody>${rows}</tbody></table></div>${note}`
+    : `<div class="note">no CLAIM/RELEASE lines on any recent issue -- no agent has announced itself.</div>`;
+  return `<section><h2>Agents <span class="n">${live} live / ${agents.length} seen</span></h2>${body}</section>`;
+}
+
+function renderEngine(p) {
+  const e = p.engine;
+  if (!e)  // v1 feed has no engine projection.
+    return "";
+  const vs = Object.entries(e.verifying_states || {});
+  const vsTxt = vs.length ? vs.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" &middot; ") : "none";
+  const bo = Object.entries(e.batch_outcomes || {});
+  const boTxt = bo.length ? bo.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" &middot; ") : "none";
+  const strip = `<div class="strip"><span>engine seq <b>${esc(e.seq ?? "?")}</b></span>` +
+    `<span>pending lanes <b>${esc(e.pending_total ?? 0)}</b></span>` +
+    `<span>verifying <b>${vsTxt}</b></span>` +
+    `<span>batch outcomes <b>${boTxt}</b></span></div>`;
+  const pend = e.pending || [];
+  const pendRows = pend.map(x =>
+    `<tr><td class="lane" style="color:var(--stale)">${esc(x.lane)}</td><td>${esc(x.head)}</td>` +
+    `<td>${esc(x.seq ?? "--")}</td><td class="reason" title="${esc(x.reason)}">${esc(x.reason || "--")}</td></tr>`).join("");
+  const pendSec = pend.length
+    ? `<section><h2>Pending lanes <span class="n">${e.pending_total ?? pend.length}</span></h2>` +
+      `<div class="table-wrap"><table><thead><tr><th>Lane</th><th>Head</th><th>Seq</th><th>Why pending</th></tr></thead>` +
+      `<tbody>${pendRows}</tbody></table></div></section>`
+    : "";
+  return strip + pendSec;
+}
+
+function renderTopology(p) {
+  const t = p.topology;
+  if (!t || !t.flow)  // older feed: no topology projection -- say so.
+    return `<section><h2>Topology</h2><div class="note">feed carries no topology projection; run the v2 poller.</div></section>`;
+  const f = t.flow, g = t.gates || {};
+  const node = (label, val, cls) =>
+    `<div class="tnode ${cls}"><div class="num">${esc(val ?? "--")}</div><div class="lbl">${esc(label)}</div></div>`;
+  const gates = ["claim-gate", "guarded-paths", "ci-success", "dof-genesis", "other"]
+    .map(k => `<span class="gate-chip ${g[k] ? "hot" : ""}" title="inferred from lane reason strings">${esc(k)} ${esc(g[k] || 0)}</span>`).join("");
+  return `<section><h2>Topology <span class="n">gate classes inferred from reasons</span></h2>` +
+    `<div class="topo">` +
+    node("candidates", f.candidates, "") + `<span class="tarrow">&rarr;</span>` +
+    node("pending", f.pending, f.pending ? "warm" : "") + `<span class="tarrow">&rarr;</span>` +
+    node("testing", f.testing, "") + `<span class="tarrow">&rarr;</span>` +
+    node("verifying", f.verifying, "") + `<span class="tarrow">&rarr;</span>` +
+    node("landed", f.landed, "cool") +
+    node("red", f.red, f.red ? "hot" : "") +
+    node("conflicts", f.conflicts, f.conflicts ? "hot" : "") +
+    `</div><div class="gate-row">${gates}</div></section>`;
+}
+
+function renderJourney(p) {
+  const j = p.journey;
+  if (!j)  // older feed: no journey projection at all.
+    return `<section><h2>Agent journey</h2><div class="note">feed carries no journey projection; run the v2 poller.</div></section>`;
+  if (j.available !== true)
+    return `<section><h2>Agent journey</h2><div class="note">journey unavailable: agents projection missing -- no agent positions can be drawn.</div></section>`;
+  const stages = j.stages || [];
+  const cards = (j.journeys || []).map(w => {
+    const steps = stages.map(s => {
+      const st = (w.stages && w.stages[s]) || { state: "unknown", note: "no data" };
+      return `<div class="step ${esc(st.state)}" title="${esc(st.note)}">${esc(s)}<span class="st">${esc(st.state)}</span></div>`;
+    }).join("");
+    const laneRows = (w.lanes || []).map(m =>
+      `<tr><td class="lane" style="color:${m.status === "red" ? "var(--red)" : "var(--stale)"}">${esc(m.lane)}</td>` +
+      `<td>${esc(m.status)}</td><td>${esc(m.gate || "--")}</td>` +
+      `<td class="reason" title="${esc(m.reason)}">${esc(m.reason || "--")}</td></tr>`).join("");
+    const laneTbl = w.lanes && w.lanes.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Lane</th><th>Status</th><th>Gate</th><th>Why</th></tr></thead>` +
+        `<tbody>${laneRows}</tbody></table></div>`
+      : "";
+    return `<div class="jcard"><div class="jhead"><span class="agent">${esc(w.agent)}</span>` +
+      `<span class="presence ${esc(w.presence)}"><span class="dot"></span>${esc(w.presence)}</span>` +
+      `${w.issue ? `<span class="note">#${esc(w.issue)}</span>` : ""}</div>` +
+      `<div class="stepper">${steps}</div>${laneTbl}</div>`;
+  }).join("");
+  const body = (j.journeys || []).length
+    ? cards
+    : `<div class="note">no agents seen -- nobody has announced themselves with a CLAIM line.</div>`;
+  return `<section><h2>Agent journey <span class="n">${esc(j.attribution || "")}</span></h2>${body}</section>`;
+}
+
+function renderLive(p, verdict, vreason, ageS) {
+  const lanes = p.lanes || {}, bs = lanes.by_status || {}, c = p.counters || {};
+  const s = sample(p);
+  const cards = [
+    ["Active lanes", lanes.active, "active", false],
+    ["Pending", bs.pending ?? 0, "pending", false],
+    ["Red", bs.red ?? 0, "red", (bs.red ?? 0) > 0],
+    ["Landed (cum.)", c.landed, "landed", false],
+    ["Verifying", c.verifying, null, false],
+    ["Conflicts", c.conflicts, null, (c.conflicts ?? 0) > 0],
+    ["Candidates", c.candidates, null, false],
+    ["Feed age", Math.floor(ageS) + "s", null, false],
+  ].map(([l, v, k, w]) => card(l, v, k, w)).join("");
+
+  const reds = lanes.red || [];
+  const redRows = reds.map(r =>
+    `<tr><td class="lane">${esc(r.lane)}</td><td>${esc(r.head)}</td>` +
+    `<td>${esc(r.attempts)}</td><td class="reason" title="${esc(r.reason)}">${esc(r.reason)}</td></tr>`).join("");
+  const redSec = reds.length
+    ? `<section><h2>Red lanes <span class="n">${reds.length}</span></h2><div class="table-wrap"><table>` +
+      `<thead><tr><th>Lane</th><th>Head</th><th>Att</th><th>Reason</th></tr></thead>` +
+      `<tbody>${redRows}</tbody></table></div></section>`
+    : `<section><h2>Red lanes</h2><div class="sub">none</div></section>`;
+
+  const reasons = Object.entries(p.top_pending_reasons || {});
+  const rmax = Math.max(1, ...reasons.map(([, v]) => v));
+  const bars = reasons.map(([k, v]) =>
+    `<div class="bar-row"><span class="name" title="${esc(k)}">${esc(k)}</span>` +
+    `<span class="bar-track"><span class="bar-fill red" style="width:${(v / rmax * 100).toFixed(1)}%"></span></span>` +
+    `<span class="val">${esc(v)}</span></div>`).join("");
+  const reasonSec = reasons.length
+    ? `<section><h2>Blockage classes <span class="n">${reasons.length}</span></h2><div class="bars">${bars}</div></section>` : "";
+
+  const sparkSec = `<section><h2>Pulse history <span class="n">${hist.length} samples</span></h2>
+    <div class="spark-wrap">
+      <div class="spark"><div class="lbl"><span>active</span><span>${esc(s.active ?? "?")}</span></div><canvas id="sp-a"></canvas></div>
+      <div class="spark"><div class="lbl"><span>red</span><span>${esc(s.red ?? "?")}</span></div><canvas id="sp-r"></canvas></div>
+      <div class="spark"><div class="lbl"><span>landed</span><span>${esc(s.landed ?? "?")}</span></div><canvas id="sp-l"></canvas></div>
+    </div></section>`;
+
+  const banner = verdict === "STALE"
+    ? `<div class="banner">STALE: ${esc(vreason)} -- last known values shown, do not act on them.</div>` : "";
+
+  $("app").innerHTML = banner +
+    `<div class="strip"><span>feed <b>${esc(p.generated_at)}</b></span>` +
+    `<span>age <b>${Math.floor(ageS)}s</b></span>` +
+    `<span>schema <b>${esc(p.schema)}</b></span>` +
+    `<span>next poll <b id="f-next">${CFG.pollMs / 1000}s</b></span></div>` +
+    renderTopology(p) + renderJourney(p) + renderAgents(p) + renderEngine(p) +
+    `<div class="grid">${cards}</div>` + sparkSec + redSec + reasonSec;
+
+  spark("sp-a", "active", "#4ade80");
+  spark("sp-r", "red", "#f87171");
+  spark("sp-l", "landed", "#7dd3fc");
+}
+
+function renderUnknown(reason) {
+  $("app").innerHTML =
+    `<div class="unknown-box"><div class="big">UNKNOWN</div>` +
+    `<div class="why">${esc(reason)}</div>` +
+    `<div class="creed">The estate does not fabricate green. Restore the feed (estate-pulse) ` +
+    `and this board returns to truth.</div></div>`;
+}
+
+let lastFooter = { src: "--", seq: "--", gen: "--" };
+function paint(payload, fetchErr) {
+  const age = payload ? ageOf(payload) : null;
+  const [v, why] = verdictOf(payload, fetchErr, age);
+  const pill = $("pill"); pill.className = "pill " + v; $("pill-txt").textContent = v;
+  if (v === "UNKNOWN") renderUnknown(why); else renderLive(payload, v, why, age ?? 0);
+  if (payload?.source) {
+    lastFooter = { src: payload.source.repo + " " + payload.source.ref,
+      seq: payload.source.seq ?? "--", gen: payload.generated_at || "--" };
+  }
+  $("f-src").textContent = lastFooter.src; $("f-seq").textContent = lastFooter.seq;
+  $("f-gen").textContent = lastFooter.gen; $("f-poll").textContent = (CFG.pollMs / 1000) + "s";
+}
+
+async function tick() {
+  try {
+    const r = await fetch(CFG.feed, { cache: "no-store" });
+    let p = null;
+    try { p = await r.json(); } catch { p = null; }
+    paint(p, r.ok ? null : "feed endpoint HTTP " + r.status);
+  } catch (e) { paint(null, "feed unreachable: " + (e && e.message ? e.message : e)); }
+}
+
+setInterval(() => { $("clock").textContent = new Date().toISOString().slice(11, 19) + "Z"; }, 1000);
+tick(); setInterval(tick, CFG.pollMs);
+</script>
+</body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    feed_path = "estate-pulse.json"
+    max_age = 180.0
+
+    def _send(self, code: int, body: bytes, ctype: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        # Every byte is a projection of a live feed; nothing may be cached.
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
+        route = self.path.split("?")[0]
+        if route == "/pulse.json":
+            try:
+                with open(self.feed_path, "rb") as f:
+                    data = f.read()
+                self._send(200, data, "application/json")
+            except OSError:
+                body = json.dumps(
+                    {"schema": SCHEMA, "ok": False, "error": "no feed"}
+                ).encode()
+                self._send(503, body, "application/json")
+            return
+        if route in ("/", "/index.html"):
+            body = SHELL.replace("__MAX_AGE__", repr(self.max_age)).encode()
+            self._send(200, body, "text/html; charset=utf-8")
+            return
+        self.send_error(404)
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        pass  # quiet by default; the feed is the log
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="estate-surface: founder's live estate window"
+    )
+    ap.add_argument("--port", type=int, default=8799)
+    ap.add_argument("--feed", default="estate-pulse.json")
+    ap.add_argument("--max-age", type=float, default=180.0)
+    args = ap.parse_args(argv)
+    Handler.feed_path = args.feed
+    Handler.max_age = args.max_age
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"estate-surface on http://127.0.0.1:{args.port}/ reading {args.feed}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

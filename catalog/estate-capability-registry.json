@@ -4,7 +4,7 @@
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
   "counts": {
     "intent": 121,
-    "layer": 340,
+    "layer": 355,
     "service": 123,
     "tool": 557,
     "workflow": 117
@@ -6320,7 +6320,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -6440,6 +6445,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -6507,6 +6516,10 @@
           {
             "id": "cap:layer/platform-consult_plane-search_twin",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -6558,7 +6571,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -6608,7 +6626,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -6792,6 +6815,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -6841,7 +6868,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -6892,7 +6924,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -7446,6 +7483,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -7504,6 +7545,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -7625,6 +7670,10 @@
           {
             "id": "cap:layer/platform-jit-broker-broker",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -7674,7 +7723,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -7755,6 +7809,10 @@
           },
           {
             "id": "cap:layer/platform-llm-spire-key-broker-server",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           },
           {
@@ -7935,6 +7993,10 @@
           {
             "id": "cap:layer/platform-estate-continuity-util",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -7987,6 +8049,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-estate-continuity-util",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -8099,6 +8165,10 @@
           {
             "id": "cap:layer/platform-estate-continuity-util",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -8153,6 +8223,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-estate-continuity-fields",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -8269,6 +8343,10 @@
           },
           {
             "id": "cap:layer/platform-estate-continuity-util",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -8812,6 +8890,10 @@
             "edge": "imports"
           },
           {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          },
+          {
             "id": "cap:layer/platform-nodesoftware-operator-controller-internal-controller-types",
             "edge": "imports"
           }
@@ -8834,7 +8916,8 @@
         "cap:layer/platform-ground-truth-src-ingress",
         "cap:layer/platform-ground-truth-src-mirror",
         "cap:layer/platform-ground-truth-src-reconciler",
-        "cap:layer/platform-ground-truth-src-role_chat"
+        "cap:layer/platform-ground-truth-src-role_chat",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle"
       ],
       "cost": {
         "estimate": null,
@@ -8889,6 +8972,10 @@
           {
             "id": "cap:layer/platform-estate-protocolkit-protocolkit-model",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -8941,7 +9028,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -9072,6 +9164,10 @@
           {
             "id": "cap:layer/platform-estate-db-backup-verify_source_schema",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -9123,7 +9219,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -9173,7 +9274,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -9229,7 +9335,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -9302,6 +9413,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -9357,7 +9472,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -9414,6 +9534,10 @@
           },
           {
             "id": "cap:layer/platform-ground-truth-src-types",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           },
           {
@@ -9489,6 +9613,10 @@
           },
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-ledger",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -9610,6 +9738,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-ledger",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -9716,7 +9848,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -9780,6 +9917,10 @@
           {
             "id": "cap:layer/platform-estate-governance-founder_intake",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -9837,6 +9978,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-ledger",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -9888,7 +10033,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10062,7 +10212,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10112,7 +10267,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10187,6 +10347,10 @@
           },
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-ledger",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -10553,7 +10717,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10655,7 +10824,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10705,7 +10879,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10756,7 +10935,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10807,7 +10991,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10857,7 +11046,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -10912,6 +11106,10 @@
           {
             "id": "cap:layer/platform-estate-libexec-symbol_slicer",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -10961,7 +11159,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -11015,6 +11218,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -11077,6 +11284,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -11138,6 +11349,10 @@
           },
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -11247,6 +11462,10 @@
           {
             "id": "cap:layer/platform-estate-continuity-util",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -11308,7 +11527,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -11358,7 +11582,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -11419,6 +11648,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -11472,7 +11705,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -11527,6 +11765,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-estate-libexec-forensic_replay",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -11592,6 +11834,10 @@
           {
             "id": "cap:layer/platform-estate-libexec-forensic_replay",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -11641,7 +11887,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -11705,7 +11956,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -11753,7 +12009,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -11834,6 +12095,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -11898,6 +12163,10 @@
           {
             "id": "cap:layer/platform-estate-continuity-util",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -11947,7 +12216,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12063,7 +12337,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12126,6 +12405,10 @@
           {
             "id": "cap:layer/platform-estate-continuity-util",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -12183,7 +12466,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12285,6 +12573,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -12339,7 +12631,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12437,7 +12734,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12489,7 +12791,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12614,7 +12921,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12720,6 +13032,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -12771,7 +13087,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12819,7 +13140,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12873,6 +13199,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -12939,7 +13269,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -12997,7 +13332,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -13048,6 +13388,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-estate-memory-local_store",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -13110,7 +13454,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -13165,7 +13514,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -13213,7 +13567,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -13279,6 +13638,10 @@
           },
           {
             "id": "cap:layer/platform-llm-spire-key-broker-server",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           },
           {
@@ -13364,7 +13727,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -13414,7 +13782,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -13465,6 +13838,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-estate-memory-handback",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -13521,7 +13898,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -13695,7 +14077,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -13835,6 +14222,10 @@
           },
           {
             "id": "cap:layer/platform-estate-protocolkit-protocolkit-registry",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -14154,6 +14545,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-eval-judge_drift",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -14551,6 +14946,10 @@
           },
           {
             "id": "cap:layer/platform-eval-red_team_payloads",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -15266,7 +15665,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -15327,6 +15731,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -15380,7 +15788,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -15428,7 +15841,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -15443,7 +15861,8 @@
         "window_s": 2592000
       },
       "consumers": [
-        "cap:layer/platform-executor-run"
+        "cap:layer/platform-executor-run",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle"
       ],
       "cost": {
         "estimate": null,
@@ -15489,6 +15908,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-executor-receipts",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-receipts",
             "edge": "imports"
           }
         ]
@@ -15545,7 +15968,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -15608,6 +16036,10 @@
           },
           {
             "id": "cap:layer/platform-ground-truth-src-types",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-store",
             "edge": "imports"
           },
           {
@@ -15883,6 +16315,10 @@
           {
             "id": "cap:layer/platform-ground-truth-src-store",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-store",
+            "edge": "imports"
           }
         ]
       },
@@ -15990,6 +16426,10 @@
           {
             "id": "cap:layer/platform-ground-truth-src-store",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-store",
+            "edge": "imports"
           }
         ]
       },
@@ -16050,6 +16490,10 @@
           },
           {
             "id": "cap:layer/platform-ground-truth-src-types",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-store",
             "edge": "imports"
           },
           {
@@ -16115,6 +16559,10 @@
           },
           {
             "id": "cap:layer/platform-ground-truth-src-store",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-store",
             "edge": "imports"
           }
         ]
@@ -16201,7 +16649,8 @@
         "cap:layer/platform-ground-truth-src-ingress",
         "cap:layer/platform-ground-truth-src-mirror",
         "cap:layer/platform-ground-truth-src-reconciler",
-        "cap:layer/platform-ground-truth-src-role_chat"
+        "cap:layer/platform-ground-truth-src-role_chat",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle"
       ],
       "cost": {
         "estimate": null,
@@ -16356,6 +16805,10 @@
           {
             "id": "cap:layer/platform-estate-continuity-util",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -16407,7 +16860,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -16468,6 +16926,10 @@
           },
           {
             "id": "cap:layer/platform-eval-judge_worker",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           },
           {
@@ -16533,6 +16995,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-estate-continuity-util",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -16600,6 +17066,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -16665,7 +17135,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -16722,6 +17197,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -16804,6 +17283,10 @@
             "edge": "imports"
           },
           {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          },
+          {
             "id": "cap:layer/platform-voice-gate-src-server",
             "edge": "imports"
           }
@@ -16867,6 +17350,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -16918,7 +17405,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -16966,7 +17458,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -17021,6 +17518,10 @@
           },
           {
             "id": "cap:layer/platform-estate-memory-focus",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -17119,7 +17620,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -17169,7 +17675,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -17220,6 +17731,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-llm-callbacks-pobr_gate_wrapper",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -17277,6 +17792,10 @@
           {
             "id": "cap:layer/platform-estate-continuity-util",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -17330,6 +17849,10 @@
           {
             "id": "cap:layer/platform-estate-continuity-util",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -17381,7 +17904,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -17429,7 +17957,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -17477,7 +18010,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -17532,6 +18070,10 @@
           },
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -17630,7 +18172,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -17678,7 +18225,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -18006,7 +18558,11 @@
         "window_s": 2592000
       },
       "consumers": [
-        "cap:layer/platform-llm-pennyd-crates-penny-core-src-router"
+        "cap:layer/platform-llm-pennyd-crates-penny-core-src-router",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-distill",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-evidence",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-revalidate"
       ],
       "cost": {
         "estimate": null,
@@ -18440,6 +18996,10 @@
           },
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-config",
             "edge": "imports"
           }
         ]
@@ -19054,7 +19614,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -19160,6 +19725,10 @@
           {
             "id": "cap:layer/platform-llm-lane_registry",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -19218,6 +19787,10 @@
           },
           {
             "id": "cap:layer/platform-llm-request_ceiling",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -19326,7 +19899,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -19377,6 +19955,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -19583,6 +20165,54 @@
       "mirrors": []
     },
     {
+      "id": "cap:layer/platform-meridian-core-engines-crates-meridian-control-src-lib",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! Engine 7: Whole-Estate Hierarchical Hybrid Control-Theory Engine (`meridian-control`).",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/meridian-control/src/lib.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:layer/platform-meridian-core-engines-crates-meridian-greenlane-src-lib",
       "schema_version": 1,
       "kind": "layer",
@@ -19764,6 +20394,929 @@
       "rung": null,
       "writer": "repo",
       "path": "platform/meridian-core-engines/crates/meridian-outbox-ingest/src/main.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-config",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! Daemon configuration: env-driven, fail-closed, every value provenance-stamped.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-llm-pennyd-crates-penny-core-src-router",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-distill",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-evidence",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-revalidate"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/config.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! The sleep-cycle orchestrator.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-estate-continuity-store",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-executor-receipts",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-ground-truth-src-store",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-config",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-config",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-distill",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-evidence",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-host",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-quality",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-receipts",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-revalidate",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-store",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/cycle.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-distill",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! The dream pass (G4/G6): episodic -> semantic distillation.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-config",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-config",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/distill.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-evidence",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! Staging + promotion gate. Fixes G1/G2:",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-config",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-config",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-quality"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/evidence.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-host",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! E7: host-survival guard, velocity-aware (control-barrier style, mirroring",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/host.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! Minimal JSON emission + SHA-256. Zero-dependency by design (the estate's",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-consult_plane-budget_ledger",
+        "cap:layer/platform-consult_plane-discovery_poe",
+        "cap:layer/platform-consult_plane-dream_reflect",
+        "cap:layer/platform-consult_plane-founder_firewall",
+        "cap:layer/platform-consult_plane-search_twin",
+        "cap:layer/platform-consult_plane-telegram_vip",
+        "cap:layer/platform-department-contract",
+        "cap:layer/platform-deploy-kustomize_reachability",
+        "cap:layer/platform-estate-context-broker",
+        "cap:layer/platform-estate-context-broker_client",
+        "cap:layer/platform-estate-context-local_engine",
+        "cap:layer/platform-estate-context-plan",
+        "cap:layer/platform-estate-context-server",
+        "cap:layer/platform-estate-continuity-canary",
+        "cap:layer/platform-estate-continuity-canary_stage2",
+        "cap:layer/platform-estate-continuity-checkpoints",
+        "cap:layer/platform-estate-continuity-dependency",
+        "cap:layer/platform-estate-continuity-effects",
+        "cap:layer/platform-estate-continuity-store",
+        "cap:layer/platform-estate-continuity-transitions",
+        "cap:layer/platform-estate-continuity-util",
+        "cap:layer/platform-estate-db-backup-test_verify_source_schema",
+        "cap:layer/platform-estate-db-backup-verify_source_schema",
+        "cap:layer/platform-estate-epistemic-attest",
+        "cap:layer/platform-estate-gates-cbf_barriers",
+        "cap:layer/platform-estate-gates-protocol_gate",
+        "cap:layer/platform-estate-gates-vip_readiness_gate",
+        "cap:layer/platform-estate-governance-checks",
+        "cap:layer/platform-estate-governance-executor_permission",
+        "cap:layer/platform-estate-governance-freeze",
+        "cap:layer/platform-estate-governance-ledger",
+        "cap:layer/platform-estate-governance-plan_links",
+        "cap:layer/platform-estate-governance-provider_renewal",
+        "cap:layer/platform-estate-governance-receipt",
+        "cap:layer/platform-estate-governance-review_gate",
+        "cap:layer/platform-estate-governance-self_audit",
+        "cap:layer/platform-estate-governance-state_page",
+        "cap:layer/platform-estate-karma-observer",
+        "cap:layer/platform-estate-libexec-ci-status",
+        "cap:layer/platform-estate-libexec-claimed-worktrees",
+        "cap:layer/platform-estate-libexec-clock-guard",
+        "cap:layer/platform-estate-libexec-code-review-t0",
+        "cap:layer/platform-estate-libexec-code-review-t1",
+        "cap:layer/platform-estate-libexec-code-review-t2",
+        "cap:layer/platform-estate-libexec-code-review-t3",
+        "cap:layer/platform-estate-libexec-consult_gemini",
+        "cap:layer/platform-estate-libexec-critical-probe",
+        "cap:layer/platform-estate-libexec-critical-watch",
+        "cap:layer/platform-estate-libexec-delegate-build",
+        "cap:layer/platform-estate-libexec-epistemic_loop",
+        "cap:layer/platform-estate-libexec-estate-inventory",
+        "cap:layer/platform-estate-libexec-estate-truth",
+        "cap:layer/platform-estate-libexec-fleet-task-budget",
+        "cap:layer/platform-estate-libexec-forensic-selftest",
+        "cap:layer/platform-estate-libexec-forensic_extract",
+        "cap:layer/platform-estate-libexec-forensic_replay",
+        "cap:layer/platform-estate-libexec-forensic_verify",
+        "cap:layer/platform-estate-libexec-hypotheses-race",
+        "cap:layer/platform-estate-libexec-incident-loop",
+        "cap:layer/platform-estate-libexec-jev-decide",
+        "cap:layer/platform-estate-libexec-k8s-diag",
+        "cap:layer/platform-estate-libexec-meridian-flow",
+        "cap:layer/platform-estate-libexec-nsvee-verify",
+        "cap:layer/platform-estate-libexec-oci-reclaim",
+        "cap:layer/platform-estate-libexec-router-doctor",
+        "cap:layer/platform-estate-libexec-router-lane-health",
+        "cap:layer/platform-estate-libexec-shell-verify",
+        "cap:layer/platform-estate-libexec-silence-audit",
+        "cap:layer/platform-estate-libexec-skill-packs",
+        "cap:layer/platform-estate-libexec-telegram-agent-doctor",
+        "cap:layer/platform-estate-libexec-triage-eval",
+        "cap:layer/platform-estate-libexec-triage-verdict",
+        "cap:layer/platform-estate-libexec-voice-doctor",
+        "cap:layer/platform-estate-libexec-work-audit",
+        "cap:layer/platform-estate-libexec-work-discover",
+        "cap:layer/platform-estate-memory-door",
+        "cap:layer/platform-estate-memory-focus",
+        "cap:layer/platform-estate-memory-fresh",
+        "cap:layer/platform-estate-memory-handback",
+        "cap:layer/platform-estate-memory-local_store",
+        "cap:layer/platform-estate-memory-plan",
+        "cap:layer/platform-estate-memory-session_end",
+        "cap:layer/platform-estate-memory-test_handback",
+        "cap:layer/platform-estate-nsvee_enforcement",
+        "cap:layer/platform-estate-protocolkit-protocolkit-model",
+        "cap:layer/platform-estate-protocolkit-protocolkit-runtime",
+        "cap:layer/platform-eval-judge_worker",
+        "cap:layer/platform-eval-red_team_loop",
+        "cap:layer/platform-executor-daemon",
+        "cap:layer/platform-executor-fleetview_register",
+        "cap:layer/platform-executor-keepalive",
+        "cap:layer/platform-executor-receipts",
+        "cap:layer/platform-executor-sandbox",
+        "cap:layer/platform-idp_agent-engine",
+        "cap:layer/platform-idp_agent-gateway",
+        "cap:layer/platform-integration-claude_code_hook",
+        "cap:layer/platform-intent-contract_exec",
+        "cap:layer/platform-intent-observer",
+        "cap:layer/platform-jit-broker-broker",
+        "cap:layer/platform-jit-broker-collector",
+        "cap:layer/platform-jit-broker-serve",
+        "cap:layer/platform-jit-broker-telegram",
+        "cap:layer/platform-linear-setup",
+        "cap:layer/platform-llm-action_ledger",
+        "cap:layer/platform-llm-active_memory",
+        "cap:layer/platform-llm-artifact_tier",
+        "cap:layer/platform-llm-callbacks-aei_observer",
+        "cap:layer/platform-llm-callbacks-pobr_enforce",
+        "cap:layer/platform-llm-callbacks-pobr_gate",
+        "cap:layer/platform-llm-callbacks-pobr_gate_wrapper",
+        "cap:layer/platform-llm-callbacks-pobr_schema",
+        "cap:layer/platform-llm-cassette",
+        "cap:layer/platform-llm-catalog_gate",
+        "cap:layer/platform-llm-efficiency_gateway",
+        "cap:layer/platform-llm-graph_capture",
+        "cap:layer/platform-llm-lane_registry",
+        "cap:layer/platform-llm-pennyd-deploy-local-configure_clients",
+        "cap:layer/platform-llm-route_table",
+        "cap:layer/platform-llm-router_catalog",
+        "cap:layer/platform-llm-watchdog",
+        "cap:layer/platform-llm-zeroedge_gateway",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-receipts",
+        "cap:layer/platform-oci-recovery-run-command",
+        "cap:layer/platform-research-engine-objective-adapter",
+        "cap:layer/platform-router-events-publisher",
+        "cap:layer/platform-staging-canary-canary-scheduler",
+        "cap:layer/platform-submitqueue-jev_plan",
+        "cap:layer/platform-submitqueue-materialize",
+        "cap:layer/platform-unified-memory-server-harness",
+        "cap:layer/platform-unified-memory-server-main",
+        "cap:layer/platform-warden-prove"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/json.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-lib",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! mitp-consolidationd -- the estate's sleep cycle.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/lib.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-main",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! Binary entry point.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/main.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-owasp",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! OWASP ASI06 write-time guard -- zero-dependency port of security_core.py.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/owasp.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-quality",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! G3/E2 fix: the quality side-table model. Quality scores derived from",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-evidence",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-store"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/quality.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-receipts",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! Cycle receipts: every cycle -- including a zero-work heartbeat (E14) --",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-executor-run",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/receipts.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-revalidate",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! Revalidation (G5): promoted facts are re-checked continuously; quality is",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-config",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-config",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/revalidate.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-sql",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! SQL templates. The estate wires these to sqlx/postgres in its executor;",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": []
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/sql.rs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-store",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "//! Store abstraction. All Postgres access in the estate goes through this",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-quality",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:layer/platform-ground-truth-src-api",
+        "cap:layer/platform-ground-truth-src-ingress",
+        "cap:layer/platform-ground-truth-src-mirror",
+        "cap:layer/platform-ground-truth-src-reconciler",
+        "cap:layer/platform-ground-truth-src-role_chat",
+        "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-cycle"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/meridian-core-engines/crates/mitp-consolidationd/src/store.rs",
       "depends_on": [],
       "metrics": [],
       "blind": [
@@ -21365,7 +22918,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -21592,6 +23150,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -21641,7 +23203,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -21689,7 +23256,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -21744,6 +23316,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-estate-continuity-util",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           }
         ]
@@ -21805,7 +23381,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -22216,6 +23797,10 @@
           {
             "id": "cap:layer/platform-llm-pennyd-crates-pennyd-src-trace",
             "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
           }
         ]
       },
@@ -22323,6 +23908,10 @@
         "depends_on": [
           {
             "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-error",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
             "edge": "imports"
           },
           {
@@ -24643,7 +26232,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -32841,6 +34435,7 @@
           "--json",
           "--name-only",
           "--no-commit-id",
+          "--no-merges",
           "--no-tags",
           "--optimus",
           "--paginate",
@@ -32878,6 +34473,7 @@
         "cap:tool/catalog-merge",
         "cap:tool/catalog-render",
         "cap:tool/claim-open",
+        "cap:tool/estate-brief",
         "cap:tool/estate-memory-enforce",
         "cap:tool/idp-bdd-proof-gate",
         "cap:tool/idp-ci",
@@ -32885,6 +34481,7 @@
         "cap:tool/idp-machine-submit",
         "cap:tool/lane-preflight",
         "cap:tool/lane-push-api",
+        "cap:tool/legion-admit",
         "cap:tool/media-dept-baseline",
         "cap:tool/pr-parity",
         "cap:tool/process-census",
@@ -34040,7 +35637,27 @@
       "path": "bin/estate-brief",
       "depends_on": [
         {
+          "id": "cap:tool/claim-gate",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-founder-gate",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/estate-memory-mcp",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-plan",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/founder-decision",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-bdd-proof-gate",
           "edge": "invokes"
         }
       ],
@@ -35977,7 +37594,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/estate-brief"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -37091,6 +38710,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/estate-brief",
         "cap:tool/estate-dispatch-action",
         "cap:tool/estate-memory-install"
       ],
@@ -39827,7 +41447,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/estate-brief"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -41779,6 +43401,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/estate-brief",
         "cap:tool/idp-ci",
         "cap:tool/idp-pr-scope-audit",
         "cap:tool/verify_three_proofs.py"
@@ -59293,6 +60916,7 @@
           "--others",
           "--out",
           "--provider",
+          "--require-ship-contract",
           "--session-dir",
           "--skip-capacity"
         ],
@@ -59331,6 +60955,10 @@
       "writer": "repo",
       "path": "bin/legion-admit",
       "depends_on": [
+        {
+          "id": "cap:tool/claim-gate",
+          "edge": "invokes"
+        },
         {
           "id": "cap:tool/claude-anthropic",
           "edge": "invokes"
