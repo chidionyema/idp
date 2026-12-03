@@ -714,3 +714,135 @@ fn binary_schema_grader_rejects_prose_blockers_out_of_scope_and_accepts_valid() 
     assert_eq!(accepted.decision_id, plan.decision_id);
     assert_eq!(e.wal.verify_full_chain(), Ok(()));
 }
+
+#[test]
+fn settlement_falsification_rejects_nonexistent_and_replayed_reservations() {
+    let k = sk(1);
+    let mut e = engine(&k, two_api_one_sub(10_000));
+
+    // 1. Settle nonexistent reservation with zero cost MUST fail closed (not yield += 1)
+    let r_ghost_zero = e.process_signal(
+        1_000,
+        BeastSignal::OracleSettlement {
+            domain_id: "d".to_string(),
+            instruction_id: "GHOST".to_string(),
+            reservation_id: "GHOST".to_string(),
+            worker_urn: "urn:aid:w1".to_string(),
+            oracle_urn: "urn:aid:oracle".to_string(),
+            probe_url: "https://probe.example.test/health".to_string(),
+            actual_cost_minor_units: 0,
+            rounds_passed: 3,
+        },
+    );
+    assert!(matches!(
+        deny_of(r_ghost_zero),
+        Some(BeastDeny::UnknownReservation { ref reservation_id }) if reservation_id == "GHOST"
+    ));
+
+    // 2. Settle nonexistent reservation with non-zero cost MUST fail closed without phantom insert
+    let r_ghost_nonzero = e.process_signal(
+        1_001,
+        BeastSignal::OracleSettlement {
+            domain_id: "d".to_string(),
+            instruction_id: "GHOST2".to_string(),
+            reservation_id: "GHOST2".to_string(),
+            worker_urn: "urn:aid:w1".to_string(),
+            oracle_urn: "urn:aid:oracle".to_string(),
+            probe_url: "https://probe.example.test/health".to_string(),
+            actual_cost_minor_units: 10,
+            rounds_passed: 3,
+        },
+    );
+    assert!(matches!(
+        deny_of(r_ghost_nonzero),
+        Some(BeastDeny::UnknownReservation { ref reservation_id }) if reservation_id == "GHOST2"
+    ));
+    assert_eq!(e.domains["d"].settled_yield_count, 0);
+    assert_eq!(e.domains["d"].total_reserved(), 0);
+
+    // 3. Legitimate reservation + single settlement succeeds (yield == 1)
+    let proceed = e.process_signal(1_002, request(Some(mark(&k, "m1", "d", 500)), "LEGIT-1", 200));
+    assert!(matches!(proceed, BeastReflex::Proceed { .. }));
+    let settled = e.process_signal(
+        1_003,
+        BeastSignal::OracleSettlement {
+            domain_id: "d".to_string(),
+            instruction_id: "LEGIT-1".to_string(),
+            reservation_id: "LEGIT-1".to_string(),
+            worker_urn: "urn:aid:w1".to_string(),
+            oracle_urn: "urn:aid:oracle".to_string(),
+            probe_url: "https://probe.example.test/health".to_string(),
+            actual_cost_minor_units: 140,
+            rounds_passed: 3,
+        },
+    );
+    assert!(matches!(
+        settled,
+        BeastReflex::SettledOperationalYield {
+            net_cost_minor_units: 140,
+            yield_units: 1,
+            ..
+        }
+    ));
+
+    // 4. Replaying the already-settled reservation (even with cost=0) MUST fail closed
+    for (ts, cost) in [(1_004u64, 0i64), (1_005u64, 140i64)] {
+        let replay = e.process_signal(
+            ts,
+            BeastSignal::OracleSettlement {
+                domain_id: "d".to_string(),
+                instruction_id: "LEGIT-1".to_string(),
+                reservation_id: "LEGIT-1".to_string(),
+                worker_urn: "urn:aid:w1".to_string(),
+                oracle_urn: "urn:aid:oracle".to_string(),
+                probe_url: "https://probe.example.test/health".to_string(),
+                actual_cost_minor_units: cost,
+                rounds_passed: 3,
+            },
+        );
+        assert!(matches!(
+            deny_of(replay),
+            Some(BeastDeny::ReplaySettlementDetected { ref reservation_id }) if reservation_id == "LEGIT-1"
+        ));
+    }
+
+    // Exact invariant: 1 legitimate settlement produces yield counter == 1 (never 3)
+    assert_eq!(e.domains["d"].settled_yield_count, 1);
+    assert_eq!(e.domains["d"].spent_minor_units, 140);
+    assert_eq!(e.domains["d"].total_reserved(), 0);
+    assert_eq!(e.wal.verify_full_chain(), Ok(()));
+}
+
+#[test]
+fn duplicate_live_or_settled_reservation_and_overcost_settlement_preserve_integrity() {
+    let k = sk(1);
+    let mut e = engine(&k, two_api_one_sub(10_000));
+    let p1 = e.process_signal(1_000, request(Some(mark(&k, "m1", "d", 500)), "DUP-1", 200));
+    assert!(matches!(p1, BeastReflex::Proceed { .. }));
+
+    // Duplicate live instruction reservation is refused without overwriting original escrow
+    let p2 = e.process_signal(1_001, request(Some(mark(&k, "m2", "d", 500)), "DUP-1", 50));
+    assert!(matches!(
+        deny_of(p2),
+        Some(BeastDeny::DuplicateReservationDetected { ref reservation_id }) if reservation_id == "DUP-1"
+    ));
+    assert_eq!(e.domains["d"].total_reserved(), 200);
+
+    // Over-cost settlement fails closed and preserves the legitimate reservation
+    let bad_cost = e.process_signal(
+        1_002,
+        BeastSignal::OracleSettlement {
+            domain_id: "d".to_string(),
+            instruction_id: "DUP-1".to_string(),
+            reservation_id: "DUP-1".to_string(),
+            worker_urn: "urn:aid:w1".to_string(),
+            oracle_urn: "urn:aid:oracle".to_string(),
+            probe_url: "https://probe.example.test/health".to_string(),
+            actual_cost_minor_units: 250,
+            rounds_passed: 3,
+        },
+    );
+    assert!(matches!(deny_of(bad_cost), Some(BeastDeny::InvalidCost { cost: 250 })));
+    assert_eq!(e.domains["d"].total_reserved(), 200);
+    assert_eq!(e.domains["d"].settled_yield_count, 0);
+}
