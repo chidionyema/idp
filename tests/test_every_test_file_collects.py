@@ -29,11 +29,10 @@ TESTS = ROOT / "tests"
 
 # Each entry is a falsifier whose code is gone and is being restored under the named issue. It
 # must still be orphaned: when it reaches its code again, remove it here (the ratchet only shrinks).
-KNOWN_ORPHANS = {
-    "tests/test_estate_simulate.py": "idp#9153",
-    "tests/test_estate_simulate_blast.py": "idp#9153",
-    "tests/test_estate_mcp_register_door.py": "idp#9153",
-}
+# idp#9153 emptied it: the MUM-288 door's core is mcp/plugins/estate_world_model.py, inside the one
+# execute door; its two falsifiers reach it again, and the third proved an MCP registration the
+# founder chose not to keep (consolidated in catalog/capability-retirements.json).
+KNOWN_ORPHANS: dict[str, str] = {}
 
 
 def _evaluate(node: ast.AST, env: dict, here: Path):
