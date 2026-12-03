@@ -245,3 +245,60 @@ def test_blind_inventory_remains_visible_during_scope_change():
     registry = dict(REGISTRY)
     registry["control"] = {"suspendedComponents": ["dof-probe"]}
     assert gate.active_incidents(registry, blind) == blind
+
+
+def test_circular_recovery_deadlock_escaped_by_bounded_root_cause_trajectory():
+    """POSITIVE: root-cause repair outside static repairScope succeeds when bounded and tested."""
+    doors_down = [{"id": "estate-doors", "issue": 9107}]
+    msg = "fix(cf): reclaim expired tokens\n\nGenesis-Resolves: estate-doors\nGenesis-Root-Cause: #9114"
+    d = gate.evaluate(
+        REGISTRY,
+        doors_down,
+        msg,
+        ["bin/idp-cf-token-lease.mjs", "tests/test_cf_token_conservation.mjs"],
+    )
+    assert d["admitted"], f"bounded root-cause recovery was deadlocked: {d}"
+    assert "bounded root-cause recovery" in d["reason"]
+
+
+def test_root_cause_escape_refuses_untested_or_out_of_substrate_or_workflow_edits():
+    """NEGATIVE: root-cause escape cannot unlock workflows, immutable controls, UI, or untested edits."""
+    doors_down = [{"id": "estate-doors", "issue": 9107}]
+    msg = "fix\n\nGenesis-Resolves: estate-doors\nGenesis-Root-Cause: #9114"
+    # Missing test proof
+    assert not gate.evaluate(REGISTRY, doors_down, msg, ["bin/idp-cf-token-lease.mjs"])[
+        "admitted"
+    ]
+    # Arbitrary product UI outside recovery substrate
+    assert not gate.evaluate(
+        REGISTRY, doors_down, msg, ["web/app.tsx", "tests/test_app.py"]
+    )["admitted"]
+    # Protected workflow or immutable gate
+    assert not gate.evaluate(
+        REGISTRY,
+        doors_down,
+        msg,
+        [".github/workflows/estate-live-state-release.yml", "tests/test_wf.py"],
+    )["admitted"]
+    assert not gate.evaluate(
+        REGISTRY, doors_down, msg, ["bin/dof-gate", "tests/test_dof_gate.py"]
+    )["admitted"]
+
+
+def test_root_cause_escape_refuses_malformed_issue_ref_or_blind_probe():
+    doors_down = [{"id": "estate-doors", "issue": 9107}]
+    bad_msg = "fix\n\nGenesis-Resolves: estate-doors\nGenesis-Root-Cause: trust-me"
+    assert not gate.evaluate(
+        REGISTRY,
+        doors_down,
+        bad_msg,
+        ["bin/idp-cf-token-lease.mjs", "tests/test_cf_token_conservation.mjs"],
+    )["admitted"]
+    blind = [{"id": "dof-probe", "issue": None}]
+    blind_msg = "fix\n\nGenesis-Resolves: dof-probe\nGenesis-Root-Cause: #9114"
+    assert not gate.evaluate(
+        REGISTRY,
+        blind,
+        blind_msg,
+        ["bin/idp-cf-token-lease.mjs", "tests/test_cf_token_conservation.mjs"],
+    )["admitted"]
