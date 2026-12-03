@@ -1,17 +1,23 @@
 """Conservation of objective across acceptance, correction and takeover."""
 
+import base64
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "platform" / "estate"))
 
-from continuity.fields import CheckpointRejected  # noqa: E402
+from continuity.fields import (  # noqa: E402
+    CheckpointRejected,
+    ConservationViolation,
+    InvalidTransition,
+)
 from continuity.store import MissionStore  # noqa: E402
-from continuity.util import digest_of  # noqa: E402
+from continuity.util import digest_of, effect_receipt_subject  # noqa: E402
 
 
 def test_correction_cannot_replace_accepted_objective(tmp_path):
@@ -215,3 +221,336 @@ def test_zero_exit_is_not_yield_and_successor_is_fenced(tmp_path):
     assert store.get_mission("root")["retry_budget_remaining"] == 0
     assert store.db.execute("SELECT COUNT(*) FROM failure_classes").fetchone()[0] == 1
     store.close()
+
+
+def test_obligation_conservation_law_holds_across_failures_settlement_and_cancellation(
+    tmp_path,
+):
+    """Prove U_{t+1} = U_t + N_t - S_t - C_t across failures, settlement and cancellation."""
+    signer = Ed25519PrivateKey.generate()
+    store = MissionStore(
+        tmp_path / "conservation.db",
+        trusted_verifier_keys={
+            "observer-independent": signer.public_key().public_bytes_raw()
+        },
+    )
+    worker = dict.fromkeys(
+        (
+            "agent_adapter",
+            "provider",
+            "model",
+            "execution_host",
+            "failure_domain",
+            "worktree_id",
+            "base_sha",
+        ),
+        "fixture",
+    )
+    commit_sha = "b" * 40
+    try:
+        # Interval 1: accept N=3 obligations, trigger failures/exit-0/provider switch.
+        for idx, mid in enumerate(("m-recover", "m-settle", "m-cancel"), start=1):
+            store.accept_mission(
+                {
+                    "mission_id": mid,
+                    "instruction_id": f"inst-{idx}",
+                    "mandate_id": "founder",
+                    "goal": f"goal-{mid}",
+                    "acceptance_contract_digest": f"contract-{idx}",
+                    "risk_class": "LOW",
+                }
+            )
+        bal1 = store.verify_obligation_conservation()
+        assert bal1["u_prev"] == 0
+        assert bal1["n_accepted"] == 3
+        assert bal1["s_settled"] == 0
+        assert bal1["c_cancelled"] == 0
+        assert bal1["u_actual"] == 3
+        assert bal1["delta"] == 0
+
+        # Worker exit 0, crash, and provider switch must NEVER decrement U_t.
+        store.transition("m-recover", "READY", "estate", "admit", now=1010)
+        lease_r = store.acquire_lease("m-recover", worker, now=1011)
+        store.transition(
+            "m-recover",
+            "EXECUTING",
+            "worker",
+            "start",
+            attempt_id=lease_r["attempt_id"],
+            lease_epoch=1,
+            now=1012,
+        )
+        store.observe_worker_exit(
+            "m-recover",
+            lease_r["attempt_id"],
+            1,
+            returncode=0,
+            observation_ref="pr-closed-unmerged-or-exit-0",
+            now=1013,
+        )
+        store.transition("m-recover", "REASSIGNING", "recovery", "reassign", now=1014)
+        store.acquire_lease("m-recover", {**worker, "provider": "provider-b"}, now=1015)
+        bal_after_failure = store.verify_obligation_conservation(
+            since_event_id=bal1["max_event_id"], prior_outstanding=bal1["u_actual"]
+        )
+        assert bal_after_failure["n_accepted"] == 0
+        assert bal_after_failure["s_settled"] == 0
+        assert bal_after_failure["c_cancelled"] == 0
+        assert bal_after_failure["u_actual"] == 3
+        assert bal_after_failure["delta"] == 0
+
+        # Interval 2: independently verify & settle m-settle (S=1) and authorise-cancel m-cancel (C=1).
+        store.transition("m-settle", "READY", "estate", "admit")
+        lease_s = store.acquire_lease("m-settle", worker, lease_seconds=600)
+        for stage in ("EXECUTING", "VERIFYING", "PROMOTING", "DEPLOY_VERIFY"):
+            store.transition(
+                "m-settle",
+                stage,
+                "executor",
+                "advance",
+                attempt_id=lease_s["attempt_id"],
+                lease_epoch=lease_s["lease_epoch"],
+            )
+        store.bind_expected_revision(
+            "m-settle", lease_s["attempt_id"], lease_s["lease_epoch"], commit_sha
+        )
+        intent = store.record_effect_intent(
+            "m-settle",
+            lease_s["attempt_id"],
+            lease_s["lease_epoch"],
+            "deploy-probe",
+            "live.meridianlabs.cloud",
+            "idem-m-settle-1",
+            {"expect": 200},
+        )
+        receipt_body = {
+            "ok": True,
+            "instruction_id": "inst-2",
+            "acceptance_contract_digest": "contract-2",
+            "epoch": lease_s["lease_epoch"],
+            "commit_sha": commit_sha,
+        }
+        sig = base64.b64encode(
+            signer.sign(
+                effect_receipt_subject(
+                    intent["effect_id"],
+                    receipt_body,
+                    "observer-independent",
+                    "OBSERVED",
+                    "RECONCILED",
+                )
+            )
+        ).decode()
+        store.record_receipt(
+            intent["effect_id"],
+            receipt_body,
+            verified_by="observer-independent",
+            observed_state="OBSERVED",
+            reconciliation_status="RECONCILED",
+            verifier_signature=sig,
+        )
+        store.transition(
+            "m-settle",
+            "OPERATING",
+            "executor",
+            "settled",
+            evidence=f"effect:{intent['effect_id']}",
+            attempt_id=lease_s["attempt_id"],
+            lease_epoch=lease_s["lease_epoch"],
+        )
+
+        term = store.authorise_termination(
+            "m-cancel",
+            authority_actor="founder",
+            authority_receipt="auth:founder-decision-2026-12-02",
+            reason="superseded by unified control programme",
+        )
+        assert term["state"] == "AUTHORISED_TERMINATION"
+        assert store.needs_takeover("m-cancel")["takeover"] is False
+
+        bal2 = store.verify_obligation_conservation(
+            since_event_id=bal_after_failure["max_event_id"],
+            prior_outstanding=bal_after_failure["u_actual"],
+        )
+        assert bal2["u_prev"] == 3
+        assert bal2["n_accepted"] == 0
+        assert bal2["s_settled"] == 1
+        assert bal2["c_cancelled"] == 1
+        assert bal2["u_expected"] == 1
+        assert bal2["u_actual"] == 1
+        assert bal2["delta"] == 0
+
+        # Cumulative balance from event 0 must also hold identically.
+        bal_all = store.verify_obligation_conservation()
+        assert bal_all["u_actual"] == 1
+        assert bal_all["delta"] == 0
+    finally:
+        store.close()
+
+
+def test_obligation_conservation_refuses_unauthorised_termination_and_tampering(
+    tmp_path,
+):
+    """RED falsifiers: unauthorised termination, unreceipted state flips and erased rows fail closed."""
+    store = MissionStore(tmp_path / "tamper.db")
+    try:
+        for mid in ("m-a", "m-b", "m-c"):
+            store.accept_mission(
+                {
+                    "mission_id": mid,
+                    "instruction_id": f"inst-{mid}",
+                    "mandate_id": "founder",
+                    "goal": f"goal-{mid}",
+                    "acceptance_contract_digest": f"contract-{mid}",
+                    "risk_class": "LOW",
+                }
+            )
+
+        # Unauthorised actor or missing receipt cannot cancel an obligation.
+        with pytest.raises(InvalidTransition):
+            store.transition("m-a", "AUTHORISED_TERMINATION", "worker", "give up")
+        with pytest.raises(InvalidTransition):
+            store.authorise_termination(
+                "m-a",
+                authority_actor="agent-kimi",
+                authority_receipt="auth:forged",
+                reason="not founder",
+            )
+        with pytest.raises(InvalidTransition):
+            store.authorise_termination(
+                "m-a",
+                authority_actor="founder",
+                authority_receipt="narrative-only",
+                reason="missing auth prefix",
+            )
+        assert store.verify_obligation_conservation()["u_actual"] == 3
+
+        # Tamper 1: unreceipted flip to OPERATING must raise ConservationViolation.
+        store.db.execute("UPDATE missions SET state='OPERATING' WHERE mission_id='m-a'")
+        with pytest.raises(ConservationViolation):
+            store.verify_obligation_conservation()
+        store.db.execute("UPDATE missions SET state='ACCEPTED' WHERE mission_id='m-a'")
+
+        # Tamper 2: unreceipted flip to AUTHORISED_TERMINATION must raise ConservationViolation.
+        store.db.execute(
+            "UPDATE missions SET state='AUTHORISED_TERMINATION' WHERE mission_id='m-b'"
+        )
+        with pytest.raises(ConservationViolation):
+            store.verify_obligation_conservation()
+        store.db.execute("UPDATE missions SET state='ACCEPTED' WHERE mission_id='m-b'")
+
+        # Tamper 3: silent deletion of an accepted mission row must raise ConservationViolation.
+        store.db.execute("DELETE FROM mission_checkpoints WHERE mission_id='m-c'")
+        store.db.execute("DELETE FROM missions WHERE mission_id='m-c'")
+        with pytest.raises(ConservationViolation):
+            store.verify_obligation_conservation()
+    finally:
+        store.close()
+
+
+def test_stalled_non_terminal_states_trigger_takeover_for_all_four_formerly_exempt_states(
+    tmp_path: Path,
+) -> None:
+    """Greater Beast continuity (#7790): ACCEPTED, READY, RECOVERY_PENDING, and REASSIGNING
+    must trigger takeover once stalled >= bound_s; only terminal states stay exempt."""
+    store = MissionStore(tmp_path / "non_terminal_takeover.db")
+    worker = dict.fromkeys(
+        (
+            "agent_adapter",
+            "provider",
+            "model",
+            "execution_host",
+            "failure_domain",
+            "worktree_id",
+            "base_sha",
+        ),
+        "fixture",
+    )
+    try:
+        # 1. ACCEPTED
+        store.accept_mission(
+            {
+                "mission_id": "m-acc",
+                "instruction_id": "INS-ACC",
+                "mandate_id": "M-1",
+                "goal": "stalled accepted",
+                "acceptance_contract_digest": "d-acc",
+                "risk_class": "R",
+            }
+        )
+        t_acc = store.get_mission("m-acc")["created_at"]
+        assert (
+            store.needs_takeover("m-acc", now=t_acc + 100, bound_s=600)["takeover"]
+            is False
+        )
+        stalled_acc = store.needs_takeover("m-acc", now=t_acc + 601, bound_s=600)
+        assert stalled_acc["takeover"] is True
+        assert any("ACCEPTED" in r for r in stalled_acc["reasons"])
+
+        # 2. READY
+        store.accept_mission(
+            {
+                "mission_id": "m-rdy",
+                "instruction_id": "INS-RDY",
+                "mandate_id": "M-1",
+                "goal": "stalled ready",
+                "acceptance_contract_digest": "d-rdy",
+                "risk_class": "R",
+            }
+        )
+        t_rdy = store.get_mission("m-rdy")["created_at"]
+        store.transition("m-rdy", "READY", "estate", "admit", now=t_rdy + 10)
+        assert (
+            store.needs_takeover("m-rdy", now=t_rdy + 100, bound_s=600)["takeover"]
+            is False
+        )
+        stalled_rdy = store.needs_takeover("m-rdy", now=t_rdy + 611, bound_s=600)
+        assert stalled_rdy["takeover"] is True
+        assert any("READY" in r for r in stalled_rdy["reasons"])
+
+        # 3. RECOVERY_PENDING & 4. REASSIGNING
+        store.accept_mission(
+            {
+                "mission_id": "m-rec",
+                "instruction_id": "INS-REC",
+                "mandate_id": "M-1",
+                "goal": "stalled recovery",
+                "acceptance_contract_digest": "d-rec",
+                "risk_class": "R",
+            }
+        )
+        t_rec = store.get_mission("m-rec")["created_at"]
+        store.transition("m-rec", "READY", "estate", "admit", now=t_rec + 10)
+        store.acquire_lease("m-rec", worker, lease_seconds=300, now=t_rec + 20)
+        store.begin_recovery("m-rec", "WORKER_CRASH", "fp-1", now=t_rec + 30)
+        assert (
+            store.needs_takeover("m-rec", now=t_rec + 100, bound_s=600)["takeover"]
+            is False
+        )
+        stalled_rp = store.needs_takeover("m-rec", now=t_rec + 631, bound_s=600)
+        assert stalled_rp["takeover"] is True
+        assert any("RECOVERY_PENDING" in r for r in stalled_rp["reasons"])
+
+        store.transition("m-rec", "REASSIGNING", "recovery", "reassign", now=t_rec + 40)
+        assert (
+            store.needs_takeover("m-rec", now=t_rec + 100, bound_s=600)["takeover"]
+            is False
+        )
+        stalled_ra = store.needs_takeover("m-rec", now=t_rec + 641, bound_s=600)
+        assert stalled_ra["takeover"] is True
+        assert any("REASSIGNING" in r for r in stalled_ra["reasons"])
+
+        # Terminal state AUTHORISED_TERMINATION remains permanently exempt
+        store.authorise_termination(
+            "m-acc",
+            authority_actor="founder:owner",
+            authority_receipt="auth:explicit-stop",
+            reason="explicit stop",
+            now=t_acc + 50,
+        )
+        assert (
+            store.needs_takeover("m-acc", now=t_acc + 10_000, bound_s=600)["takeover"]
+            is False
+        )
+    finally:
+        store.close()

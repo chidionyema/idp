@@ -1,9 +1,10 @@
-// AEI-2300 Cloudflare Edge Founder Control Plane served at GET / on live.meridianlabs.cloud.
-// - Tokens match packages/estate-ui-kit/tokens.json verbatim (checked by test/aei-surface.test.mjs).
-// - Zero inline onclick interpolations (delegated listeners + textContent / escaped markup only).
-// - Fail-closed: GET / carries no private state; founder authenticates via POST /auth/session
-//   (HttpOnly; SameSite=Strict cookie) and the browser recomputes SHA-256 snapshot parity locally.
-// - Voice-first: Web Speech API press-to-talk primitive matching @estate/ui-kit/voice.
+// AEI-2400 Cloudflare Edge Voice-First Spatial Control Plane served at GET / and GET /pulse
+// on https://live.meridianlabs.cloud/ (Workstream 02: Face, grounded in #8415 5D Domain Model).
+// - Full-bleed 100vw x 100vh 3D volumetric orbital cosmos with spring-damped orbit, hover causal
+//   illumination, click fly-to, real WebSocket pulse comets, and 0-overlap AABB label solver.
+// - Hero center-bottom voice-first neural orb (Web Audio FFT + SpeechRecognition + en-GB briefings).
+// - Tokens match packages/estate-ui-kit/tokens.json verbatim; pure 7-bit ASCII; zero setInterval
+//   polling; zero localhost/loopback; zero inline onclick or rgba(); fail-closed HttpOnly cookie auth.
 
 export const AEI_PAGE = `<!doctype html>
 <html lang="en" data-theme="dark">
@@ -11,7 +12,7 @@ export const AEI_PAGE = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0c0e'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%233ecf8e'/%3E%3C/svg%3E">
-<title>AEI-2300 &#x2014; MERIDIAN ESTATE PULSE</title>
+<title>AEI-2400 &#x2014; MERIDIAN ESTATE PULSE</title>
 <style>
 :root, [data-theme="dark"] {
   --canvas:#0b0c0e; --s1:#121316; --s2:#17191d; --s3:#1c1f24;
@@ -38,412 +39,450 @@ export const AEI_PAGE = `<!doctype html>
   --blind-ink:#475467; --blind-bg:#f9fafb;
 }
 :root {
-  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",Inter,"Segoe UI",Roboto,sans-serif;
   --mono:ui-monospace,SFMono-Regular,"SF Mono","JetBrains Mono",Menlo,monospace;
   --xs:0.8125rem; --sm:0.9375rem; --md:1.0625rem; --lg:1.25rem; --xl:1.75rem; --2xl:2.75rem;
   --sp1:0.25rem; --sp2:0.5rem; --sp3:0.75rem; --sp4:1rem; --sp6:1.5rem; --sp8:2rem;
-  --r-sm:3px; --r-md:6px; --r-pill:999px;
-  --ease:cubic-bezier(0.2,0.8,0.2,1);
+  --r-sm:3px; --r-md:10px; --r-lg:18px; --r-pill:999px;
+  --ease:cubic-bezier(0.22,1,0.36,1);
   --tap-min:44px;
 }
 *{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:var(--canvas);color:var(--tx);font-family:var(--sans);font-size:var(--sm);line-height:1.5;-webkit-font-smoothing:antialiased}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--canvas);color:var(--tx);font-family:var(--sans);font-size:var(--sm);line-height:1.5;-webkit-font-smoothing:antialiased}
 a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .tx-good{color:var(--good-ink)} .tx-need{color:var(--need-ink)} .tx-red{color:var(--red-ink)} .tx-stale{color:var(--stale-ink)} .tx-blind{color:var(--blind-ink)} .tx-muted{color:var(--txm)} .tx-ac{color:var(--ac)}
 .hidden{display:none !important}
+#appWorkspace{width:100vw;height:100vh;pointer-events:none}
 
-.shell{display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:auto auto 1fr;min-height:100vh}
-.topbar{grid-column:1/-1;display:flex;align-items:center;gap:var(--sp2);padding:var(--sp2) var(--sp4);background:var(--s1);border-bottom:1px solid var(--bd);position:sticky;top:0;z-index:30;flex-wrap:nowrap;overflow-x:auto}
-.brand{display:flex;align-items:center;gap:var(--sp2);white-space:nowrap}
-.brand-title{margin:0;font-size:var(--md);font-weight:700;letter-spacing:-0.015em}
-.brand-mark{width:10px;height:10px;border-radius:var(--r-pill);background:var(--good-ink);flex-shrink:0}
-.brand-mark.paused{background:var(--red-ink)}
-.top-meta{display:flex;align-items:center;gap:var(--sp2);margin-left:auto;flex-wrap:nowrap;flex-shrink:0}
+#universe{position:fixed;inset:0;width:100vw;height:100vh;display:block;cursor:grab;background:
+  radial-gradient(ellipse 75% 60% at 50% 42%, color-mix(in srgb,var(--ac) 11%,var(--canvas)) 0%, color-mix(in srgb,var(--stale-ink) 4%,var(--canvas)) 45%, var(--canvas) 100%)}
+#universe:active{cursor:grabbing}
+.vignette{position:fixed;inset:0;pointer-events:none;background:
+  radial-gradient(ellipse 90% 85% at 50% 50%, transparent 55%, color-mix(in srgb,var(--canvas) 70%,transparent) 100%);z-index:2}
 
-.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:var(--r-pill);font-size:var(--xs);font-weight:500;white-space:nowrap;border:1px solid transparent}
-.pill.up,.pill.good{background:var(--good-bg);color:var(--good-ink);border-color:color-mix(in srgb,var(--good-ink) 28%,transparent)}
-.pill.degraded,.pill.need{background:var(--need-bg);color:var(--need-ink);border-color:color-mix(in srgb,var(--need-ink) 28%,transparent)}
-.pill.refused,.pill.red{background:var(--red-bg);color:var(--red-ink);border-color:color-mix(in srgb,var(--red-ink) 28%,transparent)}
-.pill.stale{background:var(--stale-bg);color:var(--stale-ink);border-color:color-mix(in srgb,var(--stale-ink) 28%,transparent)}
-.pill.blind{background:var(--blind-bg);color:var(--blind-ink);border-color:var(--bd2)}
-.pill.run{background:var(--run-bg);color:var(--run-ink);border-color:color-mix(in srgb,var(--run-ink) 28%,transparent)}
-.dot{width:7px;height:7px;border-radius:var(--r-pill);background:currentColor}
+.glass{
+  background:color-mix(in srgb,var(--s1) 70%,transparent);
+  backdrop-filter:blur(22px) saturate(150%);
+  -webkit-backdrop-filter:blur(22px) saturate(150%);
+  border:1px solid color-mix(in srgb,var(--tx) 9%,var(--bd));
+  box-shadow:0 12px 40px color-mix(in srgb,var(--canvas) 55%,transparent), inset 0 1px 0 color-mix(in srgb,var(--tx) 8%,transparent);
+}
 
-.attention{grid-column:1/-1;display:flex;align-items:center;gap:var(--sp2);padding:var(--sp2) var(--sp4);background:var(--s2);border-bottom:1px solid var(--bd);font-size:var(--xs);flex-wrap:wrap}
-.attention-label{color:var(--txm);font-weight:600;margin-right:var(--sp1)}
-.att-chip{display:inline-flex;align-items:center;gap:6px;padding:0 var(--sp3);border-radius:var(--r-md);cursor:pointer;border:1px solid var(--bd2);background:var(--s1);color:var(--tx);font-size:var(--xs);min-height:var(--tap-min);transition:border-color 120ms var(--ease)}
-.att-chip:hover{border-color:var(--bd3)}
-.att-chip.red{background:var(--red-bg);color:var(--red-ink);border-color:color-mix(in srgb,var(--red-ink) 35%,transparent)}
-.att-chip.need{background:var(--need-bg);color:var(--need-ink);border-color:color-mix(in srgb,var(--need-ink) 35%,transparent)}
-.att-chip.good{background:var(--good-bg);color:var(--good-ink);border-color:color-mix(in srgb,var(--good-ink) 35%,transparent)}
-.att-chip.stale{background:var(--stale-bg);color:var(--stale-ink);border-color:color-mix(in srgb,var(--stale-ink) 35%,transparent)}
+.hud-top{
+  position:fixed;top:16px;left:20px;right:20px;z-index:50;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  pointer-events:none;
+}
+.hud-top > *{pointer-events:auto}
+.brand-cluster{display:flex;align-items:center;gap:10px;justify-self:start;min-width:0}
+.brand-orb{width:10px;height:10px;border-radius:var(--r-pill);background:var(--good-ink);box-shadow:0 0 14px var(--good-ink);flex-shrink:0}
+.brand-orb.paused{background:var(--red-ink);box-shadow:0 0 14px var(--red-ink)}
+.brand-orb.warn{background:var(--need-ink);box-shadow:0 0 14px var(--need-ink)}
+.brand-name{margin:0;font-size:var(--md);font-weight:700;letter-spacing:0.12em;text-transform:uppercase;white-space:nowrap}
+.brand-era{font-family:var(--mono);font-size:var(--xs);color:var(--ac);padding:2px 8px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--ac) 14%,transparent);border:1px solid color-mix(in srgb,var(--ac) 30%,transparent);white-space:nowrap}
+.status-whisper{font-family:var(--mono);font-size:var(--xs);color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-.sidebar{background:var(--s1);border-right:1px solid var(--bd);padding:var(--sp4) var(--sp3);display:flex;flex-direction:column;gap:var(--sp1)}
-.nav-section{font-size:var(--xs);color:var(--txm);padding:var(--sp3) var(--sp3) var(--sp1);font-weight:600}
-.nav-btn{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:var(--tap-min);padding:0 var(--sp3);border-radius:var(--r-md);border:1px solid transparent;background:transparent;color:var(--tx2);font-family:var(--sans);font-size:var(--sm);font-weight:500;cursor:pointer;text-align:left;transition:background 120ms var(--ease),color 120ms var(--ease)}
-.nav-btn:hover{background:var(--s2);color:var(--tx)}
-.nav-btn.active{background:var(--ac-soft);color:var(--ac);border-color:color-mix(in srgb,var(--ac) 35%,transparent)}
-.nav-badge{font-family:var(--mono);font-size:var(--xs);padding:1px 7px;border-radius:var(--r-pill);background:var(--s3);color:var(--tx2)}
-.nav-badge.red{background:var(--red-bg);color:var(--red-ink)}
-.nav-badge.good{background:var(--good-bg);color:var(--good-ink)}
-.sidebar-foot{margin-top:auto;padding-top:var(--sp4);border-top:1px solid var(--bd);display:flex;flex-direction:column;gap:var(--sp1);font-size:var(--xs);color:var(--txm)}
+.lens-bar{display:flex;align-items:center;gap:3px;padding:4px;border-radius:var(--r-pill);justify-self:center;overflow-x:auto;max-width:100%}
+.lens-btn{
+  border:none;background:transparent;color:var(--tx2);font-family:var(--sans);font-size:var(--xs);font-weight:500;
+  padding:0 11px;min-height:var(--tap-min);border-radius:var(--r-pill);cursor:pointer;white-space:nowrap;
+  transition:color 160ms var(--ease),background 160ms var(--ease);
+}
+.lens-btn:hover{color:var(--tx);background:color-mix(in srgb,var(--tx) 6%,transparent)}
+.lens-btn.active{
+  color:var(--tx);font-weight:600;
+  background:color-mix(in srgb,var(--ac) 22%,var(--s2));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ac) 48%,transparent);
+}
+.lens-dot{display:inline-block;width:6px;height:6px;border-radius:var(--r-pill);margin-left:5px;vertical-align:middle}
+.lens-dot.good{background:var(--good-ink)} .lens-dot.need{background:var(--need-ink)} .lens-dot.red{background:var(--red-ink)}
 
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--tap-min);padding:0 var(--sp3);border-radius:var(--r-md);border:1px solid var(--bd2);background:var(--s2);color:var(--tx);font-family:var(--sans);font-size:var(--xs);font-weight:500;cursor:pointer;white-space:nowrap;transition:border-color 120ms var(--ease),background 120ms var(--ease)}
-.btn:hover{border-color:var(--bd3);background:var(--s3)}
-.btn:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
-.btn.primary{background:var(--ac);color:var(--on-ac);border-color:var(--ac);font-weight:600}
-.btn.primary:hover{background:var(--ac-p);border-color:var(--ac-p)}
-.btn.danger{background:var(--red-bg);color:var(--red-ink);border-color:color-mix(in srgb,var(--red-ink) 40%,transparent)}
-.btn.voice{border-radius:var(--r-pill);padding:0 var(--sp4)}
-.btn.voice.listening{background:var(--run-bg);color:var(--run-ink);border-color:var(--run-ink)}
-.btn.voice.error{background:var(--red-bg);color:var(--red-ink);border-color:var(--red-ink)}
-.btn.voice:disabled{background:var(--blind-bg);color:var(--blind-ink);opacity:0.75;cursor:not-allowed}
-.btn.mobile-only{display:none}
-input,select{background:var(--canvas);color:var(--tx);border:1px solid var(--bd2);border-radius:var(--r-md);padding:0 var(--sp3);font-family:var(--mono);font-size:var(--xs);min-height:var(--tap-min);width:100%}
-input:focus,select:focus{outline:2px solid var(--ac);outline-offset:1px}
+.hud-right{display:flex;align-items:center;gap:8px;justify-self:end}
+.chip{
+  display:inline-flex;align-items:center;gap:6px;padding:0 12px;min-height:var(--tap-min);border-radius:var(--r-pill);
+  font-family:var(--mono);font-size:var(--xs);color:var(--tx2);cursor:pointer;white-space:nowrap;
+  transition:border-color 160ms var(--ease),color 160ms var(--ease);
+}
+.chip:hover{color:var(--tx);border-color:color-mix(in srgb,var(--ac) 45%,var(--bd2))}
+.chip-dot{width:6px;height:6px;border-radius:var(--r-pill);background:currentColor}
+.chip.good{color:var(--good-ink)} .chip.need{color:var(--need-ink)} .chip.red{color:var(--red-ink)}
 
-.main{padding:var(--sp4) var(--sp6) var(--sp8);min-width:0;display:flex;flex-direction:column;gap:var(--sp4)}
-.view{display:none;flex-direction:column;gap:var(--sp4)}
-.view.active{display:flex}
+.kpi-halo{position:fixed;top:76px;left:20px;z-index:16;display:flex;flex-direction:column;gap:8px;pointer-events:none;width:240px}
+.halo-card{pointer-events:auto;border-radius:var(--r-md);padding:10px 14px;cursor:pointer;transition:transform 180ms var(--ease),border-color 180ms var(--ease)}
+.halo-card:hover{transform:translateX(3px);border-color:color-mix(in srgb,var(--ac) 50%,var(--bd2))}
+.halo-k{font-size:var(--xs);color:var(--txm);display:flex;justify-content:space-between;align-items:center}
+.halo-v{font-family:var(--mono);font-size:var(--lg);font-weight:700;letter-spacing:-0.02em;margin-top:2px;color:var(--tx)}
+.halo-v.good{color:var(--good-ink)} .halo-v.need{color:var(--need-ink)} .halo-v.red{color:var(--red-ink)} .halo-v.stale{color:var(--stale-ink)}
+.halo-sub{font-size:var(--xs);color:var(--txm);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-.kpi-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--sp2)}
-@media (max-width:1280px){.kpi-grid{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}}
-.kpi{background:var(--s1);border:1px solid var(--bd);border-radius:var(--r-md);padding:var(--sp3);cursor:pointer;text-align:left;min-width:0;min-height:var(--tap-min);transition:border-color 120ms var(--ease)}
-.kpi:hover{border-color:var(--ac)}
-.kpi-k{font-size:var(--xs);color:var(--txm);display:flex;justify-content:space-between;align-items:center;gap:4px}
-.kpi-v{font-family:var(--mono);font-size:var(--xl);font-weight:700;letter-spacing:-0.015em;margin-top:4px;color:var(--tx)}
-.kpi-v.good{color:var(--good-ink)} .kpi-v.need{color:var(--need-ink)} .kpi-v.red{color:var(--red-ink)} .kpi-v.stale{color:var(--stale-ink)} .kpi-v.blind{color:var(--blind-ink)}
-.kpi-sub{font-size:var(--xs);color:var(--txm);margin-top:4px}
+.voice-stage{
+  position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:50;
+  display:flex;flex-direction:column;align-items:center;gap:10px;width:min(680px,92vw);pointer-events:none;
+}
+.voice-halo-text{
+  pointer-events:auto;max-width:100%;padding:8px 16px;border-radius:var(--r-pill);
+  font-size:var(--xs);color:var(--tx);text-align:center;opacity:0;transform:translateY(6px);
+  transition:opacity 200ms var(--ease),transform 200ms var(--ease);
+}
+.voice-halo-text.show{opacity:1;transform:translateY(0)}
+.voice-dock{pointer-events:auto;width:100%;display:flex;align-items:center;gap:10px;padding:6px 12px 6px 8px;border-radius:var(--r-pill)}
+.voice-dock.listening{border-color:color-mix(in srgb,var(--ac) 75%,transparent);box-shadow:0 0 28px color-mix(in srgb,var(--ac) 28%,transparent)}
+.voice-dock.speaking{border-color:color-mix(in srgb,var(--good-ink) 75%,transparent);box-shadow:0 0 28px color-mix(in srgb,var(--good-ink) 24%,transparent)}
+.orb-btn{width:46px;height:46px;min-height:var(--tap-min);padding:0;border:none;border-radius:var(--r-pill);background:transparent;cursor:pointer;flex-shrink:0;display:grid;place-items:center}
+#voiceOrb{width:46px;height:46px;display:block;border-radius:var(--r-pill)}
+.voice-input{flex:1;min-width:0;border:none;background:transparent;color:var(--tx);font-family:var(--sans);font-size:var(--sm);outline:none;padding:0 4px;min-height:var(--tap-min)}
+.voice-input::placeholder{color:var(--txm)}
+.dock-btn{
+  border:1px solid color-mix(in srgb,var(--tx) 12%,var(--bd));
+  background:color-mix(in srgb,var(--s2) 72%,transparent);
+  color:var(--tx2);font-family:var(--mono);font-size:var(--xs);
+  padding:0 13px;min-height:var(--tap-min);border-radius:var(--r-pill);cursor:pointer;white-space:nowrap;
+  transition:color 160ms var(--ease),border-color 160ms var(--ease);
+}
+.dock-btn:hover{color:var(--tx);border-color:color-mix(in srgb,var(--ac) 55%,var(--bd2))}
+.dock-btn.primary{color:var(--good-ink);border-color:color-mix(in srgb,var(--good-ink) 40%,transparent);background:color-mix(in srgb,var(--good-ink) 12%,transparent)}
+.dock-btn.danger{color:var(--red-ink);border-color:color-mix(in srgb,var(--red-ink) 40%,transparent);background:var(--red-bg)}
 
-.axes-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--sp2)}
-@media (max-width:1280px){.axes-strip{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
-.axis-box{background:var(--s2);border:1px solid var(--bd);border-radius:var(--r-md);padding:var(--sp2) var(--sp3);font-size:var(--xs)}
-.axis-box b{display:block;color:var(--tx);margin-bottom:2px}
-.axis-box span{color:var(--txm);font-family:var(--mono)}
+.ticker-wrap{position:fixed;bottom:20px;left:20px;z-index:20;width:250px;border-radius:var(--r-md);padding:10px 12px;cursor:pointer}
+.ticker-head{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:var(--xs);color:var(--txm);margin-bottom:5px}
+.ticker-rows{display:flex;flex-direction:column;gap:3px;font-family:var(--mono);font-size:var(--xs);color:var(--tx2)}
+.ticker-row{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-.panel{background:var(--s1);border:1px solid var(--bd);border-radius:var(--r-md);overflow:hidden}
-.panel-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp3);padding:var(--sp3) var(--sp4);border-bottom:1px solid var(--bd);background:var(--s2);flex-wrap:wrap}
-.panel-title{font-size:var(--md);font-weight:600;margin:0;display:flex;align-items:center;gap:var(--sp2)}
-.panel-sub{font-size:var(--xs);color:var(--txm)}
-.panel-body{padding:var(--sp4)}
-.controls-row{display:flex;gap:var(--sp2);flex-wrap:wrap;align-items:center}
+.cam-dock{position:fixed;bottom:20px;right:20px;z-index:20;display:flex;align-items:center;gap:4px;padding:4px;border-radius:var(--r-pill)}
+.cam-btn{border:none;background:transparent;color:var(--tx2);font-family:var(--mono);font-size:var(--xs);padding:0 11px;min-height:var(--tap-min);border-radius:var(--r-pill);cursor:pointer;white-space:nowrap}
+.cam-btn:hover{color:var(--tx);background:color-mix(in srgb,var(--tx) 8%,transparent)}
+.cam-btn.danger{color:var(--red-ink)}
 
-.stage-wrap{position:relative;height:460px;background:radial-gradient(ellipse at 50% 45%, color-mix(in srgb,var(--ac) 7%,var(--canvas)) 0%, var(--canvas) 75%);border-bottom:1px solid var(--bd);overflow:hidden;cursor:grab;user-select:none}
-.stage-wrap:active{cursor:grabbing}
-canvas#topo3d{width:100%;height:100%;display:block}
-.stage-legend{position:absolute;bottom:10px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;pointer-events:none;font-size:var(--xs);color:var(--txm)}
-.stage-legend-items{display:flex;gap:12px;flex-wrap:wrap;background:color-mix(in srgb,var(--s1) 88%,transparent);padding:5px 10px;border-radius:var(--r-md);border:1px solid var(--bd)}
+.auth-overlay{position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:color-mix(in srgb,var(--canvas) 78%,transparent);backdrop-filter:blur(12px);padding:20px}
+.auth-card{width:min(520px,96vw);border-radius:var(--r-lg);padding:var(--sp6);display:flex;flex-direction:column;gap:var(--sp4)}
+.field{background:var(--canvas);color:var(--tx);border:1px solid var(--bd2);border-radius:var(--r-md);padding:0 var(--sp3);font-family:var(--mono);font-size:var(--xs);min-height:var(--tap-min);width:100%}
+.field:focus{outline:2px solid var(--ac);outline-offset:1px}
+.in-sm{width:140px} .in-md{width:220px} .in-lg{width:270px} .in-auto{width:auto} .in-grow{flex:1;min-width:180px}
 
-.tbl-wrap{overflow:auto;max-height:56vh}
+.sheet-bg{position:fixed;inset:0;z-index:40;background:color-mix(in srgb,var(--canvas) 48%,transparent);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity 200ms var(--ease)}
+.sheet-bg.open{opacity:1;pointer-events:auto}
+.sheet{
+  position:fixed;top:76px;right:20px;bottom:94px;width:min(820px,calc(100vw - 40px));z-index:45;
+  border-radius:var(--r-lg);display:flex;flex-direction:column;overflow:hidden;
+  transform:translateX(32px) scale(0.985);opacity:0;pointer-events:none;
+  transition:transform 240ms var(--ease),opacity 200ms var(--ease);
+}
+.sheet.open{transform:translateX(0) scale(1);opacity:1;pointer-events:auto}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid color-mix(in srgb,var(--tx) 8%,var(--bd))}
+.sheet-title{margin:0;font-size:var(--lg);font-weight:700;letter-spacing:-0.015em}
+.sheet-sub{font-size:var(--xs);color:var(--txm);margin-top:2px}
+.sheet-body{padding:18px 20px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:16px}
+.sheet-pane{display:none;flex-direction:column;gap:16px}
+.sheet-pane.active{display:flex}
+
+.controls-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.s-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.s-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.s-card{background:color-mix(in srgb,var(--s2) 74%,transparent);border:1px solid color-mix(in srgb,var(--tx) 8%,var(--bd));border-radius:var(--r-md);padding:12px 14px;min-width:0}
+.s-k{font-size:var(--xs);color:var(--txm)}
+.s-v{font-family:var(--mono);font-size:var(--lg);font-weight:700;margin-top:3px;color:var(--tx)}
+.s-v.good{color:var(--good-ink)} .s-v.need{color:var(--need-ink)} .s-v.red{color:var(--red-ink)} .s-v.stale{color:var(--stale-ink)}
+.s-sub{font-size:var(--xs);color:var(--txm);margin-top:3px}
+.banner{padding:10px 14px;border-radius:var(--r-md);border:1px solid var(--bd2);background:var(--s2);font-size:var(--xs);color:var(--tx2)}
+.banner.need{background:var(--need-bg);color:var(--need-ink);border-color:color-mix(in srgb,var(--need-ink) 35%,transparent)}
+.banner.good{background:var(--good-bg);color:var(--good-ink);border-color:color-mix(in srgb,var(--good-ink) 35%,transparent)}
+.banner.blind{background:var(--blind-bg);color:var(--blind-ink)}
+
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:var(--r-pill);font-family:var(--mono);font-size:var(--xs);font-weight:500;white-space:nowrap}
+.pill.good{background:var(--good-bg);color:var(--good-ink)}
+.pill.need{background:var(--need-bg);color:var(--need-ink)}
+.pill.red{background:var(--red-bg);color:var(--red-ink)}
+.pill.stale{background:var(--stale-bg);color:var(--stale-ink)}
+.pill.run{background:var(--run-bg);color:var(--run-ink)}
+.pill.blind{background:var(--blind-bg);color:var(--blind-ink)}
+
+.tbl-wrap{overflow:auto;max-height:42vh}
 table{width:100%;border-collapse:collapse;font-size:var(--xs);font-variant-numeric:tabular-nums}
-th{position:sticky;top:0;background:var(--s2);color:var(--txm);text-align:left;font-weight:600;padding:10px 12px;border-bottom:1px solid var(--bd2);white-space:nowrap}
-td{padding:10px 12px;border-bottom:1px solid var(--bd);color:var(--tx2);vertical-align:top}
-tr.clickable{cursor:pointer} tr.clickable:hover td{background:var(--s2);color:var(--tx)}
-.truncate{max-width:42ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+th{position:sticky;top:0;background:var(--s2);text-align:left;color:var(--txm);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--bd2);white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid color-mix(in srgb,var(--bd) 70%,transparent);color:var(--tx2);vertical-align:top}
+tr.clickable{cursor:pointer} tr.clickable:hover td{background:color-mix(in srgb,var(--ac) 8%,transparent);color:var(--tx)}
+.trunc{max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in srgb,var(--canvas) 84%,transparent);border:1px solid var(--bd);font-family:var(--mono);font-size:var(--xs);color:var(--tx2);overflow:auto;white-space:pre-wrap;word-break:break-word}
 
-.auth-gate{max-width:520px;margin:var(--sp8) auto;background:var(--s1);border:1px solid var(--bd2);border-radius:var(--r-md);padding:var(--sp6);display:flex;flex-direction:column;gap:var(--sp4)}
-.console-out{background:var(--canvas);border:1px solid var(--bd2);border-radius:var(--r-md);padding:var(--sp3);font-family:var(--mono);font-size:var(--xs);max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word;color:var(--tx2)}
-
-.drawer-backdrop{position:fixed;inset:0;background:color-mix(in srgb,var(--canvas) 65%,transparent);z-index:50;display:none}
-.drawer-backdrop.open{display:block}
-.drawer{position:fixed;top:0;right:0;bottom:0;width:min(620px,96vw);background:var(--s1);border-left:1px solid var(--bd2);z-index:60;transform:translateX(100%);transition:transform 200ms var(--ease);display:flex;flex-direction:column}
-.drawer.open{transform:translateX(0)}
-.drawer-head{display:flex;align-items:center;justify-content:space-between;padding:var(--sp4);border-bottom:1px solid var(--bd);background:var(--s2)}
-.drawer-body{padding:var(--sp4);overflow:auto;display:flex;flex-direction:column;gap:var(--sp4);flex:1}
-
-.cmdk-wrap{position:fixed;inset:0;background:color-mix(in srgb,var(--canvas) 70%,transparent);z-index:70;display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
-.cmdk-wrap.open{display:flex}
-.cmdk{width:min(600px,92vw);background:var(--s1);border:1px solid var(--bd3);border-radius:var(--r-md);overflow:hidden}
-.cmdk input{border:none;border-bottom:1px solid var(--bd2);border-radius:0;font-size:var(--md);padding:12px 16px}
-.cmdk-list{max-height:360px;overflow:auto}
-.cmdk-item{display:flex;justify-content:space-between;align-items:center;padding:0 var(--sp4);min-height:var(--tap-min);cursor:pointer;border-bottom:1px solid var(--bd);font-size:var(--sm)}
-.cmdk-item:hover,.cmdk-item.sel{background:var(--ac-soft);color:var(--ac)}
-
-@media (max-width:1024px){
-  .shell{grid-template-columns:1fr}
-  .btn.mobile-only{display:inline-flex}
-  .topbar{flex-wrap:wrap;overflow-x:visible;padding:var(--sp2) var(--sp3)}
-  .top-meta{margin-left:0;flex-wrap:wrap;width:100%}
-  .sidebar{display:none;position:fixed;top:0;left:0;bottom:0;width:min(280px,86vw);z-index:65;overflow-y:auto}
-  .sidebar.mobile-open{display:flex}
-  .main{padding:var(--sp3) var(--sp3) var(--sp6)}
+@media (max-width:1080px){
+  .kpi-halo,.ticker-wrap,.cam-dock{display:none}
+  .hud-top{flex-wrap:wrap;gap:8px;top:10px;left:10px;right:10px}
+  .lens-bar{width:100%;order:3}
+  .s-grid,.s-grid-2{grid-template-columns:1fr}
+  .in-sm,.in-md,.in-lg{width:100%}
 }
 </style>
 </head>
 <body>
-<div class="shell">
-  <header class="topbar">
-    <button class="btn mobile-only" id="menuBtn" aria-label="Toggle navigation menu" aria-expanded="false">&#x2630;</button>
-    <div class="brand">
-      <span class="brand-mark paused" id="liveDot"></span>
-      <h1 class="brand-title">AEI-2300</h1>
+<canvas id="universe" aria-label="Meridian AEI-2400 Cloud Spatial Universe"></canvas>
+<div class="vignette"></div>
+
+<section class="auth-overlay hidden" id="authGate" aria-label="Founder authentication">
+  <div class="auth-card glass">
+    <h2 class="sheet-title">Authenticate to Estate Live State</h2>
+    <div class="sheet-sub">Fail-closed Cloudflare Edge Durable Object. Sign in with Face ID / Touch ID Passkey or read token (exchanges for an HttpOnly SameSite=Strict cookie; never stored in localStorage or URLs).</div>
+    <div class="controls-row" id="passkeyRow">
+      <button class="dock-btn primary" id="faceIdBtn" type="button">Sign in with Face ID</button>
+      <a class="dock-btn" id="passkeyLoginLink" href="/login">Passkey / Enroll</a>
     </div>
-    <span class="pill blind" id="wsPill"><span class="dot"></span>Connecting</span>
-    <span class="pill run mono" id="utcClock">UTC &#x2014;</span>
-    <span class="pill blind mono" id="parityPill">Parity: unverified</span>
-    <div class="top-meta">
-      <button class="btn voice" id="voiceBtn" aria-pressed="false"><span class="dot"></span><span id="voiceLabel">Press to talk</span></button>
-      <button class="btn" id="cmdkBtn" title="Command palette">Search <span class="mono">&#x2318;K</span></button>
-      <button class="btn" id="themeBtn">Theme</button>
-      <a class="btn" href="/registry">Registry</a>
-      <button class="btn hidden" id="logoutBtn">Sign out</button>
+    <form id="authForm" class="controls-row">
+      <input class="field in-grow" id="tokenInput" type="password" autocomplete="off" required aria-label="LIVE_STATE_READ_TOKEN" placeholder="Or paste LIVE_STATE_READ_TOKEN&#x2026;">
+      <button class="dock-btn" type="submit">Token Sign In</button>
+    </form>
+    <div class="sheet-sub mono tx-red" id="authErr"></div>
+  </div>
+</section>
+
+<div id="appWorkspace" class="hidden">
+  <header class="hud-top">
+    <div class="brand-cluster">
+      <span class="brand-orb paused" id="liveDot"></span>
+      <h1 class="brand-name">Meridian</h1>
+      <span class="brand-era">AEI&#x00B7;2400</span>
+      <span class="status-whisper" id="parityPill">Parity: unverified</span>
+    </div>
+
+    <nav class="lens-bar glass" aria-label="Cloud spatial lenses">
+      <button class="lens-btn active" data-lens="universe">Universe</button>
+      <button class="lens-btn" data-lens="flow5d">5D Flow</button>
+      <button class="lens-btn" data-lens="capabilities">Capabilities</button>
+      <button class="lens-btn" data-lens="work5d">5D Work</button>
+      <button class="lens-btn" data-lens="sessions">Sessions</button>
+      <button class="lens-btn" data-lens="delivery">Delivery</button>
+      <button class="lens-btn" data-lens="commerce">Commerce</button>
+      <button class="lens-btn" data-lens="systems">Systems</button>
+      <button class="lens-btn" data-lens="subjects">Subjects</button>
+    </nav>
+
+    <div class="hud-right">
+      <button class="chip glass" id="wsChip"><span class="chip-dot"></span><span id="wsChipTxt">WS</span></button>
+      <button class="chip glass" id="blindChip"><span class="chip-dot"></span><span id="blindChipTxt">0 BLIND</span></button>
+      <a class="chip glass" href="/registry">Registry</a>
+      <button class="chip glass" id="themeBtn">Theme</button>
+      <button class="chip glass" id="logoutBtn">Sign out</button>
     </div>
   </header>
 
-  <div class="attention" id="attentionBar">
-    <span class="attention-label">Two-second status:</span>
-    <span class="att-chip">Checking edge session&#x2026;</span>
+  <section class="kpi-halo" aria-label="Live Cloud Telemetry">
+    <div class="halo-card glass" id="haloParity">
+      <div class="halo-k"><span>Cloud DO Parity</span><span class="mono" id="haloFps">60 fps</span></div>
+      <div class="halo-v good" id="haloSeq">#0</div>
+      <div class="halo-sub mono" id="haloHash">sha256: &#x2014;</div>
+    </div>
+    <div class="halo-card glass" id="halo5d">
+      <div class="halo-k"><span>5D Committed / Know</span><span class="mono">#8415</span></div>
+      <div class="halo-v need" id="halo5dV">0 / 0</div>
+      <div class="halo-sub" id="halo5dS">Capture &#x2260; Commitment &#x2260; Effect</div>
+    </div>
+    <div class="halo-card glass" id="haloCaps">
+      <div class="halo-k"><span>Capability Yield (05&#x2013;06)</span><span class="mono">01&#x2192;06</span></div>
+      <div class="halo-v stale" id="haloCapsV">0 / 0</div>
+      <div class="halo-sub" id="haloCapsS">Declared &#x2260; Operational</div>
+    </div>
+  </section>
+
+  <div class="ticker-wrap glass" id="tickerWrap">
+    <div class="ticker-head"><span>CLOUD LIVE SPINE</span><span id="utcClock">UTC</span></div>
+    <div class="ticker-rows" id="tickerRows">
+      <div class="ticker-row">Zone: zone-b-cloudflare-edge</div>
+      <div class="ticker-row" id="tickerCross">Cross-surface: checking&#x2026;</div>
+    </div>
   </div>
 
-  <nav class="sidebar" aria-label="Cloud control plane workspaces">
-    <div class="nav-section">Cloud Control Plane</div>
-    <button class="nav-btn active" data-view="deck"><span>Command deck (3D)</span><span class="nav-badge" id="nbDeck">0</span></button>
-    <button class="nav-btn" data-view="sessions"><span>Live agent sessions</span><span class="nav-badge" id="nbSess">0</span></button>
-    <button class="nav-btn" data-view="subjects"><span>Molecular subjects</span><span class="nav-badge" id="nbSubj">0</span></button>
-    <button class="nav-btn" data-view="blind"><span>BLIND &amp; stale</span><span class="nav-badge red" id="nbBlind">0</span></button>
-    <button class="nav-btn" data-view="registry"><span>Capabilities</span><span class="nav-badge" id="nbCaps">0</span></button>
-
-    <div class="nav-section">Direct actions</div>
-    <button class="btn" id="refreshBtn">Refresh snapshot</button>
-    <button class="btn" id="speakSummaryBtn">Speak live summary</button>
-
-    <div class="sidebar-foot mono">
-      <div>Home: live.meridianlabs.cloud</div>
-      <div>Zone: zone-b-cloudflare-edge</div>
-      <div id="seqFoot">seq: &#x2014;</div>
-      <div id="hashFoot">sha256: &#x2014;</div>
+  <div class="voice-stage">
+    <div class="voice-halo-text glass mono" id="voiceHalo"></div>
+    <div class="voice-dock glass" id="voiceDock">
+      <button class="orb-btn" id="voiceBtn" aria-label="Voice Command Core" aria-pressed="false">
+        <canvas id="voiceOrb" width="92" height="92"></canvas>
+      </button>
+      <input class="voice-input" id="cmdInput" autocomplete="off" aria-label="Speak or type command" placeholder="Hold Space or speak&#x2026; Brief me, 5D Flow, Capabilities, Sessions, Commerce, Systems">
+      <button class="dock-btn primary" id="briefBtn" type="button">Brief</button>
+      <button class="dock-btn" id="refreshBtn" type="button">Sync</button>
     </div>
-  </nav>
+  </div>
 
-  <main class="main">
-    <section class="auth-gate hidden" id="authGate" aria-label="Read token authentication">
-      <h2 class="panel-title">Authenticate to Estate Live State</h2>
-      <div class="panel-sub">Fail-closed Cloudflare Edge Durable Object. Your read token is exchanged via POST /auth/session for an HttpOnly SameSite=Strict session cookie and never stored in localStorage or URLs.</div>
-      <form id="authForm" class="controls-row">
-        <input id="tokenInput" type="password" autocomplete="off" required aria-label="LIVE_STATE_READ_TOKEN" placeholder="Paste LIVE_STATE_READ_TOKEN&#x2026;">
-        <button class="btn primary" type="submit">Authenticate</button>
-      </form>
-      <div class="panel-sub mono tx-red" id="authErr"></div>
+  <div class="cam-dock glass" aria-label="Camera controls">
+    <button class="cam-btn" id="camIso">Orbit</button>
+    <button class="cam-btn" id="camTop">Zenith</button>
+    <button class="cam-btn danger" id="camBlind">BLIND</button>
+    <button class="cam-btn" id="camReset">Reset</button>
+  </div>
+</div>
+
+<div class="sheet-bg" id="sheetBg"></div>
+<aside class="sheet glass" id="sheet" aria-label="Executive Cloud Lens Sheet">
+  <div class="sheet-head">
+    <div>
+      <h2 class="sheet-title" id="sheetTitle">Inspector</h2>
+      <div class="sheet-sub mono" id="sheetSub">&#x2014;</div>
+    </div>
+    <button class="dock-btn" id="sheetClose" type="button">Close (Esc)</button>
+  </div>
+  <div class="sheet-body">
+    <section class="sheet-pane" id="view-work5d">
+      <div class="banner" id="attCrossBanner">Cross-surface attention (&#x00B1;15m window): checking&#x2026;</div>
+      <div class="s-grid-2">
+        <div class="s-card">
+          <div class="s-k">Capture Stream (Uncommitted) <span class="pill blind" id="capFeedPill">BLIND</span></div>
+          <div class="s-sub" id="capFeedMsg">Capture &#x2260; Commitment</div>
+          <div class="tbl-wrap"><table><thead><tr><th>Capture</th><th>Age</th><th>Summary</th></tr></thead><tbody id="captureBody"></tbody></table></div>
+        </div>
+        <div class="s-card">
+          <div class="s-k">Committed Obligations &amp; Lanes <span class="pill run" id="commOblPill">0</span></div>
+          <div class="tbl-wrap"><table><thead><tr><th>Key</th><th>State</th><th>Objective</th></tr></thead><tbody id="committedBody"></tbody></table></div>
+        </div>
+        <div class="s-card">
+          <div class="s-k">Knowledge &amp; Rulings (Zero Exec Authority) <span class="pill stale" id="knowPill">0</span></div>
+          <div class="tbl-wrap"><table><thead><tr><th>Artifact</th><th>Auth</th><th>Summary</th></tr></thead><tbody id="knowledgeBody"></tbody></table></div>
+        </div>
+        <div class="s-card">
+          <div class="s-k">Verified Operational Effects <span class="pill good" id="verEffPill">0</span></div>
+          <div class="tbl-wrap"><table><thead><tr><th>Key</th><th>Evidence</th><th>Effect</th></tr></thead><tbody id="verifiedBody"></tbody></table></div>
+        </div>
+      </div>
     </section>
 
-    <div id="appWorkspace" class="hidden">
-      <section class="view active" id="view-deck">
-        <div class="kpi-grid" id="kpiGrid"></div>
+    <section class="sheet-pane" id="view-sessions">
+      <div class="controls-row">
+        <span class="pill blind mono" id="sessStatusBadge">session: NONE</span>
+        <input class="field in-lg" id="ingestTokenInput" type="password" autocomplete="off" aria-label="LIVE_STATE_INGEST_TOKEN" placeholder="LIVE_STATE_INGEST_TOKEN (start / steer)">
+      </div>
+      <div class="controls-row">
+        <input class="field in-sm" id="sessAgent" aria-label="Agent name" value="antigravity" placeholder="Agent">
+        <input class="field in-sm" id="sessModel" aria-label="Model name" value="default" placeholder="Model">
+        <input class="field in-sm" id="sessAuthority" aria-label="Authority scope" value="founder-edge" placeholder="Authority">
+        <input class="field in-grow" id="sessMission" aria-label="Session mission" placeholder="Mission objective&#x2026;">
+        <button class="dock-btn primary" id="startSessionBtn" type="button">Start Live Session</button>
+      </div>
+      <div class="controls-row">
+        <input class="field in-lg" id="sessIdInput" aria-label="Session ID to attach" placeholder="Session ID (click a row or paste)&#x2026;">
+        <button class="dock-btn" id="attachSessionBtn" type="button">Attach WS</button>
+        <input class="field in-grow" id="steerInput" aria-label="Steer message" placeholder="Steer agent mid-flight&#x2026;">
+        <button class="dock-btn" id="steerBtn" type="button">Steer</button>
+        <button class="dock-btn danger" id="interruptBtn" type="button">Interrupt</button>
+        <button class="dock-btn" id="resumeBtn" type="button">Resume</button>
+      </div>
+      <div class="sheet-sub mono" id="sessNotice"></div>
+      <div class="tbl-wrap">
+        <table><thead><tr><th>Session ID</th><th>Agent / Model</th><th>Status</th><th>Mission</th><th>Authority</th></tr></thead><tbody id="sessListBody"></tbody></table>
+      </div>
+      <div class="s-card">
+        <div class="s-k">Attached AgentSessionDO Live Stream (WebSocket)</div>
+        <div class="tbl-wrap"><table><thead><tr><th>UTC</th><th>Seq</th><th>Kind</th><th>Actor</th><th>Payload</th></tr></thead><tbody id="sessEventBody"></tbody></table></div>
+      </div>
+      <div class="s-card">
+        <div class="s-k">Legion Muster &amp; Formations <span class="pill blind" id="legionFleetPill">BLIND</span></div>
+        <div class="s-grid" id="legionKv"></div>
+        <div class="tbl-wrap"><table><thead><tr><th>Key</th><th>Status</th><th>Detail</th></tr></thead><tbody id="legionBody"></tbody></table></div>
+      </div>
+    </section>
 
-        <div class="axes-strip">
-          <div class="axis-box"><b>1 &#x00B7; Time</b><span id="axTime">&#x2014;</span></div>
-          <div class="axis-box"><b>2 &#x00B7; Identity</b><span id="axIdent">&#x2014;</span></div>
-          <div class="axis-box"><b>3 &#x00B7; Capability</b><span id="axCap">&#x2014;</span></div>
-          <div class="axis-box"><b>4 &#x00B7; State</b><span id="axState">&#x2014;</span></div>
-          <div class="axis-box"><b>5 &#x00B7; Causality</b><span id="axCaus">&#x2014;</span></div>
-          <div class="axis-box"><b>6 &#x00B7; Authority</b><span id="axAuth">&#x2014;</span></div>
-          <div class="axis-box"><b>7 &#x00B7; Cost</b><span id="axCost">&#x2014;</span></div>
-        </div>
+    <section class="sheet-pane" id="view-delivery">
+      <div class="banner blind" id="dlvCertBanner">Delivery Artery Certification: UNCERTIFIED (awaiting live 7/7 compulsory acceptance receipt)</div>
+      <div class="controls-row">
+        <span class="pill blind mono" id="dlvVerdictPill">UNCERTIFIED</span>
+        <span class="pill stale mono" id="dlvYieldPill">0 / 0 Verified Yield</span>
+        <span class="pill run mono" id="dlvTransportPill">0 Transport-ACK Only</span>
+        <button class="dock-btn" id="dlvRefreshBtn" type="button">Refresh Delivery Artery</button>
+      </div>
+      <div class="s-card">
+        <div class="s-k">6-Stage Delivery Pipeline (Transport ACK &#x2260; Delivery &#x2260; Operational Yield)</div>
+        <div class="s-grid" id="dlvStageGrid"></div>
+      </div>
+      <div class="s-card">
+        <div class="s-k">Compulsory 7-Test Acceptance Matrix (SYNAPSE #7481 / #8133)</div>
+        <div class="tbl-wrap"><table><thead><tr><th>Test</th><th>Verdict</th><th>Receipt SHA-256</th><th>Detail</th></tr></thead><tbody id="dlvCertBody"></tbody></table></div>
+      </div>
+      <div class="s-card">
+        <div class="s-k">Live Obligations (Click row for 6-Stage SHA-256 Chain)</div>
+        <div class="tbl-wrap"><table><thead><tr><th>Obligation</th><th>Stage (0&#x2192;5)</th><th>Producer &#x2192; Consumer &#x2192; Verifier</th><th>Epoch / Failover / Dedup</th><th>Yield</th></tr></thead><tbody id="dlvOblBody"></tbody></table></div>
+      </div>
+      <div class="s-card">
+        <div class="s-k">Admitted &amp; Revoked Providers (Universal Admission Contract)</div>
+        <div class="tbl-wrap"><table><thead><tr><th>Provider</th><th>Status</th><th>Transport</th><th>Authority</th><th>Capabilities</th></tr></thead><tbody id="dlvProvBody"></tbody></table></div>
+      </div>
+    </section>
 
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">3D Authority &amp; Subject Topology <span class="pill run mono" id="fpsBadge">60 fps</span></h2>
-              <div class="panel-sub">Cloudflare Durable Object subjects grouped across authority layers. Motion halts when WebSocket stops or a subject is BLIND.</div>
-            </div>
-            <div class="controls-row">
-              <button class="btn" id="camIso">Isometric</button>
-              <button class="btn" id="camTop">Top-down</button>
-              <button class="btn" id="camMotion">Pause motion</button>
-            </div>
-          </div>
-          <div class="stage-wrap" id="stageWrap">
-            <canvas id="topo3d" aria-label="3D Cloud Estate Topology"></canvas>
-            <div class="stage-legend">
-              <div class="stage-legend-items">
-                <span class="tx-good">&#x25CF; DIRECT / verified</span>
-                <span class="tx-need">&#x25CF; ALLOCATED / ESTIMATED</span>
-                <span class="tx-red">&#x25CF; BLIND / refused</span>
-              </div>
-              <div class="stage-legend-items mono" id="motionState">Motion: waiting for live feed</div>
-            </div>
-          </div>
-        </div>
-      </section>
+    <section class="sheet-pane" id="view-commerce">
+      <div class="banner blind" id="commerceBanner">Checking concierge:{eval,money,agent}&#x2026;</div>
+      <div class="s-grid" id="commerceCards"></div>
+    </section>
 
-      <section class="view" id="view-sessions">
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">Live Cloud Agent Sessions (AgentSessionDO) <span class="pill blind mono" id="sessStatusBadge">session: NONE</span></h2>
-              <div class="panel-sub">Start, inspect, and steer cloud agent sessions directly over Cloudflare Edge WebSockets. Ingest token stays in memory only.</div>
-            </div>
-            <div class="controls-row">
-              <input id="ingestTokenInput" type="password" autocomplete="off" aria-label="LIVE_STATE_INGEST_TOKEN" placeholder="LIVE_STATE_INGEST_TOKEN (start / steer)" style="width:260px">
-            </div>
-          </div>
-          <div class="panel-body">
-            <div class="controls-row" style="margin-bottom:var(--sp3)">
-              <input id="sessAgent" aria-label="Agent name" value="antigravity" placeholder="Agent" style="width:140px">
-              <input id="sessModel" aria-label="Model name" value="default" placeholder="Model" style="width:140px">
-              <input id="sessAuthority" aria-label="Authority scope" value="founder-edge" placeholder="Authority" style="width:140px">
-              <input id="sessMission" aria-label="Session mission" placeholder="Mission objective&#x2026;" style="flex:1;min-width:220px">
-              <button class="btn primary" id="startSessionBtn" type="button">Start Live Session</button>
-            </div>
-            <div class="controls-row" style="margin-bottom:var(--sp3)">
-              <input id="sessIdInput" aria-label="Session ID to attach" placeholder="Session ID (click a row below or paste)&#x2026;" style="width:280px">
-              <button class="btn" id="attachSessionBtn" type="button">Attach WS</button>
-              <input id="steerInput" aria-label="Steer message" placeholder="Steer agent mid-flight&#x2026;" style="flex:1;min-width:200px">
-              <button class="btn" id="steerBtn" type="button">Steer</button>
-              <button class="btn danger" id="interruptBtn" type="button">Interrupt</button>
-              <button class="btn" id="resumeBtn" type="button">Resume</button>
-            </div>
-            <div class="panel-sub mono" id="sessNotice"></div>
-          </div>
-          <div class="tbl-wrap">
-            <table>
-              <thead><tr><th>Session ID</th><th>Agent / Model</th><th>Status</th><th>Mission</th><th>Authority</th></tr></thead>
-              <tbody id="sessListBody"><tr><td colspan="5">No live agent-session subjects in current snapshot.</td></tr></tbody>
-            </table>
-          </div>
-        </div>
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">Attached Session Stream</h2>
-              <div class="panel-sub">Real-time AgentSessionDO events delivered over WebSocket without polling</div>
-            </div>
-          </div>
-          <div class="tbl-wrap">
-            <table>
-              <thead><tr><th>UTC</th><th>Seq</th><th>Kind</th><th>Actor</th><th>Payload</th></tr></thead>
-              <tbody id="sessEventBody"><tr><td colspan="5">Attach a session above to stream live events.</td></tr></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+    <section class="sheet-pane" id="view-systems">
+      <div class="banner" id="systemsBanner">Sovereign 9-Subsystem Cloud Fold (Chronos, Beast, Otto, DOF, FLOW, Penny, Legion/Battalion, Intercloud, Optimus) &#x2014; unbridged producers stay honestly BLIND.</div>
+      <div class="s-grid" id="systemsGrid"></div>
+    </section>
 
-      <section class="view" id="view-subjects">
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">Molecular Event Store (Live DO Snapshot)</h2>
-              <div class="panel-sub" id="subjMeta">Click any subject row to inspect raw payload, age, and evidence</div>
-            </div>
-            <div class="controls-row">
-              <input id="subjSearch" aria-label="Filter subjects" placeholder="Filter key, source, status, value&#x2026;" style="width:240px">
-              <select id="subjStatus" aria-label="Filter subject status" style="width:auto">
-                <option value="">All statuses</option>
-                <option value="DIRECT">DIRECT</option>
-                <option value="ALLOCATED">ALLOCATED</option>
-                <option value="ESTIMATED">ESTIMATED</option>
-                <option value="BLIND">BLIND</option>
-              </select>
-              <button class="btn" id="subjReset">Reset</button>
-            </div>
-          </div>
-          <div class="tbl-wrap">
-            <table>
-              <thead><tr><th>Key</th><th>Status</th><th>Value / Reason</th><th>Source</th><th>Age / Interval</th><th>Seq</th></tr></thead>
-              <tbody id="subjBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+    <section class="sheet-pane" id="view-subjects">
+      <div class="controls-row">
+        <input class="field in-md" id="subjSearch" aria-label="Filter subjects" placeholder="Filter key, source, status&#x2026;">
+        <select class="field in-auto" id="subjStatus" aria-label="Filter subject status">
+          <option value="">All statuses</option>
+          <option value="DIRECT">DIRECT</option>
+          <option value="ALLOCATED">ALLOCATED</option>
+          <option value="ESTIMATED">ESTIMATED</option>
+          <option value="BLIND">BLIND</option>
+        </select>
+        <button class="dock-btn" id="subjReset" type="button">Reset</button>
+      </div>
+      <div class="tbl-wrap"><table><thead><tr><th>Key</th><th>Status</th><th>Value / Reason</th><th>Source</th><th>Age</th><th>Seq</th></tr></thead><tbody id="subjBody"></tbody></table></div>
+    </section>
 
-      <section class="view" id="view-blind">
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">BLIND, Stale &amp; Rejected Subjects</h2>
-              <div class="panel-sub">Truthful blindness: missing, malformed, or silent producers are first-class BLIND states, never coerced to 0.</div>
-            </div>
-          </div>
-          <div class="tbl-wrap">
-            <table>
-              <thead><tr><th>Key</th><th>Reason</th><th>Source</th><th>Last Seen</th><th>Interval</th></tr></thead>
-              <tbody id="blindBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <section class="view" id="view-registry">
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">Capability Registry (Live Edge View)</h2>
-              <div class="panel-sub">Public capability records folded into the same Durable Object snapshot.</div>
-            </div>
-            <a class="btn" href="/registry">Standalone public registry &#x2197;</a>
-          </div>
-          <div class="tbl-wrap">
-            <table>
-              <thead><tr><th>Capability</th><th>Kind</th><th>Plane</th><th>Health</th><th>Owner</th><th>Summary</th></tr></thead>
-              <tbody id="capBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </div>
-  </main>
-</div>
-
-<div class="drawer-backdrop" id="drawerBg"></div>
-<aside class="drawer" id="drawer" aria-label="Subject atom inspector">
-  <div class="drawer-head">
-    <div>
-      <h2 class="panel-title" id="drawerTitle">Subject Inspector</h2>
-      <div class="panel-sub mono" id="drawerSub">&#x2014;</div>
-    </div>
-    <button class="btn" id="drawerClose">Close (Esc)</button>
+    <section class="sheet-pane" id="view-inspector">
+      <pre class="raw" id="inspectorPre"></pre>
+    </section>
   </div>
-  <div class="drawer-body" id="drawerBody"></div>
 </aside>
 
-<div class="cmdk-wrap" id="cmdkWrap">
-  <div class="cmdk">
-    <input id="cmdkInput" aria-label="Command palette search" placeholder="Jump to workspace, subject, or action&#x2026;">
-    <div class="cmdk-list" id="cmdkList"></div>
-  </div>
-</div>
-
 <script>
-const S = {
-  snap: null,
-  verified: false,
-  computedHash: '',
-  wsAlive: false,
-  activeView: 'deck',
-  motionPaused: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  cmdkIdx: 0,
-  cmdkItems: [],
-  topoNodes: [],
-  topoEdges: [],
-};
-
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const THEME = {};
 function refreshTheme() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ['--bd2','--s1','--tx','--txm','--ac','--good-ink','--need-ink','--red-ink','--stale-ink','--blind-ink']) {
+  for (const k of ['--canvas','--s1','--s2','--bd','--bd2','--tx','--tx2','--txm','--ac','--good-ink','--need-ink','--red-ink','--stale-ink','--blind-ink']) {
     THEME[k] = cs.getPropertyValue(k).trim();
   }
 }
-const savedTheme = (() => { try { return localStorage.getItem('aei_edge_theme'); } catch (_) { return null; } })();
-if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.setAttribute('data-theme', savedTheme);
+try { const t = localStorage.getItem('aei_edge_theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (_) {}
 refreshTheme();
 
-function fmtUtc(ms) {
-  if (!ms || !Number.isFinite(Number(ms))) return '\\u2014';
-  return new Date(Number(ms)).toISOString().replace('T', ' ').slice(0, 19) + 'Z';
-}
+const S = {
+  mode: 'universe',
+  snap: null,
+  f5d: null,
+  verified: false,
+  computedHash: '',
+  wsAlive: false,
+  pulses: [],
+  hitBoxes: [],
+  hoveredId: null,
+  selectedId: null,
+  voiceState: 'idle',
+  lastMsgTs: 0,
+  stars: Array.from({ length: 120 }, (_, i) => ({
+    x: (Math.sin(i * 127.1) * 0.5) * 2000,
+    y: (Math.cos(i * 311.7) * 0.5) * 1100,
+    z: (Math.sin(i * 74.7) * 0.5) * 1600,
+    r: 0.7 + (i % 3) * 0.4,
+    p: i * 0.61,
+  })),
+};
+
+const cam = {
+  yaw: -0.3, pitch: 0.32, zoom: 1.0, tx: 0, ty: 0,
+  tYaw: -0.3, tPitch: 0.32, tZoom: 1.0, tTx: 0, tTy: 0,
+  dragging: false, moved: false, lx: 0, ly: 0,
+  autoOrbit: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+};
+
+function fmtUtc(ms) { return (!ms || !Number.isFinite(Number(ms))) ? '\\u2014' : new Date(Number(ms)).toISOString().replace('T', ' ').slice(11, 19) + 'Z'; }
 function fmtAge(ms) {
   if (!ms || !Number.isFinite(Number(ms))) return 'blind';
   const d = Math.max(0, Math.floor((Date.now() - Number(ms)) / 1000));
-  if (d < 60) return d + 's';
-  if (d < 3600) return Math.floor(d / 60) + 'm ' + (d % 60) + 's';
-  return Math.floor(d / 3600) + 'h ' + Math.floor((d % 3600) / 60) + 'm';
+  return d < 60 ? (d + 's') : (d < 3600 ? (Math.floor(d / 60) + 'm') : (Math.floor(d / 3600) + 'h'));
 }
-
-/* Client-side canonical JSON + SHA-256 parity check (mirrors src/fold.mjs) */
 function canonical(v) {
   if (v === null || typeof v !== 'object') return JSON.stringify(v === undefined ? null : v);
   if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
@@ -454,142 +493,672 @@ async function computeHash(snap) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
-
-function statusPill(st) {
-  if (st === 'DIRECT') return 'up';
-  if (st === 'ALLOCATED' || st === 'ESTIMATED') return 'degraded';
-  if (st === 'BLIND') return 'refused';
-  return 'blind';
+function kindOf(k) { const i = k.indexOf(':'); return i >= 0 ? k.slice(0, i) : 'other'; }
+function subjOf(k) { const i = k.indexOf(':'); return i >= 0 ? k.slice(i + 1) : k; }
+function stCol(st) {
+  if (st === 'DIRECT' || st === 'OPERATIONAL' || st === 'YIELDING' || st === 'PASS') return THEME['--good-ink'];
+  if (st === 'BLIND' || st === 'FAIL') return THEME['--red-ink'];
+  if (st === 'STALE' || st === 'KNOWLEDGE') return THEME['--stale-ink'];
+  return THEME['--need-ink'];
+}
+function stCls(st) {
+  if (st === 'DIRECT' || st === 'OPERATIONAL' || st === 'YIELDING' || st === 'PASS') return 'good';
+  if (st === 'BLIND' || st === 'FAIL') return 'red';
+  if (st === 'STALE' || st === 'KNOWLEDGE') return 'stale';
+  if (st === 'VERIFIED' || st === 'CONNECTED') return 'run';
+  return 'need';
 }
 
-function switchView(name) {
-  if (!$('view-' + name)) return;
-  S.activeView = name;
-  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-  document.querySelector('.sidebar')?.classList.remove('mobile-open');
-  $('menuBtn')?.setAttribute('aria-expanded', 'false');
+/* ---- PURE 5D PROJECTION OVER EstateLiveStateDO SNAPSHOT (mirrors src/founder-5d.mjs) ---- */
+const CAP_STAGES = [
+  { num: 1, code: '01', label: 'Discovered' },
+  { num: 2, code: '02', label: 'Constructed' },
+  { num: 3, code: '03', label: 'Verified' },
+  { num: 4, code: '04', label: 'Connected' },
+  { num: 5, code: '05', label: 'Operational' },
+  { num: 6, code: '06', label: 'Yielding' },
+];
+const CAPTURE_KINDS = new Set(['instruction', 'founder-capture', 'capture']);
+const COMMITTED_KINDS = new Set(['obligation', 'plan', 'subgoal', 'legion-lane', 'agent-session']);
+const KNOWLEDGE_KINDS = new Set(['knowledge', 'ruling', 'decision', 'hypothesis', 'study', 'research', 'experiment', 'critique']);
+const COMMITTED_STATES = new Set(['committed', 'planned', 'executing', 'started', 'blocked', 'running', 'interrupted', 'active']);
+const VERIFIED_STATES = new Set(['verified', 'verified_effect', 'done', 'completed', 'passed']);
+const SUPERSEDED_STATES = new Set(['superseded', 'amended', 'cancelled', 'aborted', 'closed']);
+
+function classifyCap(key, rec, all) {
+  const val = (rec && typeof rec.value === 'object' && rec.value) || {};
+  const health = String(val.health ?? '').toLowerCase().trim();
+  const hasEv = typeof rec?.evidence === 'string' && rec.evidence.trim().length > 0 && !rec.evidence.startsWith('registry:');
+  const proven = hasEv || Boolean(val.evidence || val.proof_sha || val.verified_sha);
+  const id = subjOf(key);
+  const hasTel = Object.entries(all).some(([k, v]) => k !== key && !k.startsWith('capability') && v && v.status !== 'BLIND' && (k.includes(id) || (typeof v.source === 'string' && v.source.includes(id))));
+  const declOnly = !proven && !hasTel && (health === '' || health === 'declared' || health === 'unverified' || health === 'unknown');
+  let st = CAP_STAGES[0];
+  if (rec?.status === 'BLIND') st = CAP_STAGES[0];
+  else if ((val.yielding === true || health === 'yielding') && (proven || hasTel)) st = CAP_STAGES[5];
+  else if ((health === 'operational' || health === 'live' || health === 'healthy' || health === 'active' || hasTel) && (proven || hasTel)) st = CAP_STAGES[4];
+  else if (health === 'connected' || (Boolean(val.runtime || val.route) && !declOnly)) st = CAP_STAGES[3];
+  else if (health === 'verified' || health === 'tested' || health === 'passing' || val.verified === true || proven) st = CAP_STAGES[2];
+  else if (val.kind || val.plane || val.owner) st = CAP_STAGES[1];
+  return { key, id, stage_num: st.num, stage_code: st.code, stage_label: st.label, declared_only: declOnly, do_status: rec?.status || 'BLIND', summary: val.summary || rec?.reason || '' };
 }
 
-document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
-$('menuBtn').addEventListener('click', () => {
-  const open = document.querySelector('.sidebar').classList.toggle('mobile-open');
-  $('menuBtn').setAttribute('aria-expanded', String(open));
-});
-$('themeBtn').addEventListener('click', () => {
-  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  document.documentElement.setAttribute('data-theme', next);
-  try { localStorage.setItem('aei_edge_theme', next); } catch (_) {}
-  refreshTheme();
-});
+function project5D(snap, now) {
+  const subjects = (snap && snap.subjects) || {};
+  const entries = Object.entries(subjects).sort(([a], [b]) => (a < b ? -1 : 1));
+  const captureOnly = [], committed = [], verifiedEffects = [], knowledge = [], capItems = [], legionRows = [];
+  const activeSurfaces = new Set();
+  const concierge = { eval: null, money: null, agent: null };
+  let legionFleet = null, captureSeen = false, declOnlyN = 0;
 
-function openDrawer(title, sub, obj) {
-  $('drawerTitle').textContent = title;
-  $('drawerSub').textContent = sub;
-  const pre = document.createElement('pre');
-  pre.className = 'console-out';
-  pre.textContent = JSON.stringify(obj, null, 2);
-  $('drawerBody').replaceChildren(pre);
-  $('drawerBg').classList.add('open');
-  $('drawer').classList.add('open');
-}
-function closeDrawer() {
-  $('drawerBg').classList.remove('open');
-  $('drawer').classList.remove('open');
-}
-$('drawerClose').addEventListener('click', closeDrawer);
-$('drawerBg').addEventListener('click', closeDrawer);
+  for (const [key, rec] of entries) {
+    if (!rec || typeof rec !== 'object') continue;
+    const k = kindOf(key), val = (rec.value && typeof rec.value === 'object' && !Array.isArray(rec.value)) ? rec.value : {};
+    const title = String(val.title ?? val.mission ?? val.summary ?? subjOf(key)).slice(0, 120);
+    const item = { key, kind: k, subject: subjOf(key), status: rec.status || 'BLIND', ts: rec.ts || null, evidence: rec.evidence || null, title, value: rec.value ?? null, state: val.commitment_state ?? val.state ?? val.status ?? null };
+    if (k === 'capability') { const c = classifyCap(key, rec, subjects); capItems.push(c); if (c.declared_only) declOnlyN++; continue; }
+    if (k === 'capability-registry') continue;
+    if (k === 'concierge') { const s = subjOf(key); if (s === 'eval' || s === 'money' || s === 'agent') concierge[s] = rec; }
+    if (key === 'legion-muster:fleet') legionFleet = rec;
+    else if (k.startsWith('legion-')) legionRows.push(item);
 
-document.addEventListener('click', (e) => {
-  const row = e.target.closest('[data-subj-key]');
-  if (row && S.snap && S.snap.subjects) {
-    const k = row.dataset.subjKey;
-    const rec = S.snap.subjects[k];
-    if (rec) openDrawer(k, rec.status + ' \\u00b7 seq #' + rec.seq + ' \\u00b7 ' + fmtUtc(rec.ts), { key: k, ...rec });
+    if (rec.status !== 'BLIND' && typeof rec.ts === 'number' && Math.abs(now - rec.ts) <= 900000) {
+      activeSurfaces.add(k === 'agent-session' ? ('session:' + String(val.agent || 'do').toLowerCase()) : (k.startsWith('legion') ? 'legion' : k));
+    }
+
+    const ea = String(val.execution_authority ?? '').toLowerCase().trim();
+    if (ea === 'none' || ea === 'advisory' || (KNOWLEDGE_KINDS.has(k) && ea !== 'authorized')) {
+      knowledge.push({ ...item, auth: ea || 'none' });
+      if (ea === 'none' || KNOWLEDGE_KINDS.has(k)) continue;
+    }
+    const cs = String(item.state ?? '').toLowerCase().trim();
+    if (CAPTURE_KINDS.has(k)) {
+      captureSeen = true;
+      if (SUPERSEDED_STATES.has(cs) || val.superseded_by) continue;
+      if (VERIFIED_STATES.has(cs) && rec.status === 'DIRECT' && item.evidence) verifiedEffects.push(item);
+      else if (COMMITTED_STATES.has(cs)) committed.push(item);
+      else captureOnly.push(item);
+      continue;
+    }
+    if (COMMITTED_KINDS.has(k) && !SUPERSEDED_STATES.has(cs) && rec.status !== 'BLIND') committed.push(item);
+    if (rec.status === 'DIRECT' && typeof rec.evidence === 'string' && rec.evidence.trim() && !rec.evidence.startsWith('registry:')) verifiedEffects.push(item);
   }
-});
+  const opY = capItems.filter(c => c.stage_num >= 5).length;
+  return {
+    captureSeen, captureOnly, committed, verifiedEffects, knowledge,
+    activeSurfaces: [...activeSurfaces].sort(),
+    capItems, declOnlyN, opY,
+    concierge,
+    commerceLive: ['eval', 'money', 'agent'].filter(s => concierge[s] && concierge[s].status !== 'BLIND').length,
+    legionFleet, legionRows,
+  };
+}
 
-/* ---- VOICE-FIRST PRIMITIVE (matches @estate/ui-kit/voice) ---- */
-const VoiceCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
-let voiceListening = false, voiceRec = null;
-function setVoiceUi(state, text) {
-  const btn = $('voiceBtn');
-  btn.className = 'btn voice' + (state === 'listening' ? ' listening' : state === 'error' ? ' error' : '');
-  btn.setAttribute('aria-pressed', String(state === 'listening'));
-  $('voiceLabel').textContent = text;
-}
-function speak(text) {
-  if (!window.speechSynthesis) return;
-  try {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'en-GB';
-    window.speechSynthesis.speak(u);
-  } catch (_) {}
-}
-function liveSummaryText() {
-  if (!S.snap) return 'No verified snapshot loaded.';
-  const total = Object.keys(S.snap.subjects || {}).length;
-  const blind = (S.snap.blind || []).length;
-  const parity = S.verified ? 'hash verified' : 'hash mismatch';
-  return 'Estate live state sequence ' + S.snap.seq + ', ' + parity + '. ' + total + ' subjects, ' + blind + ' blind.';
-}
-function handleVoiceCommand(raw) {
-  const t = String(raw || '').toLowerCase().trim();
-  if (t.includes('blind')) { switchView('blind'); speak('Showing blind and stale subjects.'); return; }
-  if (t.includes('theme')) { $('themeBtn').click(); speak('Theme toggled.'); return; }
-  if (t.includes('clear')) { $('subjSearch').value = ''; $('subjStatus').value = ''; renderSubjects(); speak('Filters cleared.'); return; }
-  if (t.startsWith('filter ')) { $('subjSearch').value = t.slice(7).trim(); switchView('subjects'); renderSubjects(); speak('Filtered by ' + t.slice(7).trim()); return; }
-  speak(liveSummaryText());
-}
-if (!VoiceCtor) {
-  $('voiceBtn').disabled = true;
-  setVoiceUi('unsupported', "Voice can't run here");
-} else {
-  $('voiceBtn').addEventListener('click', () => {
-    if (voiceListening && voiceRec) { voiceRec.stop(); return; }
-    voiceRec = new VoiceCtor();
-    voiceRec.lang = 'en-GB';
-    voiceRec.interimResults = true;
-    voiceRec.continuous = false;
-    voiceListening = true;
-    setVoiceUi('listening', 'Listening\\u2026');
-    voiceRec.onresult = (ev) => {
-      const last = ev.results[ev.results.length - 1];
-      setVoiceUi('listening', last[0].transcript);
-      if (last.isFinal) handleVoiceCommand(last[0].transcript);
+/* ---- 3D SCENE BUILDER ---- */
+function buildScene() {
+  const f = S.f5d, snap = S.snap;
+  if (!f || !snap) return { nodes: [], edges: [], rings: ['0 \\u00b7 Sessions', '1 \\u00b7 Authority', '2 \\u00b7 Capabilities', '3 \\u00b7 Telemetry', '4 \\u00b7 Cloud Edge'] };
+
+  if (S.mode === 'flow5d') {
+    const nodes = [
+      { id: 'f_cap', label: 'Capture (' + (f.captureSeen ? f.captureOnly.length : 'BLIND') + ')', layer: 0, x: -260, y: 95, z: 80, r: 19, status: f.captureSeen ? 'ESTIMATED' : 'BLIND' },
+      { id: 'f_comm', label: 'Committed (' + f.committed.length + ')', layer: 1, x: 0, y: 10, z: 0, r: 16, status: f.committed.length ? 'DIRECT' : 'ESTIMATED' },
+      { id: 'f_ver', label: 'Verified Effects (' + f.verifiedEffects.length + ')', layer: 2, x: 260, y: -90, z: -80, r: 18, status: f.verifiedEffects.length ? 'DIRECT' : 'ESTIMATED' },
+      { id: 'f_know', label: 'Knowledge Zero-Exec (' + f.knowledge.length + ')', layer: 2, x: -160, y: -115, z: -70, r: 15, status: 'KNOWLEDGE' },
+    ];
+    return {
+      nodes,
+      edges: [{ from: 'f_cap', to: 'f_comm' }, { from: 'f_cap', to: 'f_know' }, { from: 'f_comm', to: 'f_ver' }],
+      rings: ['Capture (Uncommitted)', 'Commitment Gate', 'Verified Effects & Knowledge'],
     };
-    voiceRec.onerror = () => { voiceListening = false; setVoiceUi('error', 'Did not catch that'); };
-    voiceRec.onend = () => { voiceListening = false; setVoiceUi('idle', 'Press to talk'); };
-    voiceRec.start();
-  });
-}
-$('speakSummaryBtn').addEventListener('click', () => speak(liveSummaryText()));
+  }
 
-/* ---- DATA & AUTH ---- */
+  if (S.mode === 'capabilities') {
+    const byS = [0, 1, 2, 3, 4, 5].map(() => []);
+    for (const c of f.capItems.slice(0, 24)) byS[Math.max(0, Math.min(5, c.stage_num - 1))].push(c);
+    const nodes = [], edges = [];
+    byS.forEach((arr, si) => {
+      const rad = 300 - si * 44, y = (2.5 - si) * 42;
+      arr.forEach((c, i) => {
+        const a = (i / Math.max(1, arr.length)) * Math.PI * 2 + si * 0.6;
+        nodes.push({ id: c.key, label: c.id + ' (' + c.stage_code + ')', layer: si, x: Math.cos(a) * rad, y, z: Math.sin(a) * rad * 0.72, r: 9 + si * 1.2, status: c.do_status === 'BLIND' ? 'BLIND' : (si >= 4 ? 'DIRECT' : (si >= 2 ? 'ESTIMATED' : 'KNOWLEDGE')) });
+      });
+    });
+    nodes.push({ id: 'cap_apex', label: 'Yielding Core (' + f.opY + '/' + f.capItems.length + ')', layer: 5, x: 0, y: -115, z: 0, r: 15, status: f.opY ? 'DIRECT' : 'ESTIMATED' });
+    for (const n of nodes) if (n.id !== 'cap_apex' && n.layer >= 3) edges.push({ from: n.id, to: 'cap_apex' });
+    return { nodes, edges, rings: ['01 Discovered', '02 Constructed', '03 Verified', '04 Connected', '05 Operational', '06 Yielding'] };
+  }
+
+  const subjects = snap.subjects || {};
+  const byKind = new Map();
+  for (const [k, v] of Object.entries(subjects)) {
+    const kind = kindOf(k);
+    if (!byKind.has(kind)) byKind.set(kind, []);
+    byKind.get(kind).push([k, v]);
+  }
+  const layerFor = (k) => (k === 'agent-session' || k === 'instruction' || k === 'knowledge' || k === 'ruling') ? 0
+    : (k.startsWith('legion') || k.includes('solomon') || k.includes('authority')) ? 1
+    : (k.includes('capability') || k.includes('gate')) ? 2
+    : (k === 'concierge' || k.includes('optimus') || k.includes('nats') || k.includes('host')) ? 3 : 4;
+  const byL = [0, 1, 2, 3, 4].map(() => []);
+  for (const [kind, list] of byKind.entries()) {
+    const blindN = list.filter(([, v]) => v.status === 'BLIND').length;
+    const directN = list.filter(([, v]) => v.status === 'DIRECT').length;
+    const declOnly = kind === 'capability' && f.declOnlyN === list.length && list.length > 0;
+    const status = blindN === list.length ? 'BLIND' : ((blindN > 0 || declOnly) ? 'ESTIMATED' : 'DIRECT');
+    byL[layerFor(kind)].push({ id: 'k_' + kind, kind, label: kind + ' (' + directN + '/' + list.length + ')', layer: layerFor(kind), status, atoms: list.length, keys: list.map(([x]) => x) });
+  }
+  byL[4].push({ id: 'edge_do', kind: 'estate-live-state', label: 'live.meridianlabs.cloud DO', layer: 4, status: S.verified ? 'DIRECT' : 'BLIND', atoms: Object.keys(subjects).length, keys: [] });
+  const nodes = [], edges = [];
+  byL.forEach((arr, l) => {
+    const rad = 280 - Math.abs(l - 2) * 28, y = (2 - l) * 64;
+    arr.forEach((n, i) => {
+      const a = arr.length === 1 ? 0 : (i / arr.length) * Math.PI * 2 + l * 0.5 - 0.7;
+      nodes.push({ ...n, x: arr.length === 1 ? 0 : Math.cos(a) * rad, y, z: arr.length === 1 ? 0 : Math.sin(a) * rad * 0.72, r: 9 + Math.min(8, Math.log2(1 + n.atoms) * 1.4) });
+    });
+  });
+  for (const n of nodes) if (n.id !== 'edge_do') edges.push({ from: n.id, to: 'edge_do' });
+  return { nodes, edges, rings: ['0 \\u00b7 Sessions & 5D', '1 \\u00b7 Authority & Legion', '2 \\u00b7 Capabilities (01-06)', '3 \\u00b7 Commerce & Telemetry', '4 \\u00b7 Cloud Edge DO'] };
+}
+
+function project3D(x, y, z, w, h) {
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const x1 = (x - cam.tx) * cy - z * sy, z1 = (x - cam.tx) * sy + z * cy;
+  const y2 = (y - cam.ty) * cp - z1 * sp, z2 = (y - cam.ty) * sp + z1 * cp;
+  const scale = (840 * cam.zoom * Math.min(1.1, Math.max(0.65, w / 1200))) / Math.max(240, 900 + z2);
+  return { sx: w * 0.52 + x1 * scale, sy: h * 0.47 + y2 * scale, scale, depth: z2 };
+}
+
+function resolveLabelOverlaps(boxes, w, h) {
+  const pad = 5, minX = w < 1080 ? 12 : 268, maxX = w - 20, minY = 78, maxY = h - 104;
+  for (let it = 0; it < 40; it++) {
+    let any = false;
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        const ox = Math.min(a.x + a.w + pad, b.x + b.w + pad) - Math.max(a.x, b.x);
+        const oy = Math.min(a.y + a.h + pad, b.y + b.h + pad) - Math.max(a.y, b.y);
+        if (ox > 0 && oy > 0) {
+          any = true;
+          if (oy <= ox) { const dy = oy * 0.5 + 1.2; if (a.y <= b.y) { a.y -= dy; b.y += dy; } else { a.y += dy; b.y -= dy; } }
+          else { const dx = ox * 0.5 + 1.2; if (a.x <= b.x) { a.x -= dx; b.x += dx; } else { a.x += dx; b.x -= dx; } }
+        }
+      }
+    }
+    for (const b of boxes) { b.x = Math.max(minX, Math.min(maxX - b.w, b.x)); b.y = Math.max(minY, Math.min(maxY - b.h, b.y)); }
+    if (!any) break;
+  }
+  let ov = 0;
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) ov++;
+  }
+  window.__AEI_LABEL_OVERLAPS__ = ov;
+}
+
+let fpsN = 0, fpsTs = performance.now();
+function renderUniverse(now) {
+  const cv = $('universe');
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = window.innerWidth, h = window.innerHeight;
+  if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) { cv.width = Math.floor(w * dpr); cv.height = Math.floor(h * dpr); }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  if (cam.autoOrbit && !cam.dragging && !S.hoveredId && S.wsAlive) cam.tYaw += 0.0005;
+  cam.yaw += (cam.tYaw - cam.yaw) * 0.09; cam.pitch += (cam.tPitch - cam.pitch) * 0.09;
+  cam.zoom += (cam.tZoom - cam.zoom) * 0.09; cam.tx += (cam.tTx - cam.tx) * 0.09; cam.ty += (cam.tTy - cam.ty) * 0.09;
+
+  ctx.fillStyle = THEME['--txm'];
+  for (const st of S.stars) {
+    const p = project3D(st.x, st.y, st.z, w, h);
+    if (p.sx < -10 || p.sx > w + 10 || p.sy < -10 || p.sy > h + 10) continue;
+    ctx.globalAlpha = Math.max(0.05, Math.min(0.24, (0.14 + 0.07 * Math.sin(now * 0.001 + st.p)) * p.scale));
+    ctx.beginPath(); ctx.arc(p.sx, p.sy, st.r * Math.min(1.4, p.scale), 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  const scene = buildScene();
+  const byId = new Map(scene.nodes.map(n => [n.id, n]));
+  const rCount = scene.rings.length;
+  for (let l = 0; l < rCount; l++) {
+    const rad = S.mode === 'capabilities' ? (300 - l * 44) : (280 - Math.abs(l - 2) * 28);
+    const y = S.mode === 'capabilities' ? ((2.5 - l) * 42) : (S.mode === 'flow5d' ? ((1 - l) * 95) : ((2 - l) * 64));
+    ctx.beginPath();
+    for (let s = 0; s <= 56; s++) {
+      const a = (s / 56) * Math.PI * 2;
+      const p = project3D(Math.cos(a) * rad, y, Math.sin(a) * rad * 0.72, w, h);
+      if (s === 0) ctx.moveTo(p.sx, p.sy); else ctx.lineTo(p.sx, p.sy);
+    }
+    ctx.strokeStyle = l === rCount - 1 ? THEME['--ac'] : THEME['--bd2'];
+    ctx.globalAlpha = l === rCount - 1 ? 0.3 : 0.2;
+    ctx.stroke();
+    const lp = project3D(-rad - 24, y, 0, w, h);
+    ctx.globalAlpha = 0.55; ctx.fillStyle = THEME['--txm']; ctx.font = '600 10.5px ui-monospace, Menlo, monospace'; ctx.textAlign = 'right';
+    ctx.fillText(scene.rings[l], Math.max(305, lp.sx), lp.sy + 3); ctx.textAlign = 'left';
+  }
+  ctx.globalAlpha = 1;
+
+  for (const e of scene.edges) {
+    const a = byId.get(e.from), b = byId.get(e.to); if (!a || !b) continue;
+    const pa = project3D(a.x, a.y, a.z, w, h), pb = project3D(b.x, b.y, b.z, w, h);
+    const pm = project3D((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 - 22, (a.z + b.z) * 0.5, w, h);
+    ctx.beginPath(); ctx.moveTo(pa.sx, pa.sy); ctx.quadraticCurveTo(pm.sx, pm.sy, pb.sx, pb.sy);
+    ctx.strokeStyle = stCol(a.status); ctx.globalAlpha = 0.22; ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  for (let i = S.pulses.length - 1; i >= 0; i--) {
+    const pl = S.pulses[i]; pl.t += pl.speed;
+    if (pl.t >= 1) { S.pulses.splice(i, 1); continue; }
+    const a = byId.get(pl.from), b = byId.get(pl.to); if (!a || !b) continue;
+    const pa = project3D(a.x, a.y, a.z, w, h), pb = project3D(b.x, b.y, b.z, w, h);
+    const pm = project3D((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 - 22, (a.z + b.z) * 0.5, w, h);
+    const u = 1 - pl.t;
+    const px = u * u * pa.sx + 2 * u * pl.t * pm.sx + pl.t * pl.t * pb.sx;
+    const py = u * u * pa.sy + 2 * u * pl.t * pm.sy + pl.t * pl.t * pb.sy;
+    const g = ctx.createRadialGradient(px, py, 0, px, py, 9);
+    g.addColorStop(0, pl.col); g.addColorStop(1, 'transparent');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fill();
+  }
+
+  const proj = scene.nodes.map(n => ({ n, p: project3D(n.x, n.y, n.z, w, h) })).sort((a, b) => b.p.depth - a.p.depth);
+  const labelBoxes = [], hitBoxes = [];
+  ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
+  for (const { n, p } of proj) {
+    const col = stCol(n.status);
+    const r = Math.max(6, n.r * Math.min(1.2, Math.max(0.6, p.scale)));
+    const g = ctx.createRadialGradient(p.sx, p.sy, r * 0.2, p.sx, p.sy, r * 2.4);
+    g.addColorStop(0, col); g.addColorStop(1, 'transparent');
+    ctx.globalAlpha = 0.28; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.sx, p.sy, r * 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.95; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.6; ctx.fillStyle = THEME['--tx']; ctx.beginPath(); ctx.arc(p.sx - r * 0.3, p.sy - r * 0.3, Math.max(1.8, r * 0.26), 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    const tw = ctx.measureText(n.label).width;
+    labelBoxes.push({ x: p.sx - (tw + 14) / 2, y: p.sy + r + 8, w: tw + 14, h: 20, sx: p.sx, sy: p.sy + r, n, col });
+    hitBoxes.push({ cx: p.sx, cy: p.sy, r: r + 10, n });
+  }
+  resolveLabelOverlaps(labelBoxes, w, h);
+  for (const b of labelBoxes) {
+    ctx.globalAlpha = 0.32; ctx.strokeStyle = b.col; ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(b.x + b.w / 2, b.y); ctx.stroke();
+    ctx.globalAlpha = 0.86; ctx.fillStyle = THEME['--s1']; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 6); ctx.fill();
+    ctx.strokeStyle = THEME['--bd2']; ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = THEME['--tx']; ctx.textAlign = 'center'; ctx.fillText(b.n.label, b.x + b.w / 2, b.y + 13.5); ctx.textAlign = 'left';
+    hitBoxes.push({ rx: b.x, ry: b.y, rw: b.w, rh: b.h, n: b.n });
+  }
+  S.hitBoxes = hitBoxes;
+  renderVoiceOrb(now);
+
+  fpsN++;
+  if (now - fpsTs >= 1000) {
+    if ($('haloFps')) $('haloFps').textContent = fpsN + ' fps';
+    if ($('utcClock')) $('utcClock').textContent = fmtUtc(Date.now());
+    fpsN = 0; fpsTs = now;
+  }
+  requestAnimationFrame(renderUniverse);
+}
+
+function renderVoiceOrb(now) {
+  const cv = $('voiceOrb'); if (!cv) return;
+  const ctx = cv.getContext('2d'), w = cv.width, h = cv.height, cx = w / 2, cy = h / 2;
+  ctx.clearRect(0, 0, w, h);
+  const energy = S.voiceState === 'listening' ? (0.55 + 0.25 * Math.sin(now * 0.012)) : (S.voiceState === 'speaking' ? (0.45 + 0.28 * Math.abs(Math.sin(now * 0.009))) : (0.18 + 0.08 * Math.sin(now * 0.0025)));
+  const c1 = S.voiceState === 'speaking' ? THEME['--good-ink'] : THEME['--ac'];
+  const c2 = S.voiceState === 'listening' ? THEME['--stale-ink'] : THEME['--good-ink'];
+  for (let ring = 0; ring < 3; ring++) {
+    ctx.beginPath();
+    const baseR = 15 + ring * 7 + energy * 4;
+    for (let i = 0; i <= 44; i++) {
+      const a = (i / 44) * Math.PI * 2;
+      const r = baseR + Math.sin(a * (3 + ring) + now * (0.003 + ring * 0.0014)) * (2 + energy * 4.5);
+      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = ring % 2 === 0 ? c1 : c2; ctx.globalAlpha = 0.82 - ring * 0.2; ctx.lineWidth = 1.8 - ring * 0.35; ctx.stroke();
+  }
+  ctx.globalAlpha = 0.95; ctx.fillStyle = THEME['--tx']; ctx.beginPath(); ctx.arc(cx, cy, 4.5 + energy * 2.5, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+}
+
+/* ---- SHEETS & LENSES ---- */
+function openPane(paneId, title, sub) {
+  document.querySelectorAll('.sheet-pane').forEach(p => p.classList.toggle('active', p.id === paneId));
+  $('sheetTitle').textContent = title;
+  $('sheetSub').textContent = sub;
+  $('sheetBg').classList.add('open');
+  $('sheet').classList.add('open');
+}
+function closeSheet() { $('sheetBg').classList.remove('open'); $('sheet').classList.remove('open'); }
+$('sheetBg').addEventListener('click', closeSheet);
+$('sheetClose').addEventListener('click', closeSheet);
+
+function setLens(lens) {
+  document.querySelectorAll('.lens-btn').forEach(b => b.classList.toggle('active', b.dataset.lens === lens));
+  if (lens === 'universe' || lens === 'flow5d' || lens === 'capabilities') {
+    S.mode = lens; closeSheet(); cam.tTx = 0; cam.tTy = 0; cam.tZoom = 1.0; return;
+  }
+  const seqSub = S.snap ? ('seq #' + S.snap.seq + ' \\u00b7 sha256:' + S.computedHash.slice(0, 14)) : 'awaiting snapshot';
+  if (lens === 'work5d') openPane('view-work5d', '5D Work & Cross-Surface Attention (#8415)', seqSub);
+  else if (lens === 'sessions') openPane('view-sessions', 'Live Cloud Agent Sessions (AgentSessionDO) & Legion', seqSub);
+  else if (lens === 'delivery') { openPane('view-delivery', 'Universal Fleet Delivery Artery (6-Stage Lifecycle & 7-Test Certification)', seqSub); loadDeliverySummary(); }
+  else if (lens === 'commerce') openPane('view-commerce', 'Commerce & Concierge (concierge:eval / money / agent)', seqSub);
+  else if (lens === 'systems') openPane('view-systems', 'Sovereign Subsystems (9) & Optimus Metrics', seqSub);
+  else if (lens === 'subjects') openPane('view-subjects', 'Molecular Event Store (EstateLiveStateDO)', seqSub);
+}
+document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
+
+/* ---- RENDER ALL PANES FROM LIVE SNAPSHOT ---- */
+function renderAll() {
+  const snap = S.snap, f = S.f5d; if (!snap || !f) return;
+  const entries = Object.entries(snap.subjects || {});
+  const blindKeys = snap.blind || [];
+
+  $('liveDot').className = 'brand-orb' + (!S.wsAlive ? ' paused' : (blindKeys.length ? ' warn' : ''));
+  $('parityPill').textContent = S.verified ? ('Parity OK \\u00b7 #' + snap.seq) : 'HASH MISMATCH';
+  $('haloSeq').textContent = '#' + snap.seq;
+  $('haloSeq').className = 'halo-v ' + (S.verified ? 'good' : 'red');
+  $('haloHash').textContent = 'sha256: ' + S.computedHash.slice(0, 14);
+  $('halo5dV').textContent = f.committed.length + ' / ' + f.knowledge.length;
+  $('halo5dS').textContent = f.verifiedEffects.length + ' verified effects \\u00b7 ' + (f.captureSeen ? (f.captureOnly.length + ' capture-only') : 'capture BLIND');
+  $('haloCapsV').textContent = f.opY + ' / ' + f.capItems.length;
+  $('haloCapsS').textContent = f.declOnlyN + ' declared-only';
+  $('blindChip').className = 'chip glass ' + (blindKeys.length ? 'red' : 'good');
+  $('blindChipTxt').textContent = blindKeys.length + ' BLIND';
+  $('wsChip').className = 'chip glass ' + (S.wsAlive ? 'good' : 'need');
+  $('wsChipTxt').textContent = S.wsAlive ? 'WS Live' : 'WS Reconnect';
+  $('tickerCross').textContent = 'Surfaces (15m): ' + (f.activeSurfaces.join(' + ') || 'idle');
+
+  // 5D Work pane
+  $('attCrossBanner').textContent = f.activeSurfaces.length >= 2
+    ? ('Cross-surface active (' + f.activeSurfaces.length + ' surfaces within 15m): ' + f.activeSurfaces.join(', '))
+    : ('Active surfaces (15m): ' + (f.activeSurfaces.join(', ') || 'none / idle'));
+  $('capFeedPill').className = 'pill ' + (f.captureSeen ? 'good' : 'blind');
+  $('capFeedPill').textContent = f.captureSeen ? (f.captureOnly.length + ' raw') : 'BLIND';
+  $('capFeedMsg').textContent = f.captureSeen ? 'Uncommitted captures never auto-dispatch.' : 'BLIND: no cloud instruction:* producer emitting to EstateLiveStateDO (never coerced to 0).';
+  $('captureBody').innerHTML = f.captureOnly.slice(0, 40).map(x => '<tr class="clickable" data-subj-key="' + esc(x.key) + '"><td class="mono">' + esc(x.subject) + '</td><td class="mono">' + fmtAge(x.ts) + '</td><td class="trunc">' + esc(x.title) + '</td></tr>').join('') || '<tr><td colspan="3">None</td></tr>';
+  $('commOblPill').textContent = String(f.committed.length);
+  $('committedBody').innerHTML = f.committed.slice(0, 40).map(x => '<tr class="clickable" data-subj-key="' + esc(x.key) + '"><td class="mono">' + esc(x.key) + '</td><td><span class="pill run">' + esc(x.state || x.status) + '</span></td><td class="trunc">' + esc(x.title) + '</td></tr>').join('') || '<tr><td colspan="3">None</td></tr>';
+  $('knowPill').textContent = String(f.knowledge.length);
+  $('knowledgeBody').innerHTML = f.knowledge.slice(0, 40).map(x => '<tr class="clickable" data-subj-key="' + esc(x.key) + '"><td class="mono">' + esc(x.key) + '</td><td><span class="pill stale">' + esc(x.auth) + '</span></td><td class="trunc">' + esc(x.title) + '</td></tr>').join('') || '<tr><td colspan="3">None</td></tr>';
+  $('verEffPill').textContent = String(f.verifiedEffects.length);
+  $('verifiedBody').innerHTML = f.verifiedEffects.slice(0, 40).map(x => '<tr class="clickable" data-subj-key="' + esc(x.key) + '"><td class="mono">' + esc(x.key) + '</td><td class="mono trunc">' + esc(x.evidence) + '</td><td class="trunc">' + esc(x.title) + '</td></tr>').join('') || '<tr><td colspan="3">None</td></tr>';
+
+  // Commerce pane
+  $('commerceBanner').className = 'banner ' + (f.commerceLive === 3 ? 'good' : (f.commerceLive > 0 ? 'need' : 'blind'));
+  $('commerceBanner').textContent = 'Concierge telemetry: ' + f.commerceLive + '/3 live DIRECT subjects on live.meridianlabs.cloud.';
+  $('commerceCards').innerHTML = ['eval', 'money', 'agent'].map(slot => {
+    const rec = f.concierge[slot];
+    if (!rec || rec.status === 'BLIND') return '<div class="s-card"><div class="s-k">concierge:' + slot + ' <span class="pill red">BLIND</span></div><div class="s-sub">' + esc((rec && rec.reason) || 'not reported in DO') + '</div></div>';
+    const v = rec.value || {};
+    const safeUrl = slot === 'agent' && typeof v.surface_url === 'string' && /^https?:\\/\\//.test(v.surface_url) ? v.surface_url : '';
+    return '<div class="s-card"><div class="s-k">concierge:' + slot + ' <span class="pill good">DIRECT</span></div><pre class="raw">' + esc(JSON.stringify(v, null, 2)) + '</pre>' + (safeUrl ? ('<a class="dock-btn" href="' + esc(safeUrl) + '" target="_blank" rel="noopener noreferrer">Open Surface &#x2197;</a>') : '') + '</div>';
+  }).join('');
+
+  // Sovereign 9-Subsystem Cloud Fold
+  const sysSpecs = [
+    ['Chronos', 'chronos'], ['Beast', 'beast'], ['Otto', 'otto'],
+    ['DOF', 'dof'], ['FLOW', 'instruction'], ['Penny', 'penny'],
+    ['Legion & Battalion', 'legion'], ['Intercloud', 'host'], ['Optimus Metrics', 'optimus'],
+  ];
+  $('systemsGrid').innerHTML = sysSpecs.map(([name, pref]) => {
+    const hits = entries.filter(([k]) => k.toLowerCase().includes(pref));
+    const liveN = hits.filter(([, v]) => v.status !== 'BLIND').length;
+    const cls = hits.length === 0 ? 'blind' : (liveN === hits.length ? 'good' : (liveN > 0 ? 'need' : 'red'));
+    const lbl = hits.length === 0 ? 'BLIND' : (liveN + '/' + hits.length + ' LIVE');
+    return '<div class="s-card"><div class="s-k">' + esc(name) + ' <span class="pill ' + cls + '">' + esc(lbl) + '</span></div><div class="s-sub">' + (hits.length ? esc(hits.slice(0, 3).map(([k]) => k).join(', ')) : 'No cloud producer emitting ' + pref + ':* yet') + '</div></div>';
+  }).join('');
+
+  // Legion inside Sessions pane
+  const lf = f.legionFleet;
+  $('legionFleetPill').className = 'pill ' + (lf && lf.status !== 'BLIND' ? 'good' : 'blind');
+  $('legionFleetPill').textContent = lf ? lf.status : 'BLIND';
+  $('legionKv').innerHTML = (lf && lf.value)
+    ? Object.entries(lf.value).slice(0, 4).map(([k, v]) => '<div class="s-card"><div class="s-k">' + esc(k) + '</div><div class="s-v">' + esc(typeof v === 'object' ? JSON.stringify(v) : v) + '</div></div>').join('')
+    : '<div class="s-card"><div class="s-k">Fleet</div><div class="s-sub">BLIND: legion-muster:fleet not reported</div></div>';
+  $('legionBody').innerHTML = f.legionRows.slice(0, 25).map(r => '<tr class="clickable" data-subj-key="' + esc(r.key) + '"><td class="mono">' + esc(r.key) + '</td><td><span class="pill ' + stCls(r.status) + '">' + esc(r.status) + '</span></td><td class="mono trunc">' + esc(JSON.stringify(r.value)) + '</td></tr>').join('') || '<tr><td colspan="3">No legion-* subjects in snapshot.</td></tr>';
+
+  renderSessions();
+  renderSubjects();
+  if ($('view-delivery') && $('view-delivery').classList.contains('active')) loadDeliverySummary();
+}
+
+let dlvCache = null;
+async function loadDeliverySummary() {
+  try {
+    const res = await fetch('/api/delivery/summary', { credentials: 'same-origin' });
+    if (!res.ok) {
+      $('dlvCertBanner').className = 'banner blind';
+      $('dlvCertBanner').textContent = 'Delivery Artery: HTTP ' + res.status + ' (sign in or attach read token)';
+      return;
+    }
+    dlvCache = await res.json();
+    renderDeliverySummary(dlvCache);
+  } catch (err) {
+    $('dlvCertBanner').className = 'banner blind';
+    $('dlvCertBanner').textContent = 'Delivery Artery fetch error: ' + String(err);
+  }
+}
+function renderDeliverySummary(d) {
+  if (!d) return;
+  const cert = Boolean(d.certified);
+  const latest = d.latest_certification;
+  $('dlvVerdictPill').className = 'pill mono ' + (cert ? 'good' : 'red');
+  $('dlvVerdictPill').textContent = cert ? ('CERTIFIED ' + latest.passed_count + '/' + latest.total_count) : 'UNCERTIFIED';
+  $('dlvYieldPill').textContent = (d.operational_yield_verified_count || 0) + ' / ' + (d.obligations_total || 0) + ' Verified Yield';
+  $('dlvTransportPill').textContent = (d.transport_ack_only_count || 0) + ' Transport-ACK Only';
+  $('dlvCertBanner').className = 'banner ' + (cert ? 'good' : 'blind');
+  $('dlvCertBanner').textContent = cert
+    ? ('CERTIFIED (' + latest.passed_count + '/' + latest.total_count + ') run=' + latest.run_id + ' founder_interventions=' + latest.founder_interventions + ' sha256:' + String(latest.receipt_sha256 || '').slice(0, 16))
+    : ('UNCERTIFIED \\u2014 ' + (latest ? ('latest run ' + latest.run_id + ' ' + latest.passed_count + '/' + latest.total_count + (d.cert_fresh ? '' : ' STALE')) : 'no live 7-test certification run recorded yet'));
+
+  const stages = d.stages || ['produced', 'transmitted', 'durably_received', 'consumed', 'applied', 'independently_verified'];
+  const sc = d.stage_counts || {};
+  $('dlvStageGrid').innerHTML = stages.map((s, i) =>
+    '<div class="s-card"><div class="s-k">' + i + '. ' + esc(s.replace(/_/g, ' ')) + '</div>' +
+    '<div class="halo-v ' + (s === 'independently_verified' ? 'good' : (s === 'durably_received' ? 'need' : 'stale')) + '">' + (sc[s] || 0) + '</div>' +
+    '<div class="s-sub">' + (s === 'durably_received' ? 'Transport ACK only' : (s === 'independently_verified' ? 'Verified Operational Yield' : 'Stage ' + (i + 1) + ' of 6')) + '</div></div>'
+  ).join('');
+
+  const tests = (latest && latest.tests) ? Object.entries(latest.tests) : [];
+  $('dlvCertBody').innerHTML = tests.length
+    ? tests.map(([k, v]) =>
+        '<tr><td class="mono">' + esc(k) + '</td>' +
+        '<td><span class="pill ' + (v.passed ? 'good' : 'red') + '">' + (v.passed ? 'PASS' : 'FAIL') + '</span></td>' +
+        '<td class="mono">' + esc(v.receipt_sha256 ? v.receipt_sha256.slice(0, 16) : '-') + '</td>' +
+        '<td>' + esc(v.detail || '') + '</td></tr>'
+      ).join('')
+    : '<tr><td colspan="4" class="mono">No compulsory 7-test certification receipt recorded yet.</td></tr>';
+
+  const obls = Array.isArray(d.recent_obligations) ? d.recent_obligations : [];
+  $('dlvOblBody').innerHTML = obls.length
+    ? obls.map((o, idx) =>
+        '<tr data-dlv-idx="' + idx + '" style="cursor:pointer">' +
+        '<td class="mono">' + esc(o.obligation_id) + '<br><span style="opacity:.7">' + esc(o.capability) + '</span></td>' +
+        '<td><span class="pill ' + (o.operational_yield_verified ? 'good' : (o.work_applied ? 'run' : 'need')) + '">' + esc(o.stage) + ' (' + ((o.stage_index || 0) + 1) + '/6)</span></td>' +
+        '<td class="mono">' + esc(o.producer_id) + ' &#x2192; ' + esc(o.consumer_id || '-') + ' &#x2192; ' + esc(o.verifier_id || '-') + '</td>' +
+        '<td class="mono">e' + esc(o.lease_epoch) + ' / f' + esc(o.failover_count) + ' / d' + esc(o.duplicate_suppressions) + '</td>' +
+        '<td><span class="pill ' + (o.operational_yield_verified ? 'good' : 'blind') + '">' + (o.operational_yield_verified ? 'YIELD OK' : (o.transport_acked ? 'ACK ONLY' : 'PENDING')) + '</span></td></tr>'
+      ).join('')
+    : '<tr><td colspan="5" class="mono">No delivery obligations recorded yet.</td></tr>';
+  $('dlvOblBody').querySelectorAll('tr[data-dlv-idx]').forEach((tr) => {
+    tr.addEventListener('click', () => {
+      const o = obls[Number(tr.dataset.dlvIdx)];
+      if (!o) return;
+      $('inspectorPre').textContent = JSON.stringify(o, null, 2);
+      openPane('view-inspector', 'Obligation ' + o.obligation_id + ' (' + o.stage + ')', 'chain_valid=' + o.chain_valid + ' \\u00b7 head=' + String(o.chain_head_hash || '').slice(0, 16));
+    });
+  });
+
+  const provs = (d.providers && Array.isArray(d.providers.providers)) ? d.providers.providers : [];
+  $('dlvProvBody').innerHTML = provs.length
+    ? provs.map((p) =>
+        '<tr><td class="mono">' + esc(p.provider_id) + '</td>' +
+        '<td><span class="pill ' + (p.status === 'ACTIVE' ? 'good' : 'red') + '">' + esc(p.status) + '</span></td>' +
+        '<td class="mono">' + esc(p.transport_class) + '</td>' +
+        '<td class="mono">' + esc(p.authority_level) + '</td>' +
+        '<td class="mono">' + esc((p.capabilities || []).join(', ')) + '</td></tr>'
+      ).join('')
+    : '<tr><td colspan="5" class="mono">No admitted providers yet.</td></tr>';
+}
+if ($('dlvRefreshBtn')) $('dlvRefreshBtn').addEventListener('click', loadDeliverySummary);
+
+function renderSubjects() {
+  if (!S.snap) return;
+  const q = ($('subjSearch').value || '').toLowerCase().trim(), st = $('subjStatus').value;
+  const rows = Object.entries(S.snap.subjects || {}).filter(([k, v]) => (!st || v.status === st) && (!q || (k + ' ' + v.status + ' ' + (v.source || '') + ' ' + JSON.stringify(v.value) + ' ' + (v.reason || '')).toLowerCase().includes(q))).sort(([a], [b]) => a < b ? -1 : 1);
+  $('subjBody').innerHTML = rows.slice(0, 250).map(([k, v]) => '<tr class="clickable" data-subj-key="' + esc(k) + '"><td class="mono">' + esc(k) + '</td><td><span class="pill ' + stCls(v.status) + '">' + esc(v.status) + '</span></td><td class="mono trunc">' + esc(v.status === 'BLIND' ? ('BLIND: ' + (v.reason || '')) : JSON.stringify(v.value)) + '</td><td class="mono">' + esc(v.source || 'BLIND') + '</td><td class="mono">' + fmtAge(v.ts) + '</td><td class="mono">#' + esc(v.seq) + '</td></tr>').join('') || '<tr><td colspan="6">No subjects match.</td></tr>';
+}
+$('subjSearch').addEventListener('input', renderSubjects);
+$('subjStatus').addEventListener('change', renderSubjects);
+$('subjReset').addEventListener('click', () => { $('subjSearch').value = ''; $('subjStatus').value = ''; renderSubjects(); });
+
+/* ---- LIVE AGENT SESSIONS (AgentSessionDO over WebSocket) ---- */
+const WS_PROTO = 'estate-bearer';
+let sessWs = null, activeSid = '', sessEvents = [];
+function renderSessionEvents(status) {
+  $('sessStatusBadge').textContent = 'session: ' + (activeSid || 'NONE') + ' (' + (status || '\\u2014') + ')';
+  $('sessStatusBadge').className = 'pill mono ' + (status === 'RUNNING' ? 'good' : (status === 'INTERRUPTED' ? 'red' : 'run'));
+  const tbody = $('sessEventBody'); tbody.replaceChildren();
+  for (const e of sessEvents.slice(-40).reverse()) {
+    const tr = document.createElement('tr');
+    [fmtUtc(e.ts), '#' + String(e.seq ?? ''), String(e.kind ?? ''), String(e.actor ?? ''), JSON.stringify(e.payload ?? {})].forEach((val, idx) => {
+      const td = document.createElement('td'); td.className = idx === 4 ? 'mono trunc' : 'mono'; td.textContent = val; tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  }
+}
+function attachSessionWs(sid) {
+  if (!sid) return;
+  if (sessWs) { try { sessWs.close(); } catch (_) {} sessWs = null; }
+  activeSid = sid; $('sessIdInput').value = sid; $('sessNotice').textContent = 'Attaching WebSocket to ' + sid + '\\u2026';
+  const tok = ($('ingestTokenInput').value || '').trim();
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = proto + '//' + location.host + '/sessions/' + encodeURIComponent(sid) + '/ws';
+  sessEvents = [];
+  sessWs = tok ? new WebSocket(url, [WS_PROTO, tok]) : new WebSocket(url);
+  sessWs.onopen = () => { $('sessNotice').textContent = 'Connected to ' + sid; };
+  sessWs.onclose = () => { $('sessNotice').textContent = 'Session WS closed (' + sid + ')'; };
+  sessWs.onmessage = (ev) => {
+    if (ev.data === 'pong') return;
+    try {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'session.snapshot') { sessEvents = Array.isArray(m.events) ? m.events.slice() : []; renderSessionEvents((m.meta && m.meta.status) || 'RUNNING'); }
+      else if (m.type === 'session.event' && m.event) { sessEvents.push(m.event); renderSessionEvents(m.status || 'RUNNING'); }
+    } catch (_) {}
+  };
+}
+function renderSessions() {
+  if (!S.snap) return;
+  const rows = Object.entries(S.snap.subjects || {}).filter(([k]) => k.startsWith('agent-session:')).sort(([a], [b]) => a < b ? -1 : 1);
+  const tbody = $('sessListBody'); tbody.replaceChildren();
+  if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 5; td.textContent = 'No live agent-session subjects in snapshot.'; tr.appendChild(td); tbody.appendChild(tr); return; }
+  for (const [k, v] of rows) {
+    const sid = k.slice(14), val = (v && v.value) || {}, tr = document.createElement('tr');
+    tr.className = 'clickable';
+    [sid, (val.agent || '?') + ' / ' + (val.model || '?'), String(val.status || v.status || '\\u2014'), String(val.mission || ''), String(val.authority || '\\u2014')].forEach((txt, i) => {
+      const td = document.createElement('td'); td.className = i === 3 ? 'trunc' : 'mono'; td.textContent = txt; tr.appendChild(td);
+    });
+    tr.addEventListener('click', () => attachSessionWs(sid));
+    tbody.appendChild(tr);
+  }
+}
+$('startSessionBtn').addEventListener('click', async () => {
+  const tok = ($('ingestTokenInput').value || '').trim(), mission = ($('sessMission').value || '').trim();
+  if (!tok || !mission) { $('sessNotice').textContent = 'LIVE_STATE_INGEST_TOKEN and mission required.'; return; }
+  const res = await fetch('/sessions', { method: 'POST', headers: { 'content-type': 'application/json', 'authorization': 'Bearer ' + tok }, body: JSON.stringify({ agent: $('sessAgent').value.trim() || 'antigravity', model: $('sessModel').value.trim() || 'default', authority: $('sessAuthority').value.trim() || 'founder-edge', mission }) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) { $('sessNotice').textContent = 'Refused (HTTP ' + res.status + '): ' + (body.error || 'error'); return; }
+  $('sessMission').value = ''; $('sessNotice').textContent = 'Started ' + body.session.session_id; attachSessionWs(body.session.session_id);
+});
+$('attachSessionBtn').addEventListener('click', () => attachSessionWs(($('sessIdInput').value || '').trim()));
+$('steerBtn').addEventListener('click', () => { const m = ($('steerInput').value || '').trim(); if (m && sessWs && sessWs.readyState === 1) { sessWs.send(JSON.stringify({ type: 'session.steer', message: m })); $('steerInput').value = ''; } });
+$('interruptBtn').addEventListener('click', () => { if (sessWs && sessWs.readyState === 1) sessWs.send(JSON.stringify({ type: 'session.interrupt', reason: 'founder-ui' })); });
+$('resumeBtn').addEventListener('click', () => { if (sessWs && sessWs.readyState === 1) sessWs.send(JSON.stringify({ type: 'session.resume', reason: 'founder-ui' })); });
+
+/* ---- VOICE-FIRST ENGINE ---- */
+const VoiceCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+let voiceRec = null, haloTimer = null;
+function showHalo(text, ms = 5000) { const el = $('voiceHalo'); el.textContent = text; el.classList.add('show'); if (haloTimer) clearTimeout(haloTimer); if (ms > 0) haloTimer = setTimeout(() => el.classList.remove('show'), ms); }
+function speak(text) {
+  showHalo(text, 7000);
+  if (!window.speechSynthesis) return;
+  try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-GB'; u.onstart = () => { S.voiceState = 'speaking'; }; u.onend = () => { S.voiceState = 'idle'; }; window.speechSynthesis.speak(u); } catch (_) {}
+}
+function briefText() {
+  if (!S.snap || !S.f5d) return 'No verified snapshot loaded.';
+  const f = S.f5d, total = Object.keys(S.snap.subjects || {}).length, blind = (S.snap.blind || []).length;
+  return 'Meridian cloud edge sequence ' + S.snap.seq + ', ' + (S.verified ? 'hash verified' : 'hash mismatch') + '. ' + total + ' subjects, ' + blind + ' blind. ' + f.committed.length + ' committed obligations, ' + f.knowledge.length + ' zero-authority knowledge items, ' + f.opY + ' of ' + f.capItems.length + ' capabilities operational or yielding, concierge ' + f.commerceLive + ' of 3 live.';
+}
+function execCmd(raw) {
+  const t = String(raw || '').toLowerCase().trim(); if (!t) return;
+  if (t.includes('brief') || t.includes('status')) { speak(briefText()); return; }
+  if (t.includes('5d flow') || t.includes('flow')) { setLens('flow5d'); speak('Showing 5D spatial flow.'); return; }
+  if (t.includes('work') || t.includes('attention')) { setLens('work5d'); speak('Opening 5D work and cross-surface attention.'); return; }
+  if (t.includes('capabilit')) { setLens('capabilities'); speak('Showing 6-ring capability orrery.'); return; }
+  if (t.includes('session') || t.includes('legion')) { setLens('sessions'); speak('Opening live agent sessions and Legion readiness.'); return; }
+  if (t.includes('delivery') || t.includes('synapse') || t.includes('artery') || t.includes('certif')) { setLens('delivery'); speak('Opening universal fleet delivery artery and 7-test certification.'); return; }
+  if (t.includes('commerce') || t.includes('concierge')) { setLens('commerce'); speak('Opening commerce and concierge telemetry.'); return; }
+  if (t.includes('system') || t.includes('optimus') || t.includes('chronos') || t.includes('beast') || t.includes('dof') || t.includes('penny')) { setLens('systems'); speak('Opening sovereign nine-subsystem cloud fold.'); return; }
+  if (t.includes('blind')) { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); speak('Showing blind and stale subjects.'); return; }
+  if (t.includes('theme')) { $('themeBtn').click(); speak('Theme toggled.'); return; }
+  if (t.includes('universe') || t.includes('reset')) { setLens('universe'); speak('Reset to full cloud constellation.'); return; }
+  speak(briefText());
+}
+function startVoice() {
+  if (!VoiceCtor) { showHalo('Voice recognition unavailable in this browser; type a command below.'); $('cmdInput').focus(); return; }
+  if (S.voiceState === 'listening' && voiceRec) { voiceRec.stop(); return; }
+  voiceRec = new VoiceCtor(); voiceRec.lang = 'en-GB'; voiceRec.interimResults = true; voiceRec.continuous = false;
+  S.voiceState = 'listening'; $('voiceBtn').setAttribute('aria-pressed', 'true'); $('voiceDock').classList.add('listening');
+  showHalo('Listening\\u2026', 0);
+  voiceRec.onresult = (ev) => { const last = ev.results[ev.results.length - 1]; $('cmdInput').value = last[0].transcript; showHalo(last[0].transcript, 0); if (last.isFinal) { S.voiceState = 'idle'; $('voiceDock').classList.remove('listening'); execCmd(last[0].transcript); } };
+  voiceRec.onerror = () => { S.voiceState = 'idle'; $('voiceDock').classList.remove('listening'); };
+  voiceRec.onend = () => { S.voiceState = 'idle'; $('voiceBtn').setAttribute('aria-pressed', 'false'); $('voiceDock').classList.remove('listening'); };
+  voiceRec.start();
+}
+
+/* ---- AUTH, SNAPSHOT & REAL-TIME WEBSOCKET (ZERO POLLING) ---- */
 async function applySnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
   S.snap = snap;
   S.computedHash = await computeHash(snap);
   S.verified = Boolean(snap.hash && snap.hash === S.computedHash);
-  buildTopology(snap);
+  S.f5d = project5D(snap, Date.now());
+  S.lastMsgTs = performance.now();
+  const scene = buildScene();
+  if (scene.edges.length) {
+    const e = scene.edges[snap.seq % scene.edges.length];
+    S.pulses.push({ from: e.from, to: e.to, t: 0, speed: 0.015, col: THEME['--good-ink'] });
+    if (S.pulses.length > 32) S.pulses.shift();
+  }
   renderAll();
 }
-
+let passkeyCache = null;
+function b64uToBuf(s) {
+  const b = atob(String(s || '').replace(/-/g, '+').replace(/_/g, '/'));
+  const u = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+  return u;
+}
+function bufToB64u(buf) {
+  const u = new Uint8Array(buf); let s = '';
+  for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+  return btoa(s).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+}
+async function prefetchPasskeyChallenge() {
+  if (!window.PublicKeyCredential) return;
+  try {
+    const r = await fetch('/auth/passkey/challenge', { method: 'POST', credentials: 'same-origin' });
+    if (!r.ok) { passkeyCache = null; return; }
+    const data = await r.json();
+    if (data && data.challenge) passkeyCache = data;
+  } catch (_) { passkeyCache = null; }
+}
 function showAuthGate(err = '') {
   $('authGate').classList.remove('hidden');
   $('appWorkspace').classList.add('hidden');
-  $('logoutBtn').classList.add('hidden');
   $('authErr').textContent = err;
-  $('attentionBar').innerHTML = '<span class="attention-label">Two-second status:</span><span class="att-chip need">Authentication required \\u2014 read token not active</span>';
+  prefetchPasskeyChallenge();
 }
-
-function showWorkspace() {
-  $('authGate').classList.add('hidden');
-  $('appWorkspace').classList.remove('hidden');
-  $('logoutBtn').classList.remove('hidden');
-}
-
+function showWorkspace() { $('authGate').classList.add('hidden'); $('appWorkspace').classList.remove('hidden'); }
 async function fetchSnapshot() {
   const res = await fetch('/snapshot', { cache: 'no-store', credentials: 'same-origin' });
   if (res.status === 401) { showAuthGate(); return false; }
@@ -598,461 +1167,133 @@ async function fetchSnapshot() {
   await applySnapshot(await res.json());
   return true;
 }
-
-let ws = null;
-let wsRetryTimer = null;
+let ws = null, wsRetry = null;
 function connectWS() {
-  if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+  if (wsRetry) { clearTimeout(wsRetry); wsRetry = null; }
   if (ws) { try { ws.close(); } catch (_) {} }
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   try {
     ws = new WebSocket(proto + '//' + location.host + '/ws');
-    ws.onopen = () => { S.wsAlive = true; updateClock(); };
-    ws.onclose = () => {
-      S.wsAlive = false;
-      updateClock();
-      if (S.snap) wsRetryTimer = setTimeout(() => { if (S.snap && !S.wsAlive) connectWS(); }, 4000);
-    };
-    ws.onerror = () => { S.wsAlive = false; updateClock(); };
-    ws.onmessage = async (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg && msg.snapshot) await applySnapshot(msg.snapshot);
-      } catch (_) {}
-    };
-  } catch (_) {
-    S.wsAlive = false;
-  }
+    ws.onopen = () => { S.wsAlive = true; renderAll(); };
+    ws.onclose = () => { S.wsAlive = false; renderAll(); if (S.snap) wsRetry = setTimeout(() => { if (S.snap && !S.wsAlive) connectWS(); }, 4000); };
+    ws.onerror = () => { S.wsAlive = false; };
+    ws.onmessage = async (ev) => { try { const m = JSON.parse(ev.data); if (m && m.snapshot) await applySnapshot(m.snapshot); } catch (_) {} };
+  } catch (_) { S.wsAlive = false; }
 }
 
-$('authForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
+$('faceIdBtn').addEventListener('click', async () => {
   $('authErr').textContent = '';
-  const tok = $('tokenInput').value.trim();
-  const r = await fetch('/auth/session', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Authorization': 'Bearer ' + tok },
-  });
-  $('tokenInput').value = '';
-  if (!r.ok) {
-    const j = await r.json().catch(() => ({}));
-    $('authErr').textContent = 'Auth refused (HTTP ' + r.status + '): ' + (j.error || 'unauthorized');
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    $('authErr').textContent = 'WebAuthn unavailable in this browser; use /login or read token.';
     return;
   }
+  const ch = passkeyCache;
+  passkeyCache = null;
+  if (!ch || !ch.challenge) {
+    location.href = '/login';
+    return;
+  }
+  try {
+    const pubKey = {
+      challenge: b64uToBuf(ch.challenge),
+      rpId: ch.rp_id || ch.rpId || location.hostname,
+      userVerification: 'required',
+      timeout: 60000,
+    };
+    const rawCreds = ch.allow_credentials || ch.allowCredentials;
+    if (Array.isArray(rawCreds) && rawCreds.length) {
+      pubKey.allowCredentials = rawCreds.map(c => ({
+        type: 'public-key',
+        id: b64uToBuf(typeof c === 'string' ? c : c.id),
+        transports: (typeof c === 'object' && c.transports) ? c.transports : ['internal', 'hybrid'],
+      }));
+    }
+    const cred = await navigator.credentials.get({ publicKey: pubKey });
+    if (!cred || !cred.response) { $('authErr').textContent = 'Face ID cancelled.'; prefetchPasskeyChallenge(); return; }
+    const vr = await fetch('/auth/passkey/verify', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        challenge: ch.challenge,
+        credentialId: bufToB64u(cred.rawId),
+        authenticatorData: bufToB64u(cred.response.authenticatorData),
+        clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+        signature: bufToB64u(cred.response.signature),
+      }),
+    });
+    if (!vr.ok) {
+      const j = await vr.json().catch(() => ({}));
+      $('authErr').textContent = 'Face ID refused (HTTP ' + vr.status + '): ' + (j.error || 'unauthorized');
+      prefetchPasskeyChallenge();
+      return;
+    }
+    if (await fetchSnapshot()) connectWS();
+  } catch (e) {
+    $('authErr').textContent = 'Face ID error: ' + (e && e.message ? e.message : String(e));
+    prefetchPasskeyChallenge();
+  }
+});
+$('authForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('authErr').textContent = '';
+  const tok = $('tokenInput').value.trim();
+  const r = await fetch('/auth/session', { method: 'POST', credentials: 'same-origin', headers: { 'Authorization': 'Bearer ' + tok } });
+  $('tokenInput').value = '';
+  if (!r.ok) { const j = await r.json().catch(() => ({})); $('authErr').textContent = 'Auth refused (HTTP ' + r.status + '): ' + (j.error || 'unauthorized'); return; }
   if (await fetchSnapshot()) connectWS();
 });
-
-$('logoutBtn').addEventListener('click', async () => {
-  await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
-  if (ws) { try { ws.close(); } catch (_) {} }
-  S.wsAlive = false;
-  S.snap = null;
-  showAuthGate('Signed out.');
-});
+$('logoutBtn').addEventListener('click', async () => { await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }); if (ws) { try { ws.close(); } catch (_) {} } S.wsAlive = false; S.snap = null; S.f5d = null; showAuthGate('Signed out.'); });
+$('themeBtn').addEventListener('click', () => { const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', next); try { localStorage.setItem('aei_edge_theme', next); } catch (_) {} refreshTheme(); });
 $('refreshBtn').addEventListener('click', fetchSnapshot);
+$('voiceBtn').addEventListener('click', startVoice);
+$('briefBtn').addEventListener('click', () => speak(briefText()));
+$('cmdInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const v = $('cmdInput').value; $('cmdInput').value = ''; execCmd(v); } });
+$('blindChip').addEventListener('click', () => { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); });
+$('haloParity').addEventListener('click', () => { $('inspectorPre').textContent = JSON.stringify({ seq: S.snap?.seq, server_hash: S.snap?.hash, computed_hash: S.computedHash, verified: S.verified }, null, 2); openPane('view-inspector', 'Snapshot SHA-256 Parity', S.snap?.schema || ''); });
+$('halo5d').addEventListener('click', () => setLens('work5d'));
+$('haloCaps').addEventListener('click', () => setLens('capabilities'));
+$('tickerWrap').addEventListener('click', () => setLens('work5d'));
+$('camIso').addEventListener('click', () => { cam.tYaw = -0.3; cam.tPitch = 0.32; cam.tZoom = 1.0; cam.tTx = 0; cam.tTy = 0; });
+$('camTop').addEventListener('click', () => { cam.tYaw = 0; cam.tPitch = 1.24; cam.tZoom = 0.92; cam.tTx = 0; cam.tTy = 0; });
+$('camBlind').addEventListener('click', () => { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); });
+$('camReset').addEventListener('click', () => { cam.tYaw = -0.3; cam.tPitch = 0.32; cam.tZoom = 1.0; cam.tTx = 0; cam.tTy = 0; cam.autoOrbit = true; });
 
-function buildTopology(snap) {
-  const subjects = snap.subjects || {};
-  const entries = Object.entries(subjects);
-  const byKind = new Map();
-  for (const [k, v] of entries) {
-    const kind = k.slice(0, k.indexOf(':')) || 'other';
-    if (!byKind.has(kind)) byKind.set(kind, []);
-    byKind.get(kind).push([k, v]);
+document.addEventListener('click', (e) => {
+  const row = e.target.closest('[data-subj-key]');
+  if (row && S.snap && S.snap.subjects) {
+    const k = row.dataset.subjKey, rec = S.snap.subjects[k];
+    if (rec) { $('inspectorPre').textContent = JSON.stringify({ key: k, ...rec }, null, 2); openPane('view-inspector', k, rec.status + ' \\u00b7 seq #' + rec.seq); }
   }
-  const layerFor = (kind) => {
-    if (kind.includes('agent') || kind.includes('session')) return 0;
-    if (kind.includes('solomon') || kind.includes('authority')) return 1;
-    if (kind.includes('capability') || kind.includes('gate')) return 2;
-    if (kind.includes('nats') || kind.includes('host') || kind.includes('optimus')) return 3;
-    return 4;
-  };
-  const nodes = [];
-  for (const [kind, list] of byKind.entries()) {
-    const blindN = list.filter(([, v]) => v.status === 'BLIND').length;
-    const directN = list.filter(([, v]) => v.status === 'DIRECT').length;
-    const status = blindN === list.length ? 'BLIND' : (blindN > 0 ? 'ESTIMATED' : 'DIRECT');
-    nodes.push({
-      id: 'k_' + kind,
-      label: kind + ' (' + directN + '/' + list.length + ')',
-      layer: layerFor(kind),
-      status,
-      atoms: list.length,
-      live: status !== 'BLIND',
-    });
-  }
-  if (!nodes.some(n => n.layer === 4)) {
-    nodes.push({ id: 'edge_do', label: 'live.meridianlabs.cloud DO', layer: 4, status: S.verified ? 'DIRECT' : 'BLIND', atoms: entries.length, live: S.verified });
-  }
-  const edges = [];
-  const root = nodes[nodes.length - 1];
-  for (const n of nodes) {
-    if (n.id !== root.id) edges.push({ from: n.id, to: root.id, live: n.live && root.live });
-  }
-  S.topoNodes = nodes;
-  S.topoEdges = edges;
-}
-
-function renderAll() {
-  const snap = S.snap;
-  if (!snap) return;
-  const subjects = snap.subjects || {};
-  const entries = Object.entries(subjects);
-  const blindKeys = snap.blind || [];
-  const directN = entries.filter(([, v]) => v.status === 'DIRECT').length;
-  const capEntries = entries.filter(([k]) => k.startsWith('capability:'));
-  const nonCapEntries = entries.filter(([k]) => !k.startsWith('capability:'));
-
-  $('parityPill').className = 'pill mono ' + (S.verified ? 'up' : 'refused');
-  $('parityPill').textContent = S.verified ? ('Parity OK \\u00b7 #' + snap.seq) : 'HASH MISMATCH';
-  $('seqFoot').textContent = 'seq: #' + snap.seq;
-  $('hashFoot').textContent = 'sha256: ' + S.computedHash.slice(0, 14);
-  $('nbDeck').textContent = S.topoNodes.length;
-  $('nbSubj').textContent = entries.length;
-  $('nbBlind').textContent = blindKeys.length;
-  $('nbBlind').className = 'nav-badge ' + (blindKeys.length ? 'red' : 'good');
-  $('nbCaps').textContent = capEntries.length;
-
-  const chips = [];
-  if (!S.verified) chips.push({ cls: 'red', text: 'HASH MISMATCH \\u2014 refusing unverified snapshot', fn: () => openDrawer('Hash verification failed', 'expected vs computed', { server_hash: snap.hash, computed_hash: S.computedHash }) });
-  if (blindKeys.length) chips.push({ cls: 'red', text: blindKeys.length + ' BLIND subject(s): ' + blindKeys.slice(0, 4).join(', '), fn: () => switchView('blind') });
-  if ((snap.rejected || []).length) chips.push({ cls: 'need', text: snap.rejected.length + ' rejected event(s)', fn: () => openDrawer('Rejected events', 'Malformed or duplicate seq', snap.rejected) });
-  if (chips.length === 0) chips.push({ cls: 'good', text: 'All ' + entries.length + ' subjects verified \\u00b7 zero BLIND', fn: () => switchView('subjects') });
-
-  const bar = $('attentionBar');
-  bar.innerHTML = '<span class="attention-label">Two-second status:</span>';
-  for (const c of chips) {
-    const b = document.createElement('button');
-    b.className = 'att-chip ' + c.cls;
-    b.textContent = c.text;
-    b.onclick = c.fn;
-    bar.appendChild(b);
-  }
-
-  const kpis = [
-    { k: 'Snapshot seq', v: '#' + snap.seq, cls: S.verified ? 'good' : 'red', sub: S.verified ? 'SHA-256 verified' : 'HASH MISMATCH', fn: () => openDrawer('Snapshot parity', snap.schema, { seq: snap.seq, server_hash: snap.hash, computed_hash: S.computedHash, as_of: snap.as_of }) },
-    { k: 'Live DIRECT', v: directN, cls: directN ? 'good' : 'blind', sub: 'of ' + entries.length + ' subjects', fn: () => { $('subjStatus').value = 'DIRECT'; switchView('subjects'); renderSubjects(); } },
-    { k: 'BLIND subjects', v: blindKeys.length, cls: blindKeys.length ? 'red' : 'good', sub: 'Never coerced to 0', fn: () => switchView('blind') },
-    { k: 'Capabilities', v: capEntries.length, cls: capEntries.length ? 'good' : 'blind', sub: 'Registry in DO', fn: () => switchView('registry') },
-    { k: 'Telemetry signals', v: nonCapEntries.length, cls: nonCapEntries.length ? '' : 'blind', sub: 'Optimus / NATS / Ops', fn: () => switchView('subjects') },
-    { k: 'Rejected log', v: (snap.rejected || []).length, cls: (snap.rejected || []).length ? 'need' : 'good', sub: 'Malformed / dup seq', fn: () => openDrawer('Rejected events', snap.schema, snap.rejected || []) },
-  ];
-  $('kpiGrid').replaceChildren();
-  for (const item of kpis) {
-    const btn = document.createElement('button');
-    btn.className = 'kpi';
-    btn.innerHTML = '<div class="kpi-k"><span>' + esc(item.k) + '</span><span class="mono">\\u2197</span></div><div class="kpi-v ' + item.cls + '">' + esc(item.v) + '</div><div class="kpi-sub">' + esc(item.sub) + '</div>';
-    btn.onclick = item.fn;
-    $('kpiGrid').appendChild(btn);
-  }
-
-  $('axTime').textContent = fmtUtc(snap.as_of).slice(11) + ' \\u00b7 seq #' + snap.seq;
-  const sources = new Set(entries.map(([, v]) => v.source).filter(Boolean));
-  $('axIdent').textContent = sources.size ? (sources.size + ' producer(s)') : 'BLIND';
-  $('axCap').textContent = capEntries.length ? (capEntries.length + ' capabilities') : 'BLIND';
-  $('axState').textContent = directN + ' live \\u00b7 ' + blindKeys.length + ' BLIND';
-  $('axCaus').textContent = S.topoEdges.length + ' edges \\u00b7 clickable';
-  $('axAuth').textContent = S.verified ? 'Read-token cookie \\u00b7 SHA OK' : 'UNVERIFIED';
-  const costEntries = entries.filter(([k]) => k.includes('cost') || k.includes('spend') || k.includes('penny'));
-  $('axCost').textContent = costEntries.length ? (costEntries.length + ' cost signals') : 'BLIND (no cost producer)';
-
-  renderSubjects();
-  renderBlind();
-  renderCaps();
-  renderSessions();
-}
-
-/* ---- LIVE AGENT SESSIONS (AgentSessionDO) ---- */
-const WS_PROTO = 'estate-bearer';
-let sessWs = null;
-let activeSessionId = '';
-let sessEvents = [];
-
-function renderSessionEvents(status) {
-  $('sessStatusBadge').textContent = 'session: ' + (activeSessionId || 'NONE') + ' (' + (status || '\\u2014') + ')';
-  $('sessStatusBadge').className = 'pill mono ' + (status === 'RUNNING' ? 'up' : (status === 'INTERRUPTED' ? 'refused' : 'run'));
-  const tbody = $('sessEventBody');
-  tbody.replaceChildren();
-  const list = sessEvents.slice(-50).reverse();
-  if (!list.length) {
-    const tr = document.createElement('tr');
-    const td = document.createElement('td');
-    td.colSpan = 5;
-    td.textContent = 'Waiting for session events\\u2026';
-    tr.appendChild(td);
-    tbody.appendChild(tr);
-    return;
-  }
-  for (const e of list) {
-    const tr = document.createElement('tr');
-    const cells = [fmtUtc(e.ts), '#' + String(e.seq ?? ''), String(e.kind ?? ''), String(e.actor ?? ''), JSON.stringify(e.payload ?? {})];
-    cells.forEach((val, idx) => {
-      const td = document.createElement('td');
-      td.className = idx === 4 ? 'mono truncate' : 'mono';
-      td.textContent = val;
-      tr.appendChild(td);
-    });
-    tbody.appendChild(tr);
-  }
-}
-
-function attachSessionWs(sessionId) {
-  if (!sessionId) return;
-  if (sessWs) { try { sessWs.close(); } catch (_) {} sessWs = null; }
-  activeSessionId = sessionId;
-  $('sessIdInput').value = sessionId;
-  $('sessNotice').textContent = 'Attaching WebSocket to session ' + sessionId + '\\u2026';
-  const ingestTok = ($('ingestTokenInput').value || '').trim();
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const wsUrl = proto + '//' + location.host + '/sessions/' + encodeURIComponent(sessionId) + '/ws';
-  sessEvents = [];
-  try {
-    sessWs = ingestTok ? new WebSocket(wsUrl, [WS_PROTO, ingestTok]) : new WebSocket(wsUrl);
-    sessWs.onopen = () => { $('sessNotice').textContent = 'Connected to session ' + sessionId; };
-    sessWs.onclose = () => { $('sessNotice').textContent = 'Session WebSocket closed (' + sessionId + ')'; };
-    sessWs.onmessage = (ev) => {
-      if (ev.data === 'pong') return;
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'session.snapshot') {
-          sessEvents = Array.isArray(msg.events) ? msg.events.slice() : [];
-          renderSessionEvents((msg.meta && msg.meta.status) || 'RUNNING');
-        } else if (msg.type === 'session.event' && msg.event) {
-          sessEvents.push(msg.event);
-          renderSessionEvents(msg.status || 'RUNNING');
-        }
-      } catch (_) {}
-    };
-  } catch (err) {
-    $('sessNotice').textContent = 'WebSocket attach failed: ' + String(err);
-  }
-}
-
-function renderSessions() {
-  if (!S.snap) return;
-  const rows = Object.entries(S.snap.subjects || {}).filter(([k]) => k.startsWith('agent-session:')).sort(([a], [b]) => a < b ? -1 : 1);
-  $('nbSess').textContent = rows.length;
-  const tbody = $('sessListBody');
-  tbody.replaceChildren();
-  if (!rows.length) {
-    const tr = document.createElement('tr');
-    const td = document.createElement('td');
-    td.colSpan = 5;
-    td.textContent = 'No live agent-session subjects in current snapshot.';
-    tr.appendChild(td);
-    tbody.appendChild(tr);
-    return;
-  }
-  for (const [k, v] of rows) {
-    const sid = k.slice('agent-session:'.length);
-    const val = (v && v.value) || {};
-    const tr = document.createElement('tr');
-    tr.className = 'clickable';
-    tr.dataset.sessionId = sid;
-    const cols = [sid, (val.agent || '?') + ' / ' + (val.model || '?'), String(val.status || v.status || '\\u2014'), String(val.mission || ''), String(val.authority || '\\u2014')];
-    cols.forEach((txt, i) => {
-      const td = document.createElement('td');
-      td.className = i === 3 ? 'truncate' : 'mono';
-      td.textContent = txt;
-      tr.appendChild(td);
-    });
-    tr.addEventListener('click', () => attachSessionWs(sid));
-    tbody.appendChild(tr);
-  }
-}
-
-$('startSessionBtn').addEventListener('click', async () => {
-  const tok = ($('ingestTokenInput').value || '').trim();
-  const mission = ($('sessMission').value || '').trim();
-  if (!tok || !mission) { $('sessNotice').textContent = 'LIVE_STATE_INGEST_TOKEN and mission are required to start a session.'; return; }
-  const res = await fetch('/sessions', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'authorization': 'Bearer ' + tok },
-    body: JSON.stringify({ agent: $('sessAgent').value.trim() || 'antigravity', model: $('sessModel').value.trim() || 'default', authority: $('sessAuthority').value.trim() || 'founder-edge', mission }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) { $('sessNotice').textContent = 'Start session refused (HTTP ' + res.status + '): ' + (body.error || 'error'); return; }
-  $('sessMission').value = '';
-  $('sessNotice').textContent = 'Started session ' + body.session.session_id;
-  attachSessionWs(body.session.session_id);
-});
-$('attachSessionBtn').addEventListener('click', () => attachSessionWs(($('sessIdInput').value || '').trim()));
-$('steerBtn').addEventListener('click', () => {
-  const msg = ($('steerInput').value || '').trim();
-  if (!msg || !sessWs || sessWs.readyState !== 1) return;
-  sessWs.send(JSON.stringify({ type: 'session.steer', message: msg }));
-  $('steerInput').value = '';
-});
-$('interruptBtn').addEventListener('click', () => {
-  if (sessWs && sessWs.readyState === 1) sessWs.send(JSON.stringify({ type: 'session.interrupt', reason: 'founder-ui' }));
-});
-$('resumeBtn').addEventListener('click', () => {
-  if (sessWs && sessWs.readyState === 1) sessWs.send(JSON.stringify({ type: 'session.resume', reason: 'founder-ui' }));
 });
 
-function renderSubjects() {
-  if (!S.snap) return;
-  const q = ($('subjSearch').value || '').toLowerCase().trim();
-  const st = $('subjStatus').value;
-  const rows = Object.entries(S.snap.subjects || {}).filter(([k, v]) => {
-    if (st && v.status !== st) return false;
-    if (q && !(k + ' ' + v.status + ' ' + (v.source || '') + ' ' + JSON.stringify(v.value) + ' ' + (v.reason || '')).toLowerCase().includes(q)) return false;
-    return true;
-  }).sort(([a], [b]) => a < b ? -1 : 1);
-  $('subjMeta').textContent = 'Showing ' + rows.length + ' of ' + Object.keys(S.snap.subjects || {}).length + ' subjects \\u00b7 seq #' + S.snap.seq;
-  $('subjBody').innerHTML = rows.slice(0, 300).map(([k, v]) => {
-    const val = v.status === 'BLIND' ? ('BLIND: ' + (v.reason || 'no reason')) : (typeof v.value === 'string' ? v.value : JSON.stringify(v.value));
-    return '<tr class="clickable" data-subj-key="' + esc(k) + '"><td class="mono">' + esc(k) + '</td><td><span class="pill ' + statusPill(v.status) + '">' + esc(v.status) + '</span></td><td class="mono truncate">' + esc(val) + '</td><td class="mono">' + esc(v.source || 'BLIND') + '</td><td class="mono">' + fmtAge(v.ts) + ' / ' + esc(v.interval_s || '?') + 's</td><td class="mono">#' + esc(v.seq) + '</td></tr>';
-  }).join('') || '<tr><td colspan="6">No subjects match current filter.</td></tr>';
-}
-$('subjSearch').addEventListener('input', renderSubjects);
-$('subjStatus').addEventListener('change', renderSubjects);
-$('subjReset').addEventListener('click', () => { $('subjSearch').value = ''; $('subjStatus').value = ''; renderSubjects(); });
-
-function renderBlind() {
-  if (!S.snap) return;
-  const rows = (S.snap.blind || []).map(k => [k, S.snap.subjects[k]]).filter(([, v]) => Boolean(v));
-  $('blindBody').innerHTML = rows.map(([k, v]) =>
-    '<tr class="clickable" data-subj-key="' + esc(k) + '"><td class="mono">' + esc(k) + '</td><td class="tx-red mono">' + esc(v.reason || 'unexplained BLIND') + '</td><td class="mono">' + esc(v.source || 'UNKNOWN') + '</td><td class="mono">' + fmtUtc(v.last_seen_ts || v.ts) + '</td><td class="mono">' + esc(v.interval_s || '?') + 's</td></tr>'
-  ).join('') || '<tr><td colspan="5">Zero BLIND subjects in current snapshot.</td></tr>';
-}
-
-function renderCaps() {
-  if (!S.snap) return;
-  const rows = Object.entries(S.snap.subjects || {}).filter(([k]) => k.startsWith('capability:')).sort(([a], [b]) => a < b ? -1 : 1);
-  $('capBody').innerHTML = rows.slice(0, 300).map(([k, v]) => {
-    const val = v.value || {};
-    return '<tr class="clickable" data-subj-key="' + esc(k) + '"><td class="mono">' + esc(k.slice(11)) + '</td><td>' + esc(val.kind || '\\u2014') + '</td><td>' + esc(val.plane || '\\u2014') + '</td><td><span class="pill ' + statusPill(v.status) + '">' + esc(v.status === 'BLIND' ? 'BLIND' : (val.health || v.status)) + '</span></td><td class="mono">' + esc(val.owner || '\\u2014') + '</td><td class="truncate">' + esc(val.summary || v.reason || '') + '</td></tr>';
-  }).join('') || '<tr><td colspan="6">No capability records in current snapshot.</td></tr>';
-}
-
-function updateClock() {
-  $('utcClock').textContent = fmtUtc(Date.now());
-  $('liveDot').classList.toggle('paused', !S.wsAlive);
-  $('wsPill').className = 'pill ' + (S.wsAlive ? 'up' : (S.snap ? 'degraded' : 'blind'));
-  $('wsPill').innerHTML = '<span class="dot"></span>' + (S.wsAlive ? 'WS live' : (S.snap ? 'WS reconnecting' : 'Disconnected'));
-  $('motionState').textContent = !S.wsAlive ? 'Motion halted: WS offline' : (S.motionPaused ? 'Motion paused' : 'Motion: live WS feed');
-}
-
-/* ---- 3D CANVAS (CACHED TOKENS, ZERO getComputedStyle PER FRAME) ---- */
-const cam = { yaw: -0.22, pitch: 0.24, zoom: 0.96, dragging: false, lx: 0, ly: 0 };
-let frameCount = 0, lastFpsTs = performance.now();
-function project3D(x, y, z, w, h) {
-  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-  const x1 = x * cy - z * sy, z1 = x * sy + z * cy, y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
-  const scale = (700 * cam.zoom * Math.min(1, w / 960)) / Math.max(220, 820 + z2);
-  return { sx: w * 0.54 + x1 * scale, sy: h * 0.44 + y2 * scale, scale, depth: z2 };
-}
-function nodeColor(st) {
-  if (st === 'DIRECT') return THEME['--good-ink'];
-  if (st === 'BLIND') return THEME['--red-ink'];
-  return THEME['--need-ink'];
-}
-function draw3D(now) {
-  const cv = $('topo3d'), wrap = $('stageWrap');
-  if (!document.hidden && cv && wrap && wrap.clientWidth > 0 && S.activeView === 'deck' && S.snap) {
-    const dpr = window.devicePixelRatio || 1, w = wrap.clientWidth, h = wrap.clientHeight;
-    if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) { cv.width = Math.floor(w * dpr); cv.height = Math.floor(h * dpr); }
-    const ctx = cv.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    const layers = ['0 \\u00b7 Identity', '1 \\u00b7 Authority', '2 \\u00b7 Capabilities', '3 \\u00b7 Telemetry', '4 \\u00b7 Cloud Edge'];
-    for (let l = 4; l >= 0; l--) {
-      const z = (l - 2) * 90, yBase = (2 - l) * 40 + 16;
-      const pts = [project3D(-310, yBase, z - 20, w, h), project3D(310, yBase, z - 20, w, h), project3D(310, yBase, z + 20, w, h), project3D(-310, yBase, z + 20, w, h)];
-      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.sx, p.sy) : ctx.moveTo(p.sx, p.sy)); ctx.closePath();
-      ctx.globalAlpha = 0.06; ctx.fillStyle = THEME['--ac']; ctx.fill(); ctx.globalAlpha = 1;
-      ctx.strokeStyle = THEME['--bd2']; ctx.stroke();
-      const lp = project3D(-325, yBase - 4, z, w, h);
-      ctx.fillStyle = THEME['--txm']; ctx.font = '600 10.5px ui-monospace, Menlo, monospace'; ctx.textAlign = 'right';
-      ctx.fillText(layers[l], Math.max(115, lp.sx - 6), lp.sy); ctx.textAlign = 'left';
-    }
-
-    const byLayer = new Map();
-    for (const n of S.topoNodes) { if (!byLayer.has(n.layer)) byLayer.set(n.layer, []); byLayer.get(n.layer).push(n); }
-    const coords = {};
-    for (let l = 0; l <= 4; l++) {
-      const arr = byLayer.get(l) || [];
-      arr.forEach((n, idx) => {
-        const x = arr.length === 1 ? 0 : ((idx / (arr.length - 1)) - 0.5) * 520;
-        coords[n.id] = { x, y: (2 - l) * 40, z: (l - 2) * 90, node: n };
-      });
-    }
-    const move = S.wsAlive && !S.motionPaused;
-    S.topoEdges.forEach((e, idx) => {
-      const a = coords[e.from], b = coords[e.to]; if (!a || !b) return;
-      const pa = project3D(a.x, a.y, a.z, w, h), pb = project3D(b.x, b.y, b.z, w, h);
-      ctx.beginPath(); ctx.moveTo(pa.sx, pa.sy); ctx.lineTo(pb.sx, pb.sy); ctx.strokeStyle = THEME['--bd2']; ctx.stroke();
-      if (move && e.live) {
-        const p = (now * 0.00035 + idx * 0.19) % 1;
-        ctx.beginPath(); ctx.arc(pa.sx + (pb.sx - pa.sx) * p, pa.sy + (pb.sy - pa.sy) * p, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = nodeColor(a.node.status); ctx.fill();
-      }
-    });
-    Object.values(coords).forEach(({ x, y, z, node }) => {
-      const p = project3D(x, y, z, w, h), r = Math.max(7, (7 + Math.min(7, Math.log2(1 + node.atoms))) * Math.min(1.1, p.scale));
-      ctx.beginPath(); ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2); ctx.fillStyle = nodeColor(node.status); ctx.fill();
-      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      const tw = ctx.measureText(node.label).width;
-      ctx.fillStyle = THEME['--s1']; ctx.globalAlpha = 0.9; ctx.fillRect(p.sx - tw / 2 - 5, p.sy + r + 3, tw + 10, 16); ctx.globalAlpha = 1;
-      ctx.strokeStyle = THEME['--bd2']; ctx.strokeRect(p.sx - tw / 2 - 5, p.sy + r + 3, tw + 10, 16);
-      ctx.fillStyle = THEME['--tx']; ctx.textAlign = 'center'; ctx.fillText(node.label, p.sx, p.sy + r + 15); ctx.textAlign = 'left';
-    });
-    frameCount++;
-    if (now - lastFpsTs >= 1000) { $('fpsBadge').textContent = frameCount + ' fps'; frameCount = 0; lastFpsTs = now; updateClock(); }
-  } else if (now - lastFpsTs >= 1000) {
-    lastFpsTs = now;
-    updateClock();
+const uni = $('universe');
+uni.addEventListener('pointerdown', (e) => { cam.dragging = true; cam.moved = false; cam.lx = e.clientX; cam.ly = e.clientY; cam.autoOrbit = false; });
+window.addEventListener('pointermove', (e) => {
+  if (!cam.dragging) return;
+  const dx = e.clientX - cam.lx, dy = e.clientY - cam.ly;
+  if (Math.abs(dx) + Math.abs(dy) > 3) cam.moved = true;
+  cam.tYaw += dx * 0.0065; cam.tPitch = Math.max(-0.55, Math.min(1.35, cam.tPitch + dy * 0.0065));
+  cam.lx = e.clientX; cam.ly = e.clientY;
+});
+window.addEventListener('pointerup', () => { cam.dragging = false; });
+uni.addEventListener('wheel', (e) => { e.preventDefault(); cam.tZoom = Math.max(0.55, Math.min(1.85, cam.tZoom * (e.deltaY > 0 ? 0.94 : 1.06))); }, { passive: false });
+uni.addEventListener('click', (e) => {
+  if (cam.moved || !S.snap) return;
+  const hit = S.hitBoxes.find(h => h.r !== undefined ? Math.hypot(e.clientX - h.cx, e.clientY - h.cy) <= h.r : (e.clientX >= h.rx && e.clientX <= h.rx + h.rw && e.clientY >= h.ry && e.clientY <= h.ry + h.rh));
+  if (hit) {
+    const sample = Object.fromEntries((hit.n.keys || []).slice(0, 20).map(k => [k, S.snap.subjects[k]]));
+    $('inspectorPre').textContent = JSON.stringify({ node: hit.n, sample }, null, 2);
+    openPane('view-inspector', hit.n.label, hit.n.status + ' \\u00b7 layer ' + hit.n.layer);
   }
-  requestAnimationFrame(draw3D);
-}
-$('camIso').onclick = () => { cam.yaw = -0.22; cam.pitch = 0.24; cam.zoom = 0.96; };
-$('camTop').onclick = () => { cam.yaw = 0; cam.pitch = 1.12; cam.zoom = 0.88; };
-$('camMotion').onclick = () => { S.motionPaused = !S.motionPaused; $('camMotion').textContent = S.motionPaused ? 'Resume motion' : 'Pause motion'; updateClock(); };
-
-/* ---- COMMAND PALETTE WITH FULL KEYBOARD NAV ---- */
-const baseCmds = [
-  { label: 'Workspace: Command Deck (3D)', run: () => switchView('deck') },
-  { label: 'Workspace: Live Agent Sessions', run: () => switchView('sessions') },
-  { label: 'Workspace: Molecular Subjects', run: () => switchView('subjects') },
-  { label: 'Workspace: BLIND & Stale Subjects', run: () => switchView('blind') },
-  { label: 'Workspace: Capability Registry', run: () => switchView('registry') },
-  { label: 'Action: Refresh Live Snapshot', run: () => fetchSnapshot() },
-  { label: 'Action: Speak Live Summary', run: () => speak(liveSummaryText()) },
-  { label: 'Action: Toggle Dark / Light Theme', run: () => $('themeBtn').click() },
-];
-function renderCmdk() {
-  const q = ($('cmdkInput').value || '').toLowerCase();
-  S.cmdkItems = baseCmds.filter(i => i.label.toLowerCase().includes(q));
-  if (S.cmdkIdx >= S.cmdkItems.length) S.cmdkIdx = 0;
-  $('cmdkList').replaceChildren();
-  S.cmdkItems.forEach((item, idx) => {
-    const d = document.createElement('div');
-    d.className = 'cmdk-item' + (idx === S.cmdkIdx ? ' sel' : '');
-    d.textContent = item.label;
-    d.onclick = () => { $('cmdkWrap').classList.remove('open'); item.run(); };
-    $('cmdkList').appendChild(d);
-  });
-}
-$('cmdkBtn').onclick = () => { S.cmdkIdx = 0; $('cmdkWrap').classList.add('open'); $('cmdkInput').value = ''; renderCmdk(); $('cmdkInput').focus(); };
-$('cmdkWrap').onclick = (e) => { if (e.target === $('cmdkWrap')) $('cmdkWrap').classList.remove('open'); };
-$('cmdkInput').oninput = () => { S.cmdkIdx = 0; renderCmdk(); };
-$('cmdkInput').addEventListener('keydown', (e) => {
-  if (!S.cmdkItems.length) return;
-  if (e.key === 'ArrowDown') { e.preventDefault(); S.cmdkIdx = (S.cmdkIdx + 1) % S.cmdkItems.length; renderCmdk(); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); S.cmdkIdx = (S.cmdkIdx - 1 + S.cmdkItems.length) % S.cmdkItems.length; renderCmdk(); }
-  else if (e.key === 'Enter') { e.preventDefault(); const it = S.cmdkItems[S.cmdkIdx]; $('cmdkWrap').classList.remove('open'); if (it) it.run(); }
 });
 window.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('cmdkBtn').click(); }
-  if (e.key === 'Escape') { $('cmdkWrap').classList.remove('open'); closeDrawer(); }
+  if (e.key === 'Escape') { closeSheet(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('cmdInput').focus(); return; }
+  if (e.code === 'Space' && document.activeElement !== $('cmdInput') && document.activeElement?.tagName !== 'INPUT' && !e.repeat) { e.preventDefault(); startVoice(); }
 });
 
 fetchSnapshot().then((ok) => { if (ok) connectWS(); });
-updateClock();
-requestAnimationFrame(draw3D);
+requestAnimationFrame(renderUniverse);
 </script>
 </body>
 </html>`;
