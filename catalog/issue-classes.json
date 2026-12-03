@@ -977,6 +977,39 @@
       "compensating_action": "runner_pin_only: only runs-on re-pins in existing .github/workflows files; image_bump_only: only the controller's `field: value # {\"$imagepolicy\": ...}` lines in existing YAML",
       "falsifier": "tests/test_claim_gate.py::test_runner_pin_admits_only_a_runs_on_repin_in_an_existing_workflow and ::test_image_bump_admits_only_the_controllers_own_field_edit fail on the previous gate",
       "owner": "claude-forge"
+    },
+    {
+      "class": "submit-door-parity-gap",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: #9126, #9132 and #9119 passed submit-gate and were promoted, then went red on their PRs' required guarded-paths (unsigned head) and claim-gate (two agents) -- both knowable at submit time"
+      ],
+      "gap": "the submit door graded fast-gate only, a subset of what the pull request requires",
+      "compensating_action": "submit-gate's parity job runs bin/idp-ci-guarded-paths and bin/claim-gate on the submitted commit; promote and tell-the-owner need it",
+      "falsifier": "tests/test_submit_gate_door.py::test_only_a_green_commit_reaches_a_lane",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "agent-checkout-without-hooks",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: claude-forge worktrees had no core.hooksPath, so .githooks/commit-msg never stamped X-Idp-Signed and every head was refused as unsigned by the required guarded-paths check"
+      ],
+      "gap": "a checkout made by git worktree add (or a clone) carries no hooks until bin/idp-install-hooks runs, and nothing at the door noticed",
+      "compensating_action": "submit-gate parity runs guarded-paths at submit time; the affected heads were re-stamped by a hooked commit without rewriting history",
+      "falsifier": "bin/idp-ci-guarded-paths on an unstamped head prints 'HEAD is unsigned' and exits 1",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "gate-judges-the-wrong-commit",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: control-primitive-freeze read the message of GitHub's PR test-merge commit, which can never carry the seal, so a sealed protected change was refused exactly like an unsealed one"
+      ],
+      "gap": "the check graded a commit nobody authored",
+      "compensating_action": "the freeze grades pull_request.head.sha (as guarded-paths.yml already does); the protected list and seal rule are unchanged",
+      "falsifier": "a PR whose head carries the seal passes control-primitive-freeze",
+      "owner": "claude-forge"
     }
   ]
 }

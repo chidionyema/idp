@@ -34567,7 +34567,8 @@
         "cap:tool/media-dept-baseline",
         "cap:tool/pr-parity",
         "cap:tool/process-census",
-        "cap:workflow/gha-ci"
+        "cap:workflow/gha-ci",
+        "cap:workflow/gha-submit-gate"
       ],
       "cost": {
         "estimate": null,
@@ -45086,7 +45087,8 @@
         "cap:tool/pr-parity",
         "cap:tool/verify_three_proofs.py",
         "cap:tool/web_agent_bridge.py",
-        "cap:workflow/gha-guarded-paths"
+        "cap:workflow/gha-guarded-paths",
+        "cap:workflow/gha-submit-gate"
       ],
       "cost": {
         "estimate": null,
@@ -72630,6 +72632,14 @@
       "writer": "repo",
       "path": ".github/workflows/submit-gate.yml",
       "depends_on": [
+        {
+          "id": "cap:tool/claim-gate",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-ci-guarded-paths",
+          "edge": "invokes"
+        },
         {
           "id": "cap:workflow/gha-fast-gate",
           "edge": "calls"
