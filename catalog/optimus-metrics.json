@@ -990,6 +990,30 @@
       "better": "lower",
       "owner": "claude-forge",
       "description": "Deploy workflows that resolve a Cloudflare zone with the root token, which cannot see meridianlabs.cloud. 2 on 2026-12-03 (founder-passkey-deploy, zone-bind); 1 after idp#9143."
+    },
+    {
+      "name": "tests.greenlane_retirement_failures",
+      "measure": [
+        "bash",
+        "-c",
+        "t=0; for f in tests/test_greenlane_github.py tests/test_greenlane_tick_fits_runner_budget.py tests/test_greenlane_noise_never_takes_the_slot.py tests/test_greenlane_founder_assurance.py; do out=$(python3 -m pytest -q -p no:cacheprovider \"$f\" 2>&1 | tail -1); n=$(printf '%s' \"$out\" | grep -oE '[0-9]+ (failed|error|errors)' | awk '{s+=$1} END {print s+0}'); printf '%s' \"$out\" | grep -qE '[0-9]+ passed' || n=$((n>0?n:1)); t=$((t+n)); done; echo \"optimus.tests.greenlane_retirement_failures $t\""
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Failing or uncollectable tests among the four files that judge greenlane.yml. 7 on main after #9012 retired Greenlane v1 and left the tests asserting removed wiring (idp#9130). Each file is run on its own so one collection error cannot hide the others; a file with no 'passed' line counts at least 1, never 0."
+    },
+    {
+      "name": "tests.unbound_test_files",
+      "measure": [
+        "python3",
+        "tests/test_every_test_file_has_a_runner.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Test files no CI runner reaches (no workflow, bin/idp-ci rung or tests/ wrapper names them). 30 on 2026-12-03; KNOWN_UNBOUND in the test may only shrink (idp#9130)."
     }
   ]
 }
