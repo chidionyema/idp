@@ -14,6 +14,14 @@ import { hmacHex, safeEqual } from "./core.ts";
 import { Engine, type State, type Store } from "./engine.ts";
 import { handleEdgeDoor } from "./edge-doors.ts";
 import { githubClient } from "./github.ts";
+import {
+  type BatchRecord,
+  emitWakes,
+  parseWakeState,
+  serializeWakeState,
+  sweepEscalations,
+  wakeMetrics,
+} from "./wake.ts";
 
 interface Env {
   PROMOTER: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } };
@@ -55,6 +63,11 @@ export default {
         commit_sha: env.COMMIT_SHA,
       });
     }
+    if (req.method === "GET" && url.pathname === "/wake/metrics") {
+      if (!bearerOk(req, env.PROMOTE_TOKEN)) return json(401, { error: "unauthorized" });
+      const stub = env.PROMOTER.get(env.PROMOTER.idFromName("lightspeed"));
+      return stub.fetch(new Request(req.url, { method: "GET" }));
+    }
     if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
 
     const body = await req.text();
@@ -64,7 +77,11 @@ export default {
       }
     } else if (url.pathname === "/admit") {
       if (!bearerOk(req, env.ADMIT_TOKEN)) return json(401, { error: "unauthorized" });
-    } else if (url.pathname === "/promote") {
+    } else if (
+      url.pathname === "/promote" ||
+      url.pathname === "/wake/emit" ||
+      url.pathname === "/wake/sweep"
+    ) {
       if (!bearerOk(req, env.PROMOTE_TOKEN)) return json(401, { error: "unauthorized" });
     } else {
       return json(404, { error: "not_found" });
@@ -123,25 +140,62 @@ class SqlStore implements Store {
   setMain(sha: string) {
     this.sql.exec("INSERT INTO kv (k, v) VALUES ('main', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", sha);
   }
+  getKv(k: string): string | null {
+    const r = this.sql.exec("SELECT v FROM kv WHERE k = ?", k).toArray()[0];
+    return r ? String(r.v) : null;
+  }
+  setKv(k: string, v: string) {
+    this.sql.exec("INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", k, v);
+  }
 }
 
 export class PromoterDO {
   private readonly engine: Engine;
+  private readonly store: SqlStore;
   constructor(state: DoState, env: Env) {
     const gh = env.GITHUB_TOKEN ? githubClient({ repo: env.REPO, token: env.GITHUB_TOKEN }) : null;
+    this.store = new SqlStore(state);
     this.engine = new Engine(
       { mode: env.MODE, targetBranch: env.TARGET_BRANCH, verifierKey: env.VERIFIER_KEY, founderPublicKeyPem: env.FOUNDER_PUBLIC_KEY_PEM },
-      new SqlStore(state),
+      this.store,
       gh,
     );
   }
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
+    if (path === "/wake/metrics" && req.method === "GET") {
+      const ws = parseWakeState(this.store.getKv("wake_state"));
+      return json(200, { watermark: ws.watermark, counters: ws.counters, metrics: wakeMetrics(ws) });
+    }
     let body: Record<string, unknown>;
     try {
       body = JSON.parse(await req.text());
     } catch {
       return json(400, { error: "body_must_be_json" });
+    }
+    if (path === "/wake/emit") {
+      const ws = parseWakeState(this.store.getKv("wake_state"));
+      const history = Array.isArray(body.history) ? (body.history as BatchRecord[]) : [];
+      const res = emitWakes(history, ws, {
+        nowSec: typeof body.now_sec === "number" ? body.now_sec : undefined,
+        partition: Array.isArray(body.partition) && body.partition.length === 2
+          ? [Number(body.partition[0]), Number(body.partition[1])]
+          : undefined,
+      });
+      this.store.setKv("wake_state", serializeWakeState(ws));
+      return json(200, { watermark: ws.watermark, counters: ws.counters, ...res });
+    }
+    if (path === "/wake/sweep") {
+      const ws = parseWakeState(this.store.getKv("wake_state"));
+      const heads = (body.current_lane_heads && typeof body.current_lane_heads === "object")
+        ? (body.current_lane_heads as Record<string, string>)
+        : {};
+      const res = sweepEscalations(ws, heads, {
+        nowSec: typeof body.now_sec === "number" ? body.now_sec : undefined,
+        slaSec: typeof body.sla_sec === "number" ? body.sla_sec : undefined,
+      });
+      this.store.setKv("wake_state", serializeWakeState(ws));
+      return json(200, { counters: ws.counters, ...res });
     }
     if (path === "/webhook") {
       if (req.headers.get("X-Event") !== "push") return json(200, { result: "ignored" });
