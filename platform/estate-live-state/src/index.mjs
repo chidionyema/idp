@@ -505,6 +505,39 @@ export default {
       return json({ mode, result }, 200, { "cache-control": "no-store" });
     }
 
+    // --- Universal Fleet Delivery Artery & 7-Test Certification (#7481, #8133, #9038) ---
+    if (pathname.startsWith("/api/delivery/")) {
+      const subPath = pathname.slice("/api".length);
+      if (request.method === "GET") {
+        let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await stub.fetch(new Request(`https://live-state${subPath}${url.search}`, { method: "GET" }));
+        return new Response(res.body, {
+          status: res.status,
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      if (request.method === "POST") {
+        const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await stub.fetch(
+          new Request(`https://live-state${subPath}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: await request.text(),
+          }),
+        );
+        return new Response(res.body, {
+          status: res.status,
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
+
     return json({ error: "not found" }, 404);
   },
 };
