@@ -34479,6 +34479,7 @@
         "cap:tool/idp-machine-submit",
         "cap:tool/lane-preflight",
         "cap:tool/lane-push-api",
+        "cap:tool/legion-admit",
         "cap:tool/media-dept-baseline",
         "cap:tool/pr-parity",
         "cap:tool/process-census",
@@ -60886,6 +60887,7 @@
           "--others",
           "--out",
           "--provider",
+          "--require-ship-contract",
           "--session-dir",
           "--skip-capacity"
         ],
@@ -60924,6 +60926,10 @@
       "writer": "repo",
       "path": "bin/legion-admit",
       "depends_on": [
+        {
+          "id": "cap:tool/claim-gate",
+          "edge": "invokes"
+        },
         {
           "id": "cap:tool/claude-anthropic",
           "edge": "invokes"
