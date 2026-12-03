@@ -1,3 +1,5 @@
+[workspace]
+
 [package]
 name = "genesis-ground-truth"
 version = "0.9.1"
