@@ -942,6 +942,18 @@
       "better": "lower",
       "owner": "claude-sonnet-ls",
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "cloudflare.root_zone_lookups",
+      "measure": [
+        "python3",
+        "tests/test_zone_is_never_resolved_with_the_root_token.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Deploy workflows that resolve a Cloudflare zone with the root token, which cannot see meridianlabs.cloud. 2 on 2026-12-03 (founder-passkey-deploy, zone-bind); 1 after idp#9143."
     }
   ]
 }
