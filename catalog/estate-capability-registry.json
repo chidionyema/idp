@@ -61978,6 +61978,8 @@
           "--agent",
           "--cert",
           "--dir",
+          "--enforce",
+          "--historical",
           "--hours",
           "--issuer",
           "--key",
