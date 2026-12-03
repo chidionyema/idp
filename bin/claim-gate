@@ -1336,6 +1336,10 @@ def overlap_problems(
             continue
         if o.get("agent") == agent:
             continue
+        if o.get("live") is False:
+            # Its owner's claim has lapsed (the 15-minute rule above): the files are free, exactly
+            # as a lapsed CLAIM frees them for a different agent on the same issue.
+            continue
         problems.append(
             f"open PR #{o['number']} ({o.get('agent') or 'unknown agent'}) already changes "
             f"{', '.join(both[:5])}{' ...' if len(both) > 5 else ''}: that is live work on these "
@@ -1370,7 +1374,27 @@ def with_agents(repo: str, others: list[dict], files: list[str]) -> list[dict]:
         o["shas"] = [c["sha"] for c in commits]
         names = [m for c in commits for m in AGENT.findall(c["commit"]["message"])]
         o["agent"] = names[-1] if names else ""
+        o["live"] = _owner_claim_live(repo, commits, o["agent"])
     return others
+
+
+def _owner_claim_live(repo: str, commits: list[dict], agent: str) -> bool:
+    """True when the PR's owner holds a CLAIM younger than MAX_AGE on an issue its commits name."""
+    refs = [m for c in commits for m in CLAIM_REF.findall(c["commit"]["message"])]
+    now = datetime.now(timezone.utc)
+    for ref_repo, num in dict.fromkeys(refs):
+        comments = gh_json(f"repos/{ref_repo or repo}/issues/{num}/comments?per_page=100")
+        claims = [m for c in comments for m in CLAIM.finditer(c.get("body", ""))]
+        mine = [c for c in claims if c["agent"] == agent]
+        if not mine:
+            continue
+        try:
+            hb = datetime.fromisoformat(mine[-1]["hb"].replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if now - hb <= MAX_AGE:
+            return True
+    return False
 
 
 def main(argv: list[str]) -> int:
