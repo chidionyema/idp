@@ -82,7 +82,9 @@ export function verifyAssertion({ keyring, manifest, assertion, nowMs = Date.now
   strictObject(keyring,'keyring');
   strictKeys(keyring,['credentialId','publicKeySpki','rpId','origin','enrollmentCommit'],'keyring');
   validRpId(keyring.rpId);
-  if (keyring.origin !== 'https://' + keyring.rpId) reject('origin mismatch with pinned RP ID');
+  const originHost = typeof keyring.origin === 'string' && keyring.origin.startsWith('https://') ? keyring.origin.slice(8) : '';
+  const originMatchesRp = originHost === keyring.rpId || (originHost.endsWith('.' + keyring.rpId) && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+$/.test(originHost.slice(0, originHost.length - keyring.rpId.length)));
+  if (!originMatchesRp) reject('origin mismatch with pinned RP ID');
   if (!HEX40.test(keyring.enrollmentCommit)) reject('missing founder-authorized enrollment commit');
   const expectedId = decodeB64url(keyring.credentialId, 512);
   const keyDER = decodeB64url(keyring.publicKeySpki, 4096);
