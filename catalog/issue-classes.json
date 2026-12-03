@@ -979,6 +979,39 @@
       "owner": "claude-forge"
     },
     {
+      "class": "submit-door-parity-gap",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: #9126, #9132 and #9119 passed submit-gate and were promoted, then went red on their PRs' required guarded-paths (unsigned head) and claim-gate (two agents) -- both knowable at submit time"
+      ],
+      "gap": "the submit door graded fast-gate only, a subset of what the pull request requires",
+      "compensating_action": "submit-gate's parity job runs bin/idp-ci-guarded-paths and bin/claim-gate on the submitted commit; promote and tell-the-owner need it",
+      "falsifier": "tests/test_submit_gate_door.py::test_only_a_green_commit_reaches_a_lane",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "agent-checkout-without-hooks",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: claude-forge worktrees had no core.hooksPath, so .githooks/commit-msg never stamped X-Idp-Signed and every head was refused as unsigned by the required guarded-paths check"
+      ],
+      "gap": "a checkout made by git worktree add (or a clone) carries no hooks until bin/idp-install-hooks runs, and nothing at the door noticed",
+      "compensating_action": "submit-gate parity runs guarded-paths at submit time; the affected heads were re-stamped by a hooked commit without rewriting history",
+      "falsifier": "bin/idp-ci-guarded-paths on an unstamped head prints 'HEAD is unsigned' and exits 1",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "gate-judges-the-wrong-commit",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: control-primitive-freeze read the message of GitHub's PR test-merge commit, which can never carry the seal, so a sealed protected change was refused exactly like an unsealed one"
+      ],
+      "gap": "the check graded a commit nobody authored",
+      "compensating_action": "the freeze grades pull_request.head.sha (as guarded-paths.yml already does); the protected list and seal rule are unchanged",
+      "falsifier": "a PR whose head carries the seal passes control-primitive-freeze",
+      "owner": "claude-forge"
+    },
+    {
       "class": "duplicate-work-across-claims",
       "first_seen": "2026-12-03",
       "instances": [
@@ -987,6 +1020,17 @@
       "gap": "'no other live agent holds these files' was printed without ever looking at other agents' work",
       "compensating_action": "claim-gate compares the change's files with every other open PR's files; overlap with another agent's PR is refused unless it is a dependency either way; the shared registry files never count",
       "falsifier": "tests/test_claim_gate_takeover_fence.py::test_another_agents_open_pr_on_the_same_files_is_refused",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "promoted-lane-with-no-landing-path",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: #9012 retired Greenlane, which opened the PR for every promoted lane; nothing replaced it, so lanes promoted by submit-gate (#9130, #9136, #9137, #9140 today) had no PR and could not land, while agents are forbidden to open PRs"
+      ],
+      "gap": "the landing path lost the step that turns a promoted lane into a pull request",
+      "compensating_action": "submit-gate's promote job opens the lane's PR with the App token, once; later promotions move its head",
+      "falsifier": "tests/test_submit_gate_door.py::test_the_door_opens_the_lanes_pull_request_once",
       "owner": "claude-forge"
     }
   ]
