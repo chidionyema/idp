@@ -223,6 +223,41 @@ class ObservationTruth(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertTrue(detail.strip())
 
+    def test_partially_truncated_history_is_unknown(self):
+        self.commit(9900)
+        with self.injected(
+            lambda _, args: args[0] == "rev-list",
+            (0, "commit " + "a" * 40 + "\n9900\ncommit " + "b" * 40),
+        ):
+            code, payload = self.run_observer()
+        self.assert_unknown(code, payload)
+
+    def test_decoding_failure_retains_adjacent_stranded_work(self):
+        self.commit(100)
+        unreadable = Path(self.temp.name) / "unreadable"
+        unreadable.mkdir()
+        original = STRANDED.git
+
+        def measurement(cwd, *args):
+            if args[:2] == ("worktree", "list"):
+                return 0, f"worktree {self.repo}\n\nworktree {unreadable}\n"
+            if cwd == str(unreadable):
+                return REAL_GIT(cwd, *args)
+            return original(cwd, *args)
+
+        with (
+            patch.object(STRANDED, "git", side_effect=measurement),
+            patch.object(
+                STRANDED.subprocess,
+                "run",
+                side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid byte"),
+            ),
+        ):
+            code, payload = self.run_observer()
+        self.assert_unknown(code, payload)
+        self.assertEqual(payload["scanned"], 2)
+        self.assertEqual(len(payload["stranded"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

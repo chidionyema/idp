@@ -108,14 +108,26 @@ def test_the_intent_writes_the_events_file_the_page_reads():
     )
     assert doc["args"]["task_id"]["default"] == ""
     step = doc["steps"][0]
-    assert step["timeout"] >= 600, (
-        "a browser task takes minutes; the executor's default 120s cuts it"
+    assert "timeout" not in step, (
+        "the bound lives at the executor door, not a guessed step duration"
     )
     assert "--events" in step["cmd"] and "concierge-tasks/$id.jsonl" in step["cmd"]
     assert "--never-pay" in step["cmd"]
 
 
-def test_start_runs_the_intent_detached_with_the_goal_and_task_id(laptop):
+def test_start_after_admission_runs_the_intent_detached_with_the_goal_and_task_id(
+    laptop, monkeypatch
+):
+    # Isolate argv/detachment here; actual admission and refusal are tested in test_command2300_invocation.py.
+    monkeypatch.setattr(
+        vi,
+        "require_effect_admission",
+        lambda *a, **k: {
+            "decision_id": "fixture-decision",
+            "session_id": "fixture-session",
+            "effect_id": "fixture-effect",
+        },
+    )
     out = ct.start(
         "check bytesync.io on namecheap", url="https://www.namecheap.com/", by="founder"
     )
@@ -147,7 +159,7 @@ def test_off_the_laptop_the_board_says_so(laptop, monkeypatch):
     body, status = ct.list_tasks()
     assert status == 503 and body["available"] is False and "laptop" in body["error"]
     body, status = ct.handle_post({"goal": "anything"})
-    assert status == 503
+    assert status == 403 and "AUTHORITY" in body["error"]
 
 
 # ── the page reads the events as they happen ─────────────────────────────────────────────────
@@ -290,47 +302,36 @@ def test_the_phrase_is_heard_and_the_task_is_what_came_after_it(said, task):
     assert vi.concierge_task(said) == task
 
 
-def test_a_spoken_task_is_read_back_and_nothing_starts_before_yes(laptop):
-    r = vi.handle("Concierge, buy bytesync.com on Namecheap.", "s1")
-    assert (r["intent"], r["status"]) == ("concierge-task", "pending_confirmation")
-    assert (
-        r["text"]
-        == "Ask the concierge to: buy bytesync.com on Namecheap? Say yes to confirm."
-    )
+def test_conversational_concierge_phrase_cannot_create_execution_authority(laptop):
+    assert vi.handle("Concierge, buy bytesync.com on Namecheap.", "s1") is None
     assert laptop.argv() == []
 
 
-def test_yes_starts_it_through_the_intent_and_points_at_fleet(laptop):
+def test_yes_never_starts_a_concierge_task(laptop):
     vi.handle("concierge buy bytesync.com on Namecheap", "s1")
-    r = vi.handle("yes", "s1")
-    assert (r["intent"], r["status"]) == ("concierge-task", "ok")
-    assert (
-        r["text"].startswith("The concierge is on it, task ") and "Fleet" in r["text"]
-    )
-    argv = laptop.argv()
-    assert argv[:2] == ["concierge-task", "goal=buy bytesync.com on Namecheap"]
-    assert argv[2].startswith("task_id=")
-
-
-def test_no_cancels_and_nothing_starts(laptop):
-    vi.handle("concierge buy bytesync.com", "s1")
-    r = vi.handle("no", "s1")
-    assert r["status"] == "cancelled"
+    result = vi.handle("yes", "s1")
+    assert result["status"] == "error" and "authority" in result["text"]
     assert laptop.argv() == []
 
 
-def test_the_word_alone_asks_for_the_task(laptop):
-    r = vi.handle("Concierge.", "s1")
-    assert r["status"] == "error" and "Say the task" in r["text"]
+def test_no_cancels_without_an_effect(laptop):
+    assert vi.handle("no", "s1")["status"] == "cancelled"
     assert laptop.argv() == []
 
 
-def test_a_yes_in_another_session_starts_nothing(laptop):
-    vi.handle("concierge buy bytesync.com", "phone")
-    assert vi.handle("yes", "glasses") is None
+def test_concierge_alone_is_conversation_not_a_command(laptop):
+    assert vi.handle("Concierge.", "s1") is None
     assert laptop.argv() == []
 
 
-def test_the_agent_job_phrase_still_wins_when_both_words_are_said(laptop):
-    r = vi.handle("give an agent a job: fix the concierge", "s1")
-    assert r["intent"] == "agent-job"
+def test_stale_pending_from_another_session_never_starts_a_task(laptop):
+    vi._PENDING["phone"] = (vi.CONCIERGE, time.monotonic())
+    vi._PENDING_TASK["phone"] = "old task"
+    assert vi.handle("yes", "glasses")["status"] == "error"
+    assert vi.handle("yes", "phone")["status"] == "error"
+    assert laptop.argv() == []
+
+
+def test_mixed_agent_and_concierge_words_do_not_choose_an_effect(laptop):
+    assert vi.handle("give an agent a job: fix the concierge", "s1") is None
+    assert laptop.argv() == []

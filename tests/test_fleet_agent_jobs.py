@@ -183,6 +183,13 @@ class FakeGitHub:
 
 @pytest.fixture
 def gh(tmp_path, monkeypatch):
+    # These tests isolate real HTTP transport/status after admission. The real common
+    # authority/custody boundary is exercised in test_command2300_invocation.py.
+    monkeypatch.setattr(
+        _member("voice_intents"),
+        "require_effect_admission",
+        lambda *a, **k: {"effect_id": "unit-admitted-effect"},
+    )
     fake = FakeGitHub()
     tok = tmp_path / "GITHUB_TOKEN"
     tok.write_text(TOKEN + "\n")
@@ -768,22 +775,27 @@ def test_a_list_with_no_credential_is_unavailable_not_empty(gh, monkeypatch):
 
 def test_the_workflow_titles_its_runs_the_way_this_module_reads_them():
     wf = yaml.safe_load(WORKFLOW.read_text())
-    rendered = (
-        wf["run-name"]
-        .replace("${{ inputs.harness }}", "pi")
-        .replace("${{ inputs.task }}", "fix: the thing (now)")
+    # Issues have a separate title branch. Check the actual workflow_dispatch
+    # format, rather than pretending the whole GitHub expression is a template.
+    branch = re.search(
+        r"\|\| format\('([^']+)', inputs\.harness, inputs\.task\)", wf["run-name"]
     )
+    assert branch is not None
+    rendered = branch[1].format("pi", "fix: the thing (now)")
     assert rendered == aj.title_for("pi", "fix: the thing (now)")
     m = aj._TITLE.match(rendered)
     assert (m.group("harness"), m.group("task")) == ("pi", "fix: the thing (now)")
 
 
-def test_the_harnesses_offered_are_exactly_the_workflows_options():
+def test_every_harness_offered_is_supported_by_the_workflow():
     wf = yaml.safe_load(WORKFLOW.read_text())
     on = wf.get("on") or wf.get(True)
     inputs = on["workflow_dispatch"]["inputs"]
-    assert sorted(inputs["harness"]["options"]) == sorted(aj.HARNESSES)
-    assert set(inputs) == {"harness", "task"}
+    assert set(aj.HARNESSES) <= set(inputs["harness"]["options"])
+    assert {key for key, value in inputs.items() if value.get("required")} == {
+        "harness",
+        "task",
+    }
 
 
 # ── what the page sends ───────────────────────────────────────────────────────────────────
@@ -845,102 +857,37 @@ def test_the_phrase_is_heard_and_the_task_is_what_came_after_it(said, task):
     assert vi.agent_job_task(said) == task
 
 
-def test_a_spoken_job_is_read_back_and_nothing_is_sent_before_yes(voice):
-    r = vi.handle("Give an agent a job: fix the typo in README.", "s1")
-    assert r["status"] == "pending_confirmation"
-    assert r["text"] == "Send an agent to: fix the typo in README? Say yes to confirm."
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "give an agent a job fix a typo",
+        "give an agent a job",
+        "give an agent a job one more",
+        "give an agent a job first thing; give an agent a job second thing",
+        "give an agent a job set MINIMAX_API_KEY=abcdef0123456789abcdef",
+    ],
+)
+def test_conversational_job_phrases_do_not_dispatch(voice, utterance):
+    assert vi.handle(utterance, "request-session") is None
+    result = vi.handle("yes", "request-session")
+    assert result["status"] == "error" and "authority" in result["text"]
     assert voice.calls("POST", r"/dispatches$") == []
-
-
-def test_yes_sends_it_on_pi_and_names_the_run(voice):
-    vi.handle("give an agent a job fix the typo in README", "s1")
-    r = vi.handle("Yes.", "s1")
-    assert (r["status"], r["intent"]) == ("ok", "agent-job")
-    assert r["text"] == f"Sent. Run {voice.runs[-1]['id']}. Watch it on Fleet."
-    (post,) = voice.calls("POST", r"/dispatches$")
-    assert post["body"]["inputs"] == {"harness": "pi", "task": "fix the typo in README"}
-
-
-def test_no_cancels_and_nothing_is_sent(voice):
-    vi.handle("give an agent a job fix the typo", "s1")
-    r = vi.handle("no", "s1")
-    assert r["status"] == "cancelled"
-    assert voice.calls("POST", r"/dispatches$") == []
-
-
-def test_a_yes_after_the_window_sends_nothing(voice, monkeypatch):
-    vi.handle("give an agent a job fix the typo", "s1")
-    real = time.monotonic
-    monkeypatch.setattr(vi.time, "monotonic", lambda: real() + vi.PENDING_TTL_S + 1)
-    assert vi.handle("yes", "s1") is None
-    assert voice.calls("POST", r"/dispatches$") == []
-
-
-def test_a_yes_in_another_session_sends_nothing(voice):
-    vi.handle("give an agent a job fix the typo", "phone")
-    assert vi.handle("yes", "glasses") is None
-    assert voice.calls("POST", r"/dispatches$") == []
-
-
-def test_saying_something_else_drops_the_pending_job(voice):
-    vi.handle("give an agent a job fix the typo", "s1")
-    vi.handle("what time is it", "s1")
-    assert vi.handle("yes", "s1") is None
-    assert voice.calls("POST", r"/dispatches$") == []
-
-
-def test_a_second_job_replaces_the_first_before_yes(voice):
-    vi.handle("give an agent a job first thing", "s1")
-    vi.handle("give an agent a job second thing", "s1")
-    vi.handle("yes", "s1")
-    (post,) = voice.calls("POST", r"/dispatches$")
-    assert post["body"]["inputs"]["task"] == "second thing"
-
-
-def test_the_phrase_alone_asks_for_the_job(voice):
-    r = vi.handle("give an agent a job", "s1")
-    assert r["status"] == "error"
-    assert "then what to do" in r["text"]
-    assert vi.handle("yes", "s1") is None
-
-
-def test_a_spoken_secret_is_refused_before_the_read_back_and_never_logged(voice):
-    r = vi.handle(
-        "give an agent a job set MINIMAX_API_KEY=abcdef0123456789abcdef", "s1"
+    assert (
+        not voice.log.exists() or "abcdef0123456789abcdef" not in voice.log.read_text()
     )
-    assert r["status"] == "error"
-    assert "abcdef0123456789abcdef" not in r["text"]
-    assert "abcdef0123456789abcdef" not in voice.log.read_text()
-    assert vi.handle("yes", "s1") is None
-    assert voice.requests == []
 
 
-def test_githubs_refusal_is_spoken(voice):
-    for i in range(aj.MAX_ACTIVE):
-        voice.add_run(f"agent (pi): busy {i}", status="in_progress", age=600)
-    vi.handle("give an agent a job one more", "s1")
-    r = vi.handle("yes", "s1")
-    assert r["status"] == "error"
-    assert "already running" in r["text"]
+@pytest.mark.parametrize("confirmation", ["yes", "Yes.", "confirm", "do it"])
+def test_stale_job_confirmation_cannot_be_reanimated(voice, confirmation):
+    vi._PENDING["phone"] = (vi.AGENT_JOB, time.monotonic())
+    vi._PENDING_TASK["phone"] = "old request"
+    assert vi.handle(confirmation, "phone")["status"] == "error"
+    assert voice.calls("POST", r"/dispatches$") == []
 
 
-def test_saying_it_twice_is_one_job(voice):
-    vi.handle("give an agent a job same thing", "s1")
-    vi.handle("yes", "s1")
-    vi.handle("give an agent a job same thing", "s1")
-    r = vi.handle("yes", "s1")
-    assert r["text"].startswith("That job is already running")
-    assert len(voice.calls("POST", r"/dispatches$")) == 1
-
-
-def test_every_spoken_job_is_in_the_audit_log(voice):
-    vi.handle("give an agent a job audit me", "s1")
-    vi.handle("yes", "s1")
-    rows = [json.loads(line) for line in voice.log.read_text().splitlines()]
-    assert [(r["intent"], r["status"]) for r in rows] == [
-        ("agent-job", "pending_confirmation"),
-        ("agent-job", "ok"),
-    ]
+def test_cancelling_a_job_proposal_sends_nothing(voice):
+    assert vi.handle("no", "request-session")["status"] == "cancelled"
+    assert voice.calls("POST", r"/dispatches$") == []
 
 
 # ── in the cluster ────────────────────────────────────────────────────────────────────────

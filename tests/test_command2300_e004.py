@@ -94,8 +94,10 @@ def setup(tmp_path, *, seconds=300):
             ),
             "risk_class": "I",
             "retry_budget": 4,
-            "source_revision": os.environ.get("GITHUB_SHA", "UNVERIFIED_LOCAL_SOURCE"),
-        }
+        },
+        extra_initial={
+            "source_revision": os.environ.get("GITHUB_SHA", "UNVERIFIED_LOCAL_SOURCE")
+        },
     )
     store.transition(
         "e004", "READY", "fixture-controller", "isolated component fixture"

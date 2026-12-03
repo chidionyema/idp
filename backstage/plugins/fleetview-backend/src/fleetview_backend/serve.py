@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -927,7 +928,11 @@ def build_app() -> FastAPI:
         # handle() may run a subprocess for up to 120s: off the event loop, like /voice/stream.
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(
-            None, vi.handle, intent or text, session_id, args
+            None,
+            vi.handle,
+            (f"MERIDIAN :: 1 :: {intent}" if intent else text),
+            session_id,
+            args,
         )
         if result is None:
             return Response(status_code=204)
@@ -981,7 +986,15 @@ def build_app() -> FastAPI:
         loop = asyncio.get_running_loop()
         try:
             outcome = await loop.run_in_executor(
-                None, vi.execute_programmatic, intent, args, session_id, None
+                None,
+                partial(
+                    vi.execute_programmatic,
+                    intent,
+                    args,
+                    session_id,
+                    None,
+                    authority=body.get("authority"),
+                ),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
