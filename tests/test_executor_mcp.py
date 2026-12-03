@@ -47,6 +47,15 @@ ex = _load()
 # steering and its job records, so it declares a volume with room. The floor has its own suite:
 # tests/test_door_refuses_a_full_volume.py.
 ex._free_mb = lambda path="/": 500_000
+# The door's plan gate binds an agent session found in this process's ANCESTRY. This suite tests
+# the door as automation (no session), so it says so: run under an agent runtime it otherwise saw
+# that runtime as the caller and refused with refuse-plan -- 26 cases red for any agent that ran
+# the suite, green in CI (idp#9137, class verdict-depends-on-the-caller). Plan-gated behaviour
+# has its own suites.
+ex._resolve_session_id = lambda module=None: ""
+_plan = ex._plan_module()
+if _plan is not None:
+    _plan._ancestor_pids = lambda limit=6: []
 
 
 @pytest.fixture()

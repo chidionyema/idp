@@ -40,6 +40,15 @@ def _door():
     # declare a volume with room and the floor is out of the way; the floor has its own suite in
     # tests/test_door_refuses_a_full_volume.py.
     module._free_mb = lambda path="/": 500_000
+    # The door's plan gate binds an agent session found in this process's ANCESTRY. This suite tests
+    # the door as automation (no session), so it says so: run under an agent runtime it otherwise saw
+    # that runtime as the caller and refused with refuse-plan -- 26 cases red for any agent that ran
+    # the suite, green in CI (idp#9137, class verdict-depends-on-the-caller). Plan-gated behaviour
+    # has its own suites.
+    module._resolve_session_id = lambda module=None: ""
+    _plan = module._plan_module()
+    if _plan is not None:
+        _plan._ancestor_pids = lambda limit=6: []
     return module
 
 
@@ -88,6 +97,14 @@ def test_a_paced_wait_is_accepted_and_still_recorded(ledger):
     door were invisible. A reward signal cannot rank a delay nobody recorded.
     """
     door = _door()
+    # The recording is under test, not the executor daemon: an accepted job is handed to a
+    # stand-in, so the case is the same on a laptop with a daemon and a runner without one
+    # (it failed 'no_daemon' everywhere the daemon was not running, idp#9137).
+    import types
+
+    door._REGISTRY.submit = lambda command, cwd=None, ceiling_sec=0: (
+        types.SimpleNamespace(job_id="paced-wait-1")
+    )
     answer = door.execute_command(
         "nohup true > /tmp/x.log 2>&1 & sleep 30; tail -n 3 /tmp/x.log"
     )
