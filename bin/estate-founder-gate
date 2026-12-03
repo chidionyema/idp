@@ -40,6 +40,19 @@ FILLER = re.compile(
 PROOF = re.compile(r"(?im)^proof:.*(https?://\S+|\b[0-9a-f]{7,64}\b|\bexit[= ]\d+)")
 DO_LINE = re.compile(r"(?im)^do:\s*\S")
 URL = re.compile(r"https?://\S+")
+LAPTOP_DEP = re.compile(
+    r"(?i)\b(macbook|your\s+laptop|this\s+laptop|local\s+terminal|127\.0\.0\.1|localhost:\d+)\b"
+)
+HANDBACK = re.compile(
+    r"(?i)\b("
+    r"constitutional\s+blocker"
+    r"|blocker:"
+    r"|action\s+needed\s+from\s+founder"
+    r"|waiting\s+on\s+founder"
+    r"|in\s+cloudflare\s+dashboard"
+    r"|open\s+github\s+and"
+    r")\b"
+)
 
 
 def judge(kind: str, text: str):
@@ -60,6 +73,10 @@ def judge(kind: str, text: str):
         reasons.append("SECRET")
     if FILLER.search(body):
         reasons.append("FILLER")
+    if LAPTOP_DEP.search(body):
+        reasons.append("LAPTOP_DEPENDENCY")
+    if HANDBACK.search(body):
+        reasons.append("HANDBACK")
     if "```" in body:
         reasons.append("FENCE")
     if kind in ("DONE", "FAILED") and not PROOF.search(body):
