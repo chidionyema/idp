@@ -34512,6 +34512,7 @@
       "summary": "claim-gate BASE HEAD -- refuse a change that nobody declared (AGENTS.md \u00a75).",
       "contract": {
         "inputs": [
+          "--is-ancestor",
           "--jq",
           "--json",
           "--name-only",

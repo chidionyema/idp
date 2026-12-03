@@ -944,6 +944,39 @@
       "compensating_action": "bin/idp-cf-token-lease.mjs: one controller for the pool -- owned names only, admission decided on the provider's count after the mint, unknown outcomes reconciled by name, verified release, reserve for recovery",
       "falsifier": "tests/test_cf_token_lease_node.py; optimus.cloudflare.token_lease_falsifiers_failing target 0",
       "owner": "claude-forge"
+    },
+    {
+      "class": "takeover-without-a-fence",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: antigravity-legion-p0 ran out of capacity on #9126; the successor's commits on top of its work were refused by claim-gate ('names 2 agents'), leaving only history rewrite or restart"
+      ],
+      "gap": "no mechanical way to move a live obligation from one agent to another while preserving the first agent's commits",
+      "compensating_action": "bin/claim-gate admits a multi-agent range only behind 'HANDOVER from=<old> to=<new> head=<sha>' on the claim issue, with every old-agent commit at or behind the fence",
+      "falsifier": "tests/test_claim_gate_takeover_fence.py (6 of 7 fail on the previous gate)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "script-outside-lint-scope",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: bin/claim-gate carried two byte-identical 'def renewer' blocks; ruff discovers by extension, so 357 extensionless Python scripts were never linted"
+      ],
+      "gap": "the lint gate's file discovery skipped every Python script without a .py suffix",
+      "compensating_action": "tests/test_python_scripts_are_linted.py lints every shebang-python script with the pyproject rules plus F811",
+      "falsifier": "the test fails on the previous bin/claim-gate (measured)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "exemption-wider-than-its-name",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: claim-gate's runner_pin_only admitted any diff with a `jobs:` line or only indented changed lines (new workflows, tests, #9132's staged deploy workflow); image_bump_only admitted any line containing `$imagepolicy`"
+      ],
+      "gap": "a no-claim exemption was decided by a loose text property instead of the exact edit it is named for, so whole changes landed with no claim judged",
+      "compensating_action": "runner_pin_only: only runs-on re-pins in existing .github/workflows files; image_bump_only: only the controller's `field: value # {\"$imagepolicy\": ...}` lines in existing YAML",
+      "falsifier": "tests/test_claim_gate.py::test_runner_pin_admits_only_a_runs_on_repin_in_an_existing_workflow and ::test_image_bump_admits_only_the_controllers_own_field_edit fail on the previous gate",
+      "owner": "claude-forge"
     }
   ]
 }
