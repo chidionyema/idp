@@ -1,0 +1,66 @@
+# button: Send the founder one Face ID button
+# founder: One tap on your phone. "enroll" sends the one-time button that registers your Face ID on
+#   meridianlabs.cloud; "seal" sends the button that approves exact pull requests with Face ID. You
+#   never type anything; the button expires in 10 minutes.
+#
+# idp#9141. Nothing here can approve anything: the enrollment link is single-use and the seal is only
+# the founder's own WebAuthn signature over the exact PR heads, verified by live.meridianlabs.cloud.
+# The live-state token is derived from the root the same way estate-live-state-release.yml derives it
+# (never stored, never printed).
+name: founder-faceid
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "enroll (register Face ID) or seal (approve pull requests)"
+        type: choice
+        options: [enroll, seal]
+        default: seal
+      prs:
+        description: "seal: pull request numbers, comma separated (1 to 5)"
+        type: string
+        default: ""
+      change:
+        description: "seal: what is being approved, in one line"
+        type: string
+        default: ""
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: founder-faceid
+  cancel-in-progress: false
+jobs:
+  button:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Send the button
+        env:
+          ACTION: ${{ inputs.action }}
+          PRS: ${{ inputs.prs }}
+          CHANGE: ${{ inputs.change }}
+          GH_TOKEN: ${{ github.token }}
+          SEED_CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SEED_HERMES_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_HOME_CHANNEL: ${{ secrets.SEED_HERMES_TELEGRAM_HOME_CHANNEL }}
+        run: |
+          set -euo pipefail
+          [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_HOME_CHANNEL" ] \
+            || { echo "BLIND   faceid  the estate Telegram secrets are not set"; exit 2; }
+          case "$ACTION" in
+            enroll)
+              [ -n "$SEED_CLOUDFLARE_ROOT_TOKEN" ] || { echo "BLIND   faceid  no root to derive the live-state token"; exit 2; }
+              node platform/estate-live-state/scripts/mint-faceid-invite.mjs --telegram ;;
+            seal)
+              args=()
+              IFS=',' read -ra nums <<< "$PRS"
+              for n in "${nums[@]}"; do n="${n// /}"; [ -n "$n" ] && args+=(--pr "$n"); done
+              [ "${#args[@]}" -ge 1 ] || { echo "REFUSED faceid  seal needs at least one PR number"; exit 2; }
+              TELEGRAM_CHAT="$TELEGRAM_HOME_CHANNEL" node bin/idp-founder-seal-link.mjs --change "$CHANGE" "${args[@]}" >/dev/null ;;
+            *) echo "REFUSED faceid  unknown action $ACTION"; exit 2 ;;
+          esac
+          echo "ok      faceid  $ACTION button sent to the founder (link not printed)"
