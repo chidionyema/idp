@@ -6,7 +6,11 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { PASSKEY_PAGE } from "../src/passkey-page.mjs";
 
-const SCRIPT = PASSKEY_PAGE.match(/<script>([\s\S]*?)<\/script>/)[1];
+// Slice the page's one inline script by its exact markers (the page is our own constant, not
+// untrusted HTML), so no HTML-matching regular expression is involved.
+const OPEN = "<script>";
+const START = PASSKEY_PAGE.indexOf(OPEN) + OPEN.length;
+const SCRIPT = PASSKEY_PAGE.slice(START, PASSKEY_PAGE.indexOf("</" + "script>", START));
 const IDS = [...PASSKEY_PAGE.matchAll(/id="([A-Za-z]+)"/g)].map((m) => m[1]);
 
 const TELEGRAM_IOS =
