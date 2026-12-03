@@ -124,3 +124,41 @@ def test_dropping_says_so_once_on_stderr(mod, tmp_path, capsys, monkeypatch):
     )
     err = capsys.readouterr().err
     assert "dropped 1 stale focus fact" in err and "idp6525" in err
+
+
+def test_bounded_helper_returns_default_and_warns_on_timeout(mod, capsys):
+    import time
+
+    t0 = time.monotonic()
+    got = mod._bounded("slow-op", 0.1, lambda: time.sleep(5), "fallback")
+    elapsed = time.monotonic() - t0
+    assert got == "fallback"
+    assert elapsed < 1.0
+    assert "slow-op timed out" in capsys.readouterr().err
+
+
+def test_stalled_state_section_and_key_never_hang_brief(mod, capsys, monkeypatch):
+    import time
+
+    monkeypatch.setenv("ESTATE_ZONE", "example.test")
+    monkeypatch.setattr(mod.door, "key", lambda: time.sleep(5) or "secret")
+    monkeypatch.setattr(mod.focus, "live_focus", lambda: [])
+    monkeypatch.setattr(mod, "graph_lessons", lambda limit: [])
+    monkeypatch.setattr(mod, "endings_section", lambda: "")
+    monkeypatch.setattr(mod, "state_section", lambda: time.sleep(5) or "slow-state")
+    t0 = time.monotonic()
+    rc = mod.main(["--timeout", "0.2"])
+    elapsed = time.monotonic() - t0
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert elapsed < 2.0
+    assert "<estate-onboarding>" in captured.out
+    assert "https://llm.example.test/health" in captured.out
+    assert "https://live.example.test/health" in captured.out
+    assert "https://lightspeed.example.test/health" in captured.out
+    assert "bin/estate-founder-gate" in captured.out
+    assert "bin/founder-decision" in captured.out
+    assert "bin/idp-bdd-proof-gate" in captured.out
+    assert "estate-plan" in captured.out
+    assert "disk-reclaim" in captured.out
+    assert "timed out" in captured.err
