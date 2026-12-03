@@ -7,6 +7,7 @@ import { PASSKEY_PAGE } from "./passkey-page.mjs";
 import { b64uEncode, importP256Spki, verifyPasskeyAssertion } from "./passkey-auth.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
+import { projectGreaterBeast } from "./greater-beast.mjs";
 import {
   deriveEstateStateFromSnapshot,
   identifyLinearDynamics,
@@ -332,7 +333,13 @@ export default {
       return res;
     }
 
-    if ((pathname === "/api/atlas" || pathname === "/api/fleet" || pathname === "/api/specialists") && request.method === "GET") {
+    if (
+      (pathname === "/api/atlas" ||
+        pathname === "/api/fleet" ||
+        pathname === "/api/specialists" ||
+        pathname === "/api/greater-beast") &&
+      request.method === "GET"
+    ) {
       const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
       if (!auth.ok) return json({ error: auth.error }, auth.status);
       const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
@@ -342,7 +349,9 @@ export default {
           ? projectAtlasCatalog(snap, now)
           : pathname === "/api/fleet"
             ? projectFleetReactor(snap, now)
-            : projectSpecialistSurfaces(snap, now);
+            : pathname === "/api/greater-beast"
+              ? projectGreaterBeast(snap, now)
+              : projectSpecialistSurfaces(snap, now);
       return json(payload, 200, { "cache-control": "no-store" });
     }
 
