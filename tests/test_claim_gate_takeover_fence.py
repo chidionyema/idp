@@ -110,3 +110,49 @@ def test_without_authorship_two_agents_are_still_refused():
         NOW,
     )
     assert out and "names 2 agents" in out[0]
+
+
+# --- overlap with another agent's open pull request (the duplicate-work class) ---------------
+
+
+def _other(number, files, agent, head="d" * 40, shas=()):
+    return {
+        "number": number,
+        "files": files,
+        "agent": agent,
+        "head": head,
+        "shas": list(shas),
+    }
+
+
+def test_another_agents_open_pr_on_the_same_files_is_refused():
+    g = _gate()
+    out = g.overlap_problems(
+        ["bin/idp-ci", "tests/test_x.py"],
+        {B1},
+        B1,
+        NEW,
+        [_other(9123, ["bin/idp-ci"], "auto")],
+    )
+    assert out and "open PR #9123 (auto) already changes bin/idp-ci" in out[0]
+
+
+def test_the_shared_registry_files_never_count_as_overlap():
+    g = _gate()
+    reg = ["catalog/issue-classes.json", "docs/debugging-packs.json"]
+    assert g.overlap_problems(reg, {B1}, B1, NEW, [_other(1, reg, "auto")]) == []
+
+
+def test_a_dependency_either_way_is_not_duplicate_work():
+    g = _gate()
+    f = ["bin/idp-cf-token-lease.mjs"]
+    # their head is inside this range (we merged them) ...
+    assert g.overlap_problems(f, {A1, B1}, B1, NEW, [_other(1, f, OLD, head=A1)]) == []
+    # ... or this head is inside theirs (they merged us)
+    assert g.overlap_problems(f, {B1}, B1, NEW, [_other(2, f, OLD, shas=[B1])]) == []
+
+
+def test_the_same_agents_parallel_lane_is_allowed():
+    g = _gate()
+    f = ["bin/idp-ci"]
+    assert g.overlap_problems(f, {B1}, B1, NEW, [_other(3, f, NEW)]) == []

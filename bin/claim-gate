@@ -1303,6 +1303,76 @@ def renewer(env=os.environ):
     return renew
 
 
+# Files every lane registers into; overlap on them is the catalog's design, not duplicated work.
+SHARED_REGISTRY = re.compile(
+    r"^(catalog/(estate-capability-registry|issue-classes|optimus-metrics)\.json"
+    r"|docs/debugging-packs\.json)$"
+)
+
+
+def overlap_problems(
+    files: list[str],
+    range_shas: set[str],
+    head: str,
+    agent: str,
+    others: list[dict],
+) -> list[str]:
+    """Refusals for files another agent's open pull request is already changing.
+
+    A claim is per issue, so two agents on two issues could change the same files and each pass
+    (idp#9125: a Rust workspace fix was built twice, #9123 and a duplicate lane, an hour apart).
+    AGENTS.md law 5 -- overlap with live work means pick other work -- held only where an agent
+    remembered to look. `others` is every other open PR: {number, files, shas, agent}. Overlap is
+    allowed when it is a dependency (their head is in this range, or this head is in theirs) or
+    the same agent's own parallel lane; the shared registry files never count.
+    """
+    mine = {f for f in files if not SHARED_REGISTRY.match(f)}
+    problems: list[str] = []
+    for o in others:
+        both = sorted(mine & set(o.get("files", ())))
+        if not both:
+            continue
+        if o.get("head") in range_shas or head in set(o.get("shas", ())):
+            continue
+        if o.get("agent") == agent:
+            continue
+        problems.append(
+            f"open PR #{o['number']} ({o.get('agent') or 'unknown agent'}) already changes "
+            f"{', '.join(both[:5])}{' ...' if len(both) > 5 else ''}: that is live work on these "
+            "files -- pick other work, or take it over with a HANDOVER on its claim issue"
+        )
+    return problems
+
+
+def open_pr_others(repo: str, own: str) -> list[dict]:
+    """Every other open PR's changed files; agents and commits only where files overlap later."""
+    import concurrent.futures
+
+    prs = gh_json(f"repos/{repo}/pulls?state=open&per_page=100")
+    prs = [p for p in prs if str(p["number"]) != str(own) and p["user"]["login"] != DEPENDABOT]
+
+    def one(p: dict) -> dict:
+        n = p["number"]
+        files = [f["filename"] for f in gh_json(f"repos/{repo}/pulls/{n}/files?per_page=100")]
+        return {"number": n, "files": files, "head": p["head"]["sha"]}
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        return list(pool.map(one, prs))
+
+
+def with_agents(repo: str, others: list[dict], files: list[str]) -> list[dict]:
+    """Fill agent and commit shas for the PRs whose files overlap (one call each)."""
+    mine = {f for f in files if not SHARED_REGISTRY.match(f)}
+    for o in others:
+        if not mine & set(o["files"]):
+            continue
+        commits = gh_json(f"repos/{repo}/pulls/{o['number']}/commits?per_page=100")
+        o["shas"] = [c["sha"] for c in commits]
+        names = [m for c in commits for m in AGENT.findall(c["commit"]["message"])]
+        o["agent"] = names[-1] if names else ""
+    return others
+
+
 def main(argv: list[str]) -> int:
     if argv[1:] == ["--optimus"]:
         print(optimus_reading(datetime.now(timezone.utc)))
@@ -1327,6 +1397,18 @@ def main(argv: list[str]) -> int:
         live_body(repo, num),
         author,
     )
+    if not problems and author != DEPENDABOT:
+        files = [f for f in git("diff", "--name-only", f"{base}...{head}").split("\n") if f]
+        names = AGENT.findall(git("log", "--format=%B", f"{base}..{head}"))
+        if names and files:
+            others = with_agents(repo, open_pr_others(repo, num), files)
+            problems += overlap_problems(
+                files,
+                set(git("rev-list", f"{base}..{head}").split()),
+                git("rev-parse", head).strip(),
+                names[0],
+                others,
+            )
     for p in problems:
         print(f"FAIL  claim-gate  {p}")
     if not problems:
