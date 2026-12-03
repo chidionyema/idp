@@ -34453,6 +34453,7 @@
           "--json",
           "--name-only",
           "--no-commit-id",
+          "--no-merges",
           "--no-tags",
           "--optimus",
           "--paginate",
@@ -34490,6 +34491,7 @@
         "cap:tool/catalog-merge",
         "cap:tool/catalog-render",
         "cap:tool/claim-open",
+        "cap:tool/estate-brief",
         "cap:tool/estate-memory-enforce",
         "cap:tool/idp-bdd-proof-gate",
         "cap:tool/idp-ci",
@@ -35653,7 +35655,27 @@
       "path": "bin/estate-brief",
       "depends_on": [
         {
+          "id": "cap:tool/claim-gate",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-founder-gate",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/estate-memory-mcp",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-plan",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/founder-decision",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-bdd-proof-gate",
           "edge": "invokes"
         }
       ],
@@ -37589,7 +37611,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/estate-brief"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -38703,6 +38727,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/estate-brief",
         "cap:tool/estate-dispatch-action",
         "cap:tool/estate-memory-install"
       ],
@@ -41439,7 +41464,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/estate-brief"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -43391,6 +43418,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/estate-brief",
         "cap:tool/idp-ci",
         "cap:tool/idp-pr-scope-audit",
         "cap:tool/verify_three_proofs.py"

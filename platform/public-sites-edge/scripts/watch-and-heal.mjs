@@ -7,6 +7,7 @@ import path from "node:path";
 
 export const FORBIDDEN_MARKERS = [
   "Store temporarily offline",
+  "briefly offline while it moves to new infrastructure",
   "We're moving the store to new infrastructure",
   "error code: 525",
   "error code: 530",
@@ -29,11 +30,12 @@ export function readEstateZoneFromRepo(repoRoot) {
   return match[1].trim().toLowerCase();
 }
 
-export function buildSiteTargets(estateZone, brandZone = "mumchimp.com") {
+export function buildSiteTargets(estateZone, brandZone = "mumchimp.com", opts = {}) {
   const ez = String(estateZone || "").trim().toLowerCase();
   const bz = String(brandZone || "mumchimp.com").trim().toLowerCase();
+  const includeShop = Boolean(opts.includeShop);
   if (!ez) throw new Error("estateZone is required");
-  return [
+  const targets = [
     {
       id: ez,
       name: "Meridian Website (apex)",
@@ -71,24 +73,6 @@ export function buildSiteTargets(estateZone, brandZone = "mumchimp.com") {
       healable: false,
     },
     {
-      id: bz,
-      name: "Mumchimp Website (apex)",
-      url: `https://${bz}/`,
-      expectStatus: 200,
-      requireMarkers: ["Mum's Concierge"],
-      forbidMarkers: FORBIDDEN_MARKERS,
-      healable: true,
-    },
-    {
-      id: `www.${bz}`,
-      name: "Mumchimp Website (www)",
-      url: `https://www.${bz}/`,
-      expectStatus: 200,
-      requireMarkers: ["Mum's Concierge"],
-      forbidMarkers: FORBIDDEN_MARKERS,
-      healable: true,
-    },
-    {
       id: `concierge.${bz}`,
       name: "Mumchimp Concierge",
       url: `https://concierge.${bz}/`,
@@ -98,6 +82,29 @@ export function buildSiteTargets(estateZone, brandZone = "mumchimp.com") {
       healable: true,
     },
   ];
+  if (includeShop) {
+    targets.push(
+      {
+        id: bz,
+        name: "Mumchimp Storefront (apex)",
+        url: `https://${bz}/`,
+        expectStatus: 200,
+        requireMarkers: ["Mumchimp"],
+        forbidMarkers: FORBIDDEN_MARKERS,
+        healable: true,
+      },
+      {
+        id: `www.${bz}`,
+        name: "Mumchimp Storefront (www)",
+        url: `https://www.${bz}/`,
+        expectStatus: 200,
+        requireMarkers: ["Mumchimp"],
+        forbidMarkers: FORBIDDEN_MARKERS,
+        healable: true,
+      },
+    );
+  }
+  return targets;
 }
 
 export function evaluateProbeResult(target, status, body, latencyMs, networkError = null) {
@@ -263,7 +270,9 @@ async function main() {
   const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "..");
   const estateZone = readEstateZoneFromRepo(repoRoot);
   const brandZone = process.env.BRAND_ZONE || "mumchimp.com";
-  const targets = buildSiteTargets(estateZone, brandZone);
+  const targets = buildSiteTargets(estateZone, brandZone, {
+    includeShop: Boolean(String(process.env.MUMCHIMP_SHOP_ORIGIN || "").trim()),
+  });
   const results = await probeAllTargets(targets);
 
   const outIdx = args.indexOf("--json-out");
