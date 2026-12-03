@@ -7,7 +7,7 @@
     "layer": 356,
     "service": 123,
     "tool": 557,
-    "workflow": 117
+    "workflow": 119
   },
   "records": [
     {
@@ -53510,7 +53510,8 @@
       },
       "consumers": [
         "cap:tool/idp-cloud",
-        "cap:tool/idp-hc-enroll"
+        "cap:tool/idp-hc-enroll",
+        "cap:workflow/gha-mumchimp-deploy"
       ],
       "cost": {
         "estimate": null,
@@ -70678,6 +70679,68 @@
       "mirrors": []
     },
     {
+      "id": "cap:workflow/gha-mumchimp-deploy",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "mumchimp-deploy -- the GitHub Actions workflow mumchimp-deploy.yml.",
+      "contract": {
+        "inputs": [
+          "push",
+          "repository_dispatch",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "./.github/actions/github-app-token",
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/mumchimp-deploy.yml",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-oci-s3",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:workflow/gha-mutation-nightly",
       "schema_version": 1,
       "kind": "workflow",
@@ -71631,6 +71694,63 @@
         "health",
         "proof",
         "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:workflow/gha-public-sites-edge",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "public-sites-edge -- the GitHub Actions workflow public-sites-edge.yml.",
+      "contract": {
+        "inputs": [
+          "push",
+          "workflow_run",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/public-sites-edge.yml",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics",
+        "dependencies"
       ],
       "known_issues": [],
       "mirrors": []

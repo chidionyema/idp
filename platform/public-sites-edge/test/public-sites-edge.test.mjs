@@ -271,10 +271,18 @@ test("DNS & Worker route reconciliation plans are deterministic, idempotent, zer
   ]);
 });
 
-test("staged public-sites-edge workflow wires LIVE_STATE_INGEST_TOKEN secret and Mumchimp origins", () => {
+test("staged and active public-sites-edge + mumchimp-deploy workflows wire LIVE_STATE_INGEST_TOKEN, Mumchimp origins, and Dagster-compliant workflow_run triggers", () => {
   const wfPath = new URL("../workflow/public-sites-edge.yml", import.meta.url);
+  const activePsePath = new URL("../../../.github/workflows/public-sites-edge.yml", import.meta.url);
+  const activeMchPath = new URL("../../../.github/workflows/mumchimp-deploy.yml", import.meta.url);
   const yml = readFileSync(wfPath, "utf8");
+  const activePse = readFileSync(activePsePath, "utf8");
+  const activeMch = readFileSync(activeMchPath, "utf8");
+  assert.equal(activePse, yml);
+  assert.doesNotMatch(activePse, /^\s*schedule:\s*$/m);
+  assert.match(activePse, /^\s*workflow_run:\s*$/m);
   assert.match(yml, /wrangler@4 secret put LIVE_STATE_INGEST_TOKEN/);
   assert.match(yml, /MUMCHIMP_SHOP_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_SHOP_ORIGIN\s*\}\}/);
   assert.match(yml, /MUMCHIMP_API_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_API_ORIGIN\s*\}\}/);
+  assert.match(activeMch, /name:\s*mumchimp-deploy/);
 });
