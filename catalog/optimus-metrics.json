@@ -942,6 +942,18 @@
       "better": "lower",
       "owner": "claude-sonnet-ls",
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "capabilities.lost",
+      "measure": [
+        "python3",
+        "tests/test_capabilities_are_conserved.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Capabilities gone from the registry with no accepted reason: each is a recovery or retirement obligation. 2 on 2026-12-03 (idp-disk-watch, estate-graph-drain) (idp#9140)."
     }
   ]
 }
