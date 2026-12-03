@@ -27,6 +27,7 @@ export const AEI_PAGE = `<!doctype html>
   --blind-ink:#8a93a0; --blind-bg:#1a1c20;
 }
 [data-theme="light"] {
+  --gold:#9a7418; --gold-dim:#b8964a;
   --canvas:#ffffff; --s1:#f9fafb; --s2:#ffffff; --s3:#f2f4f7;
   --bd:#edeff2; --bd2:#e4e7ec; --bd3:#8791a3;
   --tx:#0b0c0e; --tx2:#4a515c; --txm:#5f6b7a;
@@ -46,6 +47,7 @@ export const AEI_PAGE = `<!doctype html>
   --r-sm:3px; --r-md:10px; --r-lg:18px; --r-pill:999px;
   --ease:cubic-bezier(0.22,1,0.36,1);
   --tap-min:44px;
+  --gold:#e3bf62; --gold-dim:#a88a45;
 }
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--canvas);color:var(--tx);font-family:var(--sans);font-size:var(--sm);line-height:1.5;-webkit-font-smoothing:antialiased}
@@ -79,9 +81,22 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 }
 .hud-top > *{pointer-events:auto}
 .brand-cluster{display:flex;align-items:center;gap:10px;justify-self:start;min-width:0}
-.brand-mark{position:relative;display:inline-grid;place-items:center;width:30px;height:30px;flex-shrink:0;color:var(--tx)}
+.brand-mark{position:relative;display:inline-grid;place-items:center;width:30px;height:30px;flex-shrink:0;color:var(--gold)}
+.sym-sprite{position:absolute;width:0;height:0;overflow:hidden}
+.sym{width:1.15em;height:1.15em;flex-shrink:0;color:var(--gold-dim)}
+.lens-btn{display:inline-flex;align-items:center;gap:6px}
+.lens-btn.active .sym,.lens-btn:hover .sym{color:var(--gold)}
+.halo-k .sym,.ticker-head .sym{color:var(--gold);margin-right:6px}
+.halo-k > span:first-child,.ticker-head > span:first-child{display:inline-flex;align-items:center}
+.seal-bg{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;z-index:1;color:var(--gold);opacity:0.11}
+.seal-svg{width:min(78vmin,760px);height:min(78vmin,760px);animation:seal-turn 240s linear infinite}
+@keyframes seal-turn{to{transform:rotate(360deg)}}
+.auth-seal{display:block;width:104px;height:104px;margin:0 auto var(--sp2);color:var(--gold)}
+.trinity{justify-content:center;display:flex;align-items:center;gap:14px;color:var(--gold)}
+.trinity .sym{width:22px;height:22px;color:var(--gold)}
+.trinity-sep{width:1px;height:18px;background:var(--bd2)}
 .brand-glyph{position:absolute;inset:0;width:100%;height:100%}
-.brand-orb{position:relative;width:9px;height:9px;border-radius:var(--r-pill);background:var(--good-ink);box-shadow:0 0 0 3px var(--canvas),0 0 14px var(--good-ink);flex-shrink:0;transition:background 240ms var(--ease),box-shadow 240ms var(--ease)}
+.brand-orb{position:relative;width:7px;height:7px;border-radius:var(--r-pill);background:var(--good-ink);box-shadow:0 0 0 3px var(--canvas),0 0 14px var(--good-ink);flex-shrink:0;transition:background 240ms var(--ease),box-shadow 240ms var(--ease)}
 .brand-orb.paused{background:var(--red-ink);box-shadow:0 0 14px var(--red-ink)}
 .brand-orb.warn{background:var(--need-ink);box-shadow:0 0 14px var(--need-ink)}
 .brand-name{margin:0;font-size:var(--lg);font-weight:700;letter-spacing:-0.01em;white-space:nowrap}
@@ -235,12 +250,16 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 </style>
 </head>
 <body>
+<svg class="sym-sprite" aria-hidden="true" focusable="false"><defs><symbol id="sym-meridian" viewBox="0 0 24 24"><polygon points="12.0,1.0 12.7,10.2 16.4,7.6 13.8,11.3 23.0,12.0 13.8,12.7 16.4,16.4 12.7,13.8 12.0,23.0 11.3,13.8 7.6,16.4 10.2,12.7 1.0,12.0 10.2,11.3 7.6,7.6 11.3,10.2" fill="currentColor"/></symbol><symbol id="sym-beast" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2l2.2 2.8 3.5-1.2v3.4l3.2 1.6-2 2.9 2 2.9-3.2 1.6v3.4l-3.5-1.2L12 22l-2.2-2.8-3.5 1.2v-3.4l-3.2-1.6 2-2.9-2-2.9 3.2-1.6V3.6l3.5 1.2z"/><circle cx="12" cy="12.4" r="4.6"/><path d="M10.4 15.2q1.6 1.3 3.2 0"/></g><circle cx="10.4" cy="11.4" r="0.8" fill="currentColor"/><circle cx="13.6" cy="11.4" r="0.8" fill="currentColor"/></symbol><symbol id="sym-otto" viewBox="0 0 24 24"><path d="M12 12c-2-3-7.5-3-7.5 0s5.5 3 7.5 0 7.5-3 7.5 0-5.5 3-7.5 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol><symbol id="sym-chronos" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/><path d="M8 13.5h.01M12 13.5h.01M16 13.5h.01M8 16.5h.01M12 16.5h.01"/></g></symbol><symbol id="sym-genesis" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="6.6"/><path d="M12 2.6v2.8M12 18.6v2.8M2.6 12h2.8M18.6 12h2.8M5.4 5.4l2 2M16.6 16.6l2 2M5.4 18.6l2-2M16.6 7.4l2-2"/></g></symbol><symbol id="sym-legion" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3.5l8.5 4.5-8.5 4.5-8.5-4.5z"/><path d="M3.5 12l8.5 4.5 8.5-4.5"/><path d="M3.5 16l8.5 4.5 8.5-4.5"/></g></symbol><symbol id="sym-hermes" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9.5 2.5 6.5c1.5 3.5 4 5.5 8 6"/><path d="M12 9.5l9.5-3c-1.5 3.5-4 5.5-8 6"/><path d="M5 10.5c1.6 2.2 3.8 3.2 6 3.4M19 10.5c-1.6 2.2-3.8 3.2-6 3.4"/><path d="M12 9.5v9"/></g></symbol><symbol id="sym-karma" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 4.2v3.6h-3.6"/><circle cx="12" cy="12" r="2.2"/></g></symbol><symbol id="sym-io" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></g></symbol><symbol id="sym-optimus" viewBox="0 0 24 24"><g fill="currentColor"><rect x="4" y="14" width="3" height="6" rx="1"/><rect x="8.7" y="10.5" width="3" height="9.5" rx="1"/><rect x="13.4" y="7" width="3" height="13" rx="1"/><rect x="18" y="3.5" width="3" height="16.5" rx="1"/></g></symbol><symbol id="sym-tempo" viewBox="0 0 24 24"><path d="M2.5 12.5h4.5l2-5 3.5 11 3-8 1.5 2h4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="sym-conscience" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8l7.5 3v5.6c0 4.6-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5.2-7.5-9.8V5.8z"/><path d="M8.6 12.2l2.4 2.4 4.4-4.6"/></g></symbol><symbol id="sym-seal" viewBox="0 0 200 200"><g fill="none" stroke="currentColor" stroke-width="0.9"><circle cx="100" cy="100" r="98"/><circle cx="100" cy="100" r="90"/><path d="M190.0 100.0L196.0 100.0M189.7 107.8L192.6 108.1M188.6 115.6L191.6 116.1M186.9 123.3L189.8 124.1M184.6 130.8L187.4 131.8M181.6 138.0L184.3 139.3M177.9 145.0L183.1 148.0M173.7 151.6L176.2 153.3M168.9 157.9L171.2 159.8M163.6 163.6L165.8 165.8M157.9 168.9L159.8 171.2M151.6 173.7L153.3 176.2M145.0 177.9L148.0 183.1M138.0 181.6L139.3 184.3M130.8 184.6L131.8 187.4M123.3 186.9L124.1 189.8M115.6 188.6L116.1 191.6M107.8 189.7L108.1 192.6M100.0 190.0L100.0 196.0M92.2 189.7L91.9 192.6M84.4 188.6L83.9 191.6M76.7 186.9L75.9 189.8M69.2 184.6L68.2 187.4M62.0 181.6L60.7 184.3M55.0 177.9L52.0 183.1M48.4 173.7L46.7 176.2M42.1 168.9L40.2 171.2M36.4 163.6L34.2 165.8M31.1 157.9L28.8 159.8M26.3 151.6L23.8 153.3M22.1 145.0L16.9 148.0M18.4 138.0L15.7 139.3M15.4 130.8L12.6 131.8M13.1 123.3L10.2 124.1M11.4 115.6L8.4 116.1M10.3 107.8L7.4 108.1M10.0 100.0L4.0 100.0M10.3 92.2L7.4 91.9M11.4 84.4L8.4 83.9M13.1 76.7L10.2 75.9M15.4 69.2L12.6 68.2M18.4 62.0L15.7 60.7M22.1 55.0L16.9 52.0M26.3 48.4L23.8 46.7M31.1 42.1L28.8 40.2M36.4 36.4L34.2 34.2M42.1 31.1L40.2 28.8M48.4 26.3L46.7 23.8M55.0 22.1L52.0 16.9M62.0 18.4L60.7 15.7M69.2 15.4L68.2 12.6M76.7 13.1L75.9 10.2M84.4 11.4L83.9 8.4M92.2 10.3L91.9 7.4M100.0 10.0L100.0 4.0M107.8 10.3L108.1 7.4M115.6 11.4L116.1 8.4M123.3 13.1L124.1 10.2M130.8 15.4L131.8 12.6M138.0 18.4L139.3 15.7M145.0 22.1L148.0 16.9M151.6 26.3L153.3 23.8M157.9 31.1L159.8 28.8M163.6 36.4L165.8 34.2M168.9 42.1L171.2 40.2M173.7 48.4L176.2 46.7M177.9 55.0L183.1 52.0M181.6 62.0L184.3 60.7M184.6 69.2L187.4 68.2M186.9 76.7L189.8 75.9M188.6 84.4L191.6 83.9M189.7 92.2L192.6 91.9"/><polygon points="163.6,163.6 36.4,163.6 36.4,36.4 163.6,36.4"/><polygon points="100.0,36.4 155.1,131.8 44.9,131.8"/><polygon points="100.0,163.6 44.9,68.2 155.1,68.2" opacity="0.45"/><circle cx="100" cy="100" r="63.6"/><circle cx="100" cy="100" r="31.8"/></g><circle cx="100.0" cy="22.0" r="2.2" fill="currentColor"/><circle cx="161.0" cy="51.4" r="2.2" fill="currentColor"/><circle cx="176.0" cy="117.4" r="2.2" fill="currentColor"/><circle cx="133.8" cy="170.3" r="2.2" fill="currentColor"/><circle cx="66.2" cy="170.3" r="2.2" fill="currentColor"/><circle cx="24.0" cy="117.4" r="2.2" fill="currentColor"/><circle cx="39.0" cy="51.4" r="2.2" fill="currentColor"/><polygon points="100.0,72.0 101.7,95.8 110.6,89.4 104.2,98.3 128.0,100.0 104.2,101.7 110.6,110.6 101.7,104.2 100.0,128.0 98.3,104.2 89.4,110.6 95.8,101.7 72.0,100.0 95.8,98.3 89.4,89.4 98.3,95.8" fill="currentColor"/></symbol></defs></svg>
+<div class="seal-bg" aria-hidden="true"><svg class="seal-svg" focusable="false"><use href="#sym-seal"/></svg></div>
 <canvas id="universe" aria-label="Meridian AEI-2400 Cloud Spatial Universe"></canvas>
 <div class="vignette"></div>
 
 <section class="auth-overlay hidden" id="authGate" aria-label="Founder authentication">
   <div class="auth-card glass">
-    <div class="brand-cluster"><span class="brand-mark"><svg class="brand-glyph" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12.5" fill="none" stroke="currentColor" stroke-width="2.2"/><ellipse cx="16" cy="16" rx="5.2" ry="12.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.55"/><path d="M16 1.5v29" stroke="var(--ac)" stroke-width="2.6" stroke-linecap="round"/></svg><span class="brand-orb"></span></span><span class="brand-name">Meridian</span><span class="brand-era">FOUNDER</span></div>
+    <div class="brand-cluster"><span class="brand-mark"><svg class="brand-glyph" aria-hidden="true" focusable="false"><use href="#sym-meridian"/></svg><span class="brand-orb"></span></span><span class="brand-name">Meridian</span><span class="brand-era">FOUNDER</span></div>
+    <svg class="auth-seal" aria-hidden="true" focusable="false"><use href="#sym-seal"/></svg>
+    <div class="trinity" aria-label="Meridian, Beast, Otto"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-meridian"/></svg><span class="trinity-sep"></span><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-beast"/></svg><span class="trinity-sep"></span><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-otto"/></svg></div>
     <h2 class="sheet-title" id="authHeadline">Welcome back</h2>
     <div class="sheet-sub" id="authSub">Verify with Face ID to enter Meridian. One passkey unlocks all meridianlabs.cloud surfaces for 30 days.</div>
     <div class="controls-row" id="passkeyRow">
@@ -261,22 +280,22 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 <div id="appWorkspace" class="hidden">
   <header class="hud-top">
     <div class="brand-cluster">
-      <span class="brand-mark"><svg class="brand-glyph" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12.5" fill="none" stroke="currentColor" stroke-width="2.2"/><ellipse cx="16" cy="16" rx="5.2" ry="12.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.55"/><path d="M16 1.5v29" stroke="var(--ac)" stroke-width="2.6" stroke-linecap="round"/></svg><span class="brand-orb paused" id="liveDot"></span></span>
+      <span class="brand-mark"><svg class="brand-glyph" aria-hidden="true" focusable="false"><use href="#sym-meridian"/></svg><span class="brand-orb paused" id="liveDot"></span></span>
       <h1 class="brand-name">Meridian</h1>
       <span class="brand-era">AEI&#x00B7;2400</span>
       <span class="status-whisper" id="parityPill">Parity: unverified</span>
     </div>
 
     <nav class="lens-bar glass" aria-label="Cloud spatial lenses">
-      <button class="lens-btn active" data-lens="universe">Universe</button>
-      <button class="lens-btn" data-lens="flow5d">5D Flow</button>
-      <button class="lens-btn" data-lens="capabilities">Capabilities</button>
-      <button class="lens-btn" data-lens="work5d">5D Work</button>
-      <button class="lens-btn" data-lens="sessions">Sessions</button>
-      <button class="lens-btn" data-lens="delivery">Delivery</button>
-      <button class="lens-btn" data-lens="commerce">Commerce</button>
-      <button class="lens-btn" data-lens="systems">Systems</button>
-      <button class="lens-btn" data-lens="subjects">Subjects</button>
+      <button class="lens-btn active" data-lens="universe"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-meridian"/></svg>Universe</button>
+      <button class="lens-btn" data-lens="flow5d"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-tempo"/></svg>5D Flow</button>
+      <button class="lens-btn" data-lens="capabilities"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-conscience"/></svg>Capabilities</button>
+      <button class="lens-btn" data-lens="work5d"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-legion"/></svg>5D Work</button>
+      <button class="lens-btn" data-lens="sessions"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-otto"/></svg>Sessions</button>
+      <button class="lens-btn" data-lens="delivery"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-hermes"/></svg>Delivery</button>
+      <button class="lens-btn" data-lens="commerce"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-optimus"/></svg>Commerce</button>
+      <button class="lens-btn" data-lens="systems"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-genesis"/></svg>Systems</button>
+      <button class="lens-btn" data-lens="subjects"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-io"/></svg>Subjects</button>
     </nav>
 
     <div class="hud-right">
@@ -290,24 +309,24 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 
   <section class="kpi-halo" aria-label="Live Cloud Telemetry">
     <div class="halo-card glass" id="haloParity">
-      <div class="halo-k"><span>Cloud DO Parity</span><span class="mono" id="haloFps">60 fps</span></div>
+      <div class="halo-k"><span><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-conscience"/></svg>Cloud DO Parity</span><span class="mono" id="haloFps">60 fps</span></div>
       <div class="halo-v good" id="haloSeq">#0</div>
       <div class="halo-sub mono" id="haloHash">sha256: &#x2014;</div>
     </div>
     <div class="halo-card glass" id="halo5d">
-      <div class="halo-k"><span>5D Committed / Know</span><span class="mono">#8415</span></div>
+      <div class="halo-k"><span><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-beast"/></svg>5D Committed / Know</span><span class="mono">#8415</span></div>
       <div class="halo-v need" id="halo5dV">0 / 0</div>
       <div class="halo-sub" id="halo5dS">Capture &#x2260; Commitment &#x2260; Effect</div>
     </div>
     <div class="halo-card glass" id="haloCaps">
-      <div class="halo-k"><span>Capability Yield (05&#x2013;06)</span><span class="mono">01&#x2192;06</span></div>
+      <div class="halo-k"><span><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-optimus"/></svg>Capability Yield (05&#x2013;06)</span><span class="mono">01&#x2192;06</span></div>
       <div class="halo-v stale" id="haloCapsV">0 / 0</div>
       <div class="halo-sub" id="haloCapsS">Declared &#x2260; Operational</div>
     </div>
   </section>
 
   <div class="ticker-wrap glass" id="tickerWrap">
-    <div class="ticker-head"><span>CLOUD LIVE SPINE</span><span id="utcClock">UTC</span></div>
+    <div class="ticker-head"><span><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-tempo"/></svg>CLOUD LIVE SPINE</span><span id="utcClock">UTC</span></div>
     <div class="ticker-rows" id="tickerRows">
       <div class="ticker-row">Zone: zone-b-cloudflare-edge</div>
       <div class="ticker-row" id="tickerCross">Cross-surface: checking&#x2026;</div>
