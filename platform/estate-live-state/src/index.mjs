@@ -1,8 +1,8 @@
 import { SCHEMA } from "./fold.mjs";
 import { EstateLiveStateDO } from "./live-state-do.mjs";
 import { AgentSessionDO } from "./agent-session-do.mjs";
-import { PULSE_PAGE } from "./pulse-page.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
+import { AEI_PAGE } from "./aei-page.mjs";
 
 export { EstateLiveStateDO, AgentSessionDO };
 
@@ -14,8 +14,11 @@ export const PUBLIC_KINDS = Object.freeze(["capability", "capability-registry"])
 const isPublic = (key) => PUBLIC_KINDS.includes(key.slice(0, key.indexOf(":")));
 export const WS_AUTH_PROTOCOL = "estate-bearer";
 
-const json = (body, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const SESSION_COOKIE = "aei_session";
+const SESSION_LABEL = "estate-live-state:aei-session:v1";
+
+const json = (body, status = 200, extraHeaders = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...extraHeaders } });
 
 /** Compare two secrets without leaking where they differ: hash both, then compare the digests. */
 async function sameSecret(given, wanted) {
@@ -29,6 +32,24 @@ async function sameSecret(given, wanted) {
   let diff = 0;
   for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
   return diff === 0;
+}
+
+/** Derive an HttpOnly session cookie value from the read secret using HMAC-SHA256. */
+async function deriveSessionCookie(secret) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(SESSION_LABEL));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function readCookie(request, name) {
+  const raw = request.headers.get("cookie") ?? "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return "";
 }
 
 /** Extract bearer token from Authorization header, or Sec-WebSocket-Protocol (only for /ws). */
@@ -53,6 +74,19 @@ async function authorize(request, secret, { allowWsSubprotocol = false } = {}) {
   return { ok: true, viaProtocol };
 }
 
+/** Read routes accept exact Bearer token, /ws subprotocol, or (when no explicit auth header is sent) the derived HttpOnly session cookie. */
+async function authorizeRead(request, secret, { allowWsSubprotocol = false } = {}) {
+  if (typeof secret !== "string" || secret.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
+  if (request.headers.has("authorization") || (allowWsSubprotocol && request.headers.has("sec-websocket-protocol"))) {
+    return authorize(request, secret, { allowWsSubprotocol });
+  }
+  const cookieVal = readCookie(request, SESSION_COOKIE);
+  if (cookieVal.length === 0) return { ok: false, status: 401, error: "unauthorized" };
+  const expected = await deriveSessionCookie(secret);
+  if (!(await sameSecret(cookieVal, expected))) return { ok: false, status: 401, error: "unauthorized" };
+  return { ok: true, viaProtocol: false };
+}
+
 /** Authorize against any provisioned secret in `secrets` (fail closed if none provisioned). */
 async function authorizeAny(request, secrets, opts = {}) {
   const valid = secrets.filter((s) => typeof s === "string" && s.length > 0);
@@ -68,7 +102,8 @@ const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
 
     if (pathname === "/health" && request.method === "GET") {
       return json({
@@ -79,6 +114,38 @@ export default {
       });
     }
 
+    if ((pathname === "/" || pathname === "/pulse") && request.method === "GET") {
+      return new Response(AEI_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+
+    if (pathname === "/auth/session" && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
+      const secure = url.protocol === "https:" ? "; Secure" : "";
+      return json({ ok: true }, 200, {
+        "cache-control": "no-store",
+        "set-cookie": `${SESSION_COOKIE}=${val}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`,
+      });
+    }
+
+    if (pathname === "/auth/logout" && request.method === "POST") {
+      const secure = url.protocol === "https:" ? "; Secure" : "";
+      return json({ ok: true }, 200, {
+        "cache-control": "no-store",
+        "set-cookie": `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
+      });
+    }
+
     const stub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
 
     if (pathname === "/append" && request.method === "POST") {
@@ -86,7 +153,7 @@ export default {
       return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
     }
     if ((pathname === "/snapshot" && request.method === "GET") || pathname === "/ws") {
-      const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: pathname === "/ws" });
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: pathname === "/ws" });
       if (!auth.ok) return json({ error: auth.error }, auth.status);
       const res = await stub.fetch(request);
       if (pathname === "/ws" && auth.viaProtocol && res.status === 101) {
@@ -153,16 +220,22 @@ export default {
       const sStub = env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sessionId));
 
       if (!sub && request.method === "GET") {
-        const auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+        let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
         if (!auth.ok) return json({ error: auth.error }, auth.status);
         return sStub.fetch(new Request("https://agent-session/state", { method: "GET" }));
       }
       if (sub === "ws") {
-        const auth = await authorizeAny(
+        let auth = await authorizeAny(
           request,
           [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN],
           { allowWsSubprotocol: true },
         );
+        if (!auth.ok && !request.headers.has("authorization") && !request.headers.has("sec-websocket-protocol")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: true });
+        }
         if (!auth.ok) return json({ error: auth.error }, auth.status);
         const res = await sStub.fetch(
           new Request("https://agent-session/ws", { method: "GET", headers: request.headers }),
@@ -196,9 +269,6 @@ export default {
     }
     if (pathname === "/registry" && request.method === "GET") {
       return new Response(REGISTRY_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-    }
-    if ((pathname === "/pulse" || pathname === "/") && request.method === "GET") {
-      return new Response(PULSE_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     return json({ error: "not found" }, 404);
   },
