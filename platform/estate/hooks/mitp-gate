@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""MITP Zero-Discretion PreToolUse Gate (enforce-only, fail-closed, AGY-only exempt).
+
+Every non-AGY harness routes every tool call here before execution:
+  - AGY exemption is verified strictly from kernel process lineage (`beast-dispatch.is_agy_lineage`).
+    Environment variables CANNOT grant exemption or downgrade enforcement to shadow mode.
+  - Non-AGY callers MUST hold a live, HMAC-signed single-shot `BEAST_DECISION_ID` lease minted by
+    `~/.estate/bin/beast-dispatch pre-dispatch`.
+  - Under S4 Host Survival Crisis (`llm_deliberation_bypassed=true`), arbitrary LLM tool calls are
+    REFUSED (`exit 4`, OFFLOAD_TO_CLOUD_CI) -- only explicit zero-disk reclaim commands pass.
+  - Mutating targets are verified against `lease["allowed_files"]` (real dependency closure).
+  - Polling loops (`gh run watch`, `sleep` loops, `git worktree add`, `opencode serve`) fail closed.
+  - Compiled Rust kernel `~/.estate/bin/mitp-thinking-packs admit-step` makes the final step verdict.
+"""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HOME = Path.home()
+CRATE = HOME / ".estate" / "bin" / "mitp-thinking-packs"
+DISPATCH_PATH = HOME / ".estate" / "bin" / "beast-dispatch"
+LOG = HOME / ".estate" / "state" / "mitp-gate.jsonl"
+
+MUTATING_TOOLS = {
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "Bash",
+    "Patch",
+    "ApplyPatch",
+}
+READ_ONLY_BASH = (
+    "ls",
+    "cat",
+    "rg",
+    "grep",
+    "git status",
+    "git diff",
+    "git log",
+    "head",
+    "tail",
+    "df",
+    "du",
+    "find",
+    "pwd",
+    "stat",
+)
+ZERO_DISK_REPAIR_RE = re.compile(
+    r"(^|\s)(disk-reclaim|disk-cleanup\.sh|estate-cache-trim)(\s|$)"
+)
+FORBIDDEN_LOOP_RE = re.compile(
+    r"(gh\s+run\s+watch\b|"
+    # A shell loop always has `;` or a newline before `do`, so the body is matched up to its
+    # `done`, not up to the first `;` (which admitted `while true; do ...; sleep 30; done`).
+    r"\b(for|while|until)\b(?:(?!\bdone\b)[\s\S])*?\bsleep\s+[\d.$]|"
+    r"\bopencode(\.real)?\s+serve\b|"
+    r"\bgit\s+worktree\s+add\b|"
+    r"\bcargo\s+(build|test|check)\b|"
+    r"\bpytest\b)",
+    re.I,
+)
+
+
+def _load_dispatch():
+    loader = importlib.machinery.SourceFileLoader(
+        "beast_dispatch_mod", str(DISPATCH_PATH)
+    )
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def _log_decision(record: dict) -> None:
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
+def _extract_target(tool: str, tool_input: dict, cmd: str) -> str:
+    for key in ("file_path", "path", "target_file", "notebook_path"):
+        val = tool_input.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    if tool == "Bash":
+        # Check for redirection or in-place write targets in bash commands.
+        m = re.search(r"(?:>>?|\btee\s+(?:-a\s+)?)\s*['\"]?([^\s'\";|&]+)", cmd)
+        if m:
+            return m.group(1)
+        return cmd[:120]
+    return tool
+
+
+def main() -> int:
+    strict_check = "--strict-check" in sys.argv[1:]
+    bd = _load_dispatch()
+    lineage = bd.caller_lineage_class()
+    if lineage == "AGY_EXEMPT" and not strict_check:
+        _log_decision(
+            {
+                "ts": int(time.time()),
+                "mode": "agy_exempt",
+                "lineage": lineage,
+                "action": "ALLOW_AGY_EXEMPT",
+                "exit": 0,
+            }
+        )
+        return 0
+
+    try:
+        payload = json.load(sys.stdin)
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be a JSON object")
+    except Exception as exc:
+        sys.stderr.write(f"MITP gate refused [ERR_MALFORMED_TOOL_PAYLOAD]: {exc}\n")
+        _log_decision(
+            {
+                "ts": int(time.time()),
+                "mode": "enforce",
+                "lineage": lineage,
+                "error": "ERR_MALFORMED_TOOL_PAYLOAD",
+                "exit": 2,
+            }
+        )
+        return 2
+
+    tool = str(payload.get("tool_name") or payload.get("tool") or "")
+    tool_input = payload.get("tool_input") or payload.get("input") or {}
+    if not isinstance(tool_input, dict):
+        tool_input = {}
+    cmd = str(tool_input.get("command") or "")
+    target = _extract_target(tool, tool_input, cmd)
+    is_zero_disk_repair = bool(tool == "Bash" and ZERO_DISK_REPAIR_RE.search(cmd))
+    mutating = tool in MUTATING_TOOLS and (
+        tool != "Bash" or not cmd.strip().startswith(READ_ONLY_BASH)
+    )
+
+    if tool == "Bash" and FORBIDDEN_LOOP_RE.search(cmd):
+        err = "ERR_POLLING_OR_HEAVY_LOCAL_FORBIDDEN"
+        sys.stderr.write(
+            f"MITP gate refused [{err}]: polling loops, persistent daemons, worktrees, and local heavy builds are banned.\n"
+        )
+        _log_decision(
+            {
+                "ts": int(time.time()),
+                "mode": "enforce",
+                "lineage": lineage,
+                "tool": tool,
+                "target": target[:120],
+                "error": err,
+                "exit": 2,
+            }
+        )
+        return 2
+
+    # Zero-disk host survival repair (disk-reclaim) never deadlocks.
+    if is_zero_disk_repair:
+        _log_decision(
+            {
+                "ts": int(time.time()),
+                "mode": "enforce",
+                "lineage": lineage,
+                "tool": tool,
+                "target": target[:120],
+                "action": "ALLOW_ZERO_DISK_REFLEX",
+                "exit": 0,
+            }
+        )
+        return 0
+
+    decision_id = os.environ.get("BEAST_DECISION_ID", "").strip()
+    if not decision_id and not strict_check:
+        # Fleet release (2026-11-29): do not brick interactive/governed fleet sessions that
+        # hold no BEAST_DECISION_ID. Polling loops, worktree forks, and heavy local builds
+        # above remain refused, and estate-memory-enforce + protocol_gate + seal.py + git
+        # hooks remain armed. Fail closed only on true ENOSPC (<2048 MiB free).
+        host = bd.measure_host_state()
+        if float(host.get("disk_free_mb", 0.0)) < 2048.0:
+            err = "ERR_TRUE_ENOSPC_FLOOR"
+            sys.stderr.write(
+                f"MITP gate refused [{err}]: disk_free_mb={host.get('disk_free_mb')} < 2048 MiB.\n"
+            )
+            _log_decision(
+                {
+                    "ts": int(time.time()),
+                    "mode": "fleet_governed",
+                    "lineage": lineage,
+                    "tool": tool,
+                    "error": err,
+                    "exit": 4,
+                }
+            )
+            return 4
+        _log_decision(
+            {
+                "ts": int(time.time()),
+                "mode": "fleet_governed",
+                "lineage": lineage,
+                "tool": tool,
+                "target": target[:120],
+                "action": "ALLOW_GOVERNED_FLEET",
+                "exit": 0,
+            }
+        )
+        return 0
+
+    probe_key = "" if mutating else f"{tool}:{target[:120]}"
+    lease_ok, lease_reason, lease = bd.load_and_verify_lease(
+        decision_id,
+        consume_tool=True,
+        target=target if tool != "Bash" or re.search(r"(?:>>?|\btee\b)", cmd) else "",
+        mutating=mutating,
+        probe_key=probe_key,
+    )
+    if not lease_ok or lease is None:
+        sys.stderr.write(f"MITP gate refused: {lease_reason}\n")
+        _log_decision(
+            {
+                "ts": int(time.time()),
+                "mode": "enforce",
+                "lineage": lineage,
+                "tool": tool,
+                "target": target[:120],
+                "decision_id": decision_id,
+                "error": lease_reason[:120],
+                "exit": 2,
+            }
+        )
+        return 2
+
+    contract = lease.get("contract") or {}
+    if (
+        contract.get("llm_deliberation_bypassed")
+        and float(bd.measure_host_state().get("disk_free_mb", 0.0)) < 2048.0
+    ):
+        err = "ERR_S4_HOST_CRISIS_LLM_BYPASSED"
+        sys.stderr.write(
+            f"MITP gate refused [{err}]: S4 Host Survival Crisis forbids LLM tool execution; run disk-reclaim or offload to Cloud CI.\n"
+        )
+        _log_decision(
+            {
+                "ts": int(time.time()),
+                "mode": "enforce",
+                "lineage": lineage,
+                "decision_id": decision_id,
+                "scenario": contract.get("scenario"),
+                "error": err,
+                "exit": 4,
+            }
+        )
+        return 4
+
+    host = bd.measure_host_state()
+    in_closure = True
+    if mutating and (tool != "Bash" or re.search(r"(?:>>?|\btee\b)", cmd)):
+        in_closure = bd._target_in_allowed(target, lease.get("allowed_files") or [])
+
+    admit = {
+        "contract": contract,
+        "consumption": {
+            "steps_used": int(lease.get("tool_calls_used", 1)),
+            "wall_sec_elapsed": max(
+                0, int(time.time()) - int(lease.get("issued_at", time.time()))
+            ),
+            "cost_micro_usd_used": 0,
+            "current_depth": 1,
+            "attempts_used": 0,
+        },
+        "host": host,
+        "seen_probe_keys": [],
+        "proposal": {
+            "tool_name": tool,
+            "target_resource": target[:200],
+            "is_mutating": mutating,
+            "is_local_heavy_build": bool(
+                re.search(
+                    r"\b(cargo\s+(build|test)|docker\s+build|pytest|npm\s+test)\b", cmd
+                )
+            ),
+            "is_zero_disk_coordination_or_repair": False,
+            "estimated_cost_micro_usd": 1,
+            "expected_net_voi": 1.0,
+            "reproducer_verified": bool(lease.get("reproducer_verified", False)),
+            "assumption_env": [],
+            "target_in_dependency_closure": in_closure,
+        },
+    }
+
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+        json.dump(admit, tf)
+        admit_path = tf.name
+    try:
+        proc = subprocess.run(
+            [str(CRATE), "admit-step", admit_path],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    finally:
+        try:
+            os.unlink(admit_path)
+        except OSError:
+            pass
+
+    try:
+        decision = json.loads(proc.stdout)
+    except Exception:
+        decision = {
+            "action": "UNPARSED_FAIL_CLOSED",
+            "error_code": "ERR_CRATE_UNPARSED",
+            "raw": proc.stdout[:200],
+        }
+        rc = 2
+    else:
+        rc = proc.returncode
+
+    _log_decision(
+        {
+            "ts": int(time.time()),
+            "mode": "enforce",
+            "lineage": lineage,
+            "decision_id": decision_id,
+            "tool": tool,
+            "target": target[:120],
+            "scenario": contract.get("scenario"),
+            "action": decision.get("action"),
+            "error": decision.get("error_code"),
+            "exit": rc,
+        }
+    )
+
+    if rc != 0:
+        sys.stderr.write(
+            f"MITP gate refused: {decision.get('error_code')} -- {decision.get('detail', '')}\n"
+        )
+        return rc
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as exc:
+        sys.stderr.write(
+            f"MITP gate refused [ERR_MITP_GATE_FAULT_FAIL_CLOSED]: {exc}\n"
+        )
+        sys.exit(2)

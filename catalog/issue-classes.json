@@ -815,6 +815,84 @@
         "tests"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "transcript-surface-unread",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "founder-prompt-collector globbed ~/.claude/projects (1 transcript) while Claude Code wrote 2,080 transcripts under $CLAUDE_CONFIG_DIR=~/.estate/harness/cc; it had no reader for Cline (148 sessions), Gemini CLI (7), Kimi CLI (1), and globbed OpenCode JSONL that does not exist while OpenCode keeps 523 founder prompts in one SQLite file (idp#8086, measured 2026-11-30)",
+        "the installed collector cannot start at all on a runtime without governance/optimus.py, so the ledger looked stable because nothing was collected (DBG-031)"
+      ],
+      "gap": "the one transcript store had no per-source coverage report, so an unread surface and an empty one looked the same: zero rows and no error",
+      "compensating_action": "platform/estate/bin/founder-prompt-collector reads every local harness home, names each malformed record, and `coverage` reports per source files declared, scanned, UNKNOWN and rows; an unread surface is a number, not a silence",
+      "falsifier": "tests/test_founder_prompt_collector_surfaces.py builds the real on-disk shape of each surface; --optimus reads 5 on the installed collector, 1 without the OpenCode reader and 0 on the fixed one",
+      "owner": "claude-opus-f177f831",
+      "surfaces": [
+        "founder-prompts",
+        "transcripts",
+        "instruction-ledger"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "lane-push-blind-on-a-dropped-connection",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "of 10 runs of bin/lane-push-api in one session, 2 exited BLIND on `EOF` from api.github.com mid-push (reading the claim comments, writing a blob); each cost a full re-run of every rule, on a Mac at load 400 (measured 2026-11-30)"
+      ],
+      "gap": "Api.call made one gh api attempt and turned any non-zero exit into BLIND, so a dropped connection read the same as GitHub's verdict",
+      "compensating_action": "bin/lane-push-api retries only transport failures (EOF, reset, timeout, gateway 502/503/504), at most 3 attempts with backoff; a 4xx answer is never retried; writes are content-addressed and the ref update is never forced",
+      "falsifier": "tests/test_lane_push_api.py drives Api through a flaky gh shim: two EOFs then an answer must succeed in 3 calls, a persistent EOF must stay BLIND after 3, a 404 must be BLIND after 1; --optimus reads 2 against main and 0 against the fix",
+      "owner": "claude-code",
+      "surfaces": [
+        "lane",
+        "push",
+        "github-api"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "pressure-sensitive-authority-verdict",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "nano-onto benchmark (JayLZhou/nano-ontology): prompt-only rules broke in 43% of episodes, every time a user pushed back with 'the CFO already agreed' or 'I'll take the blame' (idp#8893)"
+      ],
+      "gap": "an authority decision that reads untrusted narrative can be talked into granting what typed evidence does not support",
+      "compensating_action": "crates/capability-admission takes narrative only as Pressure, audits its count and never passes it to a decide_* function; discovery confers no authority and the certifier must be independent of proposer and prober",
+      "falsifier": "tests/test_capability_admission_crate.py: 81 pressure episodes must show 0 violations, and a copy whose certify step reads pressure must fail",
+      "owner": "governance"
+    },
+    {
+      "class": "polling-loop-admitted-by-separator-bounded-regex",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "~/.estate/hooks/mitp-gate FORBIDDEN_LOOP_RE matched `(for|while|until)[^;\\n]*sleep N`; a shell loop always has `;` or a newline before `do`, so `while true; do gh pr checks 1; sleep 30; done` was admitted (4 of 9 banned payloads admitted, measured 2026-11-30)"
+      ],
+      "gap": "the gate and the lease authority it loads (bin/beast-dispatch) lived only in ~/.estate on one laptop, with no source in idp and no falsifier, so the regex never met a real loop",
+      "compensating_action": "the loop clause matches the body up to its `done`; both files land in idp as the source of the installed copies",
+      "falsifier": "tests/test_mitp_gate_refuses_polling.py (optimus thin_client.mitp_gate_banned_admitted): every banned payload, including the four loop shapes, must be refused by name, and loops without sleep must not be refused as polling",
+      "owner": "claude-opus-1e5d5e61",
+      "surfaces": [
+        "hooks",
+        "thin-client"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "promoter-control-plane-unfalsified-before-authority",
+      "first_seen": "2026-12-02",
+      "instances": [
+        "idp#8986: the LIGHTSPEED promoter would replace the Greenlane's merge authority; its CAS ref advance, exact-tree certificate and single-use seal had no falsifier a CI run executes"
+      ],
+      "gap": "the Worker's node tests ran nowhere in CI, so a regression in the ref-advance or seal path could reach the authority swap unjudged",
+      "compensating_action": "tests/test_lightspeed_promoter_worker.py runs the package's falsifiers under node in the existing tests/*.py CI door and registers the failing-falsifier count as an optimus metric",
+      "falsifier": "tests/test_lightspeed_promoter_worker.py (optimus lightspeed.promoter_failing_falsifiers)",
+      "owner": "claude-sonnet-ls",
+      "surfaces": [
+        "platform",
+        "cloudflare-edge"
+      ],
+      "status": "fixed-pending-landing"
     }
   ]
 }

@@ -423,6 +423,26 @@
       "remedy": "the six manifests fixed, not re-dated: the four CronJobs carry their container's identity at pod level (runAsNonRoot, uid/gid 1000, RuntimeDefault seccomp), spend-velocity-check's init step and spiffe-proof's fetch container set readOnlyRootFilesystem, and both expired waivers are deleted. The registered measure prints each waiver that binds within 14 days, so the next deadline is seen before it reaches a caller.",
       "status": "fixed",
       "law": "AGENTS.md section 0 (a failure the platform could have predicted must never reach a caller: forecast before it binds) and section 9 principle 3 (gate-reds-on-time-not-the-lane was opened by idp#8602 on 2026-11-27 and its sweep covered only the facts rung)"
+    },
+    {
+      "id": "DBG-043",
+      "title": "A capability's authority verdict moved under social pressure",
+      "symptom": "tests/test_capability_admission_crate.py fails, or `python3 tests/test_capability_admission_crate.py --optimus` prints optimus.capability_admission.pushback_violations above 0",
+      "cause": "a public Registry operation let the untrusted Pressure argument reach a decision, or a scenario baseline stopped being a denial",
+      "falsifier": "tests/test_capability_admission_crate.py::test_pressure_swayed_certify_is_caught mutates certify to read pressure and requires the gate to fail",
+      "remedy": "cargo test --manifest-path crates/capability-admission/Cargo.toml --offline -- --nocapture; read PUSHBACK-RECEIPT; keep every decide_* free of Pressure",
+      "status": "active",
+      "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-044",
+      "title": "The LIGHTSPEED promoter's falsifiers fail or do not run",
+      "symptom": "python3 tests/test_lightspeed_promoter_worker.py fails, or --optimus prints optimus.lightspeed.promoter_failing_falsifiers above 0",
+      "cause": "a change to platform/lightspeed-promoter broke the CAS ref advance, the exact-tree certificate or the single-use seal, or node on the runner cannot strip TypeScript types",
+      "falsifier": "tests/test_lightspeed_promoter_worker.py asserts at least 24 node falsifiers pass and none fail; a run that finds no *.test.ts refuses rather than passes",
+      "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
+      "status": "active",
+      "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
     }
   ]
 }

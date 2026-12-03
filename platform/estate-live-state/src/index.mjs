@@ -1,8 +1,10 @@
 import { SCHEMA } from "./fold.mjs";
 import { EstateLiveStateDO } from "./live-state-do.mjs";
+import { AgentSessionDO } from "./agent-session-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
+import { AEI_PAGE } from "./aei-page.mjs";
 
-export { EstateLiveStateDO };
+export { EstateLiveStateDO, AgentSessionDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
@@ -10,9 +12,13 @@ export { EstateLiveStateDO };
 // LIVE_STATE_READ_TOKEN on /snapshot and /ws; test/registry.test.mjs proves nothing else leaks.
 export const PUBLIC_KINDS = Object.freeze(["capability", "capability-registry"]);
 const isPublic = (key) => PUBLIC_KINDS.includes(key.slice(0, key.indexOf(":")));
+export const WS_AUTH_PROTOCOL = "estate-bearer";
 
-const json = (body, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const SESSION_COOKIE = "aei_session";
+const SESSION_LABEL = "estate-live-state:aei-session:v1";
+
+const json = (body, status = 200, extraHeaders = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...extraHeaders } });
 
 /** Compare two secrets without leaking where they differ: hash both, then compare the digests. */
 async function sameSecret(given, wanted) {
@@ -28,21 +34,116 @@ async function sameSecret(given, wanted) {
   return diff === 0;
 }
 
-/** Fail closed: a missing secret refuses every caller, it never lets them in. */
-async function authorize(request, secret) {
-  if (typeof secret !== "string" || secret.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
-  const header = request.headers.get("authorization") ?? "";
-  const given = header.startsWith("Bearer ") ? header.slice(7) : "";
-  if (given.length === 0 || !(await sameSecret(given, secret))) return { ok: false, status: 401, error: "unauthorized" };
-  return { ok: true };
+/** Derive an HttpOnly session cookie value from the read secret using HMAC-SHA256. */
+async function deriveSessionCookie(secret) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(SESSION_LABEL));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+function readCookie(request, name) {
+  const raw = request.headers.get("cookie") ?? "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return "";
+}
+
+/** Extract bearer token from Authorization header, or Sec-WebSocket-Protocol (only for /ws). */
+function extractToken(request, allowWsSubprotocol = false) {
+  const header = request.headers.get("authorization") ?? "";
+  if (header.startsWith("Bearer ")) return { token: header.slice(7), viaProtocol: false };
+  if (allowWsSubprotocol) {
+    const raw = request.headers.get("sec-websocket-protocol") ?? "";
+    const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length >= 2 && parts[0] === WS_AUTH_PROTOCOL) {
+      return { token: parts[1], viaProtocol: true };
+    }
+  }
+  return { token: "", viaProtocol: false };
+}
+
+/** Fail closed: a missing secret refuses every caller, it never lets them in. */
+async function authorize(request, secret, { allowWsSubprotocol = false } = {}) {
+  if (typeof secret !== "string" || secret.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
+  const { token, viaProtocol } = extractToken(request, allowWsSubprotocol);
+  if (token.length === 0 || !(await sameSecret(token, secret))) return { ok: false, status: 401, error: "unauthorized" };
+  return { ok: true, viaProtocol };
+}
+
+/** Read routes accept exact Bearer token, /ws subprotocol, or (when no explicit auth header is sent) the derived HttpOnly session cookie. */
+async function authorizeRead(request, secret, { allowWsSubprotocol = false } = {}) {
+  if (typeof secret !== "string" || secret.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
+  if (request.headers.has("authorization") || (allowWsSubprotocol && request.headers.has("sec-websocket-protocol"))) {
+    return authorize(request, secret, { allowWsSubprotocol });
+  }
+  const cookieVal = readCookie(request, SESSION_COOKIE);
+  if (cookieVal.length === 0) return { ok: false, status: 401, error: "unauthorized" };
+  const expected = await deriveSessionCookie(secret);
+  if (!(await sameSecret(cookieVal, expected))) return { ok: false, status: 401, error: "unauthorized" };
+  return { ok: true, viaProtocol: false };
+}
+
+/** Authorize against any provisioned secret in `secrets` (fail closed if none provisioned). */
+async function authorizeAny(request, secrets, opts = {}) {
+  const valid = secrets.filter((s) => typeof s === "string" && s.length > 0);
+  if (valid.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
+  for (const s of valid) {
+    const res = await authorize(request, s, opts);
+    if (res.ok) return res;
+  }
+  return { ok: false, status: 401, error: "unauthorized" };
+}
+
+const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
 
     if (pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, schema: SCHEMA, zone: env.DEPLOYMENT_ZONE ?? null, commit_sha: env.COMMIT_SHA ?? null });
+      return json({
+        ok: true,
+        schema: SCHEMA,
+        zone: env.DEPLOYMENT_ZONE ?? null,
+        commit_sha: env.COMMIT_SHA ?? null,
+      });
+    }
+
+    if ((pathname === "/" || pathname === "/pulse") && request.method === "GET") {
+      return new Response(AEI_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+
+    if (pathname === "/auth/session" && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
+      const secure = url.protocol === "https:" ? "; Secure" : "";
+      return json({ ok: true }, 200, {
+        "cache-control": "no-store",
+        "set-cookie": `${SESSION_COOKIE}=${val}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`,
+      });
+    }
+
+    if (pathname === "/auth/logout" && request.method === "POST") {
+      const secure = url.protocol === "https:" ? "; Secure" : "";
+      return json({ ok: true }, 200, {
+        "cache-control": "no-store",
+        "set-cookie": `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
+      });
     }
 
     const stub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
@@ -52,9 +153,114 @@ export default {
       return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
     }
     if ((pathname === "/snapshot" && request.method === "GET") || pathname === "/ws") {
-      const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
-      return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: pathname === "/ws" });
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const res = await stub.fetch(request);
+      if (pathname === "/ws" && auth.viaProtocol && res.status === 101) {
+        const headers = new Headers(res.headers);
+        headers.set("sec-websocket-protocol", WS_AUTH_PROTOCOL);
+        return new Response(null, { status: 101, webSocket: res.webSocket, headers });
+      }
+      return res;
     }
+
+    // --- Cloud-Native Interactive Live Agent Sessions (#8705, #8061) ----------
+    if (pathname === "/sessions" && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (!env.AGENT_SESSIONS) return json({ error: "AGENT_SESSIONS binding not provisioned" }, 503);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const sessionId = String(body?.session_id ?? `sess-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`).trim();
+      if (!SESSION_ID_RE.test(sessionId)) return json({ error: "invalid session_id" }, 422);
+      const sStub = env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sessionId));
+      const created = await sStub.fetch(
+        new Request("https://agent-session/create", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...body, session_id: sessionId }),
+        }),
+      );
+      if (created.status === 201) {
+        const payload = await created.clone().json();
+        await stub.fetch(
+          new Request("https://live-state/append", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              source: "agent-session-do",
+              kind: "agent-session",
+              subject: sessionId,
+              ts: Date.now(),
+              status: "DIRECT",
+              value: {
+                agent: payload.session.agent,
+                model: payload.session.model,
+                authority: payload.session.authority,
+                status: payload.session.status,
+                mission: payload.session.mission.slice(0, 140),
+              },
+              evidence: `sessions/${sessionId}`,
+            }),
+          }),
+        );
+      }
+      return created;
+    }
+
+    const sm = pathname.match(/^\/sessions\/([^/]+)(?:\/(event|steer|interrupt|resume|ws))?$/);
+    if (sm) {
+      const [, sessionId, sub] = sm;
+      if (!SESSION_ID_RE.test(sessionId)) return json({ error: "invalid session_id" }, 422);
+      if (!env.AGENT_SESSIONS) return json({ error: "AGENT_SESSIONS binding not provisioned" }, 503);
+      const sStub = env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sessionId));
+
+      if (!sub && request.method === "GET") {
+        let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        return sStub.fetch(new Request("https://agent-session/state", { method: "GET" }));
+      }
+      if (sub === "ws") {
+        let auth = await authorizeAny(
+          request,
+          [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN],
+          { allowWsSubprotocol: true },
+        );
+        if (!auth.ok && !request.headers.has("authorization") && !request.headers.has("sec-websocket-protocol")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: true });
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await sStub.fetch(
+          new Request("https://agent-session/ws", { method: "GET", headers: request.headers }),
+        );
+        if (auth.viaProtocol && res.status === 101) {
+          const headers = new Headers(res.headers);
+          headers.set("sec-websocket-protocol", WS_AUTH_PROTOCOL);
+          return new Response(null, { status: 101, webSocket: res.webSocket, headers });
+        }
+        return res;
+      }
+      if (sub && request.method === "POST") {
+        const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        return sStub.fetch(
+          new Request(`https://agent-session/${sub}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: await request.text(),
+          }),
+        );
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
+
     if (pathname === "/registry.json" && request.method === "GET") {
       const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
       const subjects = Object.fromEntries(Object.entries(snap.subjects).filter(([k]) => isPublic(k)));

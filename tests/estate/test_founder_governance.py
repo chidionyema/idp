@@ -74,14 +74,39 @@ def test_a_law_id_never_impersonates_a_founder_law():
             assert str(claimed).startswith("LAW-"), claimed
 
 
+def _git(tmp, *a):
+    """git in a throwaway repo, independent of the host's identity, hooks and signing.
+
+    check=True on purpose: when a commit silently failed (no identity on a CI runner, a host
+    commit hook), HEAD~1 did not exist, diff_cosmetic answered "no changed files" and the
+    refusal test read the gate as open (#8860).
+    """
+    return subprocess.run(  # noqa: S603 - fixed argv
+        [
+            "git",
+            "-c",
+            "user.name=estate-test",
+            "-c",
+            "user.email=estate-test@invalid",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            *a,
+        ],
+        cwd=tmp,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
 def test_a_cosmetic_change_is_refused():
     """'any tiny flow where cosmetic or technical we not letting in'."""
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
-        run = lambda *a: subprocess.run(  # noqa: E731
-            ["git", *a], cwd=tmp, capture_output=True, text=True, check=False
-        )
+        run = lambda *a: _git(tmp, *a)  # noqa: E731
         run("init", "-q", "-b", "main")
         pathlib.Path(tmp, "app.py").write_text("x = 1\n")
         run("add", "-A")
@@ -102,9 +127,7 @@ def test_a_behaviour_change_passes_the_cosmetic_gate():
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
-        run = lambda *a: subprocess.run(  # noqa: E731
-            ["git", *a], cwd=tmp, capture_output=True, text=True, check=False
-        )
+        run = lambda *a: _git(tmp, *a)  # noqa: E731
         run("init", "-q", "-b", "main")
         pathlib.Path(tmp, "app.py").write_text("x = 1\n")
         run("add", "-A")
@@ -115,7 +138,8 @@ def test_a_behaviour_change_passes_the_cosmetic_gate():
         ok, detail = checks.run_check(
             tmp, {"type": "diff_cosmetic", "base": "HEAD~1", "head": "HEAD"}
         )
-        assert ok, detail
+        # "no changed files" is also ok=True: require that the diff was actually judged.
+        assert ok and "carry behaviour" in detail, detail
 
 
 def test_the_advisory_audit_distinguishes_a_notification_from_a_fail_open_gate():

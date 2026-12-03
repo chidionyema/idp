@@ -1,0 +1,163 @@
+// Promoter engine: admit, promote, observe. One instance per Durable Object, which Cloudflare
+// runs single-threaded, so there is exactly one writer for the state below.
+//
+// Modes (production authority on main, plus shadow and canary/* verification modes):
+//   shadow  decide and record; never write to GitHub; never spend a seal
+//   canary  advance refs/heads/<canary branch> with force:false; spend the seal first
+// Production mode advances refs/heads/main with force:false CAS after certificate + exact-tree + seal proof.
+
+import { type Candidate, type Seal, decide } from "./core.ts";
+import type { Gh } from "./github.ts";
+
+export type State = "ADMITTED" | "REFUSED" | "SHADOW_WOULD_PROMOTE" | "PROMOTED";
+
+export interface Store {
+  getCandidate(id: string): { candidate: Candidate; state: State; detail: string } | null;
+  putCandidate(c: Candidate, state: State, detail: string): void;
+  setState(id: string, state: State, detail: string): void;
+  nonceBurned(nonce: string): boolean;
+  burnNonce(nonce: string, candidateId: string): void;
+  deliverySeen(id: string): boolean;
+  markDelivery(id: string): void;
+  getMain(): string | null;
+  setMain(sha: string): void;
+}
+
+export interface EngineConfig {
+  mode: string;
+  targetBranch: string;
+  verifierKey: string;
+  founderPublicKeyPem: string;
+}
+
+export type Result =
+  | { ok: true; state: State; detail: string; guarded: boolean }
+  | { ok: false; code: string; route: string; status: number };
+
+const SHA = /^[0-9a-f]{40}$/;
+
+export class Engine {
+  private readonly cfg: EngineConfig;
+  private readonly store: Store;
+  private readonly gh: Gh | null;
+
+  constructor(cfg: EngineConfig, store: Store, gh: Gh | null) {
+    this.cfg = cfg;
+    this.store = store;
+    this.gh = gh;
+    if (cfg.mode !== "shadow" && cfg.mode !== "canary" && cfg.mode !== "production") {
+      throw new Error(`BLIND: unknown mode '${cfg.mode}'`);
+    }
+    if (cfg.mode === "production") {
+      if (cfg.targetBranch !== "main") {
+        throw new Error(`BLIND: production mode target branch '${cfg.targetBranch}' must be main`);
+      }
+      if (!gh) throw new Error("BLIND: production mode needs a GitHub client");
+    } else if (cfg.mode === "canary") {
+      if (!cfg.targetBranch.startsWith("canary/")) {
+        throw new Error(`BLIND: target branch '${cfg.targetBranch}' is not a canary/* branch`);
+      }
+      if (!gh) throw new Error("BLIND: canary mode needs a GitHub client");
+    } else if (!cfg.targetBranch.startsWith("canary/") && cfg.targetBranch !== "main") {
+      throw new Error(`BLIND: shadow target branch '${cfg.targetBranch}' must be main or canary/*`);
+    }
+  }
+
+  admit(c: Candidate): Result {
+    const bad = (code: string, route: string): Result => ({ ok: false, code, route, status: 400 });
+    if (!c.candidate_id || !c.producer_id || !c.verifier_id || !c.cert_sig) {
+      return bad("FC_INCOMPLETE_CANDIDATE", "Submit a verified candidate with its certificate");
+    }
+    for (const sha of [c.base_main_sha, c.tree_sha, c.commit_sha]) {
+      if (!SHA.test(sha)) return bad("FC_BAD_SHA", "Use 40-hex git object ids");
+    }
+    if (!Array.isArray(c.paths) || c.paths.length === 0) {
+      return bad("FC_NO_PATHS", "List the changed paths");
+    }
+    if (this.store.getCandidate(c.candidate_id)) {
+      return { ok: false, code: "FC_DUPLICATE_CANDIDATE", route: "Use a new candidate id", status: 409 };
+    }
+    this.store.putCandidate(c, "ADMITTED", "admitted");
+    return { ok: true, state: "ADMITTED", detail: "admitted", guarded: false };
+  }
+
+  async promote(candidateId: string, promoterId: string, seal?: Seal): Promise<Result> {
+    const row = this.store.getCandidate(candidateId);
+    if (!row) {
+      return { ok: false, code: "FC_CANDIDATE_NOT_FOUND", route: "Submit it via /admit", status: 404 };
+    }
+    if (row.state === "PROMOTED") {
+      return { ok: true, state: "PROMOTED", detail: row.detail, guarded: false };
+    }
+    const c = row.candidate;
+
+    let liveMain: string | null;
+    try {
+      liveMain = this.gh ? await this.gh.getRef(this.cfg.targetBranch) : this.store.getMain();
+    } catch (e) {
+      return { ok: false, code: "FC_BLIND_LIVE_MAIN", route: String(e).slice(0, 160), status: 503 };
+    }
+    if (!liveMain) {
+      return { ok: false, code: "FC_BLIND_LIVE_MAIN", route: "No live head observed", status: 503 };
+    }
+
+    const verdict = await decide({
+      candidate: c,
+      promoterId,
+      liveMain,
+      verifierKey: this.cfg.verifierKey,
+      founderPublicKeyPem: this.cfg.founderPublicKeyPem,
+      seal,
+      nonceBurned: (n) => this.store.nonceBurned(n),
+    });
+    if (!verdict.ok) {
+      this.store.setState(candidateId, "REFUSED", verdict.code);
+      return { ok: false, code: verdict.code, route: verdict.route, status: 409 };
+    }
+
+    // Exact-tree binding: the certificate names tree_sha; the commit we would publish must have it.
+    if (this.gh) {
+      let commit: { tree: string; parents: string[] };
+      try {
+        commit = await this.gh.getCommit(c.commit_sha);
+      } catch (e) {
+        return { ok: false, code: "FC_BLIND_COMMIT", route: String(e).slice(0, 160), status: 503 };
+      }
+      if (commit.tree !== c.tree_sha || commit.parents.length !== 1 || commit.parents[0] !== liveMain) {
+        this.store.setState(candidateId, "REFUSED", "FC_COMMIT_NOT_THE_CERTIFIED_TREE");
+        return {
+          ok: false,
+          code: "FC_COMMIT_NOT_THE_CERTIFIED_TREE",
+          route: "Publish the commit whose tree is the certified tree_sha, parented on live main",
+          status: 409,
+        };
+      }
+    }
+
+    if (this.cfg.mode === "shadow") {
+      this.store.setState(candidateId, "SHADOW_WOULD_PROMOTE", `would advance ${c.commit_sha}`);
+      return { ok: true, state: "SHADOW_WOULD_PROMOTE", detail: `would advance ${c.commit_sha}`, guarded: verdict.guarded };
+    }
+
+    // canary: spend the seal before the write, so a crash can waste a seal but never replay one.
+    if (verdict.guarded && seal) this.store.burnNonce(seal.nonce, candidateId);
+    const res = await (this.gh as Gh).advance(this.cfg.targetBranch, c.commit_sha);
+    if (!res.ok) {
+      const code = res.status === 422 ? "FC_CAS_REJECTED_422" : `FC_GITHUB_HTTP_${res.status}`;
+      this.store.setState(candidateId, "REFUSED", code);
+      return { ok: false, code, route: "Rebase onto the live head and re-verify", status: 409 };
+    }
+    this.store.setMain(c.commit_sha);
+    this.store.setState(candidateId, "PROMOTED", c.commit_sha);
+    return { ok: true, state: "PROMOTED", detail: c.commit_sha, guarded: verdict.guarded };
+  }
+
+  /** A push webhook for the target branch refreshes the cached head. Idempotent per delivery id. */
+  observePush(deliveryId: string, ref: string, after: string): "applied" | "duplicate" | "ignored" {
+    if (this.store.deliverySeen(deliveryId)) return "duplicate";
+    this.store.markDelivery(deliveryId);
+    if (ref !== `refs/heads/${this.cfg.targetBranch}` || !SHA.test(after)) return "ignored";
+    this.store.setMain(after);
+    return "applied";
+  }
+}
