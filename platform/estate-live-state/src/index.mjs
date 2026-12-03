@@ -5,6 +5,7 @@ import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
+import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
 import {
   b64uEncode,
   buildLogoutCookieHeaders,
@@ -406,6 +407,63 @@ export default {
       );
     }
 
+    // --- The founder's seal: one Face ID tap approves one exact change (idp#9141) ---------
+    if (pathname === "/seal" && request.method === "GET") {
+      return new Response(SEAL_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy":
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+    // The assertion IS the authority here: no token can mint a founder grant, and the founder's
+    // signature only verifies over the exact manifest it was made for.
+    const founderMint = async (body) => {
+      if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
+      const { credentials = [] } = await (
+        await stub.fetch(new Request("https://live-state/passkey/credentials"))
+      ).json();
+      const sealed = await verifyFounderSeal({
+        manifest: body?.manifest,
+        assertion: body?.founder_assertion,
+        credentials,
+        url,
+      });
+      if (!sealed.ok) return json({ error: sealed.error }, sealed.status);
+      await stub.fetch(
+        new Request("https://live-state/passkey/sign-count", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ credentialId: sealed.credentialId, signCount: sealed.signCount }),
+        }),
+      );
+      const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
+      const fwd = new Headers({ "content-type": "application/json" });
+      if (env.BATCH_GRANT_BROKER_TOKEN) fwd.set("authorization", `Bearer ${env.BATCH_GRANT_BROKER_TOKEN}`);
+      const { founder_assertion: _a, ...rest } = body;
+      return gStub.fetch(
+        new Request("https://batch-grants/grant/mint", {
+          method: "POST",
+          headers: fwd,
+          body: JSON.stringify({ ...rest, sealed_by: sealed.credentialId }),
+        }),
+      );
+    };
+    if (pathname === "/seal/approve" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      return founderMint(body || {});
+    }
+
     // --- Atomic Single-Use 1..5 PR Batch Approval Grants (#8068, #8336, D1) ---
     const bgm = pathname.match(/^\/auth\/passkey\/grant\/(mint|consume|revoke|status)$/);
     if (bgm) {
@@ -436,6 +494,17 @@ export default {
       if ((action === "mint" || action === "consume" || action === "revoke") && request.method === "POST") {
         const auth = await authorizeAny(request, [env.LIVE_STATE_INGEST_TOKEN, env.BATCH_GRANT_BROKER_TOKEN]);
         if (!auth.ok) return json({ error: auth.error }, auth.status);
+        if (action === "mint") {
+          // idp#9141: a CI token used to be enough to mint a "founder" grant. It now carries the
+          // founder's Face ID assertion over this exact manifest, or nothing is minted.
+          let body;
+          try {
+            body = await request.json();
+          } catch {
+            return json({ error: "body is not JSON" }, 400);
+          }
+          return founderMint(body || {});
+        }
         if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
         const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
         const fwdHeaders = new Headers({ "content-type": "application/json" });
