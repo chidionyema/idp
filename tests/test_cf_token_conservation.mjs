@@ -196,3 +196,95 @@ test("adversarial: bounded acquisition refuses invalid owner, missing policies, 
     /POLICIES_REQUIRED/,
   );
 });
+
+// --- idp#9114 review defects, each with its falsifier (claude-forge takeover of #9126) ---------
+
+const POLICIES = [{ effect: "allow", resources: { "com.cloudflare.api.account.a": "*" }, permission_groups: [{ id: "g" }] }];
+
+test("ownership: an expired token the estate did not mint is never deleted", async () => {
+  const mock = makeMockCloudflare({
+    initialTokens: [
+      { id: "foreign_000001", name: "founder laptop token", status: "expired", expires_on: "2026-01-01T00:00:00Z" },
+      { id: "managed_00001", name: "estate-live-state-release 47097131512", status: "expired", expires_on: "2026-12-03T11:00:00Z" },
+    ],
+  });
+  const rec = await reconcileTokens({ rootToken: "root-test", fetchImpl: mock.fetchImpl });
+  assert.deepEqual(rec.reclaimed_ids, ["managed_00001"]);
+  assert.ok(mock.store.has("foreign_000001"), "an unmanaged token must survive reconciliation");
+});
+
+test("atomic admission: two acquirers racing for the last ordinary slot never both keep a token", async () => {
+  // 39 standing tokens: the deploy ceiling is 40, so exactly one slot is free. Both acquirers pass
+  // the pre-check, both POST before either recounts (the interleaving a check-then-mint cannot see).
+  const initialTokens = Array.from({ length: 39 }, (_, i) => ({ id: `std_${String(i).padStart(7, "0")}`, name: `standing-${i}`, status: "active" }));
+  const mock = makeMockCloudflare({ initialTokens });
+  let posted = 0;
+  let release;
+  const bothPosted = new Promise((r) => { release = r; });
+  const gated = async (url, init = {}) => {
+    const res = await mock.fetchImpl(url, init);
+    if ((init.method || "GET").toUpperCase() === "POST") {
+      posted += 1;
+      if (posted === 2) release();
+      await bothPosted;
+    }
+    return res;
+  };
+  const run = (id) => acquireToken({ rootToken: "root-test", owner: "estate-live-state-release", runId: id, policies: POLICIES, fetchImpl: gated });
+  const results = await Promise.allSettled([run("race-a"), run("race-b")]);
+  const kept = results.filter((r) => r.status === "fulfilled").length;
+  assert.ok(kept <= 1, `at most one acquirer may keep the last slot, ${kept} kept`);
+  for (const r of results.filter((x) => x.status === "rejected")) assert.match(r.reason.message, /CAPACITY_RACE_LOST/);
+  assert.ok(mock.store.size <= 40, `store ${mock.store.size} must never end above the deploy ceiling`);
+});
+
+test("unknown outcome: a mint that times out after Cloudflare created the token is reconciled, not leaked", async () => {
+  const mock = makeMockCloudflare();
+  const lost = async (url, init = {}) => {
+    const res = await mock.fetchImpl(url, init);
+    if ((init.method || "GET").toUpperCase() === "POST") throw Object.assign(new Error("aborted"), { name: "TimeoutError" });
+    return res;
+  };
+  await assert.rejects(
+    () => acquireToken({ rootToken: "root-test", owner: "lightspeed-promoter-release", runId: "77", policies: POLICIES, fetchImpl: lost }),
+    /MINT_FAILED: NO_RESPONSE\(TimeoutError\); reconciled 1 orphan/,
+  );
+  assert.equal(mock.store.size, 0, "the token Cloudflare created must be gone");
+});
+
+test("unknown outcome: a 5xx after creation is reconciled the same way", async () => {
+  const mock = makeMockCloudflare();
+  const bad = async (url, init = {}) => {
+    const res = await mock.fetchImpl(url, init);
+    if ((init.method || "GET").toUpperCase() === "POST") return new Response("bad gateway", { status: 502 });
+    return res;
+  };
+  await assert.rejects(
+    () => acquireToken({ rootToken: "root-test", owner: "public-sites-edge", runId: "88", policies: POLICIES, fetchImpl: bad }),
+    /MINT_FAILED: HTTP_502; reconciled 1 orphan/,
+  );
+  assert.equal(mock.store.size, 0);
+});
+
+test("a refused list is never read as a confirmed deletion", async () => {
+  const mock = makeMockCloudflare({ initialTokens: [{ id: "tok_list_0001", name: "public-sites-edge 3", status: "active" }] });
+  const listRefused = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "GET" && new URL(url).pathname.endsWith("/user/tokens")) {
+      return new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: "Authentication error" }] }), { status: 403 });
+    }
+    return mock.fetchImpl(url, init);
+  };
+  await assert.rejects(
+    () => releaseToken({ rootToken: "root-test", tokenId: "tok_list_0001", fetchImpl: listRefused }),
+    /LIST_TOKENS_FAILED/,
+  );
+});
+
+test("every Cloudflare call carries a bounded timeout", async () => {
+  const mock = makeMockCloudflare();
+  const seen = [];
+  const watch = async (url, init = {}) => { seen.push(init.signal); return mock.fetchImpl(url, init); };
+  await reconcileTokens({ rootToken: "root-test", fetchImpl: watch });
+  assert.ok(seen.length > 0 && seen.every((s) => s instanceof AbortSignal), "every request must carry an AbortSignal");
+});

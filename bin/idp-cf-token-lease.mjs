@@ -19,6 +19,7 @@ export const DEFAULT_R_MAX = 50;
 export const DEFAULT_R_RESERVE = 10;
 export const MIN_TTL_SECONDS = 60;
 export const MAX_TTL_SECONDS = 7200;
+export const REQUEST_TIMEOUT_MS = 20_000;
 
 export const MANAGED_PREFIXES = Object.freeze([
   "estate-live-state-release ",
@@ -40,9 +41,11 @@ export function isManagedEphemeralName(name) {
 
 export function isReclaimableToken(token, nowMs = Date.now(), staleAfterMs = 3 * 3600 * 1000) {
   if (!token || typeof token !== "object" || !token.id) return false;
+  // Ownership first (idp#9114 review): an expired token that the estate did not mint -- a
+  // person's own token, another tool's -- is not ours to delete, expired or not.
+  if (!isManagedEphemeralName(token.name)) return false;
   const status = String(token.status || "").toLowerCase();
   if (status === "expired") return true;
-  if (!isManagedEphemeralName(token.name)) return false;
   if (status === "disabled") return true;
   const expiresMs = token.expires_on ? Date.parse(token.expires_on) : NaN;
   if (Number.isFinite(expiresMs) && expiresMs <= nowMs) return true;
@@ -84,10 +87,12 @@ async function cfRequest({ apiBase = DEFAULT_API_BASE, rootToken, method, path, 
     authorization: `Bearer ${rootToken}`,
     "content-type": "application/json",
   };
+  // Bounded: no Cloudflare call may hold a step past the estate's 100 s ceiling.
   const res = await fetchImpl(`${apiBase.replace(/\/+$/, "")}${path}`, {
     method,
     headers,
     body: body === null ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   let parsed = null;
   try {
@@ -106,7 +111,7 @@ export async function listAllUserTokens({ apiBase = DEFAULT_API_BASE, rootToken,
       apiBase,
       rootToken,
       method: "GET",
-      path: `/user/tokens?per_page=100&page=${page}`,
+      path: `/user/tokens?per_page=50&page=${page}`,
       fetchImpl,
     });
     if (!res.ok || !res.body || res.body.success !== true || !Array.isArray(res.body.result)) {
@@ -213,6 +218,18 @@ export async function reconcileTokens({
   };
 }
 
+/** Release every token carrying exactly this managed name; returns how many were released. */
+export async function releaseByName({ apiBase = DEFAULT_API_BASE, rootToken, name, fetchImpl = fetch }) {
+  if (!isManagedEphemeralName(name)) throw new Error("UNMANAGED_NAME");
+  const tokens = await listAllUserTokens({ apiBase, rootToken, fetchImpl });
+  let n = 0;
+  for (const t of tokens.filter((x) => x && x.name === name)) {
+    await releaseToken({ apiBase, rootToken, tokenId: t.id, fetchImpl });
+    n += 1;
+  }
+  return n;
+}
+
 export async function acquireToken({
   apiBase = DEFAULT_API_BASE,
   rootToken,
@@ -255,17 +272,45 @@ export async function acquireToken({
   const expiresOn = new Date(nowMs + ttlSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
   const tokenName = `${owner} ${runId}`;
   const managedName = isManagedEphemeralName(tokenName) ? tokenName : `estate-cf-lease ${owner} ${runId}`;
-  const created = await cfRequest({
-    apiBase,
-    rootToken,
-    method: "POST",
-    path: "/user/tokens",
-    body: { name: managedName, expires_on: expiresOn, policies },
-    fetchImpl,
-  });
+  // An outcome we cannot read is charged, not forgotten: a timeout or a 5xx after Cloudflare
+  // created the token would otherwise leak a slot. The name is unique per owner and run, so the
+  // provider's own list finds it, and it is released before this fails.
+  let created;
+  try {
+    created = await cfRequest({
+      apiBase,
+      rootToken,
+      method: "POST",
+      path: "/user/tokens",
+      body: { name: managedName, expires_on: expiresOn, policies },
+      fetchImpl,
+    });
+  } catch (err) {
+    created = { status: 0, ok: false, body: null, error: err };
+  }
   if (!created.ok || !created.body || created.body.success !== true || !created.body.result?.id || !created.body.result?.value) {
-    const detail = created.body?.errors ? JSON.stringify(created.body.errors) : `HTTP_${created.status}`;
-    throw new Error(`MINT_FAILED: ${detail}`);
+    const orphans = await releaseByName({ apiBase, rootToken, name: managedName, fetchImpl });
+    const detail = created.body?.errors
+      ? JSON.stringify(created.body.errors)
+      : created.error
+        ? `NO_RESPONSE(${created.error.name})`
+        : `HTTP_${created.status}`;
+    throw new Error(`MINT_FAILED: ${detail}; reconciled ${orphans} orphan(s) named "${managedName}"`);
+  }
+
+  // Admission is decided AFTER the mint, on the provider's own count (idp#9114 review: a check
+  // followed by a mint is not atomic). Claim: no two acquirers can both keep a token past the
+  // ceiling. Each one counts after its own mint. If B mints before A counts, A sees both and
+  // releases; if B mints after A counts, B sees A's token and releases. Concurrent acquirers may
+  // all release (fail closed, retry later); they can never all keep. Recovery is exempt from the
+  // deploy ceiling but not from rMax.
+  const after = await listAllUserTokens({ apiBase, rootToken, fetchImpl });
+  const admit = checkCapacity({ currentCount: after.length - 1, role, rMax, rReserve });
+  if (!admit.allowed) {
+    await releaseToken({ apiBase, rootToken, tokenId: created.body.result.id, fetchImpl });
+    throw new Error(
+      `CAPACITY_RACE_LOST(role=${role}, count_after_mint=${after.length}, ceiling=${admit.effective_ceiling}): minted token released and confirmed absent`,
+    );
   }
 
   const lease = {
