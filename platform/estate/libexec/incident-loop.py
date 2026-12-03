@@ -1107,11 +1107,13 @@ def dispatch_incident(
 ) -> tuple[str, str]:
     """Take one incident and put it in front of something that can fix it."""
     if os.environ.get("ESTATE_INCIDENT_DISPATCH", "1") == "0":
-        set_field(
-            conn,
-            row["id"],
-            event="dispatch-disabled-refused: ESTATE_INCIDENT_DISPATCH=0 (#7379)",
-        )
+        row_id = row["id"] if "id" in row.keys() else ""
+        if conn is not None and row_id:
+            set_field(
+                conn,
+                row_id,
+                event="dispatch-disabled-refused: ESTATE_INCIDENT_DISPATCH=0 (#7379)",
+            )
         raise LoopError(
             "DISPATCH_DISABLED_REFUSED: ESTATE_INCIDENT_DISPATCH=0 disables corrective "
             "dispatch and converts the feedback controller into an error-reporting system (idp#7379)"
