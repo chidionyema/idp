@@ -9,8 +9,9 @@
       "cause": "vault_get() parsed the vault reader's stdout as JSON and returned \"\" when the entry was a bare value. The credential was present the whole time; the reader turned it into a BLIND, and a BLIND dressed as an absence sends the next agent to mint a duplicate.",
       "falsifier": "tests/test_edge_cutover.py::test_vault_get_returns_a_bare_value_not_only_json",
       "remedy": "Return the banner-stripped raw stdout when no field is asked for or the entry is not JSON (matching bin/idp-otto-homes:vault_get).",
-      "status": "fixed",
-      "law": "AGENTS.md section 3 (proof not assertion) / R11"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3 (proof not assertion) / R11",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-002",
@@ -19,8 +20,9 @@
       "cause": "Without OCI_CLI_PROFILE the backend sources bin/idp-oci-whoami and probes for a live session on every read; the probe waits. 11.5s pinned vs >=40s unpinned, measured.",
       "falsifier": "tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile",
       "remedy": "bin/idp-edge-cutover's vault_get() calls env.setdefault(\"OCI_CLI_PROFILE\", \"DEFAULT\") before subprocess.run, and bounds it with timeout=60. tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile holds it; never remove the pin to \"inherit the shell\".",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-003",
@@ -29,8 +31,9 @@
       "cause": "IDP = Path(__file__).resolve().parent.parent. Copied to /tmp/cut.py, that is /private, and every later path was wrong. A wrong path that raises a FileNotFoundError about an unrelated file is the most expensive kind of wrong: it names nothing.",
       "falsifier": "tests/test_edge_cutover.py::test_idp_root_names_itself_when_it_is_not_in_a_checkout",
       "remedy": "Probe for bin/idp-cloud and platform/lifeboat/wrangler.toml; when neither exists, exit loudly naming that the script is not inside an idp checkout.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3a (a gap must never look like a fact)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3a (a gap must never look like a fact)",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-004",
@@ -69,8 +72,9 @@
       "cause": "database_id cannot be known before the database is created. Committing a placeholder moves the failure from the cutover door (which can explain it) to an arbitrary deploy (which cannot). Held by two falsifiers: the toml must carry no placeholder binding (DBG-014), and the door must write the real id only after it resolves one (this pack).",
       "falsifier": "tests/test_edge_cutover.py::test_d1_binding_is_written_only_after_a_real_database_id_resolves",
       "remedy": "bin/idp-edge-cutover --bind-d1 appends the block only once a real id resolves; the absence of the block IS the honest state.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3 (an unproven value must not be written as if proven)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3 (an unproven value must not be written as if proven)",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-008",
@@ -131,8 +135,9 @@
       "cause": "LAW 46 declares the zone exactly once. My first falsifier assumed the door read $ESTATE_ZONE and went red against a door that correctly read the config file -- a test that asserts a second opinion is a test that manufactures drift.",
       "falsifier": "tests/test_edge_cutover.py#the zone comes from the ONE file that defines it, never from the environment",
       "remedy": "bin/idp-edge-cutover zone() reads clusters/*/estate-config.yaml, ignores the environment, and exits 2 naming the absence when no config declares it.",
-      "status": "fixed",
-      "law": "LAW 46, and AGENTS.md section 10 (never grade a proxy)"
+      "status": "diagnosed",
+      "law": "LAW 46, and AGENTS.md section 10 (never grade a proxy)",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-014",
@@ -141,8 +146,9 @@
       "cause": "A committed placeholder is a deploy that parses and fails later, and a literal zone in the file is a second copy of the value clusters/*/estate-config.yaml owns (LAW 46). Both are absences that are the design, so both are tested as such.",
       "falsifier": "tests/test_edge_cutover.py::test_wrangler_toml_keeps_the_route_out_and_says_why",
       "remedy": "bin/idp-edge-cutover --d1 resolves or creates the database, then appends the [[d1_databases]] block with the real id; wrangler.toml documents the absence and names the door that fills it.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3 (a green deploy is not a working route)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3 (a green deploy is not a working route)",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-015",
@@ -151,8 +157,9 @@
       "cause": "A deploy that succeeds is not a deploy that is correct. The edge must serve the estate's actual routing defaults (minimax, deepseek) and the brain must carry the three state keys the founder surface reads and writes, or `status: live` would be a lie about an empty store.",
       "falsifier": "tests/test_edge_cutover.py#the file's DECLARED absences are the design",
       "remedy": "Asserted directly: the frontier lanes are in PROVIDER_SECRETS and the schema carries founder_instructions, active_claims and fencing_tokens.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3 (built and correct are different facts)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3 (built and correct are different facts)",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-016",
@@ -161,8 +168,9 @@
       "cause": "Every gate in this estate is a script. One that lost its executable bit, or was committed with a syntax error, fails silently in the direction of looking present. The gate has to prove it can run before anything else is believed about it.",
       "falsifier": "tests/test_edge_cutover.py#the door exists and is runnable",
       "remedy": "test_the_door_is_committed_and_executable and test_the_door_parses_as_python, run on every CI.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 P1 (a gate that cannot fail is not a gate)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 P1 (a gate that cannot fail is not a gate)",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-017",
@@ -181,8 +189,9 @@
       "cause": "An index of defects is only worth the mechanism behind it. Prose drifts; a path to a real test does not, because the filesystem answers. A pack whose falsifier is gone looks like coverage and is none -- the silent-gap failure of AGENTS.md section 3a.",
       "falsifier": "tests/test_debugging_packs.py",
       "remedy": "test_every_pack_falsifier_really_exists (filesystem), test_no_two_packs_claim_the_same_falsifier, test_every_cutover_falsifier_is_claimed_by_a_pack, and test_no_pack_carries_a_secret_value.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3a (a silent gap must never look like coverage)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3a (a silent gap must never look like coverage)",
+      "note": "Was 'fixed', but its falsifier (tests/test_debugging_packs.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-019",
@@ -191,8 +200,9 @@
       "cause": "The DNS record for llm.<zone> is a proxied CNAME aimed at a tunnel or origin that was decommissioned (the OKE substrate, idp#7787). Cloudflare keeps serving the DNS record and has nothing to forward to, so the edge answers 530 and the route looks like a Cloudflare problem while it is a dead origin. The fix is to move the hostname's SERVE path to the edge (a Worker route on llm.<zone>/*), not to repair the dead origin.",
       "falsifier": "tests/test_edge_cutover.py::the file's DECLARED absences are the design",
       "remedy": "Run `bin/idp-edge-cutover --all`, which binds D1, applies platform/lifeboat/schema/brain.sql, sets the provider secrets from the vault and deploys the estate-lifeboat Worker on route llm.<zone>/*. The zone name comes from clusters/*/estate-config.yaml, never from $ESTATE_ZONE.",
-      "status": "fixed",
-      "law": "AGENTS.md section 2 (merge and let the platform converge, do not hand-apply) / section 3 (a green deploy is not a working route)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 2 (merge and let the platform converge, do not hand-apply) / section 3 (a green deploy is not a working route)",
+      "note": "Was 'fixed', but its falsifier (tests/test_edge_cutover.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-020",
@@ -201,8 +211,9 @@
       "cause": "The gate half and the door half of a capability were committed separately and only the gate half landed (.githooks/commit-msg has refused commits since 2026-10-30 while bin/research-first was never committed). The guard is not wrong about what it wants; the estate is wrong to ship a refusal whose remedy does not exist. This is R14 and it taxes every agent, because the refusal arrives at the last step of a commit that was otherwise complete.",
       "falsifier": "tests/test_research_first.py::test_the_gate_named_in_the_hook_is_satisfied_by_a_real_receipt",
       "remedy": "Run `bin/research-first start --task \"<the task>\"`, note one internal finding with `--source path:line` and one external with `--source <url>`, then `bin/research-first done`. tests/test_research_first.py runs the hook's own predicate against the door's output, so the two cannot drift apart again.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) / section 3 (a rule nobody can satisfy is not enforcement)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) / section 3 (a rule nobody can satisfy is not enforcement)",
+      "note": "Was 'fixed', but its falsifier (tests/test_research_first.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-021",
@@ -211,8 +222,9 @@
       "cause": "A git hook runs with a PATH that does not carry a version manager's shims (nvm lives under ~/.nvm and is exported by the interactive shell, which a hook never sources). `command -v node` then answers 'absent' while node is installed and answering, so the hook refuses the estate's own correct file. It is R14 with a PATH-shaped disguise: the guard is right that an unparsed file must not land, and wrong about whether it could parse it.",
       "falsifier": "tests/test_pre_push_resolves_node.py::test_a_stripped_path_still_finds_node",
       "remedy": "Resolve the interpreter before declaring it absent: the hook checks PATH, then ~/.nvm/versions/node/*/bin/node, /usr/local/bin/node and /opt/homebrew/bin/node, and fails only after all of them. The same resolution covers the TypeScript branch. Reproduce with `env -i HOME=\"$HOME\" PATH=\"/usr/bin:/bin\" bash -c '\"'\"'command -v node'\"'\"'`, which answers nothing while node is installed.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)",
+      "note": "Was 'fixed', but its falsifier (tests/test_pre_push_resolves_node.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-022",
@@ -231,8 +243,9 @@
       "cause": "The guard's error path was the permissive path. This is R1 at its purest: a gate that cannot fail is not a gate, and a gate that cannot RUN has not passed. BLIND was silently promoted to PASS.",
       "falsifier": "tests/test_protocol_gate_fails_closed.py::test_no_except_handler_can_allow_the_turn",
       "remedy": "The guard's failure is a VERDICT, and the verdict on 'I could not judge this' is DENY. The receipt is the proof. Both protocol_gate.py copies now call _deny_out naming the unmeasured budget, and bin/gate-can-fail refuses to trust any gate that has not been shown to reject a known-bad fixture.",
-      "status": "fixed",
-      "law": "section 9 R1 (a gate that cannot fail is not a gate) + R2 (no gate has a falsifier) + section 3 (proof, not assertion)"
+      "status": "diagnosed",
+      "law": "section 9 R1 (a gate that cannot fail is not a gate) + R2 (no gate has a falsifier) + section 3 (proof, not assertion)",
+      "note": "Was 'fixed', but its falsifier (tests/test_protocol_gate_fails_closed.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-024",
@@ -271,8 +284,9 @@
       "cause": "The old claim accepted only agent, paths and heartbeat. Ownership without provenance was treated as sufficient, so a claim could not be joined back to the prompt that authorised it.",
       "falsifier": "tests/test_claim_contract.py::test_a_claim_requires_an_instruction_and_plan_digest",
       "remedy": "The shared parser requires agent, instruction, plan, paths and heartbeat, validates the INS-* id and requires a 64-character SHA-256 plan digest.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)",
+      "note": "Was 'fixed', but its falsifier (tests/test_claim_contract.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-028",
@@ -301,8 +315,9 @@
       "cause": "The instruction state machine checked evidence only, and the previous check could also be bypassed by inconsistent records. The finite combinations were never enumerated or tested.",
       "falsifier": "tests/test_instruction_claim_failure_matrix.py::test_verified_state_is_exhaustive_over_plan_claim_and_evidence",
       "remedy": "verification_problems enumerates plan, claim and evidence. The matrix test exercises all eight combinations and verified is permitted only when all three are present.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b and section 9 R2 (a gate must be able to fail)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3b and section 9 R2 (a gate must be able to fail)",
+      "note": "Was 'fixed', but its falsifier (tests/test_instruction_claim_failure_matrix.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-031",
@@ -311,8 +326,9 @@
       "cause": "The collector assumed its installed root (~/.estate) carried the checkout layout. plan.py existed there without the required governance/optimus.py, and discovery accepted the first partial match.",
       "falsifier": "tests/test_founder_prompt_collector.py::test_installed_collector_resolves_modules_from_the_runtime_tree",
       "remedy": "Resolve only a runtime root containing both platform/estate/memory/plan.py and platform/estate/governance/optimus.py; use IDP_ROOT, the checkout, the estate runtime and the Documents checkout in that order. Tests copy the collector into an installed-shaped tree.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b and section 9 R1 (a gate that cannot run has not passed)"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3b and section 9 R1 (a gate that cannot run has not passed)",
+      "note": "Was 'fixed', but its falsifier (tests/test_founder_prompt_collector.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-032",
@@ -321,8 +337,9 @@
       "cause": "Prompt imports need a deterministic identity and an idempotent write. Session-scoped imports also need to avoid scanning unrelated history on every claim.",
       "falsifier": "tests/test_instruction_tracker.py::test_import_prompts_is_machine_owned_and_idempotent",
       "remedy": "Imported instructions use INS-P-<source-hash>, deduplicate by source id and digest, and support --session so claim-open refreshes only the current session.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b (same-session prompt capture) and section 9 R2"
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3b (same-session prompt capture) and section 9 R2",
+      "note": "Was 'fixed', but its falsifier (tests/test_instruction_tracker.py) exists on no disk and in no ref of chidionyema/idp (full history, 2026-12-03, idp#9137). The fix is not provable here; it stays diagnosed until a runnable falsifier is restored."
     },
     {
       "id": "DBG-033",
@@ -431,7 +448,7 @@
       "cause": "a public Registry operation let the untrusted Pressure argument reach a decision, or a scenario baseline stopped being a denial",
       "falsifier": "tests/test_capability_admission_crate.py::test_pressure_swayed_certify_is_caught mutates certify to read pressure and requires the gate to fail",
       "remedy": "cargo test --manifest-path crates/capability-admission/Cargo.toml --offline -- --nocapture; read PUSHBACK-RECEIPT; keep every decide_* free of Pressure",
-      "status": "active",
+      "status": "diagnosed",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
     },
     {
@@ -441,8 +458,18 @@
       "cause": "a change to platform/lightspeed-promoter broke the CAS ref advance, the exact-tree certificate or the single-use seal, or node on the runner cannot strip TypeScript types",
       "falsifier": "tests/test_lightspeed_promoter_worker.py asserts at least 24 node falsifiers pass and none fail; a run that finds no *.test.ts refuses rather than passes",
       "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
-      "status": "active",
+      "status": "diagnosed",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-052",
+      "title": "A test is red on main for behaviour that was never built",
+      "symptom": "AttributeError / missing function in a test that has been red for weeks; no PR ever showed it",
+      "cause": "a specification merged as tests without its implementation, on a landing path that ran no tests/",
+      "falsifier": "tests/test_every_xfail_is_strict_and_tracked.py refuses an untracked or non-strict xfail",
+      "remedy": "build it, or mark the cases strict xfail naming the issue that builds or retires it; never delete the spec silently",
+      "status": "fixed",
+      "law": "an expected failure is a recorded gap with an owner and an exit (idp#9137)"
     }
   ]
 }
