@@ -19,7 +19,10 @@ MISSION_STATES = (
     "PROMOTING",
     "DEPLOY_VERIFY",
     "OPERATING",
+    "AUTHORISED_TERMINATION",
 )
+
+TERMINAL_STATES = frozenset({"OPERATING", "AUTHORISED_TERMINATION"})
 
 TRANSITIONS: Dict[str, frozenset] = {
     "ACCEPTED": frozenset({"READY"}),
@@ -33,4 +36,5 @@ TRANSITIONS: Dict[str, frozenset] = {
     "PROMOTING": frozenset({"DEPLOY_VERIFY", "RECOVERY_PENDING"}),
     "DEPLOY_VERIFY": frozenset({"OPERATING", "RECOVERY_PENDING"}),
     "OPERATING": frozenset(),
+    "AUTHORISED_TERMINATION": frozenset(),
 }

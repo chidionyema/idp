@@ -6,6 +6,7 @@ members = [
     "crates/meridian-greenlane",
     "crates/meridian-cli",
     "crates/meridian-outbox-ingest",
+    "crates/meridian-control",
 ]
 resolver = "2"
 

@@ -3,6 +3,13 @@ import { EstateLiveStateDO } from "./live-state-do.mjs";
 import { AgentSessionDO } from "./agent-session-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
+import {
+  deriveEstateStateFromSnapshot,
+  identifyLinearDynamics,
+  reconcileObservation,
+  simulateMpcHorizon,
+  superviseEstate,
+} from "./control-theory.mjs";
 
 export { EstateLiveStateDO, AgentSessionDO };
 
@@ -270,6 +277,59 @@ export default {
     if (pathname === "/registry" && request.method === "GET") {
       return new Response(REGISTRY_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
+
+    // --- Whole-Estate Control Theory Endpoints (#8847, #8415, #8184) ---------
+    if (pathname === "/control/state" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
+      const estimatedState = deriveEstateStateFromSnapshot(snap);
+      const decision = superviseEstate(estimatedState);
+      const digestBuf = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify({ seq: snap.seq, decision })),
+      );
+      const receipt_sha256 = [...new Uint8Array(digestBuf)]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      return json(
+        {
+          seq: snap.seq,
+          as_of: snap.as_of,
+          estimated_state: estimatedState,
+          decision,
+          receipt_sha256,
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/control/evaluate" && request.method === "POST") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const mode = String(body?.mode || "supervise");
+      let result;
+      if (mode === "supervise") {
+        result = superviseEstate(body?.state, body?.config);
+      } else if (mode === "mpc") {
+        result = simulateMpcHorizon(body || {});
+      } else if (mode === "reconcile") {
+        result = reconcileObservation(body || {});
+      } else if (mode === "sysid") {
+        result = identifyLinearDynamics(body?.samples);
+      } else {
+        return json({ error: `unknown control mode: ${mode}` }, 422);
+      }
+      return json({ mode, result }, 200, { "cache-control": "no-store" });
+    }
+
     return json({ error: "not found" }, 404);
   },
 };
