@@ -451,7 +451,7 @@
       "cause": "the gate's input read failed and was swallowed (2>/dev/null || true), so it judged an empty list",
       "falsifier": "tests/test_guarded_paths_sees_the_diff.py: an unsigned change to a guarded path must be refused",
       "remedy": "make the read fail closed (BLIND refuses), then prove the gate refuses a real violating change",
-      "status": "active",
+      "status": "fixed",
       "law": "a gate that cannot read its input refuses; it never reads 'nothing changed' (idp#9136)"
     }
   ]
