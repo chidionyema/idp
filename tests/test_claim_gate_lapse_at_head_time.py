@@ -156,6 +156,57 @@ def test_a_live_claim_still_passes():
     assert out == [], out
 
 
+def test_github_test_merge_commit_does_not_lapse_live_claim():
+    g = _gate()
+    authored = NOW - timedelta(minutes=23)
+    with _repo(authored, MSG) as (base, head):
+        env = dict(
+            os.environ,
+            GIT_CONFIG_GLOBAL="/dev/null",
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="github-actions",
+            GIT_AUTHOR_EMAIL="bot@example.test",
+            GIT_COMMITTER_NAME="github-actions",
+            GIT_COMMITTER_EMAIL="bot@example.test",
+            GIT_AUTHOR_DATE=NOW.isoformat(),
+            GIT_COMMITTER_DATE=NOW.isoformat(),
+        )
+        # Advance main and create a later merge commit (GitHub test-merge / update-branch)
+        subprocess.run(
+            ["git", "checkout", "-q", "-b", "other", base], check=True, env=env
+        )
+        Path("OTHER").write_text("main moved\n")
+        subprocess.run(["git", "add", "OTHER"], check=True, env=env)
+        subprocess.run(["git", "commit", "-q", "-m", "main moved"], check=True, env=env)
+        new_base = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip()
+        subprocess.run(["git", "checkout", "-q", head], check=True, env=env)
+        subprocess.run(
+            ["git", "merge", "-q", "--no-ff", new_base, "-m", "Merge branch 'main'"],
+            check=True,
+            env=env,
+        )
+        merged_head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip()
+        got = g.authored_at(merged_head, base=new_base)
+        assert got == authored, (got, authored)
+
+
+def test_shared_epic_ship_contract_prefers_claiming_agents_contract():
+    g = _gate()
+    texts = [
+        "",
+        f"{_claim(agent='idp-60')}\n\n{CONTRACT}",
+        "CLAIM agent=other-agent paths=docs/x heartbeat=2026-11-27T08:39:00Z\n\n"
+        "SHIP-CONTRACT\naccept: invalid-unrelated-contract\n",
+    ]
+    picked = g.ship_contract(texts, agent="idp-60")
+    assert picked is not None
+    assert "voice.example.test" in picked["accept"]
+
+
 if __name__ == "__main__":
     import sys
 
