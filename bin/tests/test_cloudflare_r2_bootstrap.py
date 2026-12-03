@@ -59,9 +59,24 @@ class R2BootstrapTests(unittest.TestCase):
         scenarios = [
             ("exists", 0, 1, "PASS"),
             ("missing", 0, 2, "PASS"),
-            ("forbidden", 0, 1, "WARN r2 bucket GET refused by Cloudflare (code 10000)"),
-            ("entitlement", 0, 1, "WARN r2 bucket GET refused by Cloudflare (code 10042)"),
-            ("create-denied", 0, 2, "WARN r2 bucket prospector-meridianlabs neither exists"),
+            (
+                "forbidden",
+                0,
+                1,
+                "WARN r2 bucket GET refused by Cloudflare (code 10000)",
+            ),
+            (
+                "entitlement",
+                0,
+                1,
+                "WARN r2 bucket GET refused by Cloudflare (code 10042)",
+            ),
+            (
+                "create-denied",
+                0,
+                2,
+                "WARN r2 bucket prospector-meridianlabs neither exists",
+            ),
         ]
         with tempfile.TemporaryDirectory() as directory:
             for scenario, rc, count, marker in scenarios:
