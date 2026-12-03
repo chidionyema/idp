@@ -13,7 +13,7 @@ import type { Candidate } from "./core.ts";
 import { hmacHex, safeEqual } from "./core.ts";
 import { Engine, type State, type Store } from "./engine.ts";
 import { handleEdgeDoor } from "./edge-doors.ts";
-import { githubClient } from "./github.ts";
+import { githubAppClient, githubClient } from "./github.ts";
 import {
   type BatchRecord,
   emitWakes,
@@ -35,7 +35,15 @@ interface Env {
   ADMIT_TOKEN: string;
   PROMOTE_TOKEN: string;
   GITHUB_TOKEN?: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
   UPSTREAM_MEMORY_URL?: string;
+}
+
+function githubAuthMode(env: Env): "token" | "app" | "none" {
+  if (env.GITHUB_TOKEN) return "token";
+  if (env.GITHUB_APP_ID && env.GITHUB_APP_PRIVATE_KEY) return "app";
+  return "none";
 }
 
 const json = (status: number, body: unknown): Response =>
@@ -61,6 +69,7 @@ export default {
         mode: env.MODE,
         target_branch: env.TARGET_BRANCH,
         commit_sha: env.COMMIT_SHA,
+        github_auth: githubAuthMode(env),
       });
     }
     if (req.method === "GET" && url.pathname === "/wake/metrics") {
@@ -153,7 +162,11 @@ export class PromoterDO {
   private readonly engine: Engine;
   private readonly store: SqlStore;
   constructor(state: DoState, env: Env) {
-    const gh = env.GITHUB_TOKEN ? githubClient({ repo: env.REPO, token: env.GITHUB_TOKEN }) : null;
+    const gh = env.GITHUB_TOKEN
+      ? githubClient({ repo: env.REPO, token: env.GITHUB_TOKEN })
+      : env.GITHUB_APP_ID && env.GITHUB_APP_PRIVATE_KEY
+        ? githubAppClient({ repo: env.REPO, appId: env.GITHUB_APP_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY })
+        : null;
     this.store = new SqlStore(state);
     this.engine = new Engine(
       { mode: env.MODE, targetBranch: env.TARGET_BRANCH, verifierKey: env.VERIFIER_KEY, founderPublicKeyPem: env.FOUNDER_PUBLIC_KEY_PEM },
