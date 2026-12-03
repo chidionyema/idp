@@ -1043,6 +1043,17 @@
       "compensating_action": "a grant is minted only with the founder's Face ID assertion over SHA-256 of the exact canonical manifest, verified against the enrolled credential; /seal shows the change and signs it from one Telegram tap",
       "falsifier": "node bin/idp-founder-seal-link.mjs --optimus prints 1 on the previous worker, 0 now; platform/estate-live-state/test/seal-founder.test.mjs (6 of 7 fail on the previous worker)",
       "owner": "claude-forge"
+    },
+    {
+      "class": "founder-action-without-a-sender",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button"
+      ],
+      "gap": "a one-tap founder action was built without the machine step that delivers it to the founder",
+      "compensating_action": ".github/workflows/founder-faceid.yml sends either button on one dispatch; tests/test_founder_faceid_workflow.py holds the scripts and the no-print rule",
+      "falsifier": "tests/test_founder_faceid_workflow.py",
+      "owner": "claude-forge"
     }
   ]
 }
