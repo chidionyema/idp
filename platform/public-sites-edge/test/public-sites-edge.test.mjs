@@ -285,4 +285,10 @@ test("staged and active public-sites-edge + mumchimp-deploy workflows wire LIVE_
   assert.match(yml, /MUMCHIMP_SHOP_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_SHOP_ORIGIN\s*\}\}/);
   assert.match(yml, /MUMCHIMP_API_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_API_ORIGIN\s*\}\}/);
   assert.match(activeMch, /name:\s*mumchimp-deploy/);
+  assert.match(yml, /bin\/idp-cf-token-lease\.mjs acquire \\\n\s+--owner public-sites-edge/);
+  assert.match(yml, /trap 'CLOUDFLARE_ROOT_TOKEN="\$ROOT" node bin\/idp-cf-token-lease\.mjs release --id "\$probe_id"/);
+  assert.doesNotMatch(yml, /-X POST -d "\$body" "\$API\/user\/tokens"/);
+  assert.doesNotMatch(yml, /-X DELETE "\$API\/user\/tokens/);
+  assert.match(yml, /bin\/idp-cf-token-lease\.mjs release --id/);
+  assert.doesNotMatch(yml, /WARN\s+cloudflare\s+token delete/);
 });
