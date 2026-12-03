@@ -443,6 +443,16 @@
       "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
       "status": "active",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-045",
+      "title": "Cloudflare refuses a mint with 12144: no more than 50 tokens",
+      "symptom": "a release fails at its mint step with {\"code\":12144,\"message\":\"Quota limit exceeded. You can create no more than 50 tokens\"}",
+      "cause": "estate-minted tokens were not deleted; expired tokens still occupy the cap",
+      "falsifier": "python3 tests/test_cf_token_lease_node.py --optimus reads 0",
+      "remedy": "CLOUDFLARE_ROOT_TOKEN=<root> node bin/idp-cf-token-lease.mjs reconcile --role deploy (deletes only estate-owned expired or abandoned tokens, verified), then rerun the release",
+      "status": "active",
+      "law": "every acquisition carries its own reclamation obligation, and the obligation outlives the runner that made it (idp#9114)"
     }
   ]
 }
