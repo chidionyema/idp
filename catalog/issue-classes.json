@@ -1045,6 +1045,17 @@
       "owner": "claude-forge"
     },
     {
+      "class": "founder-action-without-a-sender",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button"
+      ],
+      "gap": "a one-tap founder action was built without the machine step that delivers it to the founder",
+      "compensating_action": ".github/workflows/founder-faceid.yml sends either button on one dispatch; tests/test_founder_faceid_workflow.py holds the scripts and the no-print rule",
+      "falsifier": "tests/test_founder_faceid_workflow.py",
+      "owner": "claude-forge"
+    },
+    {
       "class": "retired-component-tests-left-wired",
       "first_seen": "2026-12-03",
       "instances": [
