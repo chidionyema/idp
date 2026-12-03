@@ -513,6 +513,16 @@
       "remedy": "restore it, or record it in catalog/capability-retirements.json (retired / consolidated into a live successor / lost as an owned recovery obligation)",
       "status": "fixed",
       "law": "no capability disappears because an implementation changed; function is conserved (founder recovery boundary, 2026-12-03)"
+    },
+    {
+      "id": "DBG-057",
+      "title": "A manifest mutation is refused WORLD_MODEL_UNKNOWN or WORLD_MODEL_REFUSED",
+      "symptom": "verify_mutation answers violation_code WORLD_MODEL_UNKNOWN (or UNSAFE), or admit_mutation answers WORLD_MODEL_REFUSED / WORLD_MODEL_UNGRADED",
+      "cause": "the executor door grades every manifest mutation with the six MUM-288 graders (idp#9153); a grader that could not run is UNKNOWN (ESTATE_MCP_SIMULATE_GRADERS unset, a grader program or its feed absent), one that refuses is UNSAFE, and admit refuses a grading older than ESTATE_MCP_PROPOSAL_TTL_S or computed against a different cluster_state_hash",
+      "falsifier": "tests/test_world_model_in_the_one_door.py",
+      "remedy": "read world_model.grader_results in the verdict for the grader that did not answer SAFE and fix that input; at admit, pass world_model.computed_against.cluster_state_hash from the verify verdict, and re-verify a grading that expired",
+      "status": "fixed",
+      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
     }
   ]
 }
