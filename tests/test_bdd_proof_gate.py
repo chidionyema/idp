@@ -736,3 +736,63 @@ def test_json_mode_still_refuses_a_zero_pass_node_summary() -> None:
         ),
     )
     assert rc == 1, err
+
+
+def test_json_mode_accepts_a_cargo_test_summary() -> None:
+    """cargo test is a runner; its own `test result: ok. N passed; 0 failed` line is counts.
+
+    Measured 2026-12-03 on pure-Rust PR #9026 (meridian-legion): the gate spoke pytest,
+    cucumber, jest, go, and node --test, so a green `cargo test` run was refused as
+    "no passing BDD run" -- a guard refusing correct work (AGENTS.md 9 R14).
+    """
+    rc, out, err = run_gate(
+        [],
+        clean_env(),
+        stdin=json.dumps(
+            {
+                "title": "t",
+                "headRefOid": HEAD,
+                "body": proof_body(
+                    HEAD,
+                    evidence="test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+                ),
+            }
+        ),
+    )
+    assert rc == 0, f"rc={rc} out={out} err={err}"
+
+
+def test_json_mode_still_refuses_a_zero_pass_cargo_summary() -> None:
+    rc, _out, err = run_gate(
+        [],
+        clean_env(),
+        stdin=json.dumps(
+            {
+                "title": "t",
+                "headRefOid": HEAD,
+                "body": proof_body(
+                    HEAD, evidence="test result: ok. 0 passed; 0 failed; 0 ignored"
+                ),
+            }
+        ),
+    )
+    assert rc == 1, err
+
+
+def test_json_mode_still_refuses_a_failing_cargo_summary() -> None:
+    for line in (
+        "test result: FAILED. 11 passed; 1 failed; 0 ignored",
+        "test result: ok. 11 passed; 1 failed; 0 ignored",
+    ):
+        rc, _out, err = run_gate(
+            [],
+            clean_env(),
+            stdin=json.dumps(
+                {
+                    "title": "t",
+                    "headRefOid": HEAD,
+                    "body": proof_body(HEAD, evidence=line),
+                }
+            ),
+        )
+        assert rc == 1, f"expected refusal for {line!r}, got rc={rc} err={err}"

@@ -265,4 +265,104 @@ test("AC-S7 & AC-S8: /pulse serves interactive live session controls with zero l
   const wrangler = fs.readFileSync(path.resolve(__dirname, "../wrangler.toml"), "utf8");
   assert.match(wrangler, /class_name\s*=\s*"AgentSessionDO"/);
   assert.match(wrangler, /new_sqlite_classes\s*=\s*\["AgentSessionDO"\]/);
+
+  const doSource = fs.readFileSync(path.resolve(__dirname, "../src/agent-session-do.mjs"), "utf8");
+  assert.doesNotMatch(doSource, /Math\.random\s*\(/, "AgentSessionDO must use crypto.randomUUID, never Math.random (CodeQL #832)");
+});
+
+test("AC-Q1..AC-Q3 (#8336): AgentSessionDO binds admission and events to verified QUAD headers and refuses spoofing", async () => {
+  const store = new Map();
+  const state = {
+    storage: {
+      get: async (k) => store.get(k),
+      put: async (k, v) => store.set(k, v),
+      list: async ({ prefix = "" } = {}) => {
+        const out = new Map();
+        for (const [k, v] of store.entries()) if (k.startsWith(prefix)) out.set(k, v);
+        return out;
+      },
+      transaction: async (fn) => fn(state.storage),
+    },
+    getWebSockets: () => [],
+  };
+  const doInst = new AgentSessionDO(state, { REQUIRE_VERIFIED_QUAD: "1" });
+
+  // Unverified session creation must be refused fail-closed (403)
+  const unverifiedRes = await doInst.fetch(
+    new Request("https://agent-session/create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session_id: "sess-q1", mission: "m", agent: "spoofed", authority: "autonomous-bounded" }),
+    }),
+  );
+  assert.equal(unverifiedRes.status, 403);
+
+  // Spoofed body.agent mismatching verified QUAD header must be refused (403)
+  const spoofRes = await doInst.fetch(
+    new Request("https://agent-session/create", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-quad-verified": "1",
+        "x-quad-id": "quad-abc",
+        "x-quad-agent": "real-agent",
+        "x-quad-model": "gemini-pro",
+      },
+      body: JSON.stringify({ session_id: "sess-q1", mission: "m", agent: "other-agent", authority: "autonomous-bounded" }),
+    }),
+  );
+  assert.equal(spoofRes.status, 403);
+
+  // Matching verified QUAD identity succeeds and binds quad_id + identity_verified
+  const okRes = await doInst.fetch(
+    new Request("https://agent-session/create", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-quad-verified": "1",
+        "x-quad-id": "quad-abc",
+        "x-quad-agent": "real-agent",
+        "x-quad-model": "gemini-pro",
+      },
+      body: JSON.stringify({ session_id: "sess-q1", mission: "m", authority: "autonomous-bounded" }),
+    }),
+  );
+  assert.equal(okRes.status, 201);
+  const created = await okRes.json();
+  assert.equal(created.session.agent, "real-agent");
+  assert.equal(created.session.quad_id, "quad-abc");
+  assert.equal(created.session.identity_verified, true);
+
+  // Event with mismatched actor or missing QUAD headers is refused (403)
+  const badActor = await doInst.fetch(
+    new Request("https://agent-session/event", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-quad-verified": "1",
+        "x-quad-id": "quad-abc",
+        "x-quad-agent": "real-agent",
+      },
+      body: JSON.stringify({ kind: "tool.call", actor: "impersonator" }),
+    }),
+  );
+  assert.equal(badActor.status, 403);
+
+  const okEvent = await doInst.fetch(
+    new Request("https://agent-session/event", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-quad-verified": "1",
+        "x-quad-id": "quad-abc",
+        "x-quad-agent": "real-agent",
+      },
+      body: JSON.stringify({ kind: "tool.call", payload: { tool: "read" } }),
+    }),
+  );
+  assert.equal(okEvent.status, 200);
+  const evBody = await okEvent.json();
+  assert.equal(evBody.event.actor, "real-agent");
+  assert.equal(evBody.event.quad_id, "quad-abc");
+  assert.equal(evBody.event.identity_verified, true);
 });
