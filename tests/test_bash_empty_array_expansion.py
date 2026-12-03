@@ -61,12 +61,22 @@ class TestTheIdiomItself:
     """Both directions, on the shell the estate actually runs."""
 
     def test_unguarded_empty_array_fails_this_is_the_falsifier(self):
-        """The bug still reproduces: if it did not, this whole change proves nothing."""
+        """The bug reproduces where it exists. It is a bash < 4.4 behaviour (macOS /bin/bash 3.2,
+        the estate Mac); bash 4.4+ (every Linux CI runner) expands an empty array under set -u
+        cleanly. Asserting failure on every host made this test red on CI (idp#9130, class
+        host-specific-toolchain-assumption), so each host now asserts its own truth."""
+        ver = _run(
+            'printf "%s.%s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'
+        ).stdout.strip()
+        major, minor = (int(x) for x in ver.split("."))
         out = _run('set -u\na=()\nprintf "[%s]\\n" "${a[@]}"')
-        assert out.returncode != 0, (
-            "expected the unguarded empty expansion to fail on this bash"
-        )
-        assert "unbound variable" in out.stderr
+        if (major, minor) < (4, 4):
+            assert out.returncode != 0, f"bash {ver} must reproduce the bug"
+            assert "unbound variable" in out.stderr
+        else:
+            assert out.returncode == 0, (
+                f"bash {ver} is expected to be safe: {out.stderr}"
+            )
 
     def test_guarded_empty_array_expands_to_nothing(self):
         # Count the WORDS the expansion contributes, not printf's output: `printf '[%s]'` with no

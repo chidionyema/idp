@@ -65,7 +65,7 @@ class ZeroClickIngest(unittest.TestCase):
         self.assertTrue(receipt["ok"])
         self.assertFalse(receipt["deduped"])
         self.assertEqual(receipt["intake_rule"], "59effb8f4")
-        self.assertEqual(receipt["lane"], "lane/aistudio-auto-intake")
+        self.assertEqual(receipt["lane"], "submit/aistudio-auto-intake")
         self.assertEqual([f["path"] for f in receipt["files"]], [SOURCE])
         self.assertEqual(receipt["sanitized"][0]["path"], FIXTURE)
         self.assertEqual(receipt["sanitized"][0]["reason"], "MOCK_FIXTURE")
@@ -80,14 +80,19 @@ class ZeroClickIngest(unittest.TestCase):
         self.assertEqual(len(comments), 1)
         body = comments[0]["body"]["body"]
         self.assertIn("OMNIFLOW-EVENT/v1", body)
-        self.assertIn("aistudio-auto-land", body)
-        self.assertIn("lane/aistudio-auto-intake", body)
-        self.assertTrue(
+        # The design of record is platform/lifeboat/test/aistudio.test.mjs (idp#9130): source is
+        # proposed to submit/ under the aistudio-preseal mission, and nothing dispatches the
+        # retired Greenlane -- the gate, not the ingest, decides promotion.
+        self.assertIn("aistudio-preseal", body)
+        self.assertIn("submit/aistudio-auto-intake", body)
+        self.assertFalse(
             any(
                 p.endswith("/actions/workflows/greenlane.yml/dispatches")
                 for _, p in calls
             )
         )
+        self.assertFalse(receipt["custody"]["gate_verified"])
+        self.assertEqual(receipt["dispatch"]["promotion"], "NOT_OBSERVED")
         self.assertTrue(any(p == "/realtime" for _, p in calls))
         self.assertNotIn("test-token", result.stdout)
 

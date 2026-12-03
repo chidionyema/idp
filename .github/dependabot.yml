@@ -35,3 +35,37 @@ updates:
     labels:
       - security
       - dependencies
+
+  # idp#9130: npm (backstage) and pip security updates arrived ungrouped, one pull request per
+  # package. On 2026-12-03 four backstage PRs and one pip PR each ran the full PR matrix (CodeQL x6
+  # included) while P0 production fixes sat queued behind 173 runs on a 20-job concurrency cap.
+  # Security updates still flow -- grouped into one PR per ecosystem -- and version-only updates
+  # are off (limit 0), because a version bump nobody asked for is a runner slot nobody gets back.
+  - package-ecosystem: npm
+    directory: /backstage
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 0
+    groups:
+      backstage-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    labels:
+      - security
+      - dependencies
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 0
+    groups:
+      python-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    labels:
+      - security
+      - dependencies

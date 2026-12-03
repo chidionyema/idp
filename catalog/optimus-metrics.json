@@ -954,6 +954,18 @@
       "better": "lower",
       "owner": "claude-forge",
       "description": "Failing or uncollectable tests among the four files that judge greenlane.yml. 7 on main after #9012 retired Greenlane v1 and left the tests asserting removed wiring (idp#9130). Each file is run on its own so one collection error cannot hide the others; a file with no 'passed' line counts at least 1, never 0."
+    },
+    {
+      "name": "tests.unbound_test_files",
+      "measure": [
+        "python3",
+        "tests/test_every_test_file_has_a_runner.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Test files no CI runner reaches (no workflow, bin/idp-ci rung or tests/ wrapper names them). 30 on 2026-12-03; KNOWN_UNBOUND in the test may only shrink (idp#9130)."
     }
   ]
 }
