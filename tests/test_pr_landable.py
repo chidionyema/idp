@@ -295,3 +295,13 @@ class TestALaneIsLeftToTheGreenlane:
         assert (
             landable.verdict(pr("CLEAN", GREEN, body="plain"), REQUIRED)[0] == "MERGE"
         )
+
+
+def test_ruleset_drops_retired_greenlane_check_after_lightspeed_cutover(landable):
+    """#8986 / #9012 retired greenlane.yml; leaving 'greenlane' in the static ruleset JSON
+    bricked merge-when-green on every PR ('required check(s) never ran: greenlane')."""
+    req = landable.required_contexts()
+    assert "greenlane" not in req
+    assert "ci-success" in req
+    checks = [(ctx, "SUCCESS") for ctx in sorted(req)]
+    assert landable.verdict(pr("CLEAN", checks, body="plain"), req)[0] == "MERGE"
