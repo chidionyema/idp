@@ -390,45 +390,74 @@ def dependency_pin_only(files: list[str], diff: str = "") -> bool:
     return True
 
 
+# A Flux image-automation edit is one field, one value, one marker -- the only shapes found in the
+# estate's 40 marked files (2026-12-03): `image:`, `tag:`, `newTag:` (and `name`/`newName`).
+IMAGE_POLICY_LINE = re.compile(
+    r'^[+-]\s*(?:-\s*)?(?:image|tag|newTag|name|newName):\s*\S+\s*#\s*'
+    r'\{"\$imagepolicy":\s*"[^"]+"\}\s*$'
+)
+
+
 def image_bump_only(diff: str) -> bool:
-    """Every changed line (not the +++/--- headers) carries a Flux image-policy marker."""
-    changed = [
-        ln
-        for ln in diff.splitlines()
-        if ln[:1] in "+-" and not ln.startswith(("+++", "---"))
-    ]
-    return bool(changed) and all("$imagepolicy" in ln for ln in changed)
+    """Every changed line is a Flux image-policy field edit, in a YAML file that already exists.
+
+    Until idp#9125 a line merely CONTAINING `$imagepolicy` qualified, so `run: <anything> #
+    $imagepolicy` -- or a new file -- landed with no claim judged. The marker is now required in
+    the exact shape the image-automation controller writes."""
+    files: list[str] = []
+    changed: list[str] = []
+    for ln in diff.splitlines():
+        if ln.startswith(("--- /dev/null", "+++ /dev/null")):
+            return False
+        if ln.startswith("+++ "):
+            files.append(ln[6:] if ln.startswith("+++ b/") else ln[4:])
+            continue
+        if ln.startswith("--- "):
+            continue
+        if ln[:1] in "+-":
+            changed.append(ln)
+    if not changed or not files:
+        return False
+    if not all(f.endswith((".yaml", ".yml")) for f in files):
+        return False
+    return all(IMAGE_POLICY_LINE.match(ln) for ln in changed)
 
 
 def runner_pin_only(diff: str) -> bool:
-    """Every non-header changed line is in a GitHub Actions workflow and is either a
-    `runs-on: ubuntu-NN.NN` pin or indented content within it.
+    """Every changed line re-pins `runs-on:` to `ubuntu-NN.NN` in a workflow that already exists.
 
-    GitHub retires ubuntu-latest on a schedule; pinning to a specific version is mechanical
-    infrastructure hygiene that does not belong to any agent. Like image bumps it
-    requires no claim, and for the same reason: it is the platform's own maintenance, not
-    a product change.
+    GitHub retires ubuntu-latest on a schedule; re-pinning is mechanical hygiene that belongs to
+    no agent, so it needs no claim. That is ALL this exemption may admit. Until idp#9125 it
+    admitted any diff containing a `jobs:` line, and any diff whose changed lines were all
+    indented -- a new workflow with arbitrary `run:` steps, a test file, a staged deploy
+    workflow under platform/ -- so whole changes landed with no claim judged at all (measured:
+    #9132's two-agent range passed as a "runner pin"). An exemption wider than its name is a
+    bypass. New files, other files and every other line now take the ordinary claim path.
     """
-    changed = [
-        ln
-        for ln in diff.splitlines()
-        if ln[:1] in "+-" and not ln.startswith(("+++", "---"))
-    ]
-    if not changed:
+    files: list[str] = []
+    changed: list[str] = []
+    for ln in diff.splitlines():
+        if ln.startswith("--- "):
+            if ln[4:] == "/dev/null":
+                return False  # a new file is not a re-pin
+            continue
+        if ln.startswith("+++ "):
+            if ln[4:] == "/dev/null":
+                return False  # a deleted file is not a re-pin
+            files.append(ln[6:] if ln.startswith("+++ b/") else ln[4:])
+            continue
+        if ln[:1] in "+-":
+            changed.append(ln)
+    if not files or not changed:
         return False
-    in_workflow = False
+    if not all(f.startswith(".github/workflows/") for f in files):
+        return False
     for ln in changed:
-        stripped = ln.lstrip("+- ")
-        if stripped.startswith("jobs:") or stripped.startswith("jobs."):
-            in_workflow = True
-        if stripped.startswith("runs-on:"):
-            if not RUNNER_PIN.match(ln.lstrip("+-")):
-                return False
-            in_workflow = True
-    if not in_workflow:
-        # A new workflow file has no `jobs:` line in the diff; detect it by all
-        # non-header lines being indented (they are the file body).
-        return all(ln[1:].startswith(" ") or ln[1:].startswith("\t") for ln in changed)
+        body = ln[1:]
+        if ln[0] == "+" and not RUNNER_PIN.match(body):
+            return False
+        if ln[0] == "-" and not re.match(r"^\s*runs-on:\s*\S", body):
+            return False
     return True
 
 
