@@ -100,17 +100,13 @@ def verdict(pr, required):
     missing = sorted(required - names)
     state = pr.get("mergeStateStatus")
 
-    # A lane is the Greenlane's to land, and nobody else's (AGENTS.md:75). Measured 2026-10-13 on
-    # #6069 (lane/backstage-release-immutable, a PR hand-raised on the lane branch): UPDATE below
-    # fires before the required checks are read, so merge-when-green refreshed the lane -- its head
-    # became d3e5c0eb "Merge branch 'main' into lane/...", committed by GitHub for estate-agents --
-    # and the Greenlane, which reads a moved head as new work, re-tested and landed that commit
-    # instead (Greenlane-Head: d3e5c0eb). Nothing unproven reached main, but a second robot was
-    # moving lane heads, and this verdict would MERGE a lane outright once its checks were present.
-    head = pr.get("headRefName") or ""
+    # Greenlane v1 was retired in #8986 / #9012 (automatic execution transferred to LightSpeed),
+    # so `lane/*` PRs are no longer landed by Greenlane v1 and must be refreshed and merged by
+    # merge-when-green once every required check is green. Only synthetic PRs explicitly stamped
+    # with Greenlane-Batch:/Greenlane-Lane: remain skipped.
     body = pr.get("body") or ""
-    if head.startswith("lane/") or any(s in body for s in GREENLANE_STAMPS):
-        return "SKIP", "a Greenlane lane; the Greenlane is the only thing that lands it"
+    if any(s in body for s in GREENLANE_STAMPS):
+        return "SKIP", "a Greenlane-stamped synthetic batch PR; do not auto-merge"
     if labels & HOLD:
         return "SKIP", "labelled " + ",".join(sorted(labels & HOLD))
     if state == "DIRTY":
