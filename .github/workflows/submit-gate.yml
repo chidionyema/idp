@@ -148,6 +148,7 @@ jobs:
           app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
           private-key: ${{ steps.pem.outputs.key }}
           permission-contents: write
+          permission-pull-requests: write
       - name: Promote the checked commit to its lane
         env:
           TOKEN: ${{ steps.app.outputs.token }}
@@ -162,6 +163,30 @@ jobs:
           git fetch -q --depth=1 origin "$SHA"
           git -c "http.extraHeader=Authorization: Basic $auth" push -q origin "+$SHA:refs/heads/lane/$name"
           echo "promoted $SHA -> lane/$name after fast-gate passed on this exact commit" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The machine opens the pull request (founder decision 2026-11-30: only the machine opens PRs;
+      # no agent credential may). Greenlane did this until #9012 retired it, and nothing replaced
+      # it: lanes were promoted and then sat with no PR, so nothing could land them (idp#9048).
+      # One PR per lane, opened once; a later promotion only moves its head.
+      - name: Open the lane's pull request if it has none
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          name="${REF#submit/}"
+          owner="${GITHUB_REPOSITORY%%/*}"
+          open=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${owner}:lane/${name}" --jq 'length')
+          if [ "$open" != 0 ]; then
+            echo "lane/$name already has an open pull request; its head moved to $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git fetch -q --depth=1 origin "$SHA"
+          title=$(git log -1 --format=%s "$SHA")
+          trailers=$(git log -1 --format=%B "$SHA" | grep -E '^(Claim|Agent): ' || true)
+          body=$(printf 'Opened by submit-gate after fast-gate and parity passed on %s.\n\n%s\n' "$SHA" "$trailers")
+          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="lane/$name" -f base=main -f body="$body" --jq .number)
+          echo "opened #$num for lane/$name" | tee -a "$GITHUB_STEP_SUMMARY"
 
   tell-the-owner:
     needs: [gate, parity]
