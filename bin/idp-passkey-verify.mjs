@@ -147,6 +147,84 @@ export function checkFromFiles({keyring,manifest,assertions,nowMs=Date.now()}) {
   if (!receipts.length) reject('no cryptographically valid assertion for requested target heads');
   return receipts[0];
 }
+
+export async function verifyAndConsumeBatchGrant({
+  keyring,
+  manifest,
+  assertions,
+  pr,
+  head,
+  liveGithubHead,
+  expectedEnrollmentCommit,
+  grantId,
+  brokerUrl,
+  brokerToken = '',
+  agentQuadId = null,
+  fetchImpl = fetch,
+  nowMs = Date.now(),
+}) {
+  const cryptoReceipt = checkFromFiles({ keyring, manifest, assertions, nowMs });
+  if (!HEX40.test(String(expectedEnrollmentCommit ?? '')) || keyring.enrollmentCommit !== expectedEnrollmentCommit) {
+    reject('enrollment commit does not match trusted main');
+  }
+  if (!Number.isInteger(pr) || pr <= 0 || !HEX40.test(String(head ?? ''))) {
+    reject('invalid target pr or head');
+  }
+  if (!HEX40.test(String(liveGithubHead ?? '')) || liveGithubHead !== head) {
+    reject('live GitHub head does not match requested head');
+  }
+  const pinned = cryptoReceipt.targetHeads.find((t) => t.pr === pr && t.head === head);
+  if (!pinned) {
+    reject(`PR #${pr} @ ${head} is not pinned in signed manifest`);
+  }
+  if (typeof grantId !== 'string' || !grantId.trim()) {
+    reject('grantId is required for atomic single-use consumption');
+  }
+  if (typeof brokerUrl !== 'string' || !/^https:\/\//.test(brokerUrl)) {
+    reject('brokerUrl must be an HTTPS endpoint');
+  }
+  const headers = { 'content-type': 'application/json' };
+  if (brokerToken) headers.authorization = `Bearer ${brokerToken}`;
+  const resp = await fetchImpl(`${brokerUrl.replace(/\/+$/, '')}/grant/consume`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      grant_id: grantId,
+      pr,
+      head,
+      live_github_head: liveGithubHead,
+      challenge: cryptoReceipt.challenge,
+      agent_quad_id: agentQuadId,
+    }),
+  });
+  let body = null;
+  try {
+    body = await resp.json();
+  } catch {
+    body = null;
+  }
+  if (!resp.ok || !body || body.consumed !== true || body.revoked_immediately !== true || !HEX64.test(String(body.receipt_sha256 ?? ''))) {
+    const code = body?.error || `HTTP_${resp.status}`;
+    reject(`broker refused consumption (${resp.status}): ${code}`);
+  }
+  return Object.freeze({
+    verdict: 'ADMITTED_AND_REVOKED',
+    admissionPermitted: true,
+    rpId: cryptoReceipt.rpId,
+    grantId,
+    pr,
+    head,
+    challenge: cryptoReceipt.challenge,
+    signedPayloadSha256: cryptoReceipt.signedPayloadSha256,
+    signatureVerified: true,
+    enrolledKeyProvenance: 'VERIFIED_TRUSTED_MAIN',
+    challengeConsumed: true,
+    revokedImmediately: true,
+    independentGitHubHeadsChecked: true,
+    consumptionReceiptSha256: body.receipt_sha256,
+    revokedAt: body.revoked_at ?? null,
+  });
+}
 const cliArgs = process.argv.slice(2);
 if (process.argv[1] && /idp-passkey-verify\.mjs$/.test(process.argv[1])) {
   const get = name => {

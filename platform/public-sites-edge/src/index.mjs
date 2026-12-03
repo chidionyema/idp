@@ -8,13 +8,14 @@ const DEFAULT_MERIDIAN_ORIGINS = [
   "https://merian-intelligence.vercel.app",
 ];
 
-const DEFAULT_MUMCHIMP_ORIGIN =
+const DEFAULT_CONCIERGE_ORIGIN =
   "https://chidionyema--mums-concierge-web-web.us-east.modal.run";
 
 const DEFAULT_BRAND_ZONE = "mumchimp.com";
 
 export const FORBIDDEN_BODY_MARKERS = [
   "Store temporarily offline",
+  "briefly offline while it moves to new infrastructure",
   "error code: 525",
   "error code: 530",
 ];
@@ -64,9 +65,12 @@ export function resolveSiteRoute(hostname, env = {}) {
     env.MERIDIAN_ORIGINS,
     DEFAULT_MERIDIAN_ORIGINS,
   );
-  const mumchimpOrigins = parseOrigins(env.MUMCHIMP_ORIGIN, [
-    DEFAULT_MUMCHIMP_ORIGIN,
-  ]);
+  const conciergeOrigins = parseOrigins(
+    env.MUMCHIMP_CONCIERGE_ORIGIN || env.MUMCHIMP_ORIGIN,
+    [DEFAULT_CONCIERGE_ORIGIN],
+  );
+  const shopOrigins = parseOrigins(env.MUMCHIMP_SHOP_ORIGIN, []);
+  const apiOrigins = parseOrigins(env.MUMCHIMP_API_ORIGIN, []);
 
   if (estateZone && (host === estateZone || host === `www.${estateZone}`)) {
     return {
@@ -77,21 +81,100 @@ export function resolveSiteRoute(hostname, env = {}) {
     };
   }
 
-  if (
-    brandZone &&
-    (host === brandZone ||
-      host === `www.${brandZone}` ||
-      host === `concierge.${brandZone}`)
-  ) {
+  if (brandZone && host === `concierge.${brandZone}`) {
     return {
-      site: host === `concierge.${brandZone}` ? "mumchimp-concierge" : "mumchimp-web",
+      site: "mumchimp-concierge",
       host,
-      origins: mumchimpOrigins,
+      origins: conciergeOrigins,
       rootRewritePath: "/concierge/surface",
     };
   }
 
+  // Never point the public storefront apex/www at Mum's private concierge surface.
+  // Only route apex/www once the real Mumchimp storefront origin is configured.
+  if (
+    brandZone &&
+    shopOrigins.length > 0 &&
+    (host === brandZone || host === `www.${brandZone}`)
+  ) {
+    return {
+      site: "mumchimp-shop",
+      host,
+      origins: shopOrigins,
+      rootRewritePath: null,
+    };
+  }
+
+  if (brandZone && apiOrigins.length > 0 && host === `api.${brandZone}`) {
+    return {
+      site: "mumchimp-api",
+      host,
+      origins: apiOrigins,
+      rootRewritePath: null,
+    };
+  }
+
   return null;
+}
+
+async function handleMeridianContact(request, env, estateZone, fetchImpl) {
+  const ingestToken = String(env.LIVE_STATE_INGEST_TOKEN || "").trim();
+  const liveBase = trimTrailingSlashes(
+    env.LIVE_STATE_URL || (estateZone ? `https://live.${estateZone}` : ""),
+  );
+  if (!ingestToken || !liveBase) return null;
+
+  if (request.method === "GET") {
+    return jsonResponse({
+      ok: true,
+      acceptingEnquiries: true,
+      via: "public-sites-edge",
+    });
+  }
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+  }
+  const name = String(body?.name || "").trim().slice(0, 120);
+  const email = String(body?.email || "").trim().slice(0, 160);
+  const message = String(body?.message || body?.enquiry || "").trim().slice(0, 2000);
+  if (!email || !email.includes("@") || !message) {
+    return jsonResponse(
+      { ok: false, error: "email_and_message_required" },
+      400,
+    );
+  }
+  const enquiryId = `enq-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  try {
+    const res = await fetchImpl(`${liveBase}/append`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${ingestToken}`,
+      },
+      body: JSON.stringify({
+        source: "public-sites-edge",
+        kind: "meridian.enquiry",
+        subject: enquiryId,
+        status: "DIRECT",
+        ts: Date.now(),
+        interval_s: 30 * 24 * 3600,
+        value: { enquiry_id: enquiryId, name, email, message },
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      return jsonResponse({ ok: false, error: "enquiry_store_failed" }, 503);
+    }
+    return jsonResponse({ ok: true, accepted: true, enquiry_id: enquiryId });
+  } catch {
+    return jsonResponse({ ok: false, error: "enquiry_store_unreachable" }, 503);
+  }
 }
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
@@ -199,13 +282,24 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
       estate_zone: estateZone || null,
       brand_zone: brandZone,
       meridian_origins: parseOrigins(env.MERIDIAN_ORIGINS, DEFAULT_MERIDIAN_ORIGINS).length,
-      mumchimp_origins: parseOrigins(env.MUMCHIMP_ORIGIN, [DEFAULT_MUMCHIMP_ORIGIN]).length,
+      concierge_origins: parseOrigins(
+        env.MUMCHIMP_CONCIERGE_ORIGIN || env.MUMCHIMP_ORIGIN,
+        [DEFAULT_CONCIERGE_ORIGIN],
+      ).length,
+      shop_origins: parseOrigins(env.MUMCHIMP_SHOP_ORIGIN, []).length,
+      api_origins: parseOrigins(env.MUMCHIMP_API_ORIGIN, []).length,
+      contact_edge_enabled: Boolean(env.LIVE_STATE_INGEST_TOKEN && (env.LIVE_STATE_URL || estateZone)),
     });
   }
 
   const route = resolveSiteRoute(host, env);
   if (!route) {
     return jsonResponse({ ok: false, error: "unmapped_host", host }, 404);
+  }
+
+  if (route.site === "meridian-web" && url.pathname === "/api/contact") {
+    const contactRes = await handleMeridianContact(request, env, estateZone, fetchImpl);
+    if (contactRes) return contactRes;
   }
 
   const attempts = [];

@@ -1,12 +1,14 @@
 import { SCHEMA } from "./fold.mjs";
 import { EstateLiveStateDO } from "./live-state-do.mjs";
 import { AgentSessionDO } from "./agent-session-do.mjs";
+import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
 import { b64uEncode, importP256Spki, verifyPasskeyAssertion } from "./passkey-auth.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
+import { projectGreaterBeast } from "./greater-beast.mjs";
 import {
   deriveEstateStateFromSnapshot,
   identifyLinearDynamics,
@@ -15,7 +17,7 @@ import {
   superviseEstate,
 } from "./control-theory.mjs";
 
-export { EstateLiveStateDO, AgentSessionDO };
+export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
@@ -316,6 +318,53 @@ export default {
       return enrolled;
     }
 
+    // --- Atomic Single-Use 1..5 PR Batch Approval Grants (#8068, #8336, D1) ---
+    const bgm = pathname.match(/^\/auth\/passkey\/grant\/(mint|consume|revoke|status)$/);
+    if (bgm) {
+      const action = bgm[1];
+      if (action === "status" && request.method === "GET") {
+        let auth = await authorizeAny(request, [
+          env.LIVE_STATE_READ_TOKEN,
+          env.LIVE_STATE_INGEST_TOKEN,
+          env.BATCH_GRANT_BROKER_TOKEN,
+        ]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
+        const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
+        const fwdHeaders = new Headers();
+        if (env.BATCH_GRANT_BROKER_TOKEN) {
+          fwdHeaders.set("authorization", `Bearer ${env.BATCH_GRANT_BROKER_TOKEN}`);
+        }
+        return gStub.fetch(
+          new Request(`https://batch-grants/grant/status${url.search}`, {
+            method: "GET",
+            headers: fwdHeaders,
+          }),
+        );
+      }
+      if ((action === "mint" || action === "consume" || action === "revoke") && request.method === "POST") {
+        const auth = await authorizeAny(request, [env.LIVE_STATE_INGEST_TOKEN, env.BATCH_GRANT_BROKER_TOKEN]);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
+        const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
+        const fwdHeaders = new Headers({ "content-type": "application/json" });
+        if (env.BATCH_GRANT_BROKER_TOKEN) {
+          fwdHeaders.set("authorization", `Bearer ${env.BATCH_GRANT_BROKER_TOKEN}`);
+        }
+        return gStub.fetch(
+          new Request(`https://batch-grants/grant/${action}`, {
+            method: "POST",
+            headers: fwdHeaders,
+            body: await request.text(),
+          }),
+        );
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
+
     if (pathname === "/append" && request.method === "POST") {
       const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
       return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
@@ -332,7 +381,13 @@ export default {
       return res;
     }
 
-    if ((pathname === "/api/atlas" || pathname === "/api/fleet" || pathname === "/api/specialists") && request.method === "GET") {
+    if (
+      (pathname === "/api/atlas" ||
+        pathname === "/api/fleet" ||
+        pathname === "/api/specialists" ||
+        pathname === "/api/greater-beast") &&
+      request.method === "GET"
+    ) {
       const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
       if (!auth.ok) return json({ error: auth.error }, auth.status);
       const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
@@ -342,7 +397,9 @@ export default {
           ? projectAtlasCatalog(snap, now)
           : pathname === "/api/fleet"
             ? projectFleetReactor(snap, now)
-            : projectSpecialistSurfaces(snap, now);
+            : pathname === "/api/greater-beast"
+              ? projectGreaterBeast(snap, now)
+              : projectSpecialistSurfaces(snap, now);
       return json(payload, 200, { "cache-control": "no-store" });
     }
 
@@ -503,6 +560,39 @@ export default {
         return json({ error: `unknown control mode: ${mode}` }, 422);
       }
       return json({ mode, result }, 200, { "cache-control": "no-store" });
+    }
+
+    // --- Universal Fleet Delivery Artery & 7-Test Certification (#7481, #8133, #9038) ---
+    if (pathname.startsWith("/api/delivery/")) {
+      const subPath = pathname.slice("/api".length);
+      if (request.method === "GET") {
+        let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await stub.fetch(new Request(`https://live-state${subPath}${url.search}`, { method: "GET" }));
+        return new Response(res.body, {
+          status: res.status,
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      if (request.method === "POST") {
+        const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await stub.fetch(
+          new Request(`https://live-state${subPath}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: await request.text(),
+          }),
+        );
+        return new Response(res.body, {
+          status: res.status,
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      return json({ error: "method not allowed" }, 405);
     }
 
     return json({ error: "not found" }, 404);

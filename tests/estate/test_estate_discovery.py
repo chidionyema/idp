@@ -34,3 +34,71 @@ def test_good_cases_pass():
 def test_unrunnable_probe_is_a_failed_probe_not_a_pass():
     ans, _ = ed.run_probe({"argv": ["/nonexistent/binary"]})
     assert ans is False
+
+
+def test_uncontrollable_resource_cannot_be_mobilised_even_if_flagged_true():
+    assert ed.judge("UNCONTROLLABLE", None, mobilisable=True) == "CONTRADICTED"
+    assert ed.judge("RETIRED", None, mobilisable=True) == "CONTRADICTED"
+    assert ed.judge("UNCONTROLLABLE", None, mobilisable=False) == "UNPROBED-OK"
+
+
+def test_mobilisable_topology_admits_only_probed_operational_resources():
+    ledger = {
+        "schema_version": 2,
+        "resources": [
+            {
+                "id": "good-edge",
+                "kind": "edge",
+                "resource_class": "models",
+                "mobilisable": True,
+                "authority_scope": "scoped",
+                "actuator": "edge",
+                "status": "OPERATIONAL",
+                "probe": {"path_exists": "/"},
+            },
+            {
+                "id": "unprobed-browser",
+                "kind": "browser",
+                "resource_class": "browsers",
+                "mobilisable": True,
+                "authority_scope": "scoped",
+                "actuator": "playwright",
+                "status": "BUILT-UNPROBED",
+                "probe": {"none": "not probed"},
+            },
+            {
+                "id": "opaque-web",
+                "kind": "web-session",
+                "resource_class": "web-agents",
+                "mobilisable": False,
+                "authority_scope": "REFUSED",
+                "actuator": "none",
+                "status": "UNCONTROLLABLE",
+                "probe": {"none": "opaque"},
+            },
+            {
+                "id": "lying-opaque",
+                "kind": "web-session",
+                "resource_class": "web-agents",
+                "mobilisable": True,
+                "authority_scope": "REFUSED",
+                "actuator": "none",
+                "status": "UNCONTROLLABLE",
+                "probe": {"none": "opaque"},
+            },
+        ],
+    }
+    topo = ed.discover_topology(ledger)
+    assert [r["id"] for r in topo["mobilisable"]] == ["good-edge"]
+    assert topo["mobilisable_count"] == 1
+    assert topo["contradicted_count"] == 1
+    by_id = {r["id"]: r for r in topo["resources"]}
+    assert by_id["unprobed-browser"]["effective_mobilisable"] is False
+    assert by_id["opaque-web"]["effective_mobilisable"] is False
+    assert by_id["lying-opaque"]["verdict"] == "CONTRADICTED"
+    assert by_id["lying-opaque"]["effective_mobilisable"] is False
+
+
+def test_relative_repo_path_probe_resolves_against_repo_root():
+    ans, detail = ed.run_probe({"path_exists": "catalog/estate-resources.json"})
+    assert ans is True, detail

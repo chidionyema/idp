@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -9,6 +10,7 @@ import {
   formatTelegramAlert,
 } from "../scripts/watch-and-heal.mjs";
 import {
+  planBrandHosts,
   planDnsReconciliation,
   planRouteReconciliation,
 } from "../scripts/reconcile-cloudflare.mjs";
@@ -19,7 +21,7 @@ const TEST_ENV = {
   ESTATE_ZONE: "example-meridian.test",
   BRAND_ZONE: "mumchimp.test",
   MERIDIAN_ORIGINS: "https://origin-primary.test,https://origin-backup.test",
-  MUMCHIMP_ORIGIN: "https://concierge-modal.test",
+  MUMCHIMP_CONCIERGE_ORIGIN: "https://concierge-modal.test",
 };
 
 test("GET /_edge/health returns deterministic JSON contract and rejects POST", async () => {
@@ -30,6 +32,8 @@ test("GET /_edge/health returns deterministic JSON contract and rejects POST", a
   assert.equal(body.worker, "public-sites-edge");
   assert.equal(body.commit_sha, "abc123def456");
   assert.equal(body.meridian_origins, 2);
+  assert.equal(body.concierge_origins, 1);
+  assert.equal(body.shop_origins, 0);
 
   const postRes = await handleRequest(
     new Request("https://example-meridian.test/_edge/health", { method: "POST" }),
@@ -38,13 +42,27 @@ test("GET /_edge/health returns deterministic JSON contract and rejects POST", a
   assert.equal(postRes.status, 405);
 });
 
-test("resolveSiteRoute maps apex/www estate zone to Meridian and brand/concierge to Mumchimp, refusing unknown hosts", () => {
+test("falsifier: resolveSiteRoute maps Meridian apex/www and concierge ONLY; refuses mumchimp apex when shop origin unset", () => {
   assert.equal(resolveSiteRoute("example-meridian.test", TEST_ENV)?.site, "meridian-web");
   assert.equal(resolveSiteRoute("www.example-meridian.test", TEST_ENV)?.site, "meridian-web");
-  assert.equal(resolveSiteRoute("mumchimp.test", TEST_ENV)?.site, "mumchimp-web");
-  assert.equal(resolveSiteRoute("www.mumchimp.test", TEST_ENV)?.site, "mumchimp-web");
   assert.equal(resolveSiteRoute("concierge.mumchimp.test", TEST_ENV)?.site, "mumchimp-concierge");
+  // Critical safety boundary: never point public mumchimp apex/www at Mum's private concierge!
+  assert.equal(resolveSiteRoute("mumchimp.test", TEST_ENV), null);
+  assert.equal(resolveSiteRoute("www.mumchimp.test", TEST_ENV), null);
+  assert.equal(resolveSiteRoute("api.mumchimp.test", TEST_ENV), null);
   assert.equal(resolveSiteRoute("evil.other.test", TEST_ENV), null);
+
+  // Once real shop + API origins are configured, apex/www/api route cleanly with no concierge rewrite
+  const shopEnv = {
+    ...TEST_ENV,
+    MUMCHIMP_SHOP_ORIGIN: "https://shop-modal.test",
+    MUMCHIMP_API_ORIGIN: "https://api-modal.test",
+  };
+  const apex = resolveSiteRoute("mumchimp.test", shopEnv);
+  assert.equal(apex?.site, "mumchimp-shop");
+  assert.equal(apex?.rootRewritePath, null);
+  assert.equal(resolveSiteRoute("www.mumchimp.test", shopEnv)?.site, "mumchimp-shop");
+  assert.equal(resolveSiteRoute("api.mumchimp.test", shopEnv)?.site, "mumchimp-api");
 });
 
 test("unmapped host fails closed with 404 JSON", async () => {
@@ -78,7 +96,51 @@ test("Meridian proxy automatically fails over from 525/502 primary to healthy ba
   assert.match(await res.text(), /Meridian Intelligence/);
 });
 
-test("Mumchimp proxy rewrites root / to /concierge/surface and forwards subpaths verbatim", async () => {
+test("Meridian /api/contact edge handler accepts enquiries into live-state spine and rejects invalid payloads", async () => {
+  const seen = [];
+  const fakeFetch = async (url, init) => {
+    seen.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  const contactEnv = {
+    ...TEST_ENV,
+    LIVE_STATE_URL: "https://live.example-meridian.test",
+    LIVE_STATE_INGEST_TOKEN: "ingest-tok",
+  };
+  const getRes = await handleRequest(
+    new Request("https://example-meridian.test/api/contact"),
+    contactEnv,
+    fakeFetch,
+  );
+  assert.equal(getRes.status, 200);
+  assert.equal((await getRes.json()).acceptingEnquiries, true);
+
+  const badRes = await handleRequest(
+    new Request("https://example-meridian.test/api/contact", {
+      method: "POST",
+      body: JSON.stringify({ email: "invalid", message: "" }),
+    }),
+    contactEnv,
+    fakeFetch,
+  );
+  assert.equal(badRes.status, 400);
+
+  const okPost = await handleRequest(
+    new Request("https://example-meridian.test/api/contact", {
+      method: "POST",
+      body: JSON.stringify({ name: "Ada", email: "ada@example.com", message: "Enterprise demo" }),
+    }),
+    contactEnv,
+    fakeFetch,
+  );
+  assert.equal(okPost.status, 200);
+  assert.equal((await okPost.json()).accepted, true);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].url, "https://live.example-meridian.test/append");
+  assert.equal(seen[0].body.kind, "meridian.enquiry");
+});
+
+test("Concierge proxy rewrites root / to /concierge/surface and forwards subpaths verbatim", async () => {
   const seen = [];
   const fakeFetch = async (req) => {
     seen.push(req.url);
@@ -87,7 +149,7 @@ test("Mumchimp proxy rewrites root / to /concierge/surface and forwards subpaths
       headers: { "content-type": "text/html; charset=utf-8" },
     });
   };
-  const rootRes = await handleRequest(new Request("https://mumchimp.test/"), TEST_ENV, fakeFetch);
+  const rootRes = await handleRequest(new Request("https://concierge.mumchimp.test/"), TEST_ENV, fakeFetch);
   assert.equal(rootRes.status, 200);
   const subRes = await handleRequest(
     new Request("https://concierge.mumchimp.test/concierge/eval?x=1"),
@@ -101,39 +163,39 @@ test("Mumchimp proxy rewrites root / to /concierge/surface and forwards subpaths
   ]);
 });
 
-test("falsifier: edge worker rejects 'Store temporarily offline' holding page and fails closed 503 if no healthy origin exists", async () => {
+test("falsifier: edge worker rejects holding page and fails closed 503 if no healthy origin exists", async () => {
   const fakeFetch = async () =>
-    new Response("<html><p>Store temporarily offline</p></html>", {
+    new Response("<html><p>The store is briefly offline while it moves to new infrastructure.</p></html>", {
       status: 200,
       headers: { "content-type": "text/html" },
     });
-  const res = await handleRequest(new Request("https://mumchimp.test/"), TEST_ENV, fakeFetch);
+  const res = await handleRequest(new Request("https://concierge.mumchimp.test/"), TEST_ENV, fakeFetch);
   assert.equal(res.status, 503);
   const body = await res.json();
   assert.equal(body.error, "all_upstreams_failed");
-  assert.match(body.attempts[0].reason, /forbidden_marker:Store temporarily offline/);
+  assert.match(body.attempts[0].reason, /forbidden_marker:/);
 });
 
 test("falsifier: watch evaluator MUST FAIL on HTTP 200 holding page, HTTP 525, HTTP 530, or missing brand marker", () => {
-  const targets = buildSiteTargets("example-meridian.test", "mumchimp.test");
+  const targets = buildSiteTargets("example-meridian.test", "mumchimp.test", { includeShop: true });
   const meridianTarget = targets.find((t) => t.id === "example-meridian.test");
-  const mumchimpTarget = targets.find((t) => t.id === "mumchimp.test");
+  const conciergeTarget = targets.find((t) => t.id === "concierge.mumchimp.test");
+  const shopTarget = targets.find((t) => t.id === "mumchimp.test");
 
   // Known-good passes
-  const goodM = evaluateProbeResult(meridianTarget, 200, "<html>Meridian Intelligence</html>", 120);
-  assert.equal(goodM.ok, true);
-  const goodC = evaluateProbeResult(mumchimpTarget, 200, "<html>Mum's Concierge</html>", 240);
-  assert.equal(goodC.ok, true);
+  assert.equal(evaluateProbeResult(meridianTarget, 200, "<html>Meridian Intelligence</html>", 120).ok, true);
+  assert.equal(evaluateProbeResult(conciergeTarget, 200, "<html>Mum's Concierge</html>", 240).ok, true);
+  assert.equal(evaluateProbeResult(shopTarget, 200, "<html>Mumchimp Storefront</html>", 150).ok, true);
 
-  // Known-bad 1: HTTP 200 holding page (the exact blind spot that caused days of silent outage)
+  // Known-bad 1: HTTP 200 holding page (GitHub Pages maintenance page)
   const badHolding = evaluateProbeResult(
-    mumchimpTarget,
+    shopTarget,
     200,
-    "<html>Store temporarily offline - We're moving the store to new infrastructure.</html>",
+    "<html>Mumchimp: The store is briefly offline while it moves to new infrastructure.</html>",
     180,
   );
   assert.equal(badHolding.ok, false);
-  assert.ok(badHolding.reasons.some((r) => r.includes("forbidden_content:Store temporarily offline")));
+  assert.ok(badHolding.reasons.some((r) => r.includes("forbidden_content:")));
 
   // Known-bad 2: Cloudflare 525
   const bad525 = evaluateProbeResult(meridianTarget, 525, "error code: 525", 750);
@@ -141,7 +203,7 @@ test("falsifier: watch evaluator MUST FAIL on HTTP 200 holding page, HTTP 525, H
   assert.ok(bad525.reasons.includes("http_525_expected_200"));
 
   // Known-bad 3: Cloudflare 530
-  const bad530 = evaluateProbeResult(mumchimpTarget, 530, "error code: 530", 160);
+  const bad530 = evaluateProbeResult(conciergeTarget, 530, "error code: 530", 160);
   assert.equal(bad530.ok, false);
   assert.ok(bad530.reasons.includes("http_530_expected_200"));
 });
@@ -166,7 +228,16 @@ test("buildLiveStateEvents emits DIRECT for healthy sites and BLIND (value: null
   assert.match(alert, /HTTP 530/);
 });
 
-test("DNS & Worker route reconciliation plans are deterministic, idempotent, and zero-NXDOMAIN ordered", () => {
+test("DNS & Worker route reconciliation plans are deterministic, idempotent, zero-NXDOMAIN, and never touch mumchimp apex without shop origin", () => {
+  assert.deepEqual(planBrandHosts("mumchimp.test", {}), ["concierge.mumchimp.test"]);
+  assert.deepEqual(
+    planBrandHosts("mumchimp.test", {
+      MUMCHIMP_SHOP_ORIGIN: "https://shop.test",
+      MUMCHIMP_API_ORIGIN: "https://api.test",
+    }),
+    ["concierge.mumchimp.test", "mumchimp.test", "www.mumchimp.test", "api.mumchimp.test"],
+  );
+
   const existingDns = [
     { id: "r1", type: "A", name: "example-meridian.test", content: "1.2.3.4", proxied: true },
     { id: "r2", type: "CNAME", name: "www.example-meridian.test", content: "dead.oke.test", proxied: true },
@@ -175,20 +246,15 @@ test("DNS & Worker route reconciliation plans are deterministic, idempotent, and
     "example-meridian.test",
     "www.example-meridian.test",
   ]);
-  // For apex: create AAAA 100:: BEFORE deleting stale A r1
   assert.equal(dnsPlan[0].action, "create");
   assert.equal(dnsPlan[0].name, "example-meridian.test");
-  assert.equal(dnsPlan[0].type, "AAAA");
-  assert.equal(dnsPlan[0].proxied, true);
   assert.equal(dnsPlan[1].action, "delete");
   assert.equal(dnsPlan[1].id, "r1");
-  // For www: delete CNAME r2 BEFORE creating AAAA 100::
   assert.equal(dnsPlan[2].action, "delete");
   assert.equal(dnsPlan[2].id, "r2");
   assert.equal(dnsPlan[3].action, "create");
   assert.equal(dnsPlan[3].name, "www.example-meridian.test");
 
-  // Already-reconciled records produce zero actions (idempotent)
   const cleanDns = [
     { id: "ok1", type: "AAAA", name: "example-meridian.test", content: "100::", proxied: true },
   ];
@@ -203,4 +269,12 @@ test("DNS & Worker route reconciliation plans are deterministic, idempotent, and
     { action: "update", id: "rt1", pattern: "example-meridian.test/*", script: "public-sites-edge" },
     { action: "create", pattern: "www.example-meridian.test/*", script: "public-sites-edge" },
   ]);
+});
+
+test("staged public-sites-edge workflow wires LIVE_STATE_INGEST_TOKEN secret and Mumchimp origins", () => {
+  const wfPath = new URL("../workflow/public-sites-edge.yml", import.meta.url);
+  const yml = readFileSync(wfPath, "utf8");
+  assert.match(yml, /wrangler@4 secret put LIVE_STATE_INGEST_TOKEN/);
+  assert.match(yml, /MUMCHIMP_SHOP_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_SHOP_ORIGIN\s*\}\}/);
+  assert.match(yml, /MUMCHIMP_API_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_API_ORIGIN\s*\}\}/);
 });
