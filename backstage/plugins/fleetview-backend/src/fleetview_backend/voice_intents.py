@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import json
 import hashlib
+import importlib.util
 import os
 import re
+import sqlite3
 import subprocess
 import threading
 import time
@@ -401,6 +403,220 @@ _SPOKEN_COMMAND = re.compile(
 )
 
 
+class EffectAdmissionRefused(ValueError):
+    """A semantic request has no independently admitted execution authority."""
+
+
+def _native_admission(request: dict) -> dict:
+    """Ask the installed independent verifier. Never install or emulate its policy.
+
+    The native client and socket are fixed host boundaries. Service environment
+    variables cannot redirect this request to a caller-controlled verifier.
+    Absence on an execution home is BLIND, never a permissive fleet fallback.
+    """
+    client = Path("/Library/Estate/solomon/lib/solomon_client.py")
+    try:
+        info = client.stat()
+        if info.st_uid != 0 or info.st_mode & 0o022:
+            raise OSError("native admission client is not protected by the host")
+        spec = importlib.util.spec_from_file_location("estate_native_admission", client)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.call_daemon(
+            "/var/run/solomon/verifier.sock", request, timeout=10.0
+        )
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        ImportError,
+        AttributeError,
+        TypeError,
+    ) as exc:
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_BLIND: independent admission is unavailable"
+        ) from exc
+
+
+def require_effect_admission(
+    operation: str,
+    payload: dict,
+    authority: dict | None,
+    *,
+    session_id: str = "",
+) -> dict:
+    """Compose this door with existing BEAST/MITP/Solomon authority, not a login.
+
+    The exact semantic action is the lease target: granting a file-edit lease or
+    recognising words cannot authorise workflow dispatch, browser actions or a
+    different argument. Only an explicit request context is considered; ambient
+    service-process leases and caller-chosen boolean approvals are ignored.
+    This is admission, not durable settlement or an exactly-once certificate.
+    """
+    if not isinstance(authority, dict):
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_REQUIRED: supply request-bound governed authority"
+        )
+    if set(authority) != {
+        "decision_id",
+        "session_id",
+        "instruction_id",
+        "mission_id",
+        "attempt_id",
+        "lease_epoch",
+    }:
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_CONTEXT: exact decision, session and instruction references required"
+        )
+    if (
+        type(authority["lease_epoch"]) is not int
+        or authority["lease_epoch"] < 1
+        or any(
+            not isinstance(value, str)
+            or not re.fullmatch(r"[A-Za-z0-9._-]{3,128}", value)
+            for key, value in authority.items()
+            if key != "lease_epoch"
+        )
+    ):
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_CONTEXT: malformed authority references"
+        )
+    if session_id and session_id != authority["session_id"]:
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_SESSION: request and lease session differ"
+        )
+    database = os.environ.get("FLEETVIEW_CUSTODY_DB", "")
+    if not database or not Path(database).is_file():
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_CUSTODY_BLIND: the admitted durable mission home is not configured"
+        )
+    try:
+        from continuity import MissionStore, RecordRejected
+        from governance import executor_permission
+    except ImportError as exc:
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_CUSTODY_BLIND: existing custody and eligibility machinery is unavailable"
+        ) from exc
+    eligibility = executor_permission.read(authority["session_id"])
+    if (
+        not isinstance(eligibility, dict)
+        or eligibility.get("session") != authority["session_id"]
+        or eligibility.get("granted") is not True
+        or eligibility.get("claim_verified") is not True
+        or eligibility.get("locked") is not False
+        or not isinstance(eligibility.get("laws"), int)
+        or eligibility["laws"] <= 0
+    ):
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_ELIGIBILITY: existing executor permission has not granted this session"
+        )
+    body = {
+        "schema": "meridian/semantic-effect-v1",
+        "operation": operation,
+        "instruction_id": authority["instruction_id"],
+        "payload": payload,
+    }
+    digest = _proposal_digest(body)
+    target = "estate-command/" + digest
+    response = _native_admission(
+        {
+            "op": "admit",
+            "session_id": authority["session_id"],
+            "decision_id": authority["decision_id"],
+            "surface": "estate-command",
+            "consume_step": True,
+            "action": {
+                "tool": "estate-command",
+                "target": target,
+                "command": "",
+                "kind": "semantic_effect",
+                "digest": digest,
+                "mutating": True,
+                "read_only": False,
+                "recovery_op": False,
+                "protected_effect": True,
+            },
+        }
+    )
+    if (
+        not isinstance(response, dict)
+        or response.get("ok") is not True
+        or response.get("admitted") is not True
+    ):
+        reason = (
+            response.get("error", "ERR_AUTHORITY_BLIND")
+            if isinstance(response, dict)
+            else "ERR_AUTHORITY_BLIND"
+        )
+        raise EffectAdmissionRefused(f"ERR_AUTHORITY_REFUSED: {reason}")
+    lease = response.get("lease")
+    if (
+        not isinstance(lease, dict)
+        or lease.get("decision_id") != authority["decision_id"]
+        or lease.get("session_id") != authority["session_id"]
+        or response.get("decision_id") != authority["decision_id"]
+        or lease.get("fence") != response.get("fence")
+        or lease.get("policy_sha256") != response.get("policy_sha256")
+        or target not in (lease.get("allowed_files") or [])
+        or type(lease.get("expires_at")) is not int
+        or lease["expires_at"] <= time.time()
+    ):
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_BLIND: admission is not bound to this exact action"
+        )
+    store = MissionStore(database)
+    try:
+        mission = store.assert_fence(
+            authority["mission_id"], authority["attempt_id"], authority["lease_epoch"]
+        )
+        if (
+            mission["instruction_id"] != authority["instruction_id"]
+            or mission["state"] != "EXECUTING"
+            or mission["goal"] != (lease.get("delivery_plan") or {}).get("goal")
+        ):
+            raise EffectAdmissionRefused(
+                "ERR_AUTHORITY_CUSTODY_BINDING: lease and durable instruction do not conserve the same objective"
+            )
+        effect = store.record_effect_intent(
+            authority["mission_id"],
+            authority["attempt_id"],
+            authority["lease_epoch"],
+            operation,
+            target,
+            "command:" + authority["instruction_id"] + ":" + digest,
+            body,
+        )
+        if effect["duplicate"]:
+            raise EffectAdmissionRefused(
+                "ERR_AUTHORITY_RECONCILIATION_REQUIRED: an existing effect must be independently reconciled before replay"
+            )
+    except (RecordRejected, sqlite3.Error) as exc:
+        raise EffectAdmissionRefused(
+            "ERR_AUTHORITY_CUSTODY_REFUSED: stale or unmeasurable durable ownership"
+        ) from exc
+    finally:
+        store.close()
+    # It remains INTENDED until the existing independent receipt path observes it.
+    # A subprocess exit, GitHub acknowledgement or this permit cannot settle it.
+    return {
+        **authority,
+        "effect_digest": digest,
+        "effect_id": effect["effect_id"],
+        "fence": response["fence"],
+    }
+
+
+def _effect_environment(admitted: dict) -> dict:
+    environment = dict(os.environ)
+    for name in ("BEAST_DECISION_ID", "SOLOMON_SESSION_ID", "ESTATE_SESSION_ID"):
+        environment.pop(name, None)
+    environment["BEAST_DECISION_ID"] = admitted["decision_id"]
+    environment["SOLOMON_SESSION_ID"] = admitted["session_id"]
+    environment["ESTATE_SESSION_ID"] = admitted["session_id"]
+    environment["ESTATE_EFFECT_ID"] = admitted["effect_id"]
+    return environment
+
+
 def _proposal_digest(body: dict) -> str:
     return hashlib.sha256(
         json.dumps(
@@ -650,24 +866,33 @@ def execute(
     args: dict | None = None,
     directory: str | Path | None = None,
     session_id: str = "",
+    *,
+    authority: dict | None = None,
 ) -> tuple[str, str, int | None, int]:
     exe = executor()
     if exe is None:
         return ("error", "Intents run on the laptop only.", None, 0)
-    session = estate_session_id(session_id)
+    session = session_id
     try:
         # argv list, no shell; intent is a name from the committed catalog, never words from
         # speech, and each argument is one argv word only if the intent declares it.
         argv = build_argv(exe, intent, args, directory, session)
     except ValueError as exc:
         return ("error", str(exc)[:160], 2, 0)
-    env = None
-    if session:
-        # The session travels twice: as the explicit `--session` flag (authoritative at the door)
-        # and in the environment (so a child that re-execs keeps the identity). The door prefers
-        # the explicit flag, so the two cannot disagree.
-        env = dict(os.environ)
-        env["ESTATE_SESSION_ID"] = session
+    try:
+        admitted = require_effect_admission(
+            "estate-intent",
+            {
+                "intent": intent,
+                "args": args or {},
+                "definition_sha256": _proposal_digest(intent_doc(intent, directory)),
+            },
+            authority,
+            session_id=session,
+        )
+    except EffectAdmissionRefused as exc:
+        return ("error", str(exc), 403, 0)
+    env = _effect_environment(admitted)
     t0 = time.monotonic()
     try:
         proc = subprocess.run(  # noqa: S603
@@ -741,6 +966,8 @@ def execute_programmatic(
     args: dict | None = None,
     session_id: str = "",
     directory: str | Path | None = None,
+    *,
+    authority: dict | None = None,
 ) -> dict:
     """Run one committed intent for a PROGRAMMATIC caller, through the governed door.
 
@@ -769,11 +996,20 @@ def execute_programmatic(
         }
     session = (session_id or "").strip()
     argv = build_programmatic_argv(exe, intent, args, directory, session)
-    env = dict(os.environ)
-    if session:
-        env["ESTATE_SESSION_ID"] = session
-    else:
-        env.pop("ESTATE_SESSION_ID", None)
+    try:
+        admitted = require_effect_admission(
+            "estate-intent",
+            {
+                "intent": intent,
+                "args": args or {},
+                "definition_sha256": _proposal_digest(intent_doc(intent, directory)),
+            },
+            authority,
+            session_id=session,
+        )
+    except EffectAdmissionRefused as exc:
+        return {"ok": False, "stdout": "", "stderr": str(exc), "exit_code": 403}
+    env = _effect_environment(admitted)
     try:
         proc = subprocess.run(  # noqa: S603
             argv,

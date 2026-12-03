@@ -111,8 +111,8 @@ def test_version_and_reserved_prefix_cannot_be_inferred(text):
 def test_handle_never_executes_or_forwards_a_proposal_or_generic_yes(
     monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(vi, "load_catalog", lambda: CATALOG)
-    monkeypatch.setattr(vi, "load_all", lambda: CATALOG)
+    (tmp_path / "flux-reconcile.yaml").write_text("name: flux-reconcile\nsteps: []\n")
+    monkeypatch.setenv("FLEETVIEW_INTENTS_DIR", str(tmp_path))
     monkeypatch.setenv("FLEETVIEW_INTENT_LOG", str(tmp_path / "audit.jsonl"))
     with (
         patch.object(vi, "execute") as execute,
@@ -195,3 +195,153 @@ def test_concierge_refuses_before_any_process_or_log_creation(monkeypatch, tmp_p
             concierge_tasks.start("observe isolated test target")
         popen.assert_not_called()
     assert not (tmp_path / "not-created").exists()
+
+
+@pytest.fixture
+def admitted_mission(monkeypatch, tmp_path):
+    """Unit fixture for composition; the native policy is tested separately on its host."""
+    monkeypatch.syspath_prepend(str(ROOT / "platform/estate"))
+    from continuity import MissionStore
+    from governance import executor_permission
+
+    database = tmp_path / "existing-custody.sqlite"
+    store = MissionStore(database)
+    store.accept_mission(
+        {
+            "mission_id": "mission-8415",
+            "instruction_id": "instruction-8415",
+            "mandate_id": "isolated-unit-fixture",
+            "goal": "bounded fixture objective",
+            "acceptance_contract_digest": "predicate-fixture",
+            "risk_class": "I",
+        }
+    )
+    store.transition("mission-8415", "READY", "fixture-controller", "dispatch")
+    attempt = store.acquire_lease(
+        "mission-8415",
+        dict.fromkeys(
+            [
+                "agent_adapter",
+                "provider",
+                "model",
+                "execution_host",
+                "failure_domain",
+                "worktree_id",
+                "base_sha",
+            ],
+            "explicit-unit-fixture",
+        ),
+    )
+    store.transition(
+        "mission-8415",
+        "EXECUTING",
+        "fixture-worker",
+        "run fixture",
+        attempt_id=attempt["attempt_id"],
+        lease_epoch=attempt["lease_epoch"],
+    )
+    store.close()
+    monkeypatch.setenv("FLEETVIEW_CUSTODY_DB", str(database))
+    monkeypatch.setattr(
+        executor_permission,
+        "read",
+        lambda session: {
+            "session": session,
+            "granted": True,
+            "claim_verified": True,
+            "locked": False,
+            "laws": 1,
+        },
+    )
+    context = {
+        "decision_id": "decision-fixture",
+        "session_id": "session-fixture",
+        "instruction_id": "instruction-8415",
+        "mission_id": "mission-8415",
+        "attempt_id": attempt["attempt_id"],
+        "lease_epoch": attempt["lease_epoch"],
+    }
+
+    def native(request):
+        assert request["consume_step"] is True
+        assert request["action"]["protected_effect"] is True
+        assert request["action"]["mutating"] is True
+        assert request["action"]["read_only"] is False
+        lease = {
+            "decision_id": context["decision_id"],
+            "session_id": context["session_id"],
+            "fence": 7,
+            "policy_sha256": "a" * 64,
+            "expires_at": int(vi.time.time()) + 300,
+            "allowed_files": [request["action"]["target"]],
+            "delivery_plan": {"goal": "bounded fixture objective"},
+        }
+        return {
+            "ok": True,
+            "admitted": True,
+            "decision_id": context["decision_id"],
+            "fence": 7,
+            "policy_sha256": "a" * 64,
+            "lease": lease,
+        }
+
+    monkeypatch.setattr(vi, "_native_admission", native)
+    return context, database, native
+
+
+def test_common_admission_persists_before_effect_and_refuses_replay(admitted_mission):
+    from continuity import MissionStore
+
+    context, database, _ = admitted_mission
+    permit = vi.require_effect_admission(
+        "isolated-fixture", {"target": "pytest-owned"}, context
+    )
+    store = MissionStore(database)
+    try:
+        pending = store.pending_effects(context["mission_id"])
+        assert len(pending) == 1 and pending[0]["effect_id"] == permit["effect_id"]
+        assert pending[0]["state"] == "INTENDED"
+        with pytest.raises(vi.EffectAdmissionRefused, match="RECONCILIATION_REQUIRED"):
+            vi.require_effect_admission(
+                "isolated-fixture", {"target": "pytest-owned"}, context
+            )
+        assert len(store.pending_effects(context["mission_id"])) == 1
+        assert store.get_mission(context["mission_id"])["state"] == "EXECUTING"
+    finally:
+        store.close()
+
+
+def test_wrong_session_never_reaches_native_admission(admitted_mission, monkeypatch):
+    context, _, _ = admitted_mission
+    with patch.object(vi, "_native_admission") as native:
+        with pytest.raises(vi.EffectAdmissionRefused, match="AUTHORITY_SESSION"):
+            vi.require_effect_admission(
+                "fixture", {}, context, session_id="another-session"
+            )
+        native.assert_not_called()
+
+
+def test_unbound_native_allow_does_not_authorise_effect(admitted_mission, monkeypatch):
+    context, _, real_fixture = admitted_mission
+
+    def wrong_target(request):
+        response = real_fixture(request)
+        response["lease"]["allowed_files"] = ["source-file-edit-lease"]
+        return response
+
+    monkeypatch.setattr(vi, "_native_admission", wrong_target)
+    with pytest.raises(vi.EffectAdmissionRefused, match="not bound"):
+        vi.require_effect_admission("fixture", {"different": "arguments"}, context)
+
+
+def test_executor_permission_remains_a_separate_prerequisite(
+    admitted_mission, monkeypatch
+):
+    from governance import executor_permission
+
+    context, _, _ = admitted_mission
+    monkeypatch.setattr(executor_permission, "read", lambda _: {"granted": False})
+    with patch.object(vi, "_native_admission") as native:
+        with pytest.raises(vi.EffectAdmissionRefused, match="ELIGIBILITY"):
+            vi.require_effect_admission("fixture", {}, context)
+        native.assert_not_called()

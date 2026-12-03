@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Any
 
 MAX_GOAL_CHARS = 1000
-STALE_AFTER_S = 20 * 60  # a task with no result line and no new event for this long is not running
+STALE_AFTER_S = (
+    20 * 60
+)  # a task with no result line and no new event for this long is not running
 TAIL_EVENTS = 14
 
 _ENV_DIR = "FLEETVIEW_CONCIERGE_DIR"
@@ -35,7 +37,9 @@ class TaskRefused(Exception):
 
 
 def tasks_dir() -> Path:
-    return Path(os.path.expanduser(os.environ.get(_ENV_DIR) or "~/.estate/concierge-tasks"))
+    return Path(
+        os.path.expanduser(os.environ.get(_ENV_DIR) or "~/.estate/concierge-tasks")
+    )
 
 
 def executor() -> str | None:
@@ -58,10 +62,20 @@ def new_task_id(now: float | None = None) -> str:
     return f"{int(now or time.time())}-{secrets.token_hex(2)}"
 
 
-def start(goal: Any, url: str = "", by: str = "") -> dict:
+def start(
+    goal: Any, url: str = "", by: str = "", *, authority: dict | None = None
+) -> dict:
     """Start a task through the intent and return its id at once. The browser runs on; the page
     and the voice both watch the events file from here."""
     goal = validate(goal)
+    from fleetview_backend import voice_intents
+
+    try:
+        admitted = voice_intents.require_effect_admission(
+            "concierge-task", {"goal": goal, "url": url}, authority
+        )
+    except voice_intents.EffectAdmissionRefused as exc:
+        raise TaskRefused(str(exc), 403) from exc
     exe = executor()
     if not exe:
         raise TaskRefused("The concierge runs on the laptop only.", 503)
@@ -84,9 +98,12 @@ def start(goal: Any, url: str = "", by: str = "") -> dict:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
                 close_fds=True,
+                env=voice_intents._effect_environment(admitted),
             )
     except OSError as exc:
-        raise TaskRefused(f"The concierge could not start: {type(exc).__name__}.", 500) from exc
+        raise TaskRefused(
+            f"The concierge could not start: {type(exc).__name__}.", 500
+        ) from exc
     return {"task_id": task_id, "goal": goal, "by": by or "fleet", "state": "running"}
 
 
@@ -121,7 +138,11 @@ def task_from_file(path: Path, now: float | None = None) -> dict:
         mtime = now
     if result:
         outcome = str(result.get("outcome") or "")
-        state = "done" if result.get("success") else ("held" if outcome in ("held", "needs_human") else "failed")
+        state = (
+            "done"
+            if result.get("success")
+            else ("held" if outcome in ("held", "needs_human") else "failed")
+        )
     elif now - mtime > STALE_AFTER_S:
         state, outcome = "failed", "stale"
     else:
@@ -137,12 +158,23 @@ def task_from_file(path: Path, now: float | None = None) -> dict:
         "summary": str((result or {}).get("summary") or ""),
         "last": str(last.get("text") or "") if last else "",
         "last_kind": str(last.get("kind") or "") if last else "",
-        "url": str((result or {}).get("final_url") or (last or {}).get("url") or goal.get("url") or ""),
-        "steps": int((result or {}).get("steps") or (events[-1].get("step", 0) if events else 0)),
+        "url": str(
+            (result or {}).get("final_url")
+            or (last or {}).get("url")
+            or goal.get("url")
+            or ""
+        ),
+        "steps": int(
+            (result or {}).get("steps") or (events[-1].get("step", 0) if events else 0)
+        ),
         "found": [e.get("text") for e in events if e.get("kind") == "found"],
         "receipt": (result or {}).get("receipt_image_path"),
         "events": [
-            {"step": e.get("step", 0), "kind": e.get("kind", ""), "text": e.get("text", "")}
+            {
+                "step": e.get("step", 0),
+                "kind": e.get("kind", ""),
+                "text": e.get("text", ""),
+            }
             for e in events[-TAIL_EVENTS:]
         ],
     }
@@ -151,8 +183,16 @@ def task_from_file(path: Path, now: float | None = None) -> dict:
 def list_tasks(limit: int = 8, now: float | None = None) -> tuple[dict, int]:
     directory = tasks_dir()
     if not executor():
-        return {"available": False, "error": "The concierge runs on the laptop only.", "tasks": []}, 503
-    files = sorted(directory.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True) if directory.is_dir() else []
+        return {
+            "available": False,
+            "error": "The concierge runs on the laptop only.",
+            "tasks": [],
+        }, 503
+    files = (
+        sorted(directory.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if directory.is_dir()
+        else []
+    )
     tasks = [task_from_file(p, now) for p in files[: max(1, min(limit, 30))]]
     return {"available": True, "error": None, "tasks": tasks}, 200
 
@@ -162,6 +202,11 @@ def handle_post(body: Any) -> tuple[dict, int]:
     if not isinstance(body, dict):
         return {"error": "Send JSON: {goal, url, by}."}, 400
     try:
-        return start(body.get("goal"), str(body.get("url") or ""), str(body.get("by") or "")), 201
+        return start(
+            body.get("goal"),
+            str(body.get("url") or ""),
+            str(body.get("by") or ""),
+            authority=body.get("authority"),
+        ), 201
     except TaskRefused as exc:
         return {"error": str(exc)}, exc.status

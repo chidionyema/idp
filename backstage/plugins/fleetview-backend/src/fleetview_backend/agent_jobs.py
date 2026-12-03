@@ -304,9 +304,27 @@ def validate(task: Any, harness: Any) -> tuple[str, str]:
     return task, harness
 
 
-def submit(task: Any, harness: Any = "pi", by: str = "") -> tuple[dict, int]:
+def submit(
+    task: Any, harness: Any = "pi", by: str = "", *, authority: dict | None = None
+) -> tuple[dict, int]:
     """Dispatch one job. Returns (job, HTTP status); raises JobRefused."""
     task, harness = validate(task, harness)
+    from fleetview_backend import voice_intents
+
+    try:
+        admitted = voice_intents.require_effect_admission(
+            "agent-job",
+            {
+                "repo": repo(),
+                "workflow": WORKFLOW,
+                "ref": "main",
+                "harness": harness,
+                "task": task,
+            },
+            authority,
+        )
+    except voice_intents.EffectAdmissionRefused as exc:
+        raise JobRefused(403, str(exc)) from exc
     title = title_for(harness, task)
     with _LOCK:
         runs = _recent_runs()
@@ -362,6 +380,7 @@ def submit(task: Any, harness: Any = "pi", by: str = "") -> tuple[dict, int]:
         or (f"https://github.com/{repo()}/actions/runs/{run_id}" if run_id else None),
         "pr": None,
         "duplicate": False,
+        "effect_id": admitted["effect_id"],
     }
     if not run_id:
         job["reason"] = "Dispatched; GitHub has not listed the run yet."
@@ -540,7 +559,10 @@ def handle_post(body: Any) -> tuple[dict, int]:
         return {"error": "Send JSON: {task, harness, by}."}, 400
     try:
         return submit(
-            body.get("task"), body.get("harness") or "pi", str(body.get("by") or "")
+            body.get("task"),
+            body.get("harness") or "pi",
+            str(body.get("by") or ""),
+            authority=body.get("authority"),
         )
     except JobRefused as exc:
         return {"error": str(exc)}, exc.status
