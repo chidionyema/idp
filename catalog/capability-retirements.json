@@ -197,6 +197,17 @@
       "removed_in": "2026-11-15|fix(memory): keep --json stdout pure when the door is broken (#8148)",
       "recorded": "2026-12-03",
       "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:mcp-tool/simulate_change+execute_change",
+      "kind": "mcp-tool",
+      "status": "consolidated",
+      "successor": "cap:layer/platform-executor-daemon",
+      "reason": "the MUM-288 six-grader simulate-before-execute door was deleted by #3956 (one execution model); its function -- six graders SAFE, an unexpired grading, an unchanged cluster-state hash -- is enforced by the executor daemon on every manifest mutation (mcp/plugins/estate_world_model.py, verify_mutation and admit_mutation). Founder decision 2026-12-03: port into the one door, no second door",
+      "removed_by": "a7d721151",
+      "removed_in": "2026-09-24|feat(estate): consolidate to one execution model -- 24 intents, 1 MCP (#3956)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9153"
     }
   ]
 }
