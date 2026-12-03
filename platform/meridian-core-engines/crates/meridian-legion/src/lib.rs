@@ -4,6 +4,8 @@
 //! verified `FIT` lane in the mandated `BillingClass`, reserves atomic escrow before
 //! inference, and automatically fails over to another `FIT` lane in the same class on fault.
 
+pub mod formations;
+
 use meridian_ledger::{BillingClass, BudgetLedger, LedgerError, RoutingState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;

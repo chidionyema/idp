@@ -352,6 +352,7 @@ async def memory_save(
     payload: MemoryWritePayload,
     request: Request,
     if_match: Optional[str] = Header(None, alias="If-Match"),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     auth: Dict[str, Any] = Depends(authenticate_surface),  # noqa: B008 — FastAPI DI
     conn=Depends(get_db_conn),  # noqa: B008 — FastAPI DI: Depends() in a default IS the API
 ):
@@ -398,8 +399,38 @@ async def memory_save(
             },
         )
 
+    tid = auth["tenant_id"]
+    op_id = (
+        str(idempotency_key or "").strip()
+        or str((payload.provenance or {}).get("operation_id") or "").strip()
+        or f"op-{hashlib.sha256(f'{tid}|{namespace}|{key}|{content_hash}'.encode('utf-8')).hexdigest()[:24]}"
+    )
+
     async with conn.transaction():
         async with conn.cursor() as cur:
+            # Idempotent retry guard (review 6160751218): if this operation_id already
+            # committed in memory_outbox, return its exact authoritative receipt without
+            # duplicating or bumping version.
+            if idempotency_key:
+                await cur.execute(
+                    """
+                    SELECT seq, memory_id, version, content_hash
+                    FROM memory_outbox
+                    WHERE tenant_id = %s AND operation_id = %s;
+                    """,
+                    (auth["tenant_id"], op_id),
+                )
+                prior = await cur.fetchone()
+                if prior:
+                    return {
+                        "status": "IDEMPOTENT_REPLAY",
+                        "id": str(prior["memory_id"]),
+                        "version": prior["version"],
+                        "content_hash": prior["content_hash"],
+                        "outbox_seq": prior["seq"],
+                        "operation_id": op_id,
+                    }
+
             # Computed once, outside the row-state branch, because all three write paths (fresh
             # insert, update, late-write history) carry the same content and therefore the same
             # vector. One HTTP call per write, not zero (the old bug) and not three.
@@ -493,10 +524,24 @@ async def memory_save(
                     ),
                 )
                 updated = await cur.fetchone()
+                outbox_seq = await _enqueue_outbox(
+                    cur,
+                    tenant_id=auth["tenant_id"],
+                    operation_id=op_id,
+                    namespace=namespace,
+                    key=key,
+                    memory_id=str(updated["id"]),
+                    version=int(updated["version"]),
+                    content_hash=content_hash,
+                    provenance=payload.provenance,
+                )
                 return {
                     "status": "UPDATED",
                     "id": str(updated["id"]),
                     "version": updated["version"],
+                    "content_hash": content_hash,
+                    "outbox_seq": outbox_seq,
+                    "operation_id": op_id,
                     "search_by_meaning": vec is not None,
                 }
 
@@ -523,10 +568,24 @@ async def memory_save(
                     ),
                 )
                 inserted = await cur.fetchone()
+                outbox_seq = await _enqueue_outbox(
+                    cur,
+                    tenant_id=auth["tenant_id"],
+                    operation_id=op_id,
+                    namespace=namespace,
+                    key=key,
+                    memory_id=str(inserted["id"]),
+                    version=int(inserted["version"]),
+                    content_hash=content_hash,
+                    provenance=payload.provenance,
+                )
                 return {
                     "status": "CREATED",
                     "id": str(inserted["id"]),
                     "version": inserted["version"],
+                    "content_hash": content_hash,
+                    "outbox_seq": outbox_seq,
+                    "operation_id": op_id,
                     "search_by_meaning": vec is not None,
                 }
 
@@ -1331,6 +1390,392 @@ async def harness_scratchpad(
     finally:
         sync_conn.close()
     return {"run_id": run_id, "tenant_id": tenant_id, "scratchpad": scratchpad}
+
+
+# ---------------------------------------------------------------------
+# Authoritative Outbox Relay, Native /estate/mcp JSON-RPC & Fail-Closed Health (#8061)
+# ---------------------------------------------------------------------
+MCP_NATIVE_TOOLS = [
+    {
+        "name": "brief",
+        "description": "What a session should know before it starts.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string"},
+                "namespace": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "recall",
+        "description": "Search authoritative cloud estate memory by meaning.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+                "query": {"type": "string"},
+                "namespace": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "remember",
+        "description": "Commit one durable fact to authoritative cloud Postgres + outbox.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["content"],
+            "properties": {
+                "content": {"type": "string"},
+                "key": {"type": "string"},
+                "namespace": {"type": "string"},
+                "subject": {"type": "string"},
+                "kind": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "source": {"type": "string"},
+                "runtime": {"type": "string"},
+                "operation_id": {"type": "string"},
+                "expected_version": {"type": "integer"},
+            },
+        },
+    },
+]
+
+
+async def _enqueue_outbox(
+    cur,
+    *,
+    tenant_id: str,
+    operation_id: str,
+    namespace: str,
+    key: str,
+    memory_id: str,
+    version: int,
+    content_hash: str,
+    provenance: Dict[str, Any],
+    event_kind: str = "upsert",
+) -> int:
+    """Insert one transactional outbox row inside the caller's active Postgres transaction."""
+    event_payload = {
+        "operation_id": operation_id,
+        "namespace": namespace,
+        "key": key,
+        "memory_id": memory_id,
+        "version": version,
+        "content_hash": content_hash,
+        "kind": str((provenance or {}).get("kind") or "fact"),
+        "subject": str((provenance or {}).get("subject") or ""),
+        "runtime": str((provenance or {}).get("runtime") or ""),
+        "event_kind": event_kind,
+    }
+    await cur.execute(
+        """
+        INSERT INTO memory_outbox (
+            tenant_id, operation_id, namespace, key, memory_id, version,
+            content_hash, event_kind, payload
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (tenant_id, operation_id) DO UPDATE
+            SET payload = EXCLUDED.payload
+        RETURNING seq;
+        """,
+        (
+            tenant_id,
+            operation_id,
+            namespace,
+            key,
+            memory_id,
+            version,
+            content_hash,
+            event_kind,
+            Jsonb(event_payload),
+        ),
+    )
+    row = await cur.fetchone()
+    return int(row["seq"]) if row else 0
+
+
+def _publish_outbox_row_to_edge(row: Dict[str, Any]) -> bool:
+    """Publish one committed outbox row to authenticated live.meridianlabs.cloud/append."""
+    token = _secret("LIVE_STATE_INGEST_TOKEN") or ""
+    if not token:
+        return False
+    base = (
+        os.environ.get("LIVE_STATE_URL") or "https://live.meridianlabs.cloud"
+    ).rstrip("/")
+    parsed = urllib.parse.urlsplit(base)
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+    ):
+        return False
+    payload = row.get("payload") or {}
+    digest = str(row.get("content_hash") or payload.get("content_hash") or "")
+    edge_event = {
+        "source": "unified-memory-server",
+        "kind": "memory-update",
+        "subject": str(row["key"]),
+        "ts": int(time.time() * 1000),
+        "interval_s": 86400,
+        "status": "DIRECT",
+        "value": {
+            "seq": int(row["seq"]),
+            "operation_id": str(row["operation_id"]),
+            "namespace": str(row["namespace"]),
+            "key": str(row["key"]),
+            "version": int(row["version"]),
+            "content_hash": digest,
+            "event_kind": str(row.get("event_kind") or "upsert"),
+            "kind": str(payload.get("kind") or "fact"),
+            "subject": str(payload.get("subject") or ""),
+            "runtime": str(payload.get("runtime") or ""),
+            "authority": "cloud-postgres",
+        },
+        "evidence": {"sha256": digest, "outbox_seq": int(row["seq"])},
+    }
+    req = urllib.request.Request(  # noqa: S310 - scheme validated above
+        f"{base}/append",
+        data=json.dumps([edge_event], sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        ),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as resp:  # noqa: S310
+            return 200 <= resp.status < 300
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError):
+        return False
+
+
+async def relay_outbox_once(
+    conn,
+    publish_fn=_publish_outbox_row_to_edge,
+    limit: int = 100,
+) -> Dict[str, int]:
+    """Drain unpublished memory_outbox rows and mark published_at ONLY on confirmed publish."""
+    published = 0
+    failed = 0
+    async with conn.cursor() as cur:
+        await cur.execute(
+            """
+            SELECT seq, operation_id, namespace, key, memory_id, version,
+                   content_hash, event_kind, payload
+            FROM memory_outbox
+            WHERE published_at IS NULL
+            ORDER BY seq ASC
+            LIMIT %s;
+            """,
+            (limit,),
+        )
+        rows = await cur.fetchall()
+        for row in rows:
+            ok = await asyncio.to_thread(publish_fn, dict(row))
+            if ok:
+                await cur.execute(
+                    "UPDATE memory_outbox SET published_at = CURRENT_TIMESTAMP WHERE seq = %s;",
+                    (row["seq"],),
+                )
+                published += 1
+            else:
+                failed += 1
+                break
+    return {"published": published, "failed": failed}
+
+
+def _mcp_memory_key(content: str, subject: str, kind: str) -> str:
+    slug = (
+        "".join(
+            c if (c.isalnum() or c in "_-") else "-" for c in subject.lower()
+        ).strip("-")
+        or "general"
+    )
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+    return f"{kind}.{slug[:120]}.{digest}"
+
+
+@app.get("/health", status_code=status.HTTP_200_OK)
+async def health_check() -> Dict[str, Any]:
+    """Fail-closed readiness probe: returns 200 ONLY when Postgres answers SELECT 1."""
+    if pool is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="postgres pool not initialized",
+        )
+    try:
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("SELECT 1 AS ok;")
+                row = await cur.fetchone()
+                if not row or row.get("ok") != 1:
+                    raise RuntimeError("unexpected SELECT 1 result")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"postgres unreachable: {type(exc).__name__}",
+        ) from exc
+    return {
+        "ok": True,
+        "service": "unified-memory-server",
+        "authority": "cloud-postgres",
+    }
+
+
+@app.post("/estate/mcp", status_code=status.HTTP_200_OK)
+async def estate_mcp_jsonrpc(
+    request: Request,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    auth: Dict[str, Any] = Depends(authenticate_surface),  # noqa: B008
+    conn=Depends(get_db_conn),  # noqa: B008
+) -> Dict[str, Any]:
+    """Native authenticated JSON-RPC 2.0 MCP endpoint (eliminates 3-hop OKE gateway glue)."""
+    body = await request.json()
+    mid = body.get("id")
+    method = body.get("method")
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "unified-memory-server", "version": "2.0.0"},
+            },
+        }
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": MCP_NATIVE_TOOLS}}
+    if method != "tools/call":
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "error": {"code": -32601, "message": f"unsupported method: {method}"},
+        }
+
+    params = body.get("params") or {}
+    tool_name = params.get("name")
+    args = params.get("arguments") or {}
+    namespace = str(args.get("namespace") or "estate").strip() or "estate"
+
+    if tool_name == "remember":
+        content = str(args.get("content") or "").strip()
+        if not content:
+            raise HTTPException(status_code=422, detail="content is required")
+        subject = str(args.get("subject") or "").strip()
+        kind = str(args.get("kind") or "fact").strip().lower()
+        key = str(args.get("key") or _mcp_memory_key(content, subject, kind))
+        op_id = str(idempotency_key or args.get("operation_id") or "").strip() or None
+        exp_ver = args.get("expected_version")
+        write_payload = MemoryWritePayload(
+            namespace=namespace,
+            key=key,
+            content=content,
+            trust_tier=str(args.get("trust_tier") or "raw_source"),
+            expected_version=int(exp_ver) if exp_ver is not None else None,
+            provenance={
+                "subject": subject,
+                "kind": kind,
+                "tags": list(args.get("tags") or []),
+                "source": str(args.get("source") or "mcp"),
+                "runtime": str(args.get("runtime") or auth.get("surface") or ""),
+                **({"operation_id": op_id} if op_id else {}),
+            },
+        )
+        saved = await memory_save(
+            namespace=namespace,
+            key=key,
+            payload=write_payload,
+            request=request,
+            if_match=str(exp_ver) if exp_ver is not None else None,
+            idempotency_key=op_id,
+            auth=auth,
+            conn=conn,
+        )
+        sc = {
+            "written": True,
+            "namespace": namespace,
+            "key": key,
+            "id": saved["id"],
+            "version": saved["version"],
+            "content_hash": saved["content_hash"],
+            "outbox_seq": saved["outbox_seq"],
+            "operation_id": saved["operation_id"],
+            "status": saved["status"],
+            "storage": "cloud-primary",
+            "authority": "cloud-postgres",
+            "authority_degraded": False,
+        }
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "content": [{"type": "text", "text": json.dumps(sc)}],
+                "structuredContent": sc,
+                "isError": False,
+            },
+        }
+
+    if tool_name == "recall":
+        res = await memory_recall(
+            RecallRequest(
+                query=str(args.get("query") or ""),
+                namespace=namespace,
+                limit=int(args.get("limit") or 10),
+            ),
+            auth=auth,
+            conn=conn,
+        )
+        sc = {
+            "memories": res["results"],
+            "count": len(res["results"]),
+            "namespace": namespace,
+            "storage": "cloud-primary",
+            "authority": "cloud-postgres",
+            "authority_degraded": False,
+        }
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "content": [{"type": "text", "text": json.dumps(sc)}],
+                "structuredContent": sc,
+                "isError": False,
+            },
+        }
+
+    if tool_name == "brief":
+        res = await memory_brief(
+            BriefRequest(
+                task=str(args.get("task") or ""),
+                namespace=namespace,
+                limit=int(args.get("limit") or 8),
+            ),
+            auth=auth,
+            conn=conn,
+        )
+        sc = {
+            **res,
+            "storage": "cloud-primary",
+            "authority": "cloud-postgres",
+            "authority_degraded": False,
+        }
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "content": [{"type": "text", "text": json.dumps(sc)}],
+                "structuredContent": sc,
+                "isError": False,
+            },
+        }
+
+    return {
+        "jsonrpc": "2.0",
+        "id": mid,
+        "error": {"code": -32602, "message": f"unknown tool: {tool_name}"},
+    }
 
 
 # ----------------------------------------------------------------------------

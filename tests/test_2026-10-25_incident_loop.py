@@ -186,8 +186,8 @@ def test_the_router_probe_asks_the_route_that_can_answer(monkeypatch, policy):
 
     def fake_urlopen(url, timeout=None):
         asked.append(url)
-        if "mumchimp" in url:
-            raise OSError("the cluster is down")
+        if url.startswith("https://"):
+            raise OSError("the cloud router is down")
         return _Response()
 
     monkeypatch.setattr(incident_loop.urllib.request, "urlopen", fake_urlopen)

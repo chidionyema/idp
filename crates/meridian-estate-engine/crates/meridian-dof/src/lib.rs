@@ -11,6 +11,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod survivability;
+pub mod v2;
+
 /// A path reduced to its canonical form so aliases cannot dodge a path rule.
 struct NormPath {
     /// Lowercased, `.`/empty segments removed, `..` resolved.

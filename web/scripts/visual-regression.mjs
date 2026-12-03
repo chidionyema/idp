@@ -106,10 +106,10 @@ async function inspect(page, route, width) {
         const spacing=parseFloat(style.letterSpacing) / parseFloat(style.fontSize);
         if (Number.isFinite(spacing) && spacing<-.055) failures.push(selector+" letter-spacing crushes word boundaries");
       }
-      const art=document.querySelector(".mi-hero-art");
-      const ring=art?.querySelector(".mi-orbit-outer")?.getBoundingClientRect();
-      const top=art?.querySelector(".mi-art-label-top")?.getBoundingClientRect();
-      const bottom=art?.querySelector(".mi-art-label-bottom")?.getBoundingClientRect();
+      const art=document.querySelector(".mi-study") || document.querySelector(".mi-hero-art");
+      const ring=(art?.querySelector("svg") || art?.querySelector(".mi-orbit-outer"))?.getBoundingClientRect();
+      const top=(art?.querySelector(".mi-study-head") || art?.querySelector(".mi-art-label-top"))?.getBoundingClientRect();
+      const bottom=(art?.querySelector("#mi-study-caption") || art?.querySelector("figcaption") || art?.querySelector(".mi-art-label-bottom"))?.getBoundingClientRect();
       const buttons=[...document.querySelectorAll(".mi-hero-actions .mi-button")];
       const intersects=(a,b)=> a.left<b.right && a.right>b.left && a.top<b.bottom && a.bottom>b.top;
       if (!ring || !top || !bottom) failures.push("hero orbital graphic labels missing");
