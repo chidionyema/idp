@@ -50,9 +50,12 @@ TRAILER_RE = re.compile(r"^Language-Exception:\s*(\S+)\s*--\s*\S.*$", re.MULTILI
 def _is_python(head: str, path: str) -> bool:
     if path.endswith(".py"):
         return True
-    shown = subprocess.run(
-        ["git", "show", f"{head}:{path}"], capture_output=True, text=True,
-        errors="replace", check=False
+    shown = subprocess.run(  # noqa: S603 -- fixed argv git invocation
+        ["git", "show", f"{head}:{path}"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
     )
     if shown.returncode != 0:
         return False
@@ -61,8 +64,8 @@ def _is_python(head: str, path: str) -> bool:
 
 
 def _added_python_files(base: str, head: str) -> list[str]:
-    out = subprocess.run(
-        ["git", "diff", "--diff-filter=A", "--name-only", f"{base}...{head}"],
+    out = subprocess.run(  # noqa: S603 -- fixed argv git invocation
+        ["git", "diff", "--diff-filter=A", "--name-only", f"{base}...{head}"],  # noqa: S607
         capture_output=True,
         text=True,
         errors="replace",
@@ -78,7 +81,13 @@ def _added_python_files(base: str, head: str) -> list[str]:
 
 
 def _git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace", check=check)
+    return subprocess.run(  # noqa: S603 -- fixed argv git invocation
+        ["git", *args],  # noqa: S607
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=check,
+    )
 
 
 def _index_is_python(path: str) -> bool:
@@ -196,7 +205,9 @@ def main(argv: list[str]) -> int:
     try:
         if args.message_file:
             added = _staged_added_python_files()
-            messages = Path(args.message_file).read_text()
+            messages = Path(args.message_file).read_text(
+                encoding="utf-8", errors="replace"
+            )
         else:
             added = _added_python_files(args.base, args.head)
             messages = _commit_messages(args.base, args.head)
