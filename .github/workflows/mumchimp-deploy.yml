@@ -67,7 +67,9 @@ jobs:
       - name: Run Mumchimp Modal runtime + backup hydration falsifiers
         run: |
           set -euo pipefail
-          python -m pip install --quiet pytest 'modal==1.5.5'
+          # prospector/pytest.ini runs the suite with -n/--dist (pytest-xdist); installing pytest alone
+          # turned the first main run into a usage error (idp#9144).
+          python -m pip install --quiet pytest pytest-xdist 'modal==1.5.5'
           PYTHONPATH=prospector/store_platform/deploy/modal pytest -v prospector/store_platform/deploy/modal/test_modal_deploy.py
 
       - name: Verify Modal root credentials answer
