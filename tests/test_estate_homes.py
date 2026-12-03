@@ -533,3 +533,16 @@ def test_critical_lanes_monitors_meridianlabs_edge_doors_and_rejects_http_525():
         assert 500 not in leg["expect"], f"{leg['name']} must fail on HTTP 500"
         assert 502 not in leg["expect"], f"{leg['name']} must fail on HTTP 502"
         assert 504 not in leg["expect"], f"{leg['name']} must fail on HTTP 504"
+
+
+def test_github_api_legs_carry_bearer_auth_to_prevent_unauthenticated_403_rate_limits():
+    config = door.load_config(IDP / "platform/ladder/critical-lanes.json")
+    for svc in config["services"]:
+        for leg in svc.get("legs", []):
+            url = str(leg.get("url", ""))
+            if "api.github.com" in url:
+                headers = leg.get("headers") or {}
+                assert "Authorization" in headers, (
+                    f"{leg['name']} hits api.github.com without Authorization header (#9107)"
+                )
+                assert "${GH_TOKEN}" in headers["Authorization"]
