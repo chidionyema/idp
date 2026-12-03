@@ -137,6 +137,18 @@ async function reconcileZone(token, zoneName, hostnames) {
   }
 }
 
+export function planBrandHosts(brandZone, env = {}) {
+  const bz = String(brandZone || "mumchimp.com").trim().toLowerCase();
+  const hosts = [`concierge.${bz}`];
+  if (String(env.MUMCHIMP_SHOP_ORIGIN || "").trim()) {
+    hosts.push(bz, `www.${bz}`);
+  }
+  if (String(env.MUMCHIMP_API_ORIGIN || "").trim()) {
+    hosts.push(`api.${bz}`);
+  }
+  return hosts;
+}
+
 async function main() {
   const token = process.env.CLOUDFLARE_API_TOKEN || "";
   const estateZone = (process.env.ESTATE_ZONE || "").trim().toLowerCase();
@@ -145,7 +157,7 @@ async function main() {
   if (!estateZone) throw new Error("ESTATE_ZONE is required");
 
   await reconcileZone(token, estateZone, [estateZone, `www.${estateZone}`]);
-  await reconcileZone(token, brandZone, [brandZone, `www.${brandZone}`, `concierge.${brandZone}`]);
+  await reconcileZone(token, brandZone, planBrandHosts(brandZone, process.env));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
