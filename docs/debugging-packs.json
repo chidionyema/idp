@@ -443,6 +443,16 @@
       "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
       "status": "active",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-055",
+      "title": "A Cloudflare deploy says the zone is not visible to the root token",
+      "symptom": "FAIL cloudflare zone meridianlabs.cloud not visible to the root token",
+      "cause": "the root token is pinned to the zones from before the meridianlabs.cloud cutover",
+      "falsifier": "tests/test_zone_is_never_resolved_with_the_root_token.py",
+      "remedy": "resolve the zone through a short-lived zone-read child token and delete it (estate-live-state-release.yml)",
+      "status": "fixed",
+      "law": "a fix for a credential's scope is applied to every user of that credential (idp#9143)"
     }
   ]
 }
