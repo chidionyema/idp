@@ -86,7 +86,15 @@ else:
     running = subprocess.run(
         ["ps", "-o", "comm=", "-p", str(os.getpid())], capture_output=True, text=True
     ).stdout.strip()
-shutil.copy2(running, decoy_bin)
+if os.path.exists("/proc/self/exe"):
+    # Linux: a COPY of the interpreter cannot find its prefix (it searches relative to its own
+    # path, and -I ignores PYTHONHOME), so the decoy died at start and GOV-015 read "decoy never
+    # listened" on every Linux host (idp#9137). A symlink keeps the real prefix, and the kernel
+    # names the process after the path it was exec'd by, so pgrep -x / killall still see
+    # `estatedecoy`.
+    os.symlink(running, decoy_bin)
+else:
+    shutil.copy2(running, decoy_bin)
 port = free_port()
 decoy = subprocess.Popen(
     [decoy_bin, "-I", os.path.join(HERE, "estatedecoy.py"), str(port)],
