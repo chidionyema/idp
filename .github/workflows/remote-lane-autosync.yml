@@ -1,0 +1,67 @@
+# Remote-Lane Auto-Sync (Obligation Conservation #8415, Kimi recovery #8881).
+# Fires on push to `lane/**` and every 15m to open PRs for stranded remote
+# lane branches and emit `control:stranded-lanes` to live.meridianlabs.cloud.
+name: remote-lane-autosync
+
+on:
+  push:
+    branches:
+      - "lane/**"
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      prefix:
+        description: "Branch prefix to sync (default: lane/kimi-)"
+        required: false
+        default: "lane/kimi-"
+      dry_run:
+        description: "Dry-run only (1 = plan without creating PRs)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: remote-lane-autosync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  autosync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+
+      - name: Run remote-lane-autosync falsifiers
+        run: node --test tests/test_remote_lane_autosync.mjs
+
+      - name: Sync stranded remote lane branches to open PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          AUTOSYNC_DRY_RUN: ${{ inputs.dry_run || '0' }}
+          ESTATE_LIVE_STATE_URL: >-
+            ${{ vars.ESTATE_LIVE_STATE_URL || 'https://live.meridianlabs.cloud' }}
+          LIVE_STATE_INGEST_TOKEN: ${{ secrets.LIVE_STATE_INGEST_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            BRANCH="${GITHUB_REF#refs/heads/}"
+            node scripts/remote-lane-autosync.mjs \
+              --repo "$GITHUB_REPOSITORY" --branch "$BRANCH" --max-prs 1
+          else
+            PREFIX="${{ inputs.prefix || 'lane/kimi-' }}"
+            node scripts/remote-lane-autosync.mjs \
+              --repo "$GITHUB_REPOSITORY" --prefix "$PREFIX" --max-prs 5
+          fi
