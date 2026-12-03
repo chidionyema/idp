@@ -9,9 +9,10 @@
 // failure, 2 BLIND: measured, but there was no ingest token, so nothing was sent.
 // Runs where the repo is checked out, from the repo root (CI), not on the laptop.
 import { readFileSync } from "node:fs";
-import { metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
+import { isCloudLiveStateOrigin, metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
 import { registryBlind, registryEvents } from "./registry-lib.mjs";
 import { proveCloudSession } from "./prove-cloud-session.mjs";
+import { runDeliveryCertification } from "./certify-delivery-artery.mjs";
 
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
@@ -51,7 +52,7 @@ if (code !== 0) process.exit(code);
 
 // On the real Cloudflare Edge deployment, also prove live remote AgentSessionDO admission,
 // authenticated WSS event push, mid-flight session.steer, interrupt, and resume (#8705).
-if (base.startsWith("https://live.meridianlabs.cloud") && process.env.PROVE_CLOUD_SESSION !== "0") {
+if (isCloudLiveStateOrigin(base) && process.env.PROVE_CLOUD_SESSION !== "0") {
   const proof = await proveCloudSession({ base, token: process.env.LIVE_STATE_INGEST_TOKEN });
   if (!proof.ok) {
     console.error(`FAIL    cloud-session  ${proof.error}`);
@@ -63,5 +64,30 @@ if (base.startsWith("https://live.meridianlabs.cloud") && process.env.PROVE_CLOU
     `admit=${s.admit_ms}ms event_ws=${s.event_push_ms}ms steer_ws=${s.steer_push_ms}ms ` +
     `steers=${s.steering_queue_len} frames=${s.ws_frames_received} sha256=${s.receipt_sha256.slice(0, 16)}`
   );
+}
+
+// Execute the compulsory 7-test Universal Fleet Delivery Artery certification live on Cloudflare Edge (#7481, #8133).
+if (isCloudLiveStateOrigin(base) && process.env.CERTIFY_DELIVERY !== "0") {
+  const cert = await runDeliveryCertification({
+    base,
+    ingestToken: process.env.LIVE_STATE_INGEST_TOKEN,
+    readToken: process.env.LIVE_STATE_READ_TOKEN,
+    allowNotDeployed: true,
+  });
+  if (!cert.ok) {
+    console.error(`FAIL    delivery-cert  ${cert.error}`);
+    process.exit(cert.code ?? 1);
+  }
+  if (cert.skipped) {
+    console.log(`skip    delivery-cert  ${cert.reason}`);
+  } else {
+    const c = cert.certification;
+    console.log(
+      `ok      delivery-cert  verdict=${c.verdict} passed=${c.passed_count}/${c.total_count} ` +
+      `founder_interventions=${c.founder_interventions} failovers=${cert.summary.total_failovers} ` +
+      `replays=${cert.summary.total_replays} dedups=${cert.summary.total_duplicate_suppressions} ` +
+      `sha256=${c.receipt_sha256.slice(0, 16)}`
+    );
+  }
 }
 process.exit(0);

@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -102,7 +103,21 @@ func NewSigningProxy(keyPath, agentURN, sessionID, targetHost string) (*SigningP
 // ServeHTTP handles incoming requests:
 // 1. Read body
 // 2. Compute SHA-256 of body
-// 3. Sign canonical string (Method|URI|Timestamp|BodyHash|AgentURN|SessionID)
+// BuildCanonicalString builds the newline-delimited canonical envelope signed by Ed25519,
+// cryptographically binding Method, URI, Timestamp, BodyHash, AgentURN, SessionID, and ParentActionID (#8336).
+func BuildCanonicalString(method, uri, timestamp, bodyDigest, agentURN, sessionID, parentActionID string) string {
+	return fmt.Sprintf("%s\n%s\n%s\n%s\n%s\n%s\n%s",
+		method,
+		uri,
+		timestamp,
+		bodyDigest,
+		agentURN,
+		sessionID,
+		parentActionID,
+	)
+}
+
+// 3. Sign canonical string (Method|URI|Timestamp|BodyHash|AgentURN|SessionID|ParentActionID)
 // 4. Inject X-Agent-* headers
 // 5. Forward to upstream
 func (p *SigningProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -119,17 +134,18 @@ func (p *SigningProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	bodyDigest := hex.EncodeToString(hasher.Sum(nil))
 
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	parent := strings.TrimSpace(r.Header.Get("X-Agent-Parent-Action"))
+	parent = strings.ReplaceAll(strings.ReplaceAll(parent, "\r", ""), "\n", "")
 
-	// Canonical String to Sign, fields joined by a newline:
-	// Method, URI, Timestamp, BodyHash, AgentURN, SessionID.
-	// All fields are newline-delimited to prevent injection.
-	canonicalString := fmt.Sprintf("%s\n%s\n%s\n%s\n%s\n%s",
+	// Canonical String to Sign includes parent-action lineage inside the Ed25519 signature.
+	canonicalString := BuildCanonicalString(
 		r.Method,
 		r.URL.RequestURI(),
 		timestamp,
 		bodyDigest,
 		p.agentURN,
 		p.sessionID,
+		parent,
 	)
 
 	signature := ed25519.Sign(p.privateKey, []byte(canonicalString))
@@ -141,15 +157,15 @@ func (p *SigningProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Set("X-Agent-Timestamp", timestamp)
 	r.Header.Set("X-Agent-Payload-Digest", bodyDigest)
 	r.Header.Set("X-Agent-Signature", signatureB64)
+	if parent != "" {
+		r.Header.Set("X-Agent-Parent-Action", parent)
+	} else {
+		r.Header.Del("X-Agent-Parent-Action")
+	}
 
-	// Layer 4: the action id is the hash of the signed string, so the caller and the ledger
-	// derive the same id without coordination. The agent core may name its cause with
-	// X-Agent-Parent-Action (delegation chains back to a human-authorised origin); it never
-	// names the id, which is computed here.
+	// Layer 4: the action id is the hash of the signed string + signature.
 	idHash := sha256.Sum256([]byte(canonicalString + "\n" + signatureB64))
 	actionID := hex.EncodeToString(idHash[:])
-	parent := r.Header.Get("X-Agent-Parent-Action")
-	r.Header.Del("X-Agent-Parent-Action")
 	r.Header.Set("X-Agent-Action-Id", actionID)
 	w.Header().Set("X-Agent-Action-Id", actionID)
 	if p.ledger != nil {

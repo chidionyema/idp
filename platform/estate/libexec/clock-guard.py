@@ -142,10 +142,10 @@ def kernel_epoch() -> float | None:
     only to check that the wall clock and the kernel's own clock are telling the same story,
     and it is the last witness asked. Returns None when the kernel will not say.
     """
+    binary = shutil.which("sysctl")
+    if binary is None:
+        return None
     try:
-        binary = shutil.which("sysctl")
-        if binary is None:
-            return None
         result = subprocess.run(  # noqa: S603 -- sysctl resolved from PATH, argv constant
             [binary, "-n", "kern.boottime"],
             capture_output=True,
@@ -153,16 +153,31 @@ def kernel_epoch() -> float | None:
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0:
-        return None
-    match = _BOOTTIME.search(result.stdout or "")
-    if not match:
-        return None
-    boot = float(match.group(1))
-    if match.group(2):
-        boot += float(match.group(2)) / 1_000_000.0
-    return boot + monotonic()
+        result = None
+    if result is not None and result.returncode == 0:
+        match = _BOOTTIME.search(result.stdout or "")
+        if match:
+            boot = float(match.group(1))
+            if match.group(2):
+                boot += float(match.group(2)) / 1_000_000.0
+            return boot + monotonic()
+    # Linux cloud runners (ubuntu-24.04) expose boot epoch in /proc/stat (btime)
+    # and elapsed boot seconds in /proc/uptime.
+    proc_stat = Path("/proc/stat")
+    proc_uptime = Path("/proc/uptime")
+    if proc_stat.exists() and proc_uptime.exists():
+        try:
+            btime = None
+            for line in proc_stat.read_text(encoding="utf-8").splitlines():
+                if line.startswith("btime "):
+                    btime = float(line.split()[1])
+                    break
+            if btime is not None:
+                uptime = float(proc_uptime.read_text(encoding="utf-8").split()[0])
+                return btime + uptime
+        except (OSError, ValueError, IndexError):
+            return None
+    return None
 
 
 def ledger_epoch() -> float | None:
