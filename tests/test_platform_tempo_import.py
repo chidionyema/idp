@@ -184,6 +184,20 @@ class PlatformTempoImportTests(unittest.TestCase):
         self.assertIsNone(atom["authority"]["receipt_sha256"])
         self.assertEqual(atom["state"]["verdict"], "IMPORTED_AWAITING_LIVE_HOST")
 
+    def test_emitter_unreachable_url_emits_anomaly_with_null_receipt(self) -> None:
+        out = subprocess.run(
+            ["node", str(EMITTER), "--dry-run", "--url", "http://127.0.0.1:9"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        parsed = json.loads(out.stdout)
+        self.assertEqual(parsed["count"], 1)
+        atom = parsed["atoms"][0]
+        self.assertEqual(atom["entity_id"], "liveness:tempo-node")
+        self.assertEqual(atom["tempo_kind"], "anomaly")
+        self.assertIsNone(atom["authority"]["receipt_sha256"])
+
     def test_sweep_wires_tempo_emitter_under_cloud_origin_guard(self) -> None:
         src = SWEEP.read_text(encoding="utf-8")
         self.assertIn("emit-live-heartbeats.mjs", src)
