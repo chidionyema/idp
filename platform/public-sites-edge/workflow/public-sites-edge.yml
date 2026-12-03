@@ -137,13 +137,29 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
           ESTATE_ZONE: ${{ steps.cfg.outputs.estate_zone }}
           BRAND_ZONE: mumchimp.com
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.cfg.outputs.ingest_token }}
+          MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
+          MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
         run: |
           set -euo pipefail
+          deploy_vars=(
+            --var "COMMIT_SHA:${{ github.sha }}"
+            --var "ESTATE_ZONE:${ESTATE_ZONE}"
+            --var "BRAND_ZONE:${BRAND_ZONE}"
+          )
+          if [ -n "${MUMCHIMP_SHOP_ORIGIN:-}" ]; then
+            deploy_vars+=(--var "MUMCHIMP_SHOP_ORIGIN:${MUMCHIMP_SHOP_ORIGIN}")
+          fi
+          if [ -n "${MUMCHIMP_API_ORIGIN:-}" ]; then
+            deploy_vars+=(--var "MUMCHIMP_API_ORIGIN:${MUMCHIMP_API_ORIGIN}")
+          fi
           npx --yes wrangler@4 deploy \
             --config platform/public-sites-edge/wrangler.toml \
-            --var "COMMIT_SHA:${{ github.sha }}" \
-            --var "ESTATE_ZONE:${ESTATE_ZONE}" \
-            --var "BRAND_ZONE:${BRAND_ZONE}"
+            "${deploy_vars[@]}"
+          if [ -n "${LIVE_STATE_INGEST_TOKEN:-}" ]; then
+            printf '%s' "$LIVE_STATE_INGEST_TOKEN" | npx --yes wrangler@4 secret put LIVE_STATE_INGEST_TOKEN \
+              --config platform/public-sites-edge/wrangler.toml
+          fi
           node platform/public-sites-edge/scripts/reconcile-cloudflare.mjs
           for attempt in 1 2 3 4; do
             if node platform/public-sites-edge/scripts/watch-and-heal.mjs --check; then
