@@ -94,8 +94,37 @@ jobs:
               | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
+  # Parity with the pull request (idp#9048). The door promoted on fast-gate alone, but the PR the
+  # lane feeds also requires guarded-paths and claim-gate, so a lane could be green here and red
+  # there for reasons known at submit time: an unsigned head (a checkout without the estate
+  # hooks), or a range naming two agents with no HANDOVER fence. Measured 2026-12-03 on #9126,
+  # #9132 and #9119: all promoted, all red on guarded-paths. The same two scripts, the same base,
+  # judged here before anything is promoted.
+  parity:
+    needs: breaker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: read, issues: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: guarded-paths and claim-gate, as the pull request will judge them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          git fetch -q origin main
+          base=$(git merge-base origin/main "$SHA") || { echo "BLIND   parity  no merge base with main"; exit 1; }
+          rc=0
+          bin/idp-ci-guarded-paths "$base" || rc=1
+          CLAIM_GATE_NO_RENEW=1 bin/claim-gate "$base" "$SHA" || rc=1
+          exit "$rc"
+
   promote:
-    needs: gate
+    needs: [gate, parity]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -135,7 +164,7 @@ jobs:
           echo "promoted $SHA -> lane/$name after fast-gate passed on this exact commit" | tee -a "$GITHUB_STEP_SUMMARY"
 
   tell-the-owner:
-    needs: gate
+    needs: [gate, parity]
     if: failure()
     runs-on: ubuntu-24.04
     timeout-minutes: 3
