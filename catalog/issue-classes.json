@@ -1133,6 +1133,17 @@
       "compensating_action": ".github/dependabot.yml groups every ecosystem; npm and pip receive grouped security updates only",
       "falsifier": "tests/test_dependabot_never_fans_out.py",
       "owner": "claude-forge"
+    },
+    {
+      "class": "capability-lost-in-an-unrelated-change",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9140: 19 of 1293 registered capabilities left the registry with no record; 9 were deleted inside commits about something else (#7741 'fix(test): normalize dispatch-ref regex literal' deleted the Greenlane land workflow; #8148, a memory-output fix, deleted the OKE check workflow, idp-disk-watch and oci-kubeconfig-refresh; #8413, a metric registration, deleted estate-graph-drain)"
+      ],
+      "gap": "the registry regenerated to match whatever the tree held, so a capability could vanish in any diff and the witness certified the loss",
+      "compensating_action": "catalog/capability-retirements.json (append-only, status retired/consolidated/reindexed/lost with the removing commit) and tests/test_capabilities_are_conserved.py, which refuses a change that drops a registered capability without an entry",
+      "falsifier": "measured from the commit before the losses with the ledger emptied, the test names all 19 (measured)",
+      "owner": "claude-forge"
     }
   ]
 }

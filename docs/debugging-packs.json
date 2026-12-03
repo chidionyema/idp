@@ -503,6 +503,16 @@
       "remedy": "fix the named test or the change; never mark the rung advisory",
       "status": "fixed",
       "law": "a landing path carries its tests with it (idp#9130)"
+    },
+    {
+      "id": "DBG-053",
+      "title": "A capability the estate had is gone and nobody decided it",
+      "symptom": "a tool, workflow, intent or service that used to exist is missing; its removal commit is about something else",
+      "cause": "a capability was deleted as a side effect of an unrelated change, and the registry regenerated to match",
+      "falsifier": "tests/test_capabilities_are_conserved.py names every capability removed since the base with no ledger entry",
+      "remedy": "restore it, or record it in catalog/capability-retirements.json (retired / consolidated into a live successor / lost as an owned recovery obligation)",
+      "status": "fixed",
+      "law": "no capability disappears because an implementation changed; function is conserved (founder recovery boundary, 2026-12-03)"
     }
   ]
 }

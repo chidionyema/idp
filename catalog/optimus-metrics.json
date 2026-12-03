@@ -1014,6 +1014,18 @@
       "better": "lower",
       "owner": "claude-forge",
       "description": "Test files no CI runner reaches (no workflow, bin/idp-ci rung or tests/ wrapper names them). 30 on 2026-12-03; KNOWN_UNBOUND in the test may only shrink (idp#9130)."
+    },
+    {
+      "name": "capabilities.lost",
+      "measure": [
+        "python3",
+        "tests/test_capabilities_are_conserved.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Capabilities gone from the registry with no accepted reason: each is a recovery or retirement obligation. 2 on 2026-12-03 (idp-disk-watch, estate-graph-drain) (idp#9140)."
     }
   ]
 }
