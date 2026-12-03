@@ -96,6 +96,10 @@ PASS_PATTERNS = [
     # Its own summary line is "# pass 3"; measured 2026-11-15 on Node v22. A gate that
     # only spoke pytest refused a real, green node run (a guard refusing correct work).
     re.compile(r"^#?\s*pass\s+[1-9]\d*\s*$", re.I | re.M),
+    # cargo test, the runner the estate's Rust crates use (platform/meridian-core-engines).
+    # Its own summary line is "test result: ok. 12 passed; 0 failed; ..."; measured
+    # 2026-12-03 on PR #9026 (meridian-legion). Require `ok.`, >=1 passed, and `0 failed`.
+    re.compile(r"\btest\s+result:\s*ok\.\s*[1-9]\d*\s+passed;\s*0\s+failed\b", re.I),
 ]
 
 # A block that only asserts in prose, with no runner output at all. Refused separately so
@@ -171,12 +175,13 @@ def looks_like_a_pass(block: str) -> bool:
     return any(p.search(block) for p in PASS_PATTERNS)
 
 
-
-
 def _git_knows(rev: str) -> bool:
     run = subprocess.run(  # noqa: S603 -- fixed argv, no shell
         ["git", "cat-file", "-e", f"{rev}^{{commit}}"],  # noqa: S607
-        capture_output=True, text=True, timeout=20, check=False,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
     )
     return run.returncode == 0
 
@@ -198,12 +203,18 @@ def proved_is_ancestor(proved: str, head: str) -> bool:
     if not _git_knows(proved):
         subprocess.run(  # noqa: S603 -- fixed argv, no shell
             ["git", "fetch", "-q", "--depth=64", "origin", proved],  # noqa: S607
-            capture_output=True, text=True, timeout=60, check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
     try:
         run = subprocess.run(  # noqa: S603 -- fixed argv, no shell
             ["git", "merge-base", "--is-ancestor", proved, head],  # noqa: S607
-            capture_output=True, text=True, timeout=20, check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
         )
         if run.returncode != 0:
             return False
@@ -212,9 +223,19 @@ def proved_is_ancestor(proved: str, head: str) -> bool:
         # the proof and the head that are NOT merges must therefore already be on main:
         # merging main into a lane is free, adding work the proof never saw is not.
         extra = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-            ["git", "rev-list", "--no-merges", "--count",  # noqa: S607
-             f"{proved}..{head}", "--not", "origin/main"],
-            capture_output=True, text=True, timeout=20, check=False,
+            [  # noqa: S607
+                "git",
+                "rev-list",
+                "--no-merges",
+                "--count",
+                f"{proved}..{head}",
+                "--not",
+                "origin/main",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
         )
         if extra.returncode != 0:
             return False
@@ -222,6 +243,7 @@ def proved_is_ancestor(proved: str, head: str) -> bool:
             return True
     except (OSError, subprocess.SubprocessError):
         return False
+
     # A REBASE keeps the tree and moves the sha. The Greenlane rebases a lane onto main, which
     # orphans the proof commit: ancestry then answers "no" for a proof that is still true about
     # the exact bytes under test. MEASURED 2026-11-19: #8223 and #8224 were refused five times
@@ -230,7 +252,10 @@ def proved_is_ancestor(proved: str, head: str) -> bool:
     def tree(rev: str) -> str:
         run = subprocess.run(  # noqa: S603 -- fixed argv, no shell
             ["git", "rev-parse", f"{rev}^{{tree}}"],  # noqa: S607
-            capture_output=True, text=True, timeout=20, check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
         )
         return run.stdout.strip() if run.returncode == 0 else ""
 
@@ -650,7 +675,6 @@ def _self_test() -> int:
     return 0
 
 
-
 MAX_ADMISSION_PATHS = 5
 
 
@@ -681,12 +705,19 @@ def verify_admission_block(body: str) -> tuple[bool, str]:
         scope = json.loads(fields.get("scope", ""))
     except json.JSONDecodeError as exc:
         return False, f"ADMISSION_BLIND: scope is not JSON ({exc})"
-    if not isinstance(scope, list) or not scope or not all(isinstance(x, str) for x in scope):
+    if (
+        not isinstance(scope, list)
+        or not scope
+        or not all(isinstance(x, str) for x in scope)
+    ):
         return False, "ADMISSION_BLIND: scope must be a non-empty JSON array of paths"
     if len(scope) != len(set(scope)):
         return False, "ADMISSION_REFUSED: duplicate scope paths"
     if len(scope) > MAX_ADMISSION_PATHS:
-        return False, f"ADMISSION_REFUSED: {len(scope)} paths exceeds {MAX_ADMISSION_PATHS}"
+        return (
+            False,
+            f"ADMISSION_REFUSED: {len(scope)} paths exceeds {MAX_ADMISSION_PATHS}",
+        )
     subsystems = subsystems_of(scope)
     if len(subsystems) > 1:
         return False, f"ADMISSION_REFUSED: cross-subsystem scope {sorted(subsystems)}"

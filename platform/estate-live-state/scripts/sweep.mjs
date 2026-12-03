@@ -9,7 +9,7 @@
 // failure, 2 BLIND: measured, but there was no ingest token, so nothing was sent.
 // Runs where the repo is checked out, from the repo root (CI), not on the laptop.
 import { readFileSync } from "node:fs";
-import { metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
+import { isCloudLiveStateOrigin, metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
 import { registryBlind, registryEvents } from "./registry-lib.mjs";
 import { proveCloudSession } from "./prove-cloud-session.mjs";
 
@@ -51,7 +51,7 @@ if (code !== 0) process.exit(code);
 
 // On the real Cloudflare Edge deployment, also prove live remote AgentSessionDO admission,
 // authenticated WSS event push, mid-flight session.steer, interrupt, and resume (#8705).
-if (base.startsWith("https://live.meridianlabs.cloud") && process.env.PROVE_CLOUD_SESSION !== "0") {
+if (isCloudLiveStateOrigin(base) && process.env.PROVE_CLOUD_SESSION !== "0") {
   const proof = await proveCloudSession({ base, token: process.env.LIVE_STATE_INGEST_TOKEN });
   if (!proof.ok) {
     console.error(`FAIL    cloud-session  ${proof.error}`);
