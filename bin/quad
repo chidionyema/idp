@@ -225,15 +225,30 @@ def make_cert(
     }
 
 
-def commit_payload(tree: str, parents: list[str], message: str) -> bytes:
-    """What a session signs: the tree, the parents and the subject line.
+BOUND_TRAILERS = ("Claim", "Agent", "Instruction", "Scope", "Refs")
 
-    The tree binds every byte of content and the parents bind its place in history. The
-    trailer block is left out on purpose: the estate's commit-msg hook appends X-Idp-Signed
-    and strips vendor trailers after the session signs, and that must not break the proof.
+
+def commit_payload(tree: str, parents: list[str], message: str) -> bytes:
+    """What a session signs: tree, parents, subject line, and attribution trailers.
+
+    Binds Claim/Agent/Instruction/Scope/Refs trailers canonically so post-sign tampering
+    of attribution or instruction authority breaks the Ed25519 signature (#8336).
+    Post-signing hook trailers (X-Idp-Signed, X-Founder-Passkey-Seal, Quad-*) remain
+    excluded so .githooks/commit-msg does not invalidate the session proof.
     """
-    subject = (message.strip().splitlines() or [""])[0].strip()
-    return f"tree {tree}\nparents {' '.join(parents)}\nsubject {subject}\n".encode()
+    lines = message.strip().splitlines()
+    subject = (lines or [""])[0].strip()
+    bound: list[str] = []
+    for ln in lines[1:]:
+        for key in BOUND_TRAILERS:
+            if ln.startswith(f"{key}: "):
+                bound.append(f"{key}: {ln.split(': ', 1)[1].strip()}")
+                break
+    bound.sort()
+    payload = f"tree {tree}\nparents {' '.join(parents)}\nsubject {subject}\n"
+    if bound:
+        payload += "\n".join(bound) + "\n"
+    return payload.encode()
 
 
 def _git(*args: str) -> str:
@@ -242,12 +257,27 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
-def verify_commit(sha: str, issuer_pem: str, now: datetime | None = None) -> dict:
+def verify_commit(
+    sha: str,
+    issuer_pem: str,
+    now: datetime | None = None,
+    *,
+    historical: bool = False,
+) -> dict:
     message = _git("log", "-1", "--format=%B", sha)
     tree = _git("rev-parse", f"{sha}^{{tree}}")
     parents = _git("log", "-1", "--format=%P", sha).split()
     when = _git("log", "-1", "--format=%cI", sha)
-    return verify_message(message, tree, parents, when, issuer_pem, sha=sha)
+    return verify_message(
+        message,
+        tree,
+        parents,
+        when,
+        issuer_pem,
+        sha=sha,
+        now=now,
+        historical=historical,
+    )
 
 
 def verify_message(
@@ -257,6 +287,9 @@ def verify_message(
     when: str,
     issuer_pem: str,
     sha: str = "",
+    now: datetime | None = None,
+    *,
+    historical: bool = False,
 ) -> dict:
     fields = {}
     for ln in message.splitlines():
@@ -296,6 +329,15 @@ def verify_message(
             "verdict": "expired",
             "reason": "committed outside the certificate",
         }
+    if not historical:
+        check_now = now if now is not None else datetime.now(timezone.utc)
+        if check_now > expires:
+            return {
+                **out,
+                **ident,
+                "verdict": "expired",
+                "reason": "certificate expired at admission",
+            }
     ok = ed_verify(
         bytes.fromhex(cert["pubkey"]),
         commit_payload(tree, parents, message),
@@ -401,6 +443,16 @@ def main(argv: list[str]) -> int:
     v = sub.add_parser("verify")
     v.add_argument("commits", nargs="+")
     v.add_argument("--issuer", default=str(ISSUER_PUB))
+    v.add_argument(
+        "--enforce",
+        action="store_true",
+        help="fail closed: exit 1 on unidentified/forged/expired, exit 2 when issuer key is missing",
+    )
+    v.add_argument(
+        "--historical",
+        action="store_true",
+        help="audit past commits against commit timestamp only instead of live admission freshness",
+    )
     a = ap.parse_args(argv)
 
     if a.cmd == "keygen":
@@ -444,6 +496,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "request":
         return request(a.agent, a.model, a.session, Path(a.dir), a.repo)
     issuer = Path(a.issuer).read_text() if Path(a.issuer).exists() else ""
+    rc = 0
     for sha in a.commits:
         if not issuer:
             print(
@@ -455,9 +508,14 @@ def main(argv: list[str]) -> int:
                     }
                 )
             )
+            if a.enforce:
+                rc = 2
             continue
-        print(json.dumps(verify_commit(sha, issuer)))
-    return 0
+        verdict = verify_commit(sha, issuer, historical=a.historical)
+        print(json.dumps(verdict))
+        if a.enforce and verdict.get("verdict") != "verified" and rc == 0:
+            rc = 1
+    return rc
 
 
 if __name__ == "__main__":
