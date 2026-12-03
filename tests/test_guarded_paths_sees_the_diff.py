@@ -110,3 +110,20 @@ def test_no_gate_turns_an_unreadable_git_diff_into_an_empty_one() -> None:
             if ln.lstrip().startswith("#") or "git diff --name-only" not in ln:
                 continue
             assert "2>/dev/null || true" not in ln, f"{rel}: {ln.strip()}"
+
+
+if __name__ == "__main__":
+    import sys
+    import tempfile
+
+    if "--optimus" in sys.argv:
+        # Unsigned changes to a guarded path that the required checker lets through (0 is right).
+        with tempfile.TemporaryDirectory() as d:
+            repo = _repo(Path(d))
+            target = repo / _guarded_path()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("tampered\n")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "tamper\n\nX-Idp-Signed: " + "0" * 64)
+            rc, _ = _verdict(repo)
+        print(f"optimus.gates.guarded_paths_unsigned_admitted {0 if rc else 1}")

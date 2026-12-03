@@ -942,6 +942,18 @@
       "better": "lower",
       "owner": "claude-sonnet-ls",
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "gates.guarded_paths_unsigned_admitted",
+      "measure": [
+        "python3",
+        "tests/test_guarded_paths_sees_the_diff.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "1 when the required guarded-paths checker admits an unsigned change to a guarded path, 0 when it refuses. 1 on main from #9014 (2026-12-02) to idp#9136."
     }
   ]
 }
