@@ -483,6 +483,36 @@
       "remedy": "resolve the zone through a short-lived zone-read child token and delete it (estate-live-state-release.yml)",
       "status": "fixed",
       "law": "a fix for a credential's scope is applied to every user of that credential (idp#9143)"
+    },
+    {
+      "id": "DBG-048",
+      "title": "lane-tests cancelled at the ceiling with no failing test",
+      "symptom": "lane-tests ends cancelled at timeout-minutes, the progress bar stopped part-way, '0 failing test(s)'",
+      "cause": "a selected cheap test runs a toolchain build (cargo) cold, possibly once per fixture",
+      "falsifier": "tests/test_meridian_estate_engine.py with PATH=<stub cargo>: count distinct CARGO_TARGET_DIR values, must be 1 per module",
+      "remedy": "share one module-scoped build dir; if a file is genuinely slow, regenerate tests/slow-files.txt with bin/idp-slow-tests from a --durations=0 log",
+      "status": "fixed",
+      "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
+    },
+    {
+      "id": "DBG-049",
+      "title": "A test is red on main and no PR check caught it",
+      "symptom": "a test in tests/ fails on main; the PR that broke it shows every required check green",
+      "cause": "no required PR check ran the tests that read the changed files (the landing path moved from lane-tests to PR merges)",
+      "falsifier": "bin/idp-ci offline-gate pr-tests rung on a diff that a stale test reads: it prints 'FAIL  pr-tests' naming the failures",
+      "remedy": "fix the named test or the change; never mark the rung advisory",
+      "status": "fixed",
+      "law": "a landing path carries its tests with it (idp#9130)"
+    },
+    {
+      "id": "DBG-053",
+      "title": "A capability the estate had is gone and nobody decided it",
+      "symptom": "a tool, workflow, intent or service that used to exist is missing; its removal commit is about something else",
+      "cause": "a capability was deleted as a side effect of an unrelated change, and the registry regenerated to match",
+      "falsifier": "tests/test_capabilities_are_conserved.py names every capability removed since the base with no ledger entry",
+      "remedy": "restore it, or record it in catalog/capability-retirements.json (retired / consolidated into a live successor / lost as an owned recovery obligation)",
+      "status": "fixed",
+      "law": "no capability disappears because an implementation changed; function is conserved (founder recovery boundary, 2026-12-03)"
     }
   ]
 }
