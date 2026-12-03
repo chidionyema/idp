@@ -944,6 +944,30 @@
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
     },
     {
+      "name": "cloudflare.token_lease_falsifiers_failing",
+      "measure": [
+        "python3",
+        "tests/test_cf_token_lease_node.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Lease-controller falsifiers (tests/test_cf_token_conservation.mjs) that fail or do not run: ownership, atomic admission under a race, unknown mint outcomes, refused list, bounded timeout, reserve, crash reconciliation. Reads 5 against the controller as first proposed in #9126; target 0 (idp#9114)."
+    },
+    {
+      "name": "lint.unlinted_script_violations",
+      "measure": [
+        "python3",
+        "tests/test_python_scripts_are_linted.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Rule violations in extensionless Python scripts (bin/, scripts/), which ruff's discovery skips. 1 on 2026-12-03 (bin/claim-gate duplicate renewer), 0 after idp#9125."
+    },
+    {
       "name": "founder.grants_mintable_without_passkey",
       "measure": [
         "node",

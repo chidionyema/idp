@@ -31,11 +31,16 @@ jobs:
             fi
           fi
           BASE_REF="${{ github.event.pull_request.base.sha || github.event.before }}"
+          # The commit the author wrote: on a pull request HEAD is GitHub's test-merge commit,
+          # whose message ("Merge X into Y") can never carry the seal, so a sealed change was
+          # refused exactly like an unsealed one (idp#9048). guarded-paths.yml grades the PR
+          # head for the same reason. The protected list and the seal rule are unchanged.
+          AUTHORED="${{ github.event.pull_request.head.sha || github.sha }}"
           if [ -n "$BASE_REF" ] && [ "$BASE_REF" != "0000000000000000000000000000000000000000" ]; then
-            CHANGED=$(git diff --name-only "$BASE_REF"...HEAD)
+            CHANGED=$(git diff --name-only "$BASE_REF"..."$AUTHORED")
             for protected in "dof-registry" ".github/workflows/" "catalog/genesis-protocols.json" ".github/CODEOWNERS"; do
               if echo "$CHANGED" | grep -q "^${protected}"; then
-                COMMIT_MSG=$(git log -1 --format=%B HEAD)
+                COMMIT_MSG=$(git log -1 --format=%B "$AUTHORED")
                 if ! echo "$COMMIT_MSG" | grep -q "^X-Founder-Passkey-Seal: "; then
                   echo "FATAL: Protected control primitive (${protected}) modified without Founder Passkey seal."
                   exit 1

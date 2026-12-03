@@ -30,7 +30,11 @@ def test_the_check_is_the_one_ci_runs_not_a_copy():
 
 def test_only_a_green_commit_reaches_a_lane():
     jobs = _flow()["jobs"]
-    assert jobs["promote"]["needs"] == "gate"
+    # idp#9048: promotion also waits on parity -- the PR's guarded-paths and claim-gate,
+    # judged on the same commit -- so a lane is never green here and red on its PR.
+    assert jobs["promote"]["needs"] == ["gate", "parity"]
+    parity = "\n".join(s.get("run", "") for s in jobs["parity"]["steps"])
+    assert "bin/idp-ci-guarded-paths" in parity and "bin/claim-gate" in parity
     script = "\n".join(s.get("run", "") for s in jobs["promote"]["steps"])
     assert "$SHA:refs/heads/lane/$name" in script, (
         "the exact checked commit is promoted"
@@ -40,7 +44,7 @@ def test_only_a_green_commit_reaches_a_lane():
 
 def test_a_red_commit_is_told_to_its_owner():
     owner = _flow()["jobs"]["tell-the-owner"]
-    assert owner["needs"] == "gate" and owner["if"] == "failure()"
+    assert owner["needs"] == ["gate", "parity"] and owner["if"] == "failure()"
     script = "\n".join(s.get("run", "") for s in owner["steps"])
     assert "Claim:" in script and "/comments" in script
 
@@ -48,3 +52,19 @@ def test_a_red_commit_is_told_to_its_owner():
 def test_the_caller_grants_what_the_reusable_gate_asks():
     perms = _flow()["permissions"]
     assert perms.get("pull-requests") == "read" and perms.get("contents") == "read"
+
+
+def test_the_door_opens_the_lanes_pull_request_once():
+    """idp#9048: after #9012 retired Greenlane nothing opened a PR for a promoted lane, so new
+    lanes could never land. The machine opens it (founder 2026-11-30: no agent credential may)."""
+    promote = _flow()["jobs"]["promote"]
+    token = next(s for s in promote["steps"] if s.get("id") == "app")
+    assert token["with"].get("permission-pull-requests") == "write"
+    opener = next(
+        s for s in promote["steps"] if "pull request" in (s.get("name") or "")
+    )
+    script = opener["run"]
+    assert "pulls?state=open&head=" in script and '"$open" != 0' in script, (
+        "opened once"
+    )
+    assert '-f head="lane/$name"' in script and "-f base=main" in script

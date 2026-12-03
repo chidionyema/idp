@@ -445,6 +445,26 @@
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
     },
     {
+      "id": "DBG-045",
+      "title": "Cloudflare refuses a mint with 12144: no more than 50 tokens",
+      "symptom": "a release fails at its mint step with {\"code\":12144,\"message\":\"Quota limit exceeded. You can create no more than 50 tokens\"}",
+      "cause": "estate-minted tokens were not deleted; expired tokens still occupy the cap",
+      "falsifier": "python3 tests/test_cf_token_lease_node.py --optimus reads 0",
+      "remedy": "CLOUDFLARE_ROOT_TOKEN=<root> node bin/idp-cf-token-lease.mjs reconcile --role deploy (deletes only estate-owned expired or abandoned tokens, verified), then rerun the release",
+      "status": "fixed",
+      "law": "every acquisition carries its own reclamation obligation, and the obligation outlives the runner that made it (idp#9114)"
+    },
+    {
+      "id": "DBG-050",
+      "title": "A takeover is refused for naming two agents",
+      "symptom": "claim-gate: 'the change names 2 agents ... no HANDOVER from=<old> to=<new>'",
+      "cause": "the successor resumed another agent's lane without fencing the old lease",
+      "falsifier": "tests/test_claim_gate_takeover_fence.py: a fenced takeover lands; an unfenced one, or a fenced agent that resumes, is refused",
+      "remedy": "post the HANDOVER naming the old agent's last commit, re-stamp your CLAIM, push again; never rewrite the old agent's commits away",
+      "status": "fixed",
+      "law": "capacity exhausted -> preserve state -> fence old lease -> resume exact obligation -> verify effect (founder 2026-12-03)"
+    },
+    {
       "id": "DBG-054",
       "title": "A founder approval exists that the founder never gave",
       "symptom": "a batch grant shows on /auth/passkey/grant/status with no Face ID tap behind it",
