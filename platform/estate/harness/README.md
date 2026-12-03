@@ -6,6 +6,14 @@ MISSING or has DRIFTed, and names the harness.
 
     python3 platform/estate/harness/render.py check  --source AGENTS.md --home ~
     python3 platform/estate/harness/render.py render --source AGENTS.md --home ~
+    python3 platform/estate/harness/render.py plugins-check --home ~
+    python3 platform/estate/harness/render.py plugins-reconcile --home ~ --apply
+
+`plugins-check` fails closed (exit 1) if `~/.config/opencode/plugins/` (or legacy `plugin/`)
+contains duplicate plugin IDs (e.g. two copies of `estate.zero-worktree`), legacy V1 plugins
+missing `export default`, missing plugin IDs, or active files in deprecated `plugin/`.
+`plugins-reconcile` quarantines duplicates into `~/.config/opencode/plugin.quarantine/` without
+deleting or overwriting (dry-run by default; pass `--apply` to move).
 
 | harness     | instruction file               | status of the path                          |
 |-------------|--------------------------------|---------------------------------------------|
