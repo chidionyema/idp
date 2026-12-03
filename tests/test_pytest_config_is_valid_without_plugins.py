@@ -70,3 +70,26 @@ def test_the_suite_timeout_travels_as_the_plugin_environment_variable():
         if "=" in line and not line.lstrip().startswith("#")
     ]
     assert "timeout" not in keys, keys
+
+
+def test_a_hung_test_is_dumped_whole_and_ends_the_run():
+    """The conftest picks pytest-timeout's thread method unless the caller chose one."""
+    import importlib.util
+    from types import SimpleNamespace
+
+    spec = importlib.util.spec_from_file_location("root_conftest", ROOT / "conftest.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.pytest_configure.pytest_impl["tryfirst"] is True
+
+    unset = SimpleNamespace(option=SimpleNamespace(timeout_method=None))
+    module.pytest_configure(unset)
+    assert unset.option.timeout_method == "thread"
+
+    chosen = SimpleNamespace(option=SimpleNamespace(timeout_method="signal"))
+    module.pytest_configure(chosen)
+    assert chosen.option.timeout_method == "signal"
+
+    without_plugin = SimpleNamespace(option=SimpleNamespace())
+    module.pytest_configure(without_plugin)
+    assert not hasattr(without_plugin.option, "timeout_method")

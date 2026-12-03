@@ -18,6 +18,8 @@ import os
 import tempfile
 from pathlib import Path
 
+import pytest
+
 SUITE_NICE = 10
 
 # 2026-10-31: the suite inherited the repository it was told to use. In a linked worktree,
@@ -86,3 +88,19 @@ if "GIT_CONFIG_GLOBAL" not in os.environ:
 # on PR #9150, 2026-12-03). A caller's own PYTEST_TIMEOUT or --timeout still wins.
 SUITE_TIMEOUT_SECONDS = "900"
 os.environ.setdefault("PYTEST_TIMEOUT", SUITE_TIMEOUT_SECONDS)
+
+
+# idp#9130, measured on lane-tests run 47207471273 (PR #9150, 2026-12-03): the 900 s timeout fired
+# at 21:49 under the default `signal` method, dumped only a background thread, and named no test;
+# the main thread never returned to Python to fail, and the job sat until its ceiling cancelled it
+# at 21:57 with "0 failing test(s)". The `thread` method dumps every thread's stack, the hung
+# test's own frame included, and ends the run, so the log names the test and the job finishes red.
+SUITE_TIMEOUT_METHOD = "thread"
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    """Choose the thread method when pytest-timeout is installed and the caller chose none."""
+    option = config.option
+    if hasattr(option, "timeout_method") and option.timeout_method is None:
+        option.timeout_method = SUITE_TIMEOUT_METHOD
