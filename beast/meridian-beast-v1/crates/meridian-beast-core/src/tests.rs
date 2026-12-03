@@ -846,3 +846,125 @@ fn duplicate_live_or_settled_reservation_and_overcost_settlement_preserve_integr
     assert_eq!(e.domains["d"].total_reserved(), 200);
     assert_eq!(e.domains["d"].settled_yield_count, 0);
 }
+
+#[test]
+fn wal_persists_reloads_and_refuses_tampered_file_fail_closed() {
+    let mut wal = MerkleWal::default();
+    wal.append(1_000, "d", "REQ:I1", "PROCEED");
+    wal.append(1_001, "d", "SETTLE:I1", "SETTLED");
+    let orig_head = wal.head_hash().to_string();
+
+    let path = std::env::temp_dir().join(format!(
+        "meridian_beast_wal_test_{}.jsonl",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    wal.save_jsonl(&path).expect("save wal");
+
+    let reloaded = MerkleWal::load_jsonl(&path).expect("reload valid wal");
+    assert_eq!(reloaded.len(), 2);
+    assert_eq!(reloaded.head_hash(), orig_head);
+
+    // Tamper with persisted JSONL payload -> reload MUST fail closed
+    let raw = std::fs::read_to_string(&path).expect("read wal");
+    let tampered = raw.replace("SETTLED", "FORGED_SETTLED");
+    std::fs::write(&path, tampered).expect("write tampered");
+    let err = MerkleWal::load_jsonl(&path).expect_err("tampered wal must fail closed");
+    assert!(err.starts_with("WAL_TAMPERED_AT_SEQ:2"), "unexpected err: {err}");
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn universal_resource_mobilisation_dispatches_operational_and_refuses_opaque_or_unprobed() {
+    let k = sk(1);
+    let mut e = engine(&k, two_api_one_sub(10_000));
+
+    e.register_resource(ResourceCapability {
+        id: "router-edge".to_string(),
+        resource_class: "models".to_string(),
+        status: ResourceStatus::Operational,
+        mobilisable: true,
+        authority_scope: "ci-secrets:cloudflare-router".to_string(),
+        actuator: "https://llm.meridianlabs.cloud/v1/chat/completions".to_string(),
+    });
+    e.register_resource(ResourceCapability {
+        id: "opaque-web-sessions".to_string(),
+        resource_class: "web-agents".to_string(),
+        status: ResourceStatus::Uncontrollable,
+        mobilisable: false,
+        authority_scope: "REFUSED:no-authorised-control-interface".to_string(),
+        actuator: "none".to_string(),
+    });
+    e.register_resource(ResourceCapability {
+        id: "isolated-browser-pool".to_string(),
+        resource_class: "browsers".to_string(),
+        status: ResourceStatus::BuiltUnprobed,
+        mobilisable: true,
+        authority_scope: "scoped-isolated-browser".to_string(),
+        actuator: "bin/lib/vendor_browser.py".to_string(),
+    });
+
+    assert_eq!(e.mobilisable_resources().len(), 1);
+    assert_eq!(e.mobilisable_resources()[0].id, "router-edge");
+
+    // Operational + mobilisable resource dispatches a fenced ActuatorCommand
+    let ok = e.process_signal(
+        1_000,
+        BeastSignal::MobiliseResource {
+            domain_id: "d".to_string(),
+            resource_id: "router-edge".to_string(),
+            instruction_id: "INS-MOB-1".to_string(),
+        },
+    );
+    assert!(matches!(
+        ok,
+        BeastReflex::ActuatorDispatched { ref command, .. }
+            if command.resource_id == "router-edge"
+                && command.instruction_id == "INS-MOB-1"
+                && command.fencing_token == 2
+    ));
+
+    // Opaque third-party web session MUST be refused fail-closed
+    let opaque = e.process_signal(
+        1_001,
+        BeastSignal::MobiliseResource {
+            domain_id: "d".to_string(),
+            resource_id: "opaque-web-sessions".to_string(),
+            instruction_id: "INS-MOB-2".to_string(),
+        },
+    );
+    assert!(matches!(
+        deny_of(opaque),
+        Some(BeastDeny::UncontrollableResource { ref resource_id }) if resource_id == "opaque-web-sessions"
+    ));
+
+    // Unprobed resource MUST be refused fail-closed until operational probe passes
+    let unprobed = e.process_signal(
+        1_002,
+        BeastSignal::MobiliseResource {
+            domain_id: "d".to_string(),
+            resource_id: "isolated-browser-pool".to_string(),
+            instruction_id: "INS-MOB-3".to_string(),
+        },
+    );
+    assert!(matches!(
+        deny_of(unprobed),
+        Some(BeastDeny::ResourceNotOperational { ref resource_id, .. }) if resource_id == "isolated-browser-pool"
+    ));
+
+    // Unknown resource MUST be refused fail-closed
+    let unknown = e.process_signal(
+        1_003,
+        BeastSignal::MobiliseResource {
+            domain_id: "d".to_string(),
+            resource_id: "ghost-cluster".to_string(),
+            instruction_id: "INS-MOB-4".to_string(),
+        },
+    );
+    assert!(matches!(
+        deny_of(unknown),
+        Some(BeastDeny::UnknownResource { ref resource_id }) if resource_id == "ghost-cluster"
+    ));
+    assert_eq!(e.wal.verify_full_chain(), Ok(()));
+}

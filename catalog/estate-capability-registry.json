@@ -8588,6 +8588,7 @@
       },
       "consumers": [
         "cap:layer/platform-estate-continuity-recovery",
+        "cap:layer/platform-estate-continuity-store",
         "cap:layer/platform-estate-continuity-transitions",
         "cap:layer/platform-estate-protocolkit-protocolkit-gates",
         "cap:layer/platform-estate-protocolkit-protocolkit-genesis",
@@ -8870,6 +8871,10 @@
             "edge": "imports"
           },
           {
+            "id": "cap:layer/platform-estate-continuity-model",
+            "edge": "imports"
+          },
+          {
             "id": "cap:layer/platform-estate-continuity-recovery",
             "edge": "imports"
           },
@@ -8883,6 +8888,14 @@
           },
           {
             "id": "cap:layer/platform-estate-continuity-transitions",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-estate-continuity-util",
+            "edge": "imports"
+          },
+          {
+            "id": "cap:layer/platform-estate-protocolkit-protocolkit-model",
             "edge": "imports"
           },
           {
@@ -9055,6 +9068,7 @@
         "cap:layer/platform-estate-continuity-checkpoints",
         "cap:layer/platform-estate-continuity-effects",
         "cap:layer/platform-estate-continuity-recovery",
+        "cap:layer/platform-estate-continuity-store",
         "cap:layer/platform-estate-continuity-transitions",
         "cap:layer/platform-estate-governance-checks",
         "cap:layer/platform-estate-governance-executor_permission",
@@ -14098,6 +14112,7 @@
       },
       "consumers": [
         "cap:layer/platform-estate-continuity-recovery",
+        "cap:layer/platform-estate-continuity-store",
         "cap:layer/platform-estate-continuity-transitions",
         "cap:layer/platform-estate-protocolkit-protocolkit-gates",
         "cap:layer/platform-estate-protocolkit-protocolkit-genesis",
@@ -36876,6 +36891,7 @@
       "summary": "estate-discovery: prove what the estate has before an agent says it is blocked.",
       "contract": {
         "inputs": [
+          "--mobilisable-json",
           "--require-fresh"
         ],
         "outputs": [
