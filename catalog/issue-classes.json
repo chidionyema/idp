@@ -933,6 +933,17 @@
       "recurrence_checks": [
         "2026-12-03"
       ]
+    },
+    {
+      "class": "unreadable-input-read-as-empty",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9136: bin/idp-ci-guarded-paths diffed \"$BASE\"...HEAD_REV (a literal word) with 2>/dev/null || true, so the required guarded-paths check saw no changed file from #9014 (2026-12-02); .githooks/pre-push diffed against the literal word 'origin/main' in a clone without that ref, the same way"
+      ],
+      "gap": "a gate's input read failed silently and was indistinguishable from 'nothing changed', so the gate passed everything",
+      "compensating_action": "both reads fail closed (BLIND refuses); pre-push names a real base (merge-base, fetch, remote tip, or the empty tree); tests/test_guarded_paths_sees_the_diff.py sweeps the gates for the shape",
+      "falsifier": "an unsigned commit to a guarded path passes main's checker and is refused by the fixed one (tests/test_guarded_paths_sees_the_diff.py, 2 of 4 fail on main)",
+      "owner": "claude-forge"
     }
   ]
 }
