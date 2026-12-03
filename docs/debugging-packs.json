@@ -443,6 +443,16 @@
       "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
       "status": "active",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-048",
+      "title": "lane-tests cancelled at the ceiling with no failing test",
+      "symptom": "lane-tests ends cancelled at timeout-minutes, the progress bar stopped part-way, '0 failing test(s)'",
+      "cause": "a selected cheap test runs a toolchain build (cargo) cold, possibly once per fixture",
+      "falsifier": "PATH=<stub cargo> pytest <file> then count distinct CARGO_TARGET_DIR values: must be 1 per module",
+      "remedy": "share one module-scoped build dir; if a file is genuinely slow, regenerate tests/slow-files.txt with bin/idp-slow-tests from a --durations=0 log",
+      "status": "active",
+      "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
     }
   ]
 }

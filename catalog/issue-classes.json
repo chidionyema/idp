@@ -933,6 +933,28 @@
       "recurrence_checks": [
         "2026-12-03"
       ]
+    },
+    {
+      "class": "retired-component-tests-left-wired",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red"
+      ],
+      "gap": "retiring a component did not retire or convert the tests that read its wiring",
+      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential)",
+      "falsifier": "optimus.tests.greenlane_retirement_failures target 0",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "cheap-test-cold-builds-a-toolchain",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: tests/test_meridian_estate_engine.py built the cargo workspace cold three times (one tmp dir per fixture); lane-tests run 47161783686 hit the 25-minute ceiling at 19% with no failing test"
+      ],
+      "gap": "a test file not on tests/slow-files.txt paid several cold compiles per run",
+      "compensating_action": "one module-scoped build directory per toolchain-building test module",
+      "falsifier": "stub-cargo count: distinct CARGO_TARGET_DIR values per module run = 1",
+      "owner": "claude-forge"
     }
   ]
 }

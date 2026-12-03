@@ -29,14 +29,14 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 _ROOT = Path(__file__).resolve().parents[1]
 
-_spec = importlib.util.spec_from_file_location(
-    "greenlane_engine", _ROOT / "greenlane" / "engine.py"
-)
-engine = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = engine  # dataclasses resolve their module through sys.modules
-_spec.loader.exec_module(engine)
+# greenlane/engine.py imports its siblings relatively (`from .ferrari import ...`), so it loads as
+# the package module it is; loading the file bare broke collection of this whole file.
+sys.path.insert(0, str(_ROOT))
+engine = importlib.import_module("greenlane.engine")
 
 
 def _runner_budget_minutes() -> float:
@@ -65,13 +65,14 @@ def test_the_runner_budget_does_not_pretend_to_cover_a_candidate():
 
 
 def test_the_runner_budget_leaves_the_tick_room_to_finish():
-    # The tick is a poll plus (maybe) a push and a state save; the floor is only here to catch a
-    # budget cut so small it cannot cover those, e.g. a CI step that hangs on a cold fetch.
-    budget = _runner_budget_minutes()
-    assert budget >= 10, (
-        f"runner budget {budget:g}min is too tight to cover one tick's fetch, poll, push and "
-        f"state save."
-    )
+    # #9012 retired the tick job; greenlane.yml keeps one notice job. The engine facts below still
+    # hold and are still tested. If a tick job ever returns, its budget floor applies again.
+    wf = yaml.safe_load((_ROOT / ".github" / "workflows" / "greenlane.yml").read_text())
+    if "tick" in wf["jobs"]:
+        budget = _runner_budget_minutes()
+        assert budget >= 10, f"runner budget {budget:g}min is too tight for one tick"
+    else:
+        assert set(wf["jobs"]) == {"retired-notice"}, sorted(wf["jobs"])
 
 
 def test_a_tick_returns_promptly_while_a_candidate_is_still_pending():
