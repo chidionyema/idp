@@ -245,6 +245,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mitp-consolidationd"
+version = "0.1.0"
+
+[[package]]
 name = "pkcs8"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

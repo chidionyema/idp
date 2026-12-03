@@ -43,7 +43,24 @@ export class AgentSessionDO {
     return json({ error: "not found" }, 404);
   }
 
-  async _recordEvent(kind, actor, payload) {
+  _extractVerifiedQuad(request) {
+    const verified = request.headers.get("x-quad-verified") === "1";
+    const quadId = String(request.headers.get("x-quad-id") ?? "").trim();
+    const agent = String(request.headers.get("x-quad-agent") ?? "").trim();
+    const model = String(request.headers.get("x-quad-model") ?? "").trim();
+    if (!verified) {
+      if (quadId || agent) {
+        return { error: "QUAD_UNVERIFIED_HEADERS", status: 403 };
+      }
+      return { verified: false, quad_id: null, agent: "", model: "" };
+    }
+    if (!quadId || !agent) {
+      return { error: "QUAD_HEADER_INCOMPLETE", status: 403 };
+    }
+    return { verified: true, quad_id: quadId, agent, model };
+  }
+
+  async _recordEvent(kind, actor, payload, identity = null) {
     let event = null;
     await this.state.storage.transaction(async (txn) => {
       const seq = ((await txn.get(SEQ_KEY)) ?? 0) + 1;
@@ -52,6 +69,8 @@ export class AgentSessionDO {
         ts: new Date().toISOString(),
         kind,
         actor,
+        quad_id: identity?.quad_id ?? null,
+        identity_verified: Boolean(identity?.verified),
         payload: payload ?? {},
       };
       await txn.put(SEQ_KEY, seq);
@@ -90,8 +109,8 @@ export class AgentSessionDO {
       return json({ error: "body is not JSON" }, 400);
     }
     const mission = String(body?.mission ?? "").trim();
-    const agent = String(body?.agent ?? "meridian-cloud").trim();
-    const model = String(body?.model ?? "pennyd/auto").trim();
+    const bodyAgent = String(body?.agent ?? "").trim();
+    const bodyModel = String(body?.model ?? "").trim();
     const authority = String(body?.authority ?? "supervised").trim();
     const sessionId = String(body?.session_id ?? "").trim();
 
@@ -100,6 +119,18 @@ export class AgentSessionDO {
     if (!ALLOWED_AUTHORITIES.has(authority)) {
       return json({ error: `invalid authority '${authority}'`, allowed: [...ALLOWED_AUTHORITIES] }, 422);
     }
+
+    const quad = this._extractVerifiedQuad(request);
+    if (quad.error) return json({ error: quad.error }, quad.status);
+    if (!quad.verified && (this.env?.REQUIRE_VERIFIED_QUAD === "1" || authority === "autonomous-bounded")) {
+      return json({ error: "QUAD_IDENTITY_REQUIRED", authority }, 403);
+    }
+    if (quad.verified && bodyAgent && bodyAgent !== quad.agent) {
+      return json({ error: "QUAD_IDENTITY_SPOOFED", verified_agent: quad.agent, claimed_agent: bodyAgent }, 403);
+    }
+
+    const agent = quad.verified ? quad.agent : bodyAgent || "meridian-cloud";
+    const model = (quad.verified && quad.model) ? quad.model : bodyModel || "pennyd/auto";
 
     const existing = await this.state.storage.get(META_KEY);
     if (existing) return json({ error: "session already exists", session_id: sessionId }, 409);
@@ -111,6 +142,8 @@ export class AgentSessionDO {
       model,
       mission,
       authority,
+      quad_id: quad.quad_id,
+      identity_verified: quad.verified,
       status: "RUNNING",
       created_at: now,
       updated_at: now,
@@ -118,7 +151,7 @@ export class AgentSessionDO {
     };
     await this.state.storage.put(META_KEY, meta);
     await this.state.storage.put(STEER_KEY, []);
-    const ev = await this._recordEvent("session.admitted", "founder", { agent, model, authority, mission });
+    const ev = await this._recordEvent("session.admitted", "founder", { agent, model, authority, mission }, quad);
     await this._broadcast({ type: "session.event", session_id: sessionId, status: meta.status, event: ev });
     return json({ ok: true, session: meta, event: ev }, 201);
   }
@@ -140,8 +173,21 @@ export class AgentSessionDO {
       return json({ error: "body is not JSON" }, 400);
     }
     const kind = String(body?.kind ?? "").trim();
-    const actor = String(body?.actor ?? "worker").trim();
+    const bodyActor = String(body?.actor ?? "").trim();
     if (!kind) return json({ error: "kind is required" }, 422);
+
+    const quad = this._extractVerifiedQuad(request);
+    if (quad.error) return json({ error: quad.error }, quad.status);
+    if (meta.identity_verified) {
+      if (!quad.verified) return json({ error: "QUAD_IDENTITY_REQUIRED" }, 403);
+      if (quad.quad_id !== meta.quad_id) {
+        return json({ error: "QUAD_IDENTITY_MISMATCH", expected_quad_id: meta.quad_id, actual_quad_id: quad.quad_id }, 403);
+      }
+      if (bodyActor && bodyActor !== quad.agent) {
+        return json({ error: "QUAD_ACTOR_MISMATCH", verified_agent: quad.agent, claimed_actor: bodyActor }, 403);
+      }
+    }
+    const actor = quad.verified ? quad.agent : bodyActor || "worker";
 
     if (meta.status === "INTERRUPTED" && kind !== "session.paused_ack") {
       return json(
@@ -155,7 +201,7 @@ export class AgentSessionDO {
     meta.updated_at = new Date().toISOString();
     await this.state.storage.put(META_KEY, meta);
 
-    const ev = await this._recordEvent(kind, actor, body?.payload ?? {});
+    const ev = await this._recordEvent(kind, actor, body?.payload ?? {}, quad);
     const pendingSteering = (await this.state.storage.get(STEER_KEY)) ?? [];
     if (body?.ack_steering === true && pendingSteering.length > 0) {
       await this.state.storage.put(STEER_KEY, []);
@@ -172,7 +218,7 @@ export class AgentSessionDO {
     if (!clean) return { ok: false, status: 422, error: "message is required" };
 
     const directive = {
-      id: `steer-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      id: `steer-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
       at: new Date().toISOString(),
       actor,
       message: clean,

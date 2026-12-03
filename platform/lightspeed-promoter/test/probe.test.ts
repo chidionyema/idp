@@ -95,3 +95,15 @@ test("P07 an unreadable health answer fails closed", async () => {
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /\/health status 502/);
 });
+
+test("P08 EXPECT_GITHUB_AUTH refuses a production worker deployed without GitHub App authority", async () => {
+  const noAuth = { ...GOOD_PROD, health: { status: 200, body: { ...(GOOD_PROD.health.body as object), github_auth: "none" } } };
+  const bad = await runProbe(noAuth, { EXPECT_MODE: "production", EXPECT_GITHUB_AUTH: "app" });
+  assert.equal(bad.code, 1, bad.out);
+  assert.match(bad.out, /github_auth "none", want app/);
+
+  const withApp = { ...GOOD_PROD, health: { status: 200, body: { ...(GOOD_PROD.health.body as object), github_auth: "app" } } };
+  const good = await runProbe(withApp, { EXPECT_MODE: "production", EXPECT_GITHUB_AUTH: "app" });
+  assert.equal(good.code, 0, good.out);
+  assert.match(good.out, /github_auth=app/);
+});

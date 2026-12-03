@@ -893,6 +893,46 @@
         "cloudflare-edge"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "incident-controller-dispatch-disabled",
+      "first_seen": "2026-11-17",
+      "instances": [
+        "idp#7379: .github/workflows/incident-loop.yml set ESTATE_INCIDENT_DISPATCH=0 and platform/estate/libexec/incident-loop.py returned empty without dispatching corrective work while verify_incident settled on bare reruns, quiet windows, or closed tickets without CA1-CA5 class elimination"
+      ],
+      "gap": "the cloud incident controller disabled corrective dispatch and lacked a CA1-CA5 class-elimination gate at settlement, converting an autonomous feedback controller into a passive ticket reporter",
+      "compensating_action": "incident-loop.py refuses ESTATE_INCIDENT_DISPATCH=0 fail-closed, dispatches cloud corrective work via agent-sandbox.yml, and refuses settlement on bare reruns, quiet windows, or closed tickets without a closed CA1-CA5 class ledger record; incident-loop.yml enables dispatch and grants permission-actions: write",
+      "falsifier": "tests/test_2026-12-03_incident_loop_ca1_ca5.py; tests/test_cloud_dispatch_workflow_contract.py; tests/test_policy_ca1_ca5_enforcement.py",
+      "owner": "platform",
+      "surfaces": [
+        "incident-loop",
+        "github-actions",
+        "catalog"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-12-03"
+      ]
+    },
+    {
+      "class": "web-agent-unbound-egress",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "idp#8302, idp#7794, idp#8925, idp#8478: web agents retained routes to estate effects outside the mandatory door/admission boundary (run 47046264309 firewall pending certification)"
+      ],
+      "gap": "web-agent egress relied on voluntary client compliance instead of a single compulsory default-deny boundary",
+      "compensating_action": "bind all web-agent ingress/egress through the authenticated edge submit door, agent-sandbox firewall, and signed default-deny admission policy (#8302, #7794, #8925, #8478)",
+      "falsifier": "tests/test_web_agent_bridge.py; ops/aistudio/web_agent_direct_drop.test.mjs",
+      "owner": "security",
+      "surfaces": [
+        "web-agents",
+        "agent-sandbox",
+        "edge-doors"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-12-03"
+      ]
     }
   ]
 }
