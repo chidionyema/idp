@@ -98,7 +98,8 @@ def test_cloud_mode_never_claims_a_dispatch_nothing_holds(monkeypatch, policy):
         loop, "push_worker_task", lambda *a, **k: called.append(a) or ("worker", "1")
     )
     monkeypatch.setattr(loop, "_sb_list", lambda *a, **k: called.append(a) or (1, []))
-    assert loop.dispatch_incident(None, policy, {"repo": "r", "ticket": 1}) == ("", "")
+    with pytest.raises(loop.LoopError, match="DISPATCH_DISABLED_REFUSED"):
+        loop.dispatch_incident(None, policy, {"repo": "r", "ticket": 1})
     assert not called
 
 
