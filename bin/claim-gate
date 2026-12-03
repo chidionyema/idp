@@ -268,11 +268,20 @@ def has_commit(sha: str) -> bool:
     )
 
 
-def authored_at(*shas: str) -> datetime | None:
-    """When the work was made: the author date of the first of `shas` git can read, else None
-    (judged at `now`, the old rule). The author date, not the committer date: a rebase by the
-    queue rewrites the committer date to the moment it waited until (idp#8629)."""
+def authored_at(*shas: str, base: str = "") -> datetime | None:
+    """When the work was made: the author date of the last non-merge commit in `base..sha`
+    (immune to GitHub test-merge and update-branch merge commits), else the first of `shas`
+    git can read, else None (judged at `now`, the old rule; idp#8629)."""
     for sha in shas:
+        if base:
+            try:
+                raw = git(
+                    "log", "-1", "--no-merges", "--format=%aI", f"{base}..{sha}"
+                ).strip()
+                if raw:
+                    return datetime.fromisoformat(raw)
+            except (subprocess.CalledProcessError, ValueError):
+                pass
         try:
             return datetime.fromisoformat(git("log", "-1", "--format=%aI", sha).strip())
         except (subprocess.CalledProcessError, ValueError):
@@ -637,12 +646,20 @@ def _head_registers(
     return out
 
 
-def ship_contract(texts: list[str]) -> dict | None:
-    """The newest SHIP-CONTRACT block across the claim issue's body and comments."""
-    block = None
+def ship_contract(texts: list[str], agent: str = "") -> dict | None:
+    """The newest SHIP-CONTRACT block on the claim issue, preferring one co-located
+    with `CLAIM agent=<agent>` so sibling PRs on a shared epic issue never poison each other."""
+    agent_block = None
+    any_block = None
     for t in texts:
-        for m in SHIP_CONTRACT.finditer(t or ""):
-            block = m.group("body")
+        text = t or ""
+        matches = list(SHIP_CONTRACT.finditer(text))
+        if not matches:
+            continue
+        any_block = matches[-1].group("body")
+        if agent and any(cm["agent"] == agent for cm in CLAIM.finditer(text)):
+            agent_block = matches[-1].group("body")
+    block = agent_block if agent_block is not None else any_block
     if block is None:
         return None
     fields: dict[str, str] = {}
@@ -669,10 +686,14 @@ def _load_cbf_barriers():
 
 
 def contract_problems(
-    where: str, texts: list[str], head: str = "", files: list[str] | None = None
+    where: str,
+    texts: list[str],
+    head: str = "",
+    files: list[str] | None = None,
+    agent: str = "",
 ) -> list[str]:
     """Why the claim's ship contract does not admit the change; empty means it does."""
-    c = ship_contract(texts)
+    c = ship_contract(texts, agent=agent)
     how = (
         "post on the claim issue:\nSHIP-CONTRACT\naccept: GET https://<host>/<path> expect 200 "
         "within 30m\noptimus: <metric> baseline=<n|UNKNOWN> target=<n>[; ...]\n"
@@ -875,6 +896,7 @@ def verdict(
             [issue.get("body") or ""] + [x.get("body", "") for x in comments],
             head,
             files=files,
+            agent=agent,
         )
     # demo-render pushes updated demo GIFs onto every lane branch whenever main advances.
     # They are auto-generated infrastructure, not product changes, and do not belong to any agent's
@@ -964,7 +986,7 @@ def judge(
     if dependency_pin_only(files, diff):
         return []
     text = git("log", "--format=%B", f"{base}..{head}") + "\n" + pr_body
-    return verdict(text, files, repo, fetch, now, head, authored_at(head))
+    return verdict(text, files, repo, fetch, now, head, authored_at(head, base=base))
 
 
 def pr_of_head(repo: str, head: str) -> tuple[str, str]:

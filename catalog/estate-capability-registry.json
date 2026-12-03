@@ -34435,6 +34435,7 @@
           "--json",
           "--name-only",
           "--no-commit-id",
+          "--no-merges",
           "--no-tags",
           "--optimus",
           "--paginate",
