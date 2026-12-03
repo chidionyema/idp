@@ -977,6 +977,17 @@
       "compensating_action": "SUBPROCESS_BUDGET_S bounds every call; a stall raises ClaimPreconditionError naming the command and saying no claim was posted",
       "falsifier": "tests/test_claim_open_worktree.py::test_a_stalled_subprocess_is_bounded_and_named",
       "owner": "claude-forge"
+    },
+    {
+      "class": "verdict-depends-on-the-caller",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9137: tests/test_friction_ledger.py and tests/test_executor_mcp.py loaded the door, whose plan gate binds the agent runtime found in the process ANCESTRY; run by any agent (the way the estate runs its tests) 26 cases refused with refuse-plan, while CI, with no agent above it, passed. A paced-wait case also needed a running executor daemon."
+      ],
+      "gap": "a test's verdict depended on who ran it and what was running, so agents saw 26 failures CI never showed",
+      "compensating_action": "each suite declares the caller it tests (automation: the loaded plan contract's ancestry walk is cut) and hands accepted jobs to a stand-in instead of a live daemon",
+      "falsifier": "the two suites give the same result under an agent runtime and under env -i (59 passed; the 2 report_failure cases need redis, which CI installs from sovereign/requirements.txt)",
+      "owner": "claude-forge"
     }
   ]
 }
