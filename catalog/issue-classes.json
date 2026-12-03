@@ -1010,6 +1010,17 @@
       "compensating_action": "the freeze grades pull_request.head.sha (as guarded-paths.yml already does); the protected list and seal rule are unchanged",
       "falsifier": "a PR whose head carries the seal passes control-primitive-freeze",
       "owner": "claude-forge"
+    },
+    {
+      "class": "duplicate-work-across-claims",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: claim-gate checked only the issue a change names, so two agents on two issues could change the same files and both pass; a Rust workspace fix was built twice (#9123 and a duplicate lane) an hour apart. Measured today across 19 open agent PRs: one cross-agent overlap (#9092 / #9120, platform/estate-live-state/src)"
+      ],
+      "gap": "'no other live agent holds these files' was printed without ever looking at other agents' work",
+      "compensating_action": "claim-gate compares the change's files with every other open PR's files; overlap with another agent's PR is refused unless it is a dependency either way; the shared registry files never count",
+      "falsifier": "tests/test_claim_gate_takeover_fence.py::test_another_agents_open_pr_on_the_same_files_is_refused",
+      "owner": "claude-forge"
     }
   ]
 }
