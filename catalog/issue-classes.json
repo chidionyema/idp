@@ -1067,6 +1067,19 @@
       "owner": "claude-forge"
     },
     {
+      "class": "capability-deleted-falsifier-orphaned",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9153: #3956 deleted mcp/plugins/estate_simulate.py (the MUM-288 six-grader door) on 2026-09-24; its two test files failed at collection for 70 days and no check went red",
+        "idp#9153: greenlane/engine.py began importing relatively (#8701); two tests loading it by path died at collection, hiding a runner-budget test that read the wrong job",
+        "idp#9153: fleetview metrics.py moved into its package; tests/test_voice_metrics_renderer.py imported the old name"
+      ],
+      "gap": "a test that cannot be collected is not a failing test, so deleting or moving the code a falsifier proves removed the proof without a red check",
+      "compensating_action": "the suite collects every test file and fails on any collection error the repository causes (missing file, module outside its package, renamed module); known orphans are a shrinking ratchet bound to an issue",
+      "falsifier": "tests/test_every_test_file_collects.py",
+      "owner": "claude-forge"
+    },
+    {
       "class": "capability-lost-in-an-unrelated-change",
       "first_seen": "2026-12-03",
       "instances": [

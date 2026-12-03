@@ -7,16 +7,16 @@ kept those verdicts forever, lifting one only when the lane's author pushed a ne
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location(
-    "greenlane_engine", Path(__file__).resolve().parents[1] / "greenlane" / "engine.py"
-)
-engine = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = engine  # dataclasses resolve their module through sys.modules
-_spec.loader.exec_module(engine)
+# idp#9153: engine.py imports its siblings relatively since #8701 (2026-11-28), so loading the
+# file by path as a top-level module died at collection ("attempted relative import with no known
+# parent package"). It is imported as the package member it is.
+_REPO = str(Path(__file__).resolve().parents[1])
+if _REPO not in sys.path:
+    sys.path.insert(0, _REPO)
+from greenlane import engine  # noqa: E402
 
 
 class Backend:
