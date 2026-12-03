@@ -19586,7 +19586,7 @@
       "id": "cap:layer/platform-meridian-core-engines-crates-meridian-control-src-lib",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Engine 7: Canonical Estate Control-Theoretic Primitives (`meridian-control`).",
+      "summary": "//! Engine 7: Whole-Estate Hierarchical Hybrid Control-Theory Engine (`meridian-control`).",
       "contract": {
         "inputs": [],
         "outputs": [
