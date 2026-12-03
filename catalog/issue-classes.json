@@ -1080,6 +1080,61 @@
       "owner": "claude-forge"
     },
     {
+      "class": "retired-component-tests-left-wired",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red"
+      ],
+      "gap": "retiring a component did not retire or convert the tests that read its wiring",
+      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential)",
+      "falsifier": "optimus.tests.greenlane_retirement_failures target 0",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "cheap-test-cold-builds-a-toolchain",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: tests/test_meridian_estate_engine.py built the cargo workspace cold three times (one tmp dir per fixture); lane-tests run 47161783686 hit the 25-minute ceiling at 19% with no failing test"
+      ],
+      "gap": "a test file not on tests/slow-files.txt paid several cold compiles per run",
+      "compensating_action": "one module-scoped build directory per toolchain-building test module",
+      "falsifier": "stub-cargo count: distinct CARGO_TARGET_DIR values per module run = 1",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "landing-path-without-its-tests",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: #9012 retired Greenlane, so landing moved to PR merges, whose required checks never ran tests/ (the required `test` is factory-ci's factory/tests job). #9012 merged with 7 greenlane tests red, and tests/test_aistudio_zero_click_ingest.py had been red since 2026-11-22"
+      ],
+      "gap": "the landing path changed without carrying its test gate; no required PR check ran the main suite",
+      "compensating_action": "bin/idp-ci pr-tests rung: offline-gate (judged by the required ci-success) runs the tests that read the PR's diff on every PR and queue run",
+      "falsifier": "on main, a diff to .github/workflows/greenlane.yml failed the rung (collection error in the stale test); on the fixed tree it passes",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "test-file-without-a-runner",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: 30 test files reached by no runner, among them forge/tests (2 guards broken on main) and bin/tests (5 of 14 failing on main)"
+      ],
+      "gap": "a test file could be added that nothing executes, and it read as coverage while it rotted",
+      "compensating_action": "tests/test_every_test_file_has_a_runner.py refuses any new unreached test file; KNOWN_UNBOUND only shrinks; tests/test_packaged_suites_run_in_ci.py binds the website and Mumchimp suites",
+      "falsifier": "adding an unreferenced platform/x/test/x.test.mjs fails the ratchet (measured)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "dependency-pr-fan-out",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: five ungrouped dependabot PRs held runner slots on the account's concurrency cap while P0 fixes queued behind 173 runs"
+      ],
+      "gap": "security and version updates for npm and pip were ungrouped and unbounded",
+      "compensating_action": ".github/dependabot.yml groups every ecosystem; npm and pip receive grouped security updates only",
+      "falsifier": "tests/test_dependabot_never_fans_out.py",
+      "owner": "claude-forge"
+    },
+    {
       "class": "capability-lost-in-an-unrelated-change",
       "first_seen": "2026-12-03",
       "instances": [
