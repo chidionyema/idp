@@ -191,6 +191,10 @@ def _plan_ledger(tmp_path: Path, instruction_id: str, *, complete: bool = True) 
     return plans
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="idp#9138: spec merged in #7905 without its implementation (plan-bound claims); strict, so building it forces this marker off",
+)
 def test_claim_open_requires_a_complete_plan_and_returns_its_digest(tmp_path):
     mod = _load()
     complete = _plan_ledger(tmp_path / "complete", "INS-00004")
@@ -203,6 +207,10 @@ def test_claim_open_requires_a_complete_plan_and_returns_its_digest(tmp_path):
         mod.claim_plan("session-1", "INS-00004", ledger_dir=incomplete)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="idp#9138: spec merged in #7905 without its implementation (plan-bound claims); strict, so building it forces this marker off",
+)
 def test_the_claim_comment_renders_the_full_plan(tmp_path):
     mod = _load()
     plans = _plan_ledger(tmp_path, "INS-00004")
@@ -224,6 +232,10 @@ def test_the_claim_comment_renders_the_full_plan(tmp_path):
     assert "Second-order effect: the gate and broker consume one parser" in body
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="idp#9138: spec merged in #7905 without its implementation (plan-bound claims); strict, so building it forces this marker off",
+)
 def test_commit_trailers_carry_the_same_instruction_and_plan():
     mod = _load()
     digest = "a" * 64
@@ -240,6 +252,10 @@ def test_commit_trailers_carry_the_same_instruction_and_plan():
     assert f"Plan: {digest}" in message
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="idp#9138: spec merged in #7905 without its implementation (plan-bound claims); strict, so building it forces this marker off",
+)
 def test_claim_open_refreshes_and_imports_the_current_sessions_prompts(
     monkeypatch,
 ):

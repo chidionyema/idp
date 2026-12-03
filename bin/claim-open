@@ -49,6 +49,15 @@ IDP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # An absolute path, because a partial one is a lint error (S607) and because the executor's PATH
 # does not carry every git. Resolved once, so every git call in this file runs the same binary.
 GIT = shutil.which("git") or "/usr/bin/git"
+# Every subprocess this door starts is bounded (idp#9137). Measured 2026-11-10: subprocess.run
+# with no timeout blocked in select() for 45 s, printed nothing, and the session learned to
+# hand-post CLAIM comments -- the duplication the claim exists to prevent. Defined BEFORE
+# resolve_repo() runs at import, which reads it.
+SUBPROCESS_BUDGET_S = 60
+
+
+class ClaimPreconditionError(RuntimeError):
+    """The door's own refusal: what failed, and that no claim was posted."""
 
 # Names that are not an identity: the environment hands the same one to every shell, and a claim
 # wearing it cannot be told apart from another agent's claim.
@@ -101,9 +110,15 @@ def resolve_repo() -> str:
     explicit = os.environ.get("ESTATE_CLAIM_REPO", "").strip()
     if explicit:
         return os.path.abspath(explicit)
-    p = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-        [GIT, "rev-parse", "--show-toplevel"], capture_output=True, text=True
-    )
+    try:
+        p = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+            [GIT, "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=SUBPROCESS_BUDGET_S,
+        )
+    except subprocess.TimeoutExpired:
+        return IDP
     root = p.stdout.strip()
     # Only a tree that can prove a claim is usable: a cwd inside some other repository (or no
     # repository) falls back rather than claiming against files this script cannot gate.
@@ -141,13 +156,21 @@ AGENT = re.compile(r"^Agent:\s*(\S+)\s*$", re.M)
 
 
 def run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 -- caller passes a fixed argv, never a shell string
-        cmd,  # noqa: S607
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        **kw,  # type: ignore[arg-type]
-    )
+    budget = kw.pop("timeout", None) or SUBPROCESS_BUDGET_S
+    try:
+        return subprocess.run(  # noqa: S603 -- caller passes a fixed argv, never a shell string
+            cmd,  # noqa: S607
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+            timeout=budget,
+            **kw,  # type: ignore[arg-type]
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ClaimPreconditionError(
+            f"{' '.join(map(str, cmd))} stalled past its {budget}s budget; "
+            "no claim was posted"
+        ) from exc
 
 
 def _resolve_tool(name: str) -> str:
@@ -468,17 +491,15 @@ def main() -> int:
 
     repo_slug = repo()
     env = {**os.environ, "GITHUB_REPOSITORY": repo_slug}
-    p = subprocess.run(  # noqa: S603 -- fixed argv; GATE is a path in this repo
-        [GATE, base, "HEAD"],  # noqa: S607
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=env,
-    )
+    p = run([GATE, base, "HEAD"], env=env)
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
     return p.returncode
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except ClaimPreconditionError as refused:
+        print(f"REFUSED claim-open: {refused}", file=sys.stderr)
+        raise SystemExit(1) from None
