@@ -40,6 +40,10 @@ GHOST_SCAN_EXEMPT = frozenset(
     {
         "catalog/estate-capability-registry.json",
         "bin/verify_three_proofs.py",
+        # The capability conservation ledger (idp#9140) records, by exact id, every capability
+        # that left the registry -- retired OKE workflows included. Like the registry it quotes
+        # retired surfaces as history; a live reference anywhere else is still refused.
+        "catalog/capability-retirements.json",
     }
 )
 # The second entry is this file itself: the detector must literally name what it
