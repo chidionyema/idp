@@ -443,6 +443,16 @@
       "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
       "status": "active",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-047",
+      "title": "cargo: current package believes it's in a workspace when it's not",
+      "symptom": "ci's rust rung fails on a platform crate with 'current package believes it's in a workspace when it's not' and names /Cargo.toml as the workspace",
+      "cause": "the repository root Cargo.toml is a workspace and the crate is neither a member nor excluded",
+      "falsifier": "optimus.rust.crates_failing_metadata reads 0",
+      "remedy": "add an empty [workspace] table to the crate's own Cargo.toml (standalone), or list it in the root members if it belongs there",
+      "status": "active",
+      "law": "every crate's manifest is readable by cargo on main (idp#8864)"
     }
   ]
 }

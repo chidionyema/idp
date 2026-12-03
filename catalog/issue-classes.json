@@ -933,6 +933,17 @@
       "recurrence_checks": [
         "2026-12-03"
       ]
+    },
+    {
+      "class": "crate-captured-by-root-workspace",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#8864: making the root Cargo.toml a workspace (c4150db) captured platform/edge-runtime, ground-truth and voice-gate; cargo refused all three and main's ci stayed red; the fix (#8865) was closed unmerged"
+      ],
+      "gap": "a root workspace was added without declaring the standalone crates beneath it, and no gate read every crate's manifest",
+      "compensating_action": "each standalone crate declares [workspace] (the pennyd / meridian-core-engines precedent)",
+      "falsifier": "optimus.rust.crates_failing_metadata target 0",
+      "owner": "claude-forge"
     }
   ]
 }

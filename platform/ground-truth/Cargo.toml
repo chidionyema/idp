@@ -35,3 +35,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 [dev-dependencies]
 tempfile = "3.10"
 tower = { version = "0.4", features = ["util"] }
+
+# A standalone crate, not a member of the root workspace (idp#8864): the root Cargo.toml is a
+# workspace for crates/*, and without this table cargo refuses to build this crate at all.
+[workspace]

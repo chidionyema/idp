@@ -22,3 +22,7 @@ lto = "fat"
 codegen-units = 1
 opt-level = 3
 panic = "abort"
+
+# A standalone crate, not a member of the root workspace (idp#8864): the root Cargo.toml is a
+# workspace for crates/*, and without this table cargo refuses to build this crate at all.
+[workspace]
