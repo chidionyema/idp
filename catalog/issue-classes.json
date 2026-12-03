@@ -1054,6 +1054,17 @@
       "compensating_action": ".github/workflows/founder-faceid.yml sends either button on one dispatch; tests/test_founder_faceid_workflow.py holds the scripts and the no-print rule",
       "falsifier": "tests/test_founder_faceid_workflow.py",
       "owner": "claude-forge"
+    },
+    {
+      "class": "credential-scope-predates-cutover",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9143: founder-passkey-deploy looked up meridianlabs.cloud with SEED_CLOUDFLARE_ROOT_TOKEN, which is pinned to the zones from before the cutover; red on every main run from 2026-11-19. estate-live-state-release had solved it on 2026-11-18 with a zone-read child; the fix never spread"
+      ],
+      "gap": "a known fix for a credential's scope lived in one workflow, and the others kept the broken lookup",
+      "compensating_action": "founder-passkey-deploy resolves the zone through a short-lived zone-read child; tests/test_zone_is_never_resolved_with_the_root_token.py refuses a root-token zone lookup in any deploy workflow (zone-bind baselined)",
+      "falsifier": "the test fails on main's founder-passkey-deploy.yml (measured)",
+      "owner": "claude-forge"
     }
   ]
 }

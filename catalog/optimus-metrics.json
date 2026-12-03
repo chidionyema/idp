@@ -978,6 +978,18 @@
       "better": "lower",
       "owner": "claude-forge",
       "description": "1 when the live-state worker mints a founder grant from a CI token alone (no Face ID assertion), 0 when it refuses. 1 before idp#9141."
+    },
+    {
+      "name": "cloudflare.root_zone_lookups",
+      "measure": [
+        "python3",
+        "tests/test_zone_is_never_resolved_with_the_root_token.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Deploy workflows that resolve a Cloudflare zone with the root token, which cannot see meridianlabs.cloud. 2 on 2026-12-03 (founder-passkey-deploy, zone-bind); 1 after idp#9143."
     }
   ]
 }
