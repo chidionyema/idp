@@ -26,10 +26,21 @@ trim() { [ -e "$1" ] && find "$1" -mindepth 1 -maxdepth "${2:-1}" -mtime +0 -exe
 trim /private/tmp/claude-501 2
 trim /private/tmp/claude-* 1
 trim /tmp/claude-* 1
-# 2. Package manager caches: pure downloads, re-fetched on demand.
+# 2. Package manager & regenerable runtime caches: pure downloads, re-fetched on demand.
+# Measured 2026-12-03: ~/.cache/codex-runtimes (1304 MB) + ~/.cache/uv (141 MB) + cargo unpacked src
+# (138 MB) pinned /System/Volumes/Data at 287 MB free (<1024 MiB Solomon S4 floor) while this script
+# freed 0 MB. lsof guards codex-runtimes so a live runtime directory is never removed mid-flight.
 rm -rf "${HOME}/.npm/_cacache" 2>/dev/null || true
 rm -rf "${HOME}/Library/Caches/pip" 2>/dev/null || true
 rm -rf "${HOME}/.cache/pip" 2>/dev/null || true
+rm -rf "${HOME}/.cache/uv" 2>/dev/null || true
+rm -rf "${HOME}/.cargo/registry/src" 2>/dev/null || true
+if [ -d "${HOME}/.cache/codex-runtimes" ]; then
+  for _cr in "${HOME}/.cache/codex-runtimes"/*; do
+    [ -e "$_cr" ] || continue
+    lsof +D "$_cr" >/dev/null 2>&1 || rm -rf "$_cr" 2>/dev/null || true
+  done
+fi
 # 3. Stale lane push logs: the door writes one per push and nothing reads old ones.
 find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'lane-submit-push.*' -mtime +0 -exec rm -f {} + 2>/dev/null || true
 find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'pp*.out' -mtime +0 -exec rm -f {} + 2>/dev/null || true

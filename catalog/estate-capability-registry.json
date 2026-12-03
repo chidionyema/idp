@@ -35724,6 +35724,10 @@
           "edge": "invokes"
         },
         {
+          "id": "cap:tool/estate-cache-trim",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/estate-founder-gate",
           "edge": "invokes"
         },
@@ -35964,7 +35968,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/estate-brief"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
