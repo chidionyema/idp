@@ -88,7 +88,7 @@ if __name__ == "__main__":
 
     if "--optimus" in sys.argv:
         bad = 0
-        for w, n, kws in _xfail_marks():
+        for _w, _n, kws in _xfail_marks():
             strict = kws.get("strict")
             ok = isinstance(strict, ast.Constant) and strict.value is True
             ok = ok and ISSUE in (_const(kws.get("reason")) or "")
