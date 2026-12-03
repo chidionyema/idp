@@ -71,7 +71,11 @@ def grade(obs):
 
     # 3. probes pass -- readiness/liveness named per container, or a single readiness probe.
     probes = obs.get("probes")
-    if probes is None:
+    if probes is None and kind in ("Job", "CronJob"):
+        # idp#9149: a Job's evidence is completion (checked above); its containers are not Ready
+        # once they exit, and a CronJob has no selector to find pods by.
+        pass
+    elif probes is None:
         reasons.append("observation is silent about probes")
     elif isinstance(probes, list):
         for p in probes:
