@@ -34,26 +34,47 @@ class RecoveryMixin:
                 (m["current_attempt_id"],),
             ).fetchone()
         reasons = []
-        if m["state"] in (
-            "OPERATING",
-            "AUTHORISED_TERMINATION",
-            "RECOVERY_PENDING",
-            "REASSIGNING",
-        ):
+        if m["state"] in TERMINAL_STATES:
             return {
                 "mission_id": mission_id,
                 "takeover": False,
                 "reasons": [],
                 "state": m["state"],
             }
+        # All non-terminal states -- including pre-lease (ACCEPTED, READY) and
+        # mid-recovery (RECOVERY_PENDING, REASSIGNING) -- are subject to the
+        # no-progress bound and deadline so an unfulfilled obligation can never
+        # silently stagnate forever (#7790, Greater Beast continuity invariant).
         if m["state"] in (
             "ACCEPTED",
             "READY",
+            "RECOVERY_PENDING",
+            "REASSIGNING",
         ):
+            last_ev = self.db.execute(
+                "SELECT MAX(created_at) AS ts FROM mission_events WHERE mission_id=?",
+                (mission_id,),
+            ).fetchone()
+            anchors = [m["created_at"]]
+            if m["last_verified_progress_at"] is not None:
+                anchors.append(m["last_verified_progress_at"])
+            if last_ev is not None and last_ev["ts"] is not None:
+                anchors.append(last_ev["ts"])
+            anchor = max(anchors)
+            if t - anchor >= bound_s:
+                reasons.append(
+                    f"non-terminal state {m['state']} stalled for "
+                    f"{t - anchor:.0f}s >= bound {bound_s:.0f}s"
+                )
+            if m["deadline"] is not None and t >= m["deadline"]:
+                reasons.append(
+                    f"non-terminal state {m['state']} exceeded deadline "
+                    f"by {t - m['deadline']:.0f}s"
+                )
             return {
                 "mission_id": mission_id,
-                "takeover": False,
-                "reasons": [],
+                "takeover": bool(reasons),
+                "reasons": reasons,
                 "state": m["state"],
             }
         # Active stages, including verification and promotion, require a live

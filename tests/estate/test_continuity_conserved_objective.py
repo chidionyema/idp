@@ -446,3 +446,111 @@ def test_obligation_conservation_refuses_unauthorised_termination_and_tampering(
             store.verify_obligation_conservation()
     finally:
         store.close()
+
+
+def test_stalled_non_terminal_states_trigger_takeover_for_all_four_formerly_exempt_states(
+    tmp_path: Path,
+) -> None:
+    """Greater Beast continuity (#7790): ACCEPTED, READY, RECOVERY_PENDING, and REASSIGNING
+    must trigger takeover once stalled >= bound_s; only terminal states stay exempt."""
+    store = MissionStore(tmp_path / "non_terminal_takeover.db")
+    worker = dict.fromkeys(
+        (
+            "agent_adapter",
+            "provider",
+            "model",
+            "execution_host",
+            "failure_domain",
+            "worktree_id",
+            "base_sha",
+        ),
+        "fixture",
+    )
+    try:
+        # 1. ACCEPTED
+        store.accept_mission(
+            {
+                "mission_id": "m-acc",
+                "instruction_id": "INS-ACC",
+                "mandate_id": "M-1",
+                "goal": "stalled accepted",
+                "acceptance_contract_digest": "d-acc",
+                "risk_class": "R",
+            }
+        )
+        t_acc = store.get_mission("m-acc")["created_at"]
+        assert (
+            store.needs_takeover("m-acc", now=t_acc + 100, bound_s=600)["takeover"]
+            is False
+        )
+        stalled_acc = store.needs_takeover("m-acc", now=t_acc + 601, bound_s=600)
+        assert stalled_acc["takeover"] is True
+        assert any("ACCEPTED" in r for r in stalled_acc["reasons"])
+
+        # 2. READY
+        store.accept_mission(
+            {
+                "mission_id": "m-rdy",
+                "instruction_id": "INS-RDY",
+                "mandate_id": "M-1",
+                "goal": "stalled ready",
+                "acceptance_contract_digest": "d-rdy",
+                "risk_class": "R",
+            }
+        )
+        t_rdy = store.get_mission("m-rdy")["created_at"]
+        store.transition("m-rdy", "READY", "estate", "admit", now=t_rdy + 10)
+        assert (
+            store.needs_takeover("m-rdy", now=t_rdy + 100, bound_s=600)["takeover"]
+            is False
+        )
+        stalled_rdy = store.needs_takeover("m-rdy", now=t_rdy + 611, bound_s=600)
+        assert stalled_rdy["takeover"] is True
+        assert any("READY" in r for r in stalled_rdy["reasons"])
+
+        # 3. RECOVERY_PENDING & 4. REASSIGNING
+        store.accept_mission(
+            {
+                "mission_id": "m-rec",
+                "instruction_id": "INS-REC",
+                "mandate_id": "M-1",
+                "goal": "stalled recovery",
+                "acceptance_contract_digest": "d-rec",
+                "risk_class": "R",
+            }
+        )
+        t_rec = store.get_mission("m-rec")["created_at"]
+        store.transition("m-rec", "READY", "estate", "admit", now=t_rec + 10)
+        store.acquire_lease("m-rec", worker, lease_seconds=300, now=t_rec + 20)
+        store.begin_recovery("m-rec", "WORKER_CRASH", "fp-1", now=t_rec + 30)
+        assert (
+            store.needs_takeover("m-rec", now=t_rec + 100, bound_s=600)["takeover"]
+            is False
+        )
+        stalled_rp = store.needs_takeover("m-rec", now=t_rec + 631, bound_s=600)
+        assert stalled_rp["takeover"] is True
+        assert any("RECOVERY_PENDING" in r for r in stalled_rp["reasons"])
+
+        store.transition("m-rec", "REASSIGNING", "recovery", "reassign", now=t_rec + 40)
+        assert (
+            store.needs_takeover("m-rec", now=t_rec + 100, bound_s=600)["takeover"]
+            is False
+        )
+        stalled_ra = store.needs_takeover("m-rec", now=t_rec + 641, bound_s=600)
+        assert stalled_ra["takeover"] is True
+        assert any("REASSIGNING" in r for r in stalled_ra["reasons"])
+
+        # Terminal state AUTHORISED_TERMINATION remains permanently exempt
+        store.authorise_termination(
+            "m-acc",
+            authority_actor="founder:owner",
+            authority_receipt="auth:explicit-stop",
+            reason="explicit stop",
+            now=t_acc + 50,
+        )
+        assert (
+            store.needs_takeover("m-acc", now=t_acc + 10_000, bound_s=600)["takeover"]
+            is False
+        )
+    finally:
+        store.close()

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -268,4 +269,12 @@ test("DNS & Worker route reconciliation plans are deterministic, idempotent, zer
     { action: "update", id: "rt1", pattern: "example-meridian.test/*", script: "public-sites-edge" },
     { action: "create", pattern: "www.example-meridian.test/*", script: "public-sites-edge" },
   ]);
+});
+
+test("staged public-sites-edge workflow wires LIVE_STATE_INGEST_TOKEN secret and Mumchimp origins", () => {
+  const wfPath = new URL("../workflow/public-sites-edge.yml", import.meta.url);
+  const yml = readFileSync(wfPath, "utf8");
+  assert.match(yml, /wrangler@4 secret put LIVE_STATE_INGEST_TOKEN/);
+  assert.match(yml, /MUMCHIMP_SHOP_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_SHOP_ORIGIN\s*\}\}/);
+  assert.match(yml, /MUMCHIMP_API_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_API_ORIGIN\s*\}\}/);
 });
