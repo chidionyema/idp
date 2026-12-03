@@ -1,3 +1,4 @@
+import VisionMap from "../components/VisionMap";
 import Link from "next/link";
 import type { Metadata } from "next";
 
@@ -13,40 +14,70 @@ const disciplines = [
   { n: "02.4", title: "Research & experimentation", text: "Baseline-defined model evaluations, adversarial test cases, reproducible runs, and explicit failure reporting.", marker: "DISCOVER" },
 ];
 
+// Deterministic geometric study, not a depiction of live model activity.
+function IntelligenceStudy() {
+  const project = (u: number, v: number) => {
+    const radius = 1.62 + .58 * Math.cos(v);
+    const x = radius * Math.cos(u);
+    const y = radius * Math.sin(u);
+    const z = .58 * Math.sin(v);
+    return [300 + 104 * (.88 * x - .48 * y), 245 + 104 * (.28 * x + .51 * y - .81 * z)];
+  };
+  const curve = (fixed: number, along: boolean) => Array.from({length: 97}, (_, i) => {
+    const t = i * Math.PI * 2 / 96;
+    const [x,y] = along ? project(t,fixed) : project(fixed,t);
+    return (i ? "L" : "M") + x.toFixed(2) + " " + y.toFixed(2);
+  }).join(" ");
+  return <figure className="mi-study" aria-labelledby="mi-study-caption">
+    <div className="mi-study-head"><span>MERIDIAN / FIG. 01</span><span>GEOMETRIC STUDY</span></div>
+    <svg viewBox="0 0 600 490" role="img" aria-label="A mathematical wireframe torus illustrating continuity and interconnected structure">
+      <defs>
+        <linearGradient id="mi-study-metal" x1="0" y1="0" x2="1" y2="1"><stop stopColor="var(--mi-c-098)"/><stop offset=".48" stopColor="var(--mi-c-099)"/><stop offset="1" stopColor="var(--mi-c-100)"/></linearGradient>
+        <radialGradient id="mi-study-halo"><stop stopColor="var(--mi-c-101)" stopOpacity=".75"/><stop offset="1" stopColor="var(--mi-c-102)" stopOpacity="0"/></radialGradient>
+        <pattern id="mi-study-grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="var(--mi-c-103)" strokeOpacity=".08"/></pattern>
+      </defs>
+      <rect x="0" y="0" width="600" height="490" fill="url(#mi-study-grid)"/>
+      <ellipse cx="300" cy="245" rx="285" ry="220" fill="url(#mi-study-halo)"/>
+      <g fill="none" stroke="var(--mi-c-104)" strokeOpacity=".23"><circle cx="300" cy="245" r="214" strokeDasharray="2 7"/><path d="M42 245H558M300 22V468"/><ellipse cx="300" cy="245" rx="263" ry="151" transform="rotate(-18 300 245)"/></g>
+      <g fill="none" stroke="url(#mi-study-metal)" strokeWidth=".95">
+        {Array.from({length:24},(_,i)=><path key={"u"+i} d={curve(i*Math.PI/12,true)} opacity={i%4===0?.85:.43}/>)}
+        {Array.from({length:44},(_,i)=><path key={"v"+i} d={curve(i*Math.PI/22,false)} opacity={i%11===0?.9:.40}/>)}
+      </g>
+      <g fill="var(--mi-c-001)">{[0,1.6,3.2,4.8].map((u,i)=>{const [x,y]=project(u,0);return <g key={i}><circle cx={x} cy={y} r="4"/><circle cx={x} cy={y} r="10" fill="none" stroke="var(--mi-c-001)" opacity=".5"/></g>;})}</g>
+      <g stroke="var(--mi-c-105)" strokeWidth="1" fill="none"><path d="M93 138H45V88M507 352H555V402"/></g>
+      <g className="mi-study-annotation"><text x="45" y="77">STRUCTURE</text><text x="555" y="423" textAnchor="end">CONTINUITY</text><text x="300" y="466" textAnchor="middle">u / v</text></g>
+    </svg>
+    <figcaption id="mi-study-caption"><span>CONTINUITY / COMPOSITION / TRANSFORMATION</span><span>Conceptual illustration</span></figcaption>
+  </figure>;
+}
+
 export default function HomePage() {
   return (
     <>
-      <section className="mi-hero" aria-labelledby="mi-hero-title">
-        <div className="mi-hero-grid" aria-hidden="true" />
-        <div className="mi-hero-glow" aria-hidden="true" />
-        <div className="mi-shell mi-hero-shell">
-          <div className="mi-hero-topline"><span><i className="mi-live-dot" /> MERIDIAN INTELLIGENCE</span><span>INDEPENDENT AI LABORATORY + CONSULTANCY</span><span>UK / GLOBAL</span></div>
-          <div className="mi-hero-composition">
-            <div className="mi-hero-content">
-              <div className="mi-hero-overline">RESEARCH THE UNKNOWN. ENGINEER THE POSSIBLE.</div>
-              <h1 id="mi-hero-title" className="mi-hero-title">
-                INTELLIGENCE<span className="mi-hero-comma">,</span><br/>
-                <span className="mi-hero-outline">MADE</span> REAL<span className="mi-gold-stop">.</span>
-              </h1>
-              <p className="mi-hero-intro">One method, three outcomes: investigate with measurable experiments, engineer reliable systems for clients, and develop ventures when the evidence supports them.</p>
+      <section className="mi-hero mi-editorial-hero" aria-labelledby="mi-hero-title">
+        <div className="mi-shell">
+          <div className="mi-editorial-kicker"><span>INDEPENDENT AI LABORATORY</span><span>UNITED KINGDOM / GLOBAL</span></div>
+          <div className="mi-editorial-grid">
+            <div className="mi-editorial-copy">
+              <p className="mi-editorial-overline">RESEARCH. ENGINEERING. VENTURES.</p>
+              <h1 id="mi-hero-title" className="mi-hero-title">INTELLIGENCE,<br/><em>MADE REAL.</em></h1>
+              <p className="mi-editorial-intro">We investigate the foundations of intelligence, build dependable autonomous systems, and translate scientific discovery into useful technology.</p>
               <div className="mi-hero-actions">
-                <Link href="/consulting" className="mi-button mi-button-gold">Work with us <span aria-hidden="true">→</span></Link>
-                <Link href="/research" className="mi-button mi-button-outline">Enter the laboratory <span aria-hidden="true">→</span></Link>
+                <Link href="/research" className="mi-button mi-button-gold">Explore the laboratory <span aria-hidden="true">→</span></Link>
+                <Link href="/consulting" className="mi-button mi-button-outline">Work with us <span aria-hidden="true">→</span></Link>
               </div>
             </div>
-            <div className="mi-hero-art" aria-hidden="true">
-              <div className="mi-art-label mi-art-label-top">STUDY / INTELLIGENCE IN MOTION</div>
-              <div className="mi-orbit mi-orbit-outer"/>
-              <div className="mi-orbit mi-orbit-mid"/>
-              <div className="mi-orbit mi-orbit-inner"/>
-              <div className="mi-orbit-axis mi-orbit-axis-a"/>
-              <div className="mi-orbit-axis mi-orbit-axis-b"/>
-              <div className="mi-orbit-center"><div className="mi-orbit-core"/><div className="mi-orbit-coreline"/></div>
-              <span className="mi-orbit-node mi-node-one"/><span className="mi-orbit-node mi-node-two"/><span className="mi-orbit-node mi-node-three"/>
-              <div className="mi-art-label mi-art-label-bottom">OBSERVE <span>→</span> EXPERIMENT <span>→</span> ENGINEER</div>
-            </div>
+            <IntelligenceStudy />
           </div>
-          <div className="mi-hero-bottom"><span>RESEARCH / ENGINEER / BUILD</span><span>SCROLL TO EXPLORE <b aria-hidden="true">↓</b></span></div>
+          <div className="mi-editorial-footer"><span>INQUIRY / EXPERIMENT / EVIDENCE</span><a href="#mi-manifesto-title">Discover our approach <span aria-hidden="true">&darr;</span></a></div>
+        </div>
+      </section>
+      <section className="mi-frontiers" aria-label="Current research">
+        <div className="mi-shell mi-frontiers-inner">
+          <div><span className="mi-eyebrow">THE LABORATORY / CURRENT AGENDA</span><h2>Six frontiers.<br/>One scientific method.</h2><Link href="/research#programmes" className="mi-text-action">Explore all research <span aria-hidden="true">→</span></Link></div>
+          <div className="mi-frontiers-links">
+            {["Multidimensional reasoning","Living knowledge","Behavioural twins","Adaptive intelligence","Verified autonomy","Mathematical synthesis"].map((name,i)=><Link key={name} href="/research#programmes"><span>0{i+1}</span>{name}<span aria-hidden="true">→</span></Link>)}
+          </div>
         </div>
       </section>
 
@@ -54,12 +85,14 @@ export default function HomePage() {
         <div className="mi-shell mi-manifesto-grid">
           <p className="mi-eyebrow">01 / MANIFESTO</p>
           <div>
-            <h2 id="mi-manifesto-title">Not another AI pitch.<br/><em>Real intelligence. Real work.</em></h2>
+            <h2 id="mi-manifesto-title">Intelligence as a discipline.<br/><em>Science with purpose.</em></h2>
             <p>Meridian exists at the intersection of science and commerce. We experiment continuously, build for real-world constraints and develop our own companies. The laboratory creates the advantage. Consulting brings it to clients. Products take it into new markets.</p>
           </div>
           <div className="mi-manifesto-symbol" aria-hidden="true">M</div>
         </div>
       </section>
+
+      <VisionMap />
 
       <section className="mi-services mi-section" aria-labelledby="mi-services-heading">
         <div className="mi-shell">
@@ -80,14 +113,14 @@ export default function HomePage() {
           <div className="mi-lab-copy">
             <span className="mi-eyebrow">03 / THE LABORATORY</span>
             <h2 id="mi-lab-heading">Curiosity<br/>is an <em>operating</em><br/>principle.</h2>
-            <p>We compare candidate models and agent architectures against explicit baselines. Each experiment records parameters, quality, failure cases, latency, and cost. Results guide engineering decisions; experiments are not presented as production deployments.</p>
+            <p>Our laboratory investigates multidimensional reasoning, collective learning, behavioural simulation and the mathematics of dependable autonomy. Experiments are measured against explicit baselines; negative findings are part of the record.</p>
             <Link href="/research" className="mi-button mi-button-gold">Explore research <span aria-hidden="true">→</span></Link>
           </div>
           <div className="mi-lab-board">
             <div className="mi-lab-board-head"><span><i className="mi-live-dot"/> RESEARCH PROGRAMMES</span><span>MERIDIAN / LAB</span></div>
-            <div className="mi-lab-programme"><span>03.1</span><div><h3>Autonomous intelligence</h3><p>Agent execution, bounded recovery, human escalation, and outcome evidence</p></div></div>
-            <div className="mi-lab-programme"><span>03.2</span><div><h3>AI systems & evaluation</h3><p>Baseline comparisons, adversarial test sets, quality, latency, and cost</p></div></div>
-            <div className="mi-lab-programme"><span>03.3</span><div><h3>Trust & infrastructure</h3><p>Workload identity, traceability, recovery, and release verification</p></div></div>
+            <div className="mi-lab-programme"><span>03.1</span><div><h3>Autonomous intelligence</h3><p>Supervisory control, bounded recovery, and verified effects</p></div></div>
+            <div className="mi-lab-programme"><span>03.2</span><div><h3>AI systems & evaluation</h3><p>Multidimensional reasoning, specialist models, and matched-budget evaluation</p></div></div>
+            <div className="mi-lab-programme"><span>03.3</span><div><h3>Collective learning</h3><p>Living knowledge, behavioural twins, and cross-agent transfer</p></div></div>
             <div className="mi-lab-board-foot"><span>METHOD / HYPOTHESIS → EXPERIMENT → EVIDENCE</span></div>
           </div>
         </div>
