@@ -452,3 +452,54 @@ def test_the_shell_door_refuses_a_call_that_does_not_apply(monkeypatch, tmp_path
     )
     assert bad.returncode == 1
     assert "no plan declared" in bad.stderr
+
+
+def _bound_command(sid, tool="declare_plan", payload=None, path=None):
+    return shlex.join([
+        path or plan.ESTATE_PLAN, "--session", sid, tool,
+        json.dumps(GOAL if payload is None else payload),
+    ])
+
+
+def test_session_bound_bootstrap_passes_both_plan_gates(monkeypatch, tmp_path):
+    sid = "harness:claude:4242"
+    monkeypatch.setenv("ESTATE_SESSION_ID", sid)
+    monkeypatch.setattr(plan, "PLAN_LEDGER_DIR", str(tmp_path))
+    cmd = _bound_command(sid)
+    assert plan.shell_plan_call(cmd) == ["declare_plan", GOAL]
+    assert plan.authorize("Bash", None, {"command": cmd})["ok"]
+    assert plan.door_plan_gate(cmd, sid)["reason"] == "session_bound_plan_call"
+    assert not plan.door_plan_gate("touch arbitrary-file", sid)["ok"]
+    assert not plan.ledger_plan(sid)
+    result = _plan_cli("--session", sid, "declare_plan", json.dumps(GOAL),
+                       env={"ESTATE_PLAN_LEDGER_DIR": str(tmp_path)})
+    assert result.returncode == 0, result.stderr
+    assert plan.door_plan_gate("touch arbitrary-file", sid)["reason"] == "plan_active"
+
+
+def test_session_bound_bootstrap_rejects_foreign_malformed_and_composite_calls(
+    monkeypatch, tmp_path
+):
+    sid = "harness:claude:4242"
+    monkeypatch.setenv("ESTATE_SESSION_ID", sid)
+    monkeypatch.setattr(plan, "PLAN_LEDGER_DIR", str(tmp_path))
+    cmd = _bound_command(sid)
+    for bad in (
+        _bound_command("harness:claude:4243"),
+        _bound_command(sid, path="/tmp/estate-plan"),
+        _bound_command(sid, tool="exec"),
+        _bound_command(sid, payload=[]),
+        cmd + " && touch arbitrary-file",
+        cmd + "; ls",
+        cmd + " | tee /tmp/out",
+        cmd + "\nls",
+        _bound_command(sid, payload={"goal": "$(id)"}),
+        _bound_command(sid, payload={"goal": "\x60id\x60"}),
+    ):
+        assert plan.bound_shell_plan_call(bad, sid) is None
+        assert not plan.authorize("Bash", None, {"command": bad})["ok"]
+        assert not plan.door_plan_gate(bad, sid)["ok"]
+    malformed = _bound_command(sid, payload={"goal": "x"})
+    assert not plan.authorize("Bash", None, {"command": malformed})["ok"]
+    assert plan.door_plan_gate(malformed, sid)["reason"] == "invalid_plan_call"
+    assert plan.bound_shell_plan_call(cmd, "") is None
