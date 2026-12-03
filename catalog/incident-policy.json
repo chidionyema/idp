@@ -38,7 +38,15 @@
     "runners": ["llm", "claude"],
     "queue_db": "~/.estate/state/queue.db",
     "repo": "chidionyema/idp",
-    "routers": ["https://llm.mumchimp.com", "http://127.0.0.1:4000"]
+    "cloud_workflow": "agent-sandbox.yml",
+    "routers": ["https://llm.meridianlabs.cloud", "http://127.0.0.1:4000"]
+  },
+  "settlement": {
+    "require_ca_chain": true,
+    "class_ledger": "catalog/issue-classes.json",
+    "refuse_bare_rerun": true,
+    "refuse_quiet_window": true,
+    "refuse_bare_ticket_close": true
   },
   "graph": {
     "root": "~/Documents/code/estate-graph",
