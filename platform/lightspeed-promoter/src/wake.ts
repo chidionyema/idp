@@ -339,7 +339,7 @@ export function sweepEscalations(
     if (!lane || issue <= 0) continue;
     const postedHead = ws.heads[eid] || "";
     const liveHead = currentLaneHeads[lane] || "";
-    // If agent pushed a new head, the fix wake was acted upon — do not escalate.
+    // If agent pushed a new head, the fix wake was acted upon -- do not escalate.
     if (postedHead && liveHead && liveHead !== postedHead) continue;
 
     ws.escalated[eid] = nowSec;

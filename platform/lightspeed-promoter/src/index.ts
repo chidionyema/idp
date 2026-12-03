@@ -12,6 +12,7 @@
 import type { Candidate } from "./core.ts";
 import { hmacHex, safeEqual } from "./core.ts";
 import { Engine, type State, type Store } from "./engine.ts";
+import { handleEdgeDoor } from "./edge-doors.ts";
 import { githubClient } from "./github.ts";
 import {
   type BatchRecord,
@@ -34,6 +35,7 @@ interface Env {
   ADMIT_TOKEN: string;
   PROMOTE_TOKEN: string;
   GITHUB_TOKEN?: string;
+  UPSTREAM_MEMORY_URL?: string;
 }
 
 const json = (status: number, body: unknown): Response =>
@@ -50,6 +52,8 @@ function bearerOk(req: Request, expected: string): boolean {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    const doorRes = await handleEdgeDoor(req, env);
+    if (doorRes) return doorRes;
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname === "/health") {
       return json(200, {
