@@ -254,9 +254,23 @@ while IFS=" " read -r local_ref local_sha remote_ref remote_sha; do
   # its diff from the merge-base with main, in both cases. A guard that taxes an agent for work
   # it did not do is AGENTS.md section 9 R14; the check is not weakened, the recognition is
   # widened -- every file the branch actually introduces or modifies is still graded.
-  from="$(git merge-base origin/main "$local_sha" 2>/dev/null || git rev-parse origin/main 2>/dev/null || echo "")"
-  [ -z "$from" ] && from="$remote_sha"
-  diff_files=$(git diff --name-only --diff-filter=ACMR "$from" "$local_sha" 2>/dev/null || true)
+  # idp#9136: the fallback `git rev-parse origin/main || echo ""` printed the literal word
+  # "origin/main" when the ref was absent, and the diff against it failed silently. Name a real
+  # commit or grade the whole tree -- never a word: merge-base, else fetch main and retry (as the
+  # fast gate below does), else the remote tip, else the empty tree.
+  from="$(git merge-base origin/main "$local_sha" 2>/dev/null)" \
+    || { git fetch -q origin main 2>/dev/null && from="$(git merge-base origin/main "$local_sha" 2>/dev/null)"; } \
+    || from=""
+  if [ -z "$from" ] && git rev-parse -q --verify "${remote_sha}^{commit}" >/dev/null 2>&1; then
+    from="$remote_sha"
+  fi
+  [ -n "$from" ] || from="$(git hash-object -t tree /dev/null)"
+  # idp#9136: an unreadable diff used to become an empty file list (2>/dev/null || true), and an
+  # empty list grades nothing. A gate that cannot read its input refuses.
+  if ! diff_files=$(git diff --name-only --diff-filter=ACMR "$from" "$local_sha" 2>&1); then
+    echo "pre-push REFUSED: BLIND, cannot read the diff $from..$local_sha: $diff_files" >&2
+    exit 1
+  fi
   # Layer 1c (#7434): ruff on the pushed Python, with the system ruff, so it runs in every
   # checkout -- sparse worktrees carry no bin/idp-ci, and the fast gate below skips there.
   py_files=$(printf '%s\n' $diff_files | grep -E '\.py$' | while read -r f; do [ -f "$f" ] && echo "$f"; done || true)

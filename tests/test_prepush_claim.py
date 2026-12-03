@@ -47,8 +47,14 @@ def clone(tmp_path):
     gate = work / "bin" / "claim-gate"
     gate.write_text(STUB)
     gate.chmod(0o755)
+    # The hook runs bin/idp-production-readiness on every lane/ push before claim-gate (added
+    # after this fixture was written); without it every case here died on 'No such file' at
+    # the readiness rung and never reached the claim decision it exists to prove (idp#9136).
+    ready = work / "bin" / "idp-production-readiness"
+    ready.write_text("#!/bin/sh\nexit 0\n")
+    ready.chmod(0o755)
     (work / "a.txt").write_text("a\n")
-    git(work, "add", "a.txt", "bin/claim-gate")
+    git(work, "add", "a.txt", "bin/claim-gate", "bin/idp-production-readiness")
     git(work, "commit", "-q", "-m", "base")
     git(work, "push", "-q", "origin", "HEAD:main")
     git(work, "fetch", "-q", "origin")
