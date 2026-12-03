@@ -50,10 +50,24 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$ROOT" ] && [ -n "$ACCOUNT" ] || { echo "BLIND   cloudflare  root token or account id is not set"; exit 2; }
-          zid=$(curl -sS -H "Authorization: Bearer $ROOT" "$API/zones?name=$ZONE" | jq -r '.result[0].id // empty')
-          [ -n "$zid" ] || { echo "FAIL    cloudflare  zone $ZONE not visible to the root token"; exit 1; }
           groups=$(curl -sS -H "Authorization: Bearer $ROOT" "$API/user/tokens/permission_groups")
           gid() { jq -r --arg n "$1" --arg s "$2" '.result[] | select(.name==$n and (.scopes|index($s))) | .id' <<<"$groups" | head -1; }
+          # The root is pinned to a zone set that predates the meridianlabs.cloud cutover, so
+          # zones?name= on the root returns nothing (red on main since 2026-11-19). Resolve the zone
+          # through a short-lived zone-read child and delete it -- the method
+          # estate-live-state-release.yml has used since 2026-11-18.
+          ZREAD=$(gid "Zone Read" com.cloudflare.api.account.zone.read)
+          [ -n "$ZREAD" ] || ZREAD=$(jq -r '.result[] | select((.scopes|index("com.cloudflare.api.account.zone.read")) or (.name|test("Zone Read";"i"))) | .id' <<<"$groups" | head -1)
+          [ -n "$ZREAD" ] || { echo "FAIL    cloudflare  no Zone Read permission group"; exit 1; }
+          probe=$(curl -sS -X POST -H "Authorization: Bearer $ROOT" -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg n "founder-passkey-deploy zone-read $GITHUB_RUN_ID" --arg g "$ZREAD" '{name:$n,expires_on:(now+600|todate),policies:[{effect:"allow",resources:{"com.cloudflare.api.account.zone.*":"*"},permission_groups:[{id:$g}]}]}')" \
+            "$API/user/tokens")
+          jq -e '.success' <<<"$probe" >/dev/null || { echo "FAIL    cloudflare  zone-read child refused:"; jq -c '.errors' <<<"$probe"; exit 1; }
+          probe_id=$(jq -r .result.id <<<"$probe"); probe_value=$(jq -r .result.value <<<"$probe")
+          echo "::add-mask::$probe_value"
+          zid=$(curl -sS -H "Authorization: Bearer $probe_value" "$API/zones?name=$ZONE" | jq -r '.result[0].id // empty')
+          curl -sS -X DELETE -H "Authorization: Bearer $ROOT" "$API/user/tokens/$probe_id" >/dev/null || true
+          [ -n "$zid" ] || { echo "FAIL    cloudflare  $ZONE is not a zone of the account this root can reach"; exit 1; }
           acct=(); for n in "Workers Scripts Write" "Workers KV Storage Write"; do
             g=$(gid "$n" com.cloudflare.api.account); [ -n "$g" ] || { echo "FAIL    cloudflare  no account permission group '$n'"; exit 1; }; acct+=("$g"); done
           zone=(); for n in "Workers Routes Write" "DNS Write" "Zone Read"; do
