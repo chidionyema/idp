@@ -966,6 +966,17 @@
       "compensating_action": "tests/test_python_scripts_are_linted.py lints every shebang-python script with the pyproject rules plus F811",
       "falsifier": "the test fails on the previous bin/claim-gate (measured)",
       "owner": "claude-forge"
+    },
+    {
+      "class": "exemption-wider-than-its-name",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: claim-gate's runner_pin_only admitted any diff with a `jobs:` line or only indented changed lines (new workflows, tests, #9132's staged deploy workflow); image_bump_only admitted any line containing `$imagepolicy`"
+      ],
+      "gap": "a no-claim exemption was decided by a loose text property instead of the exact edit it is named for, so whole changes landed with no claim judged",
+      "compensating_action": "runner_pin_only: only runs-on re-pins in existing .github/workflows files; image_bump_only: only the controller's `field: value # {\"$imagepolicy\": ...}` lines in existing YAML",
+      "falsifier": "tests/test_claim_gate.py::test_runner_pin_admits_only_a_runs_on_repin_in_an_existing_workflow and ::test_image_bump_admits_only_the_controllers_own_field_edit fail on the previous gate",
+      "owner": "claude-forge"
     }
   ]
 }
