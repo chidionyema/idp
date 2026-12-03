@@ -1054,6 +1054,17 @@
       "compensating_action": ".github/workflows/founder-faceid.yml sends either button on one dispatch; tests/test_founder_faceid_workflow.py holds the scripts and the no-print rule",
       "falsifier": "tests/test_founder_faceid_workflow.py",
       "owner": "claude-forge"
+    },
+    {
+      "class": "proof-by-fiat",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9149: bin/idp-shadow graded every CronJob {succeeded: True, ready: True} without running it, while bin/idp-shadow-verify refused every CronJob for lacking readiness probes it can never have; the shadow-run check was red on base and head for any PR touching a CronJob"
+      ],
+      "gap": "a verifier wrote its own answer for a kind it could not observe, and demanded evidence that kind cannot produce",
+      "compensating_action": "a CronJob is proved by running one Job from its template to completion; Job kinds are graded on completion, long-running kinds still on probes",
+      "falsifier": "tests/test_the_shadow_proves_jobs_by_completion.py",
+      "owner": "claude-forge"
     }
   ]
 }
