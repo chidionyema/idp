@@ -443,6 +443,16 @@
       "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
       "status": "active",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-054",
+      "title": "A founder approval exists that the founder never gave",
+      "symptom": "a batch grant shows on /auth/passkey/grant/status with no Face ID tap behind it",
+      "cause": "the grant was minted by a token holder; the broker did not require the founder's passkey assertion",
+      "falsifier": "node bin/idp-founder-seal-link.mjs --optimus must print 0; platform/estate-live-state/test/seal-founder.test.mjs",
+      "remedy": "revoke the grant; mint only through /seal (Face ID over the exact manifest)",
+      "status": "fixed",
+      "law": "the founder's seal is the founder's signature, never a caller's credential (idp#9141)"
     }
   ]
 }
