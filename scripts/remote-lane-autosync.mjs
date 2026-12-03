@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Remote-Lane Auto-Sync — closes the stranded-branch conservation breach (idp#8881, #8415).
+// Remote-Lane Auto-Sync -- closes the stranded-branch conservation breach (idp#8881, #8415).
 //
 // Root cause (measured 2026-12-02/03):
 //   Kimi pushed real executable features to `lane/*` branches and opened PRs (#8882, #8899,
