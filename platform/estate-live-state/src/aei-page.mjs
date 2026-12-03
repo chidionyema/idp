@@ -249,6 +249,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="lens-btn" data-lens="capabilities">Capabilities</button>
       <button class="lens-btn" data-lens="work5d">5D Work</button>
       <button class="lens-btn" data-lens="sessions">Sessions</button>
+      <button class="lens-btn" data-lens="delivery">Delivery</button>
       <button class="lens-btn" data-lens="commerce">Commerce</button>
       <button class="lens-btn" data-lens="systems">Systems</button>
       <button class="lens-btn" data-lens="heartbeats">Heartbeats</button>
@@ -375,6 +376,32 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
         <div class="s-k">Legion Muster &amp; Formations <span class="pill blind" id="legionFleetPill">BLIND</span></div>
         <div class="s-grid" id="legionKv"></div>
         <div class="tbl-wrap"><table><thead><tr><th>Key</th><th>Status</th><th>Detail</th></tr></thead><tbody id="legionBody"></tbody></table></div>
+      </div>
+    </section>
+
+    <section class="sheet-pane" id="view-delivery">
+      <div class="banner blind" id="dlvCertBanner">Delivery Artery Certification: UNCERTIFIED (awaiting live 7/7 compulsory acceptance receipt)</div>
+      <div class="controls-row">
+        <span class="pill blind mono" id="dlvVerdictPill">UNCERTIFIED</span>
+        <span class="pill stale mono" id="dlvYieldPill">0 / 0 Verified Yield</span>
+        <span class="pill run mono" id="dlvTransportPill">0 Transport-ACK Only</span>
+        <button class="dock-btn" id="dlvRefreshBtn" type="button">Refresh Delivery Artery</button>
+      </div>
+      <div class="s-card">
+        <div class="s-k">6-Stage Delivery Pipeline (Transport ACK &#x2260; Delivery &#x2260; Operational Yield)</div>
+        <div class="s-grid" id="dlvStageGrid"></div>
+      </div>
+      <div class="s-card">
+        <div class="s-k">Compulsory 7-Test Acceptance Matrix (SYNAPSE #7481 / #8133)</div>
+        <div class="tbl-wrap"><table><thead><tr><th>Test</th><th>Verdict</th><th>Receipt SHA-256</th><th>Detail</th></tr></thead><tbody id="dlvCertBody"></tbody></table></div>
+      </div>
+      <div class="s-card">
+        <div class="s-k">Live Obligations (Click row for 6-Stage SHA-256 Chain)</div>
+        <div class="tbl-wrap"><table><thead><tr><th>Obligation</th><th>Stage (0&#x2192;5)</th><th>Producer &#x2192; Consumer &#x2192; Verifier</th><th>Epoch / Failover / Dedup</th><th>Yield</th></tr></thead><tbody id="dlvOblBody"></tbody></table></div>
+      </div>
+      <div class="s-card">
+        <div class="s-k">Admitted &amp; Revoked Providers (Universal Admission Contract)</div>
+        <div class="tbl-wrap"><table><thead><tr><th>Provider</th><th>Status</th><th>Transport</th><th>Authority</th><th>Capabilities</th></tr></thead><tbody id="dlvProvBody"></tbody></table></div>
       </div>
     </section>
 
@@ -836,6 +863,7 @@ function setLens(lens) {
   const seqSub = S.snap ? ('seq #' + S.snap.seq + ' \\u00b7 sha256:' + S.computedHash.slice(0, 14)) : 'awaiting snapshot';
   if (lens === 'work5d') openPane('view-work5d', '5D Work & Cross-Surface Attention (#8415)', seqSub);
   else if (lens === 'sessions') openPane('view-sessions', 'Live Cloud Agent Sessions (AgentSessionDO) & Legion', seqSub);
+  else if (lens === 'delivery') { openPane('view-delivery', 'Universal Fleet Delivery Artery (6-Stage Lifecycle & 7-Test Certification)', seqSub); loadDeliverySummary(); }
   else if (lens === 'commerce') openPane('view-commerce', 'Commerce & Concierge (concierge:eval / money / agent)', seqSub);
   else if (lens === 'systems') openPane('view-systems', 'Sovereign Subsystems (9) & Optimus Metrics', seqSub);
   else if (lens === 'heartbeats') { openPane('view-heartbeats', 'Estate Heartbeats (Tempo + Kimi SET-01 Atomic Depth)', seqSub); loadHeartbeats(); }
@@ -915,7 +943,88 @@ function renderAll() {
 
   renderSessions();
   renderSubjects();
+  if ($('view-delivery') && $('view-delivery').classList.contains('active')) loadDeliverySummary();
 }
+
+let dlvCache = null;
+async function loadDeliverySummary() {
+  try {
+    const res = await fetch('/api/delivery/summary', { credentials: 'same-origin' });
+    if (!res.ok) {
+      $('dlvCertBanner').className = 'banner blind';
+      $('dlvCertBanner').textContent = 'Delivery Artery: HTTP ' + res.status + ' (sign in or attach read token)';
+      return;
+    }
+    dlvCache = await res.json();
+    renderDeliverySummary(dlvCache);
+  } catch (err) {
+    $('dlvCertBanner').className = 'banner blind';
+    $('dlvCertBanner').textContent = 'Delivery Artery fetch error: ' + String(err);
+  }
+}
+function renderDeliverySummary(d) {
+  if (!d) return;
+  const cert = Boolean(d.certified);
+  const latest = d.latest_certification;
+  $('dlvVerdictPill').className = 'pill mono ' + (cert ? 'good' : 'red');
+  $('dlvVerdictPill').textContent = cert ? ('CERTIFIED ' + latest.passed_count + '/' + latest.total_count) : 'UNCERTIFIED';
+  $('dlvYieldPill').textContent = (d.operational_yield_verified_count || 0) + ' / ' + (d.obligations_total || 0) + ' Verified Yield';
+  $('dlvTransportPill').textContent = (d.transport_ack_only_count || 0) + ' Transport-ACK Only';
+  $('dlvCertBanner').className = 'banner ' + (cert ? 'good' : 'blind');
+  $('dlvCertBanner').textContent = cert
+    ? ('CERTIFIED (' + latest.passed_count + '/' + latest.total_count + ') run=' + latest.run_id + ' founder_interventions=' + latest.founder_interventions + ' sha256:' + String(latest.receipt_sha256 || '').slice(0, 16))
+    : ('UNCERTIFIED \\u2014 ' + (latest ? ('latest run ' + latest.run_id + ' ' + latest.passed_count + '/' + latest.total_count + (d.cert_fresh ? '' : ' STALE')) : 'no live 7-test certification run recorded yet'));
+
+  const stages = d.stages || ['produced', 'transmitted', 'durably_received', 'consumed', 'applied', 'independently_verified'];
+  const sc = d.stage_counts || {};
+  $('dlvStageGrid').innerHTML = stages.map((s, i) =>
+    '<div class="s-card"><div class="s-k">' + i + '. ' + esc(s.replace(/_/g, ' ')) + '</div>' +
+    '<div class="halo-v ' + (s === 'independently_verified' ? 'good' : (s === 'durably_received' ? 'need' : 'stale')) + '">' + (sc[s] || 0) + '</div>' +
+    '<div class="s-sub">' + (s === 'durably_received' ? 'Transport ACK only' : (s === 'independently_verified' ? 'Verified Operational Yield' : 'Stage ' + (i + 1) + ' of 6')) + '</div></div>'
+  ).join('');
+
+  const tests = (latest && latest.tests) ? Object.entries(latest.tests) : [];
+  $('dlvCertBody').innerHTML = tests.length
+    ? tests.map(([k, v]) =>
+        '<tr><td class="mono">' + esc(k) + '</td>' +
+        '<td><span class="pill ' + (v.passed ? 'good' : 'red') + '">' + (v.passed ? 'PASS' : 'FAIL') + '</span></td>' +
+        '<td class="mono">' + esc(v.receipt_sha256 ? v.receipt_sha256.slice(0, 16) : '-') + '</td>' +
+        '<td>' + esc(v.detail || '') + '</td></tr>'
+      ).join('')
+    : '<tr><td colspan="4" class="mono">No compulsory 7-test certification receipt recorded yet.</td></tr>';
+
+  const obls = Array.isArray(d.recent_obligations) ? d.recent_obligations : [];
+  $('dlvOblBody').innerHTML = obls.length
+    ? obls.map((o, idx) =>
+        '<tr data-dlv-idx="' + idx + '" style="cursor:pointer">' +
+        '<td class="mono">' + esc(o.obligation_id) + '<br><span style="opacity:.7">' + esc(o.capability) + '</span></td>' +
+        '<td><span class="pill ' + (o.operational_yield_verified ? 'good' : (o.work_applied ? 'run' : 'need')) + '">' + esc(o.stage) + ' (' + ((o.stage_index || 0) + 1) + '/6)</span></td>' +
+        '<td class="mono">' + esc(o.producer_id) + ' &#x2192; ' + esc(o.consumer_id || '-') + ' &#x2192; ' + esc(o.verifier_id || '-') + '</td>' +
+        '<td class="mono">e' + esc(o.lease_epoch) + ' / f' + esc(o.failover_count) + ' / d' + esc(o.duplicate_suppressions) + '</td>' +
+        '<td><span class="pill ' + (o.operational_yield_verified ? 'good' : 'blind') + '">' + (o.operational_yield_verified ? 'YIELD OK' : (o.transport_acked ? 'ACK ONLY' : 'PENDING')) + '</span></td></tr>'
+      ).join('')
+    : '<tr><td colspan="5" class="mono">No delivery obligations recorded yet.</td></tr>';
+  $('dlvOblBody').querySelectorAll('tr[data-dlv-idx]').forEach((tr) => {
+    tr.addEventListener('click', () => {
+      const o = obls[Number(tr.dataset.dlvIdx)];
+      if (!o) return;
+      $('inspectorPre').textContent = JSON.stringify(o, null, 2);
+      openPane('view-inspector', 'Obligation ' + o.obligation_id + ' (' + o.stage + ')', 'chain_valid=' + o.chain_valid + ' \\u00b7 head=' + String(o.chain_head_hash || '').slice(0, 16));
+    });
+  });
+
+  const provs = (d.providers && Array.isArray(d.providers.providers)) ? d.providers.providers : [];
+  $('dlvProvBody').innerHTML = provs.length
+    ? provs.map((p) =>
+        '<tr><td class="mono">' + esc(p.provider_id) + '</td>' +
+        '<td><span class="pill ' + (p.status === 'ACTIVE' ? 'good' : 'red') + '">' + esc(p.status) + '</span></td>' +
+        '<td class="mono">' + esc(p.transport_class) + '</td>' +
+        '<td class="mono">' + esc(p.authority_level) + '</td>' +
+        '<td class="mono">' + esc((p.capabilities || []).join(', ')) + '</td></tr>'
+      ).join('')
+    : '<tr><td colspan="5" class="mono">No admitted providers yet.</td></tr>';
+}
+if ($('dlvRefreshBtn')) $('dlvRefreshBtn').addEventListener('click', loadDeliverySummary);
 
 function renderSubjects() {
   if (!S.snap) return;
@@ -1011,6 +1120,7 @@ function execCmd(raw) {
   if (t.includes('work') || t.includes('attention')) { setLens('work5d'); speak('Opening 5D work and cross-surface attention.'); return; }
   if (t.includes('capabilit')) { setLens('capabilities'); speak('Showing 6-ring capability orrery.'); return; }
   if (t.includes('session') || t.includes('legion')) { setLens('sessions'); speak('Opening live agent sessions and Legion readiness.'); return; }
+  if (t.includes('delivery') || t.includes('synapse') || t.includes('artery') || t.includes('certif')) { setLens('delivery'); speak('Opening universal fleet delivery artery and 7-test certification.'); return; }
   if (t.includes('commerce') || t.includes('concierge')) { setLens('commerce'); speak('Opening commerce and concierge telemetry.'); return; }
   if (t.includes('heartbeat') || t.includes('tempo') || t.includes('lightbulb') || t.includes('illum')) { setLens('heartbeats'); speak('Opening universal estate heartbeats and Tempo atomic detail.'); return; }
   if (t.includes('system') || t.includes('optimus') || t.includes('chronos') || t.includes('beast') || t.includes('dof') || t.includes('penny')) { setLens('systems'); speak('Opening sovereign nine-subsystem cloud fold.'); return; }

@@ -11,6 +11,19 @@ import {
   verifyAtomChain,
 } from "./heartbeat-engine.mjs";
 import { CHALLENGE_TTL_MS, MAX_PASSKEYS, mintChallenge } from "./passkey-auth.mjs";
+import {
+  admitProvider,
+  revokeProvider,
+  createObligation,
+  claimObligation,
+  applyObligation,
+  verifyObligation,
+  recordCertification,
+  listProviders,
+  listObligations,
+  getObligation,
+  getDeliverySummary,
+} from "./delivery-artery.mjs";
 
 const HEAD = "head";
 const PREFIX = "k:";
@@ -50,6 +63,122 @@ export class EstateLiveStateDO {
     if (pathname === "/passkey/credentials" && request.method === "GET") return this.passkeyList();
     if (pathname === "/passkey/credentials" && request.method === "POST") return this.passkeyEnroll(request);
     if (pathname === "/passkey/sign-count" && request.method === "POST") return this.passkeySignCount(request);
+    if (pathname.startsWith("/delivery/")) return this.handleDelivery(request);
+    return json({ error: "not found" }, 404);
+  }
+
+  async _mirrorDeliverySummary() {
+    const summary = await getDeliverySummary(this.state.storage, Date.now());
+    const ev = {
+      source: "delivery-artery",
+      kind: "delivery",
+      subject: "artery",
+      ts: Date.now(),
+      interval_s: 3600,
+      status: "DIRECT",
+      value: {
+        verdict: summary.verdict,
+        certified: summary.certified,
+        obligations_total: summary.obligations_total,
+        transport_ack_only_count: summary.transport_ack_only_count,
+        operational_yield_verified_count: summary.operational_yield_verified_count,
+        total_failovers: summary.total_failovers,
+        total_replays: summary.total_replays,
+        total_duplicate_suppressions: summary.total_duplicate_suppressions,
+        providers_active: summary.providers.active,
+        providers_revoked: summary.providers.revoked,
+        stage_counts: summary.stage_counts,
+        latest_run_id: summary.latest_certification?.run_id ?? null,
+        latest_receipt_sha256: summary.latest_certification?.receipt_sha256 ?? null,
+      },
+      evidence: summary.latest_certification?.receipt_sha256 ?? "delivery-artery-live",
+    };
+    await this.state.storage.transaction(async (txn) => {
+      const head = ((await txn.get(HEAD)) ?? 0) + 1;
+      await txn.put(`${PREFIX}${keyOf(ev)}`, { ...ev, seq: head });
+      await txn.put(HEAD, head);
+    });
+    await this.broadcast("event");
+  }
+
+  async handleDelivery(request) {
+    const url = new URL(request.url);
+    const { pathname, searchParams } = url;
+    const method = request.method;
+    const readJson = async () => {
+      try {
+        return { ok: true, body: await request.json() };
+      } catch {
+        return { ok: false, res: json({ error: "body is not JSON" }, 400) };
+      }
+    };
+
+    if (pathname === "/delivery/summary" && method === "GET") {
+      return json(await getDeliverySummary(this.state.storage, Date.now()), 200);
+    }
+    if (pathname === "/delivery/providers" && method === "GET") {
+      return json(await listProviders(this.state.storage), 200);
+    }
+    if (pathname === "/delivery/providers/admit" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await admitProvider(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorDeliverySummary();
+      return json(out.body, out.status);
+    }
+    const revokeMatch = pathname.match(/^\/delivery\/providers\/([^/]+)\/revoke$/);
+    if (revokeMatch && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await revokeProvider(
+        this.state.storage,
+        decodeURIComponent(revokeMatch[1]),
+        parsed.body,
+        Date.now(),
+      );
+      if (out.status < 300) await this._mirrorDeliverySummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/delivery/obligations" && method === "GET") {
+      return json(
+        await listObligations(this.state.storage, Object.fromEntries(searchParams.entries()), Date.now()),
+        200,
+      );
+    }
+    if (pathname === "/delivery/obligations" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await createObligation(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorDeliverySummary();
+      return json(out.body, out.status);
+    }
+    const oblMatch = pathname.match(/^\/delivery\/obligations\/([^/]+)(?:\/(claim|apply|verify))?$/);
+    if (oblMatch) {
+      const oblId = decodeURIComponent(oblMatch[1]);
+      const action = oblMatch[2] || "";
+      if (!action && method === "GET") {
+        const out = await getObligation(this.state.storage, oblId, Date.now());
+        return json(out.body, out.status);
+      }
+      if (action && method === "POST") {
+        const parsed = await readJson();
+        if (!parsed.ok) return parsed.res;
+        let out;
+        if (action === "claim") out = await claimObligation(this.state.storage, oblId, parsed.body, Date.now());
+        else if (action === "apply") out = await applyObligation(this.state.storage, oblId, parsed.body, Date.now());
+        else if (action === "verify") out = await verifyObligation(this.state.storage, oblId, parsed.body, Date.now());
+        if (out && out.status < 300) await this._mirrorDeliverySummary();
+        return json(out.body, out.status);
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
+    if (pathname === "/delivery/certifications" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await recordCertification(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorDeliverySummary();
+      return json(out.body, out.status);
+    }
     return json({ error: "not found" }, 404);
   }
 

@@ -232,7 +232,12 @@
           "url": "https://api.github.com/repos/chidionyema/idp",
           "expect": [
             200
-          ]
+          ],
+          "headers": {
+            "Authorization": "Bearer ${GH_TOKEN}",
+            "Accept": "application/vnd.github+json"
+          },
+          "note": "Authenticated via GH_TOKEN (estate-watch passes secrets.GITHUB_TOKEN) to avoid unauthenticated shared-runner IP 403 rate limits (#9107)."
         }
       ]
     }
