@@ -33,7 +33,7 @@ rc=0
 # 1) Guarded-path signature check.
 # idp#9136: this line read `"$BASE"...HEAD_REV` -- the literal word, not the variable -- with the
 # error discarded and `|| true` after it, so git exited 128 on every run, `changed` was empty,
-# and no guarded path was ever detected (2026-12-02 to the fix). A check that cannot read the
+# and no guarded path was ever detected (2026-09-17, #3702, to the fix). A check that cannot read the
 # diff must say BLIND and refuse; it may never read "nothing changed".
 if ! changed="$(git diff --name-only "$BASE...$HEAD_REV" 2>&1)"; then
   echo "BLIND guarded-paths  cannot read the diff $BASE...$HEAD_REV: $changed"

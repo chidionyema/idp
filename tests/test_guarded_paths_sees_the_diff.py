@@ -1,6 +1,6 @@
 """The required guarded-paths check must see the change it guards (idp#9136).
 
-From #9014 (2026-12-02) bin/idp-ci-guarded-paths diffed `"$BASE"...HEAD_REV` -- the literal word,
+From #3702 (2026-09-17) bin/idp-ci-guarded-paths diffed `"$BASE"...HEAD_REV` -- the literal word,
 not the variable -- with stderr discarded and `|| true` after it. git exited 128 on every run, the
 changed-file list was empty, and no guarded path was ever detected: an unsigned change to a
 Kyverno policy, a git hook, bin/idp-auth or the checker itself passed the required check.
