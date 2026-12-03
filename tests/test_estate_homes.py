@@ -14,6 +14,7 @@ import importlib.util
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit
 from pathlib import Path
 
 import pytest
@@ -540,7 +541,7 @@ def test_github_api_legs_carry_bearer_auth_to_prevent_unauthenticated_403_rate_l
     for svc in config["services"]:
         for leg in svc.get("legs", []):
             url = str(leg.get("url", ""))
-            if "api.github.com" in url:
+            if urlsplit(url).hostname == "api.github.com":
                 headers = leg.get("headers") or {}
                 assert "Authorization" in headers, (
                     f"{leg['name']} hits api.github.com without Authorization header (#9107)"
