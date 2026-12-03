@@ -22,7 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      ESTATE_INCIDENT_DISPATCH: "0"
+      ESTATE_INCIDENT_DISPATCH: "1"
+      ESTATE_INCIDENT_ENFORCE_CA: "1"
     steps:
       - name: Bind the runner's temp directory before any incident state is read
         run: echo "ESTATE_HOME=$RUNNER_TEMP/estate" >> "$GITHUB_ENV"
@@ -56,7 +57,7 @@ jobs:
           private-key: ${{ steps.pem.outputs.key }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.repos.outputs.names }}
-          permission-actions: read
+          permission-actions: write
           permission-contents: read
           permission-issues: write
 
