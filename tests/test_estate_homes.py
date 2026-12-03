@@ -517,3 +517,19 @@ def test_the_estate_router_topology_is_declared_so_it_can_be_proved():
     got = door.prove(router)
     assert got["verdict"] in ("PROVEN", "FAILS"), got
     assert "host:laptop" in got["domains"]
+
+
+def test_critical_lanes_monitors_meridianlabs_edge_doors_and_rejects_http_525():
+    config = door.load_config(IDP / "platform/ladder/critical-lanes.json")
+    assert config["zone_default"] == "meridianlabs.cloud"
+    doors = next(s for s in config["services"] if s["service"] == "estate-doors")
+    assert "pending_edge_provisioning" not in doors
+    urls = {leg["url"] for leg in doors["legs"]}
+    for host in ("live", "lightspeed", "submit", "beast", "mcp", "llm", "lifeboat-llm"):
+        assert f"https://{host}.{{zone}}/health" in urls
+    for leg in doors["legs"]:
+        assert leg.get("state", "active") == "active"
+        assert 525 not in leg["expect"], f"{leg['name']} must fail on HTTP 525"
+        assert 500 not in leg["expect"], f"{leg['name']} must fail on HTTP 500"
+        assert 502 not in leg["expect"], f"{leg['name']} must fail on HTTP 502"
+        assert 504 not in leg["expect"], f"{leg['name']} must fail on HTTP 504"
