@@ -166,6 +166,7 @@ def test_a_dependency_counts_only_when_a_judged_job_reads_its_result_by_name():
     judged = _judged()
     loop = set(_judged_in_loop())
     assert {"bdd-suites", "verifier"} <= loop <= judged
+    assert loop == set(_needs_of(_jobs()["ci-success"]))
     assert "needs.bdd-suites.result" in _runner_text(_jobs()["bdd"])
     # A job reachable only through a judged job's `needs` is NOT judged unless that job reads its
     # result by name: every judged job here is either in the loop or read by name.

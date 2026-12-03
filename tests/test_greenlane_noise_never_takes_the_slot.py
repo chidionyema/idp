@@ -187,8 +187,11 @@ def test_an_event_the_job_skips_never_shares_a_slot():
 
 def test_an_event_the_job_runs_keeps_the_group_it_had():
     assert set(_on()) == {"workflow_dispatch"}
+    # and the one job left only tells the dispatcher Greenlane is retired: it holds no slot.
+    assert set(_wf()["jobs"]) == {"retired-notice"}
 
 
 def test_the_measured_noise_is_noise():
     for name in ("main push", "submit push", "a PR run", "other check", "other issue"):
+        assert name in EVENTS, name
         assert EVENTS[name]["github"]["event_name"] not in set(_on()), name

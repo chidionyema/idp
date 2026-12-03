@@ -52,8 +52,7 @@ def test_node_suite_passes(pkg: str, minimum: int) -> None:
     assert passed >= minimum, f"{pkg}: only {passed} of at least {minimum} ran"
 
 
-@pytest.mark.skipif(not PY_SUITES, reason="no python suite bound here yet")
-@pytest.mark.parametrize("suite,minimum", sorted(PY_SUITES.items()) or [("", 0)])
+@pytest.mark.parametrize("suite,minimum", sorted(PY_SUITES.items()))
 def test_python_suite_passes(suite: str, minimum: int) -> None:
     out = subprocess.run(  # noqa: S603
         [
