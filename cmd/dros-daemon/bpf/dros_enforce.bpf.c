@@ -21,7 +21,18 @@
 #include <linux/uio.h>
 
 #define EPERM 1
+#define AF_UNIX 1
 #define AF_INET 2
+#define AF_INET6 10
+#define AF_NETLINK 16
+
+struct sockaddr_in6_min {
+    __u16 sin6_family;
+    __u16 sin6_port;
+    __u32 sin6_flowinfo;
+    __u32 sin6_addr[4];
+    __u32 sin6_scope_id;
+};
 
 // Minimal struct socket definition (compatible with kernel's net/sock.h).
 // We only declare what we need to satisfy the compiler.
@@ -56,6 +67,16 @@ struct {
     __uint(max_entries, 32768);
 } agent_process_status SEC(".maps");
 
+// Policy flags array (key 0):
+//   0 = enforce registered active/revoked agents (compatible mode)
+//   1 = strict default-deny for unknown non-system processes (#8336)
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, __u8);
+    __uint(max_entries, 4);
+} dros_policy_flags SEC(".maps");
+
 // LSM hook: security_socket_connect
 // Returns: 0 = ALLOW, -EPERM = DENY.
 SEC("lsm/socket_connect")
@@ -72,25 +93,62 @@ int BPF_PROG(dros_socket_connect,
         return -EPERM;
     }
 
-    // 2. Allow non-IPv4 sockets (UNIX domain for SPIRE agent, local IPC).
-    if (!address || address->sa_family != AF_INET) {
+    if (!address) {
+        return -EPERM;
+    }
+
+    // 2. Allow ONLY explicit local IPC families (AF_UNIX for SPIRE agent, AF_NETLINK).
+    // Never wildcard non-IPv4 families (closes AF_INET6 egress bypass, #8336).
+    __u16 family = address->sa_family;
+    if (family == AF_UNIX || family == AF_NETLINK) {
         return 0;
     }
 
-    // 3. Get IPv4 destination from sockaddr_in.
+    // Determine whether this process is subject to DROS egress confinement:
+    // active agent (status == 1) OR unknown process when strict default-deny flag is armed.
+    __u32 flag_key = 0;
+    __u8 *strict_flag = bpf_map_lookup_elem(&dros_policy_flags, &flag_key);
+    int confined = (status && *status == 1) || (!status && strict_flag && *strict_flag == 1);
+
+    // 3. Enforce IPv6 (AF_INET6): only IPv6 loopback (::1) port 8080 (elpis-proxy) is allowed.
+    if (family == AF_INET6) {
+        if (!confined) {
+            return 0;
+        }
+        if (addrlen < (int)sizeof(struct sockaddr_in6_min)) {
+            return -EPERM;
+        }
+        struct sockaddr_in6_min *addr6 = (struct sockaddr_in6_min *)address;
+        __u16 port6 = __builtin_bswap16(addr6->sin6_port);
+        // ::1 in network byte order: words 0,1,2 == 0, word 3 == htonl(1) (0x01000000 LE)
+        if (port6 == 8080 &&
+            addr6->sin6_addr[0] == 0 &&
+            addr6->sin6_addr[1] == 0 &&
+            addr6->sin6_addr[2] == 0 &&
+            addr6->sin6_addr[3] == bpf_htonl(1)) {
+            return 0;
+        }
+        return -EPERM;
+    }
+
+    // 4. Refuse any unknown/unexpected network address family for confined processes.
+    if (family != AF_INET) {
+        return confined ? -EPERM : 0;
+    }
+
+    // 5. Get IPv4 destination from sockaddr_in.
     struct sockaddr_in *addr_in = (struct sockaddr_in *)address;
     __u32 dest_ip = addr_in->sin_addr.s_addr;
     __u16 dest_port = __builtin_bswap16(addr_in->sin_port);
 
-    // 4. Allow loopback:8080 (elpis-signing-proxy, mandatory egress path).
+    // 6. Allow loopback:8080 (elpis-signing-proxy, mandatory egress path).
     // 127.0.0.1 in little-endian: 0x0100007F.
     if (dest_ip == 0x0100007F && dest_port == 8080) {
         return 0;
     }
 
-    // 5. If active agent process: deny all non-loopback egress.
-    // The agent MUST go through elpis-proxy. There is no other path.
-    if (status && *status == 1) {
+    // 7. Confined process (active agent or strict default-deny): deny non-allowlisted egress.
+    if (confined) {
         struct ipv4_lpm_key key = {
             .prefixlen = 32,
             .data = dest_ip,
@@ -101,7 +159,6 @@ int BPF_PROG(dros_socket_connect,
         }
     }
 
-    // 6. Unknown process: allow (not managed by DROS).
     return 0;
 }
 

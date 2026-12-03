@@ -394,3 +394,39 @@ BEGIN
     END LOOP;
     PERFORM set_config('app.tenant_id', '', true);
 END $$;
+
+-- 11. Authoritative Transactional Outbox & Write Idempotency (#8061, review 6160751218)
+-- Every committed memory upsert or revocation appends one row inside the SAME Postgres
+-- transaction. Provides:
+--   (a) Idempotent retry on AMBIGUOUS_COMMIT via UNIQUE(tenant_id, operation_id)
+--   (b) Crash-between-commit-and-publish recovery via WHERE published_at IS NULL
+CREATE TABLE IF NOT EXISTS memory_outbox (
+    seq BIGSERIAL PRIMARY KEY,
+    tenant_id UUID NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+    operation_id TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    key TEXT NOT NULL,
+    memory_id UUID NOT NULL,
+    version BIGINT NOT NULL,
+    content_hash TEXT NOT NULL,
+    event_kind TEXT NOT NULL DEFAULT 'upsert',
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    published_at TIMESTAMPTZ,
+    CONSTRAINT uq_memory_outbox_tenant_op UNIQUE (tenant_id, operation_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_outbox_unpublished
+    ON memory_outbox (seq ASC)
+    WHERE published_at IS NULL;
+
+ALTER TABLE memory_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE memory_outbox FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON memory_outbox;
+CREATE POLICY tenant_isolation ON memory_outbox
+    FOR ALL TO PUBLIC
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE ON memory_outbox TO memory_app;
+GRANT USAGE ON SEQUENCE memory_outbox_seq_seq TO memory_app;
+

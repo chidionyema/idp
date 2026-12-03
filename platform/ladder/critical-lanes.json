@@ -126,13 +126,7 @@
     },
     {
       "service": "estate-doors",
-      "what_breaks": "web-agent submission, MCP gateway, BEAST edge, and live state control plane",
-      "pending_edge_provisioning": [
-        "https://submit.{zone}/health",
-        "https://beast.{zone}/health",
-        "https://mcp.{zone}/health"
-      ],
-      "pending_edge_note": "Staged out of active legs during #8856 unblock because #8853 declared them before platform/estate-live-state routes were deployed and catalog/dof-registry.json has OKE-era repairScope; re-armed immediately once platform/estate-live-state deploys all 3 to HTTP 200.",
+      "what_breaks": "web-agent submission, MCP gateway, BEAST edge, LightSpeed promoter, and live state control plane",
       "legs": [
         {
           "name": "live state (Cloudflare)",
@@ -146,6 +140,60 @@
           "expect": [
             200
           ]
+        },
+        {
+          "name": "lightspeed promoter (Cloudflare)",
+          "provider": "cloudflare",
+          "fate": [
+            "provider:cloudflare"
+          ],
+          "role": "primary",
+          "state": "active",
+          "url": "https://lightspeed.{zone}/health",
+          "expect": [
+            200
+          ]
+        },
+        {
+          "name": "submit edge door (Cloudflare)",
+          "provider": "cloudflare",
+          "fate": [
+            "provider:cloudflare"
+          ],
+          "role": "primary",
+          "state": "active",
+          "url": "https://submit.{zone}/health",
+          "expect": [
+            200
+          ]
+        },
+        {
+          "name": "beast edge door (Cloudflare)",
+          "provider": "cloudflare",
+          "fate": [
+            "provider:cloudflare"
+          ],
+          "role": "primary",
+          "state": "active",
+          "url": "https://beast.{zone}/health",
+          "expect": [
+            200
+          ]
+        },
+        {
+          "name": "mcp edge door (Cloudflare)",
+          "provider": "cloudflare",
+          "fate": [
+            "provider:cloudflare"
+          ],
+          "role": "primary",
+          "state": "active",
+          "url": "https://mcp.{zone}/health",
+          "expect": [
+            200,
+            503
+          ],
+          "note": "HTTP 200 when unified-memory Postgres backend is up, HTTP 503 AWAITING_OCI_A1_CAPACITY while fail-closed on edge (#8061); HTTP 525/502/504/500 fail loudly."
         },
         {
           "name": "router edge door (Cloudflare)",
@@ -184,7 +232,12 @@
           "url": "https://api.github.com/repos/chidionyema/idp",
           "expect": [
             200
-          ]
+          ],
+          "headers": {
+            "Authorization": "Bearer ${GH_TOKEN}",
+            "Accept": "application/vnd.github+json"
+          },
+          "note": "Authenticated via GH_TOKEN (estate-watch passes secrets.GITHUB_TOKEN) to avoid unauthenticated shared-runner IP 403 rate limits (#9107)."
         }
       ]
     }
