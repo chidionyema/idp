@@ -1,3 +1,4 @@
+import VisionMap from "../components/VisionMap";
 import Link from "next/link";
 import type { Metadata } from "next";
 
@@ -49,6 +50,8 @@ export default function HomePage() {
           <div className="mi-hero-bottom"><span>RESEARCH / ENGINEER / BUILD</span><span>SCROLL TO EXPLORE <b aria-hidden="true">↓</b></span></div>
         </div>
       </section>
+
+      <VisionMap />
 
       <section className="mi-manifesto" aria-labelledby="mi-manifesto-title">
         <div className="mi-shell mi-manifesto-grid">
