@@ -156,3 +156,12 @@ def test_the_same_agents_parallel_lane_is_allowed():
     g = _gate()
     f = ["bin/idp-ci"]
     assert g.overlap_problems(f, {B1}, B1, NEW, [_other(3, f, NEW)]) == []
+
+
+def test_an_open_pr_whose_owner_claim_has_lapsed_frees_the_files():
+    g = _gate()
+    stale = _other(9092, ["bin/idp-ci"], "antigravity-gemini")
+    stale["live"] = False
+    assert g.overlap_problems(["bin/idp-ci"], {B1}, B1, NEW, [stale]) == []
+    stale["live"] = True
+    assert g.overlap_problems(["bin/idp-ci"], {B1}, B1, NEW, [stale])
