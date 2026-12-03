@@ -10,6 +10,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from time import monotonic
 from unittest.mock import patch
 
 import pytest
@@ -128,8 +129,8 @@ def test_handle_never_executes_or_forwards_a_proposal_or_generic_yes(
 
 def test_old_pending_state_cannot_reanimate_mutation(monkeypatch, tmp_path):
     monkeypatch.setenv("FLEETVIEW_INTENT_LOG", str(tmp_path / "audit.jsonl"))
-    vi._PENDING["old-session"] = ("flux-reconcile", vi.time.monotonic(), None)
-    vi._REMOTE_PENDING["old-session"] = vi.time.monotonic()
+    vi._PENDING["old-session"] = ("flux-reconcile", monotonic(), None)
+    vi._REMOTE_PENDING["old-session"] = monotonic()
     with (
         patch.object(vi, "execute") as execute,
         patch.object(vi, "_forward") as forward,
@@ -139,14 +140,17 @@ def test_old_pending_state_cannot_reanimate_mutation(monkeypatch, tmp_path):
         forward.assert_not_called()
 
 
-def test_catalog_advertises_only_current_invocations(monkeypatch):
-    monkeypatch.setattr(vi, "load_catalog", lambda directory=None: CATALOG)
-    monkeypatch.setattr(vi, "description", lambda *a: "declared capability")
-    monkeypatch.setattr(vi, "intent_args", lambda *a: {})
-    monkeypatch.setattr(vi, "input_schema", lambda *a: {})
-    for row in vi.catalogue():
+def test_catalog_advertises_only_current_invocations(monkeypatch, tmp_path):
+    for name in CATALOG:
+        (tmp_path / f"{name}.yaml").write_text(f"name: {name}\nsteps: []\n")
+    monkeypatch.setenv("FLEETVIEW_INTENTS_DIR", str(tmp_path))
+    rows = vi.catalogue()
+    assert [row["name"] for row in rows] == sorted(CATALOG)
+    for row in rows:
         assert row["invocation"] == f"MERIDIAN :: 1 :: {row['name']}"
         assert row["execution_authority"] == "separate-governed-admission"
+        assert row["route_status"] == "PROPOSAL_ONLY"
+        assert row["execution_status"] == "UNVERIFIED"
 
 
 def test_programmatic_mutation_cannot_borrow_service_authority(monkeypatch, tmp_path):
@@ -215,6 +219,20 @@ def test_concierge_refuses_before_any_process_or_log_creation(monkeypatch, tmp_p
 def test_supplied_context_cannot_revive_withdrawn_execution(context):
     with pytest.raises(vi.EffectAdmissionRefused, match="CONSUMER_UNVERIFIED"):
         vi.require_effect_admission("agent-job", {"task": "fixture"}, context)
+
+
+def test_both_argv_helpers_use_the_executors_canonical_argument_names(tmp_path):
+    (tmp_path / "bounded.yaml").write_text(
+        "name: bounded\nargs:\n  mode: {type: string, default: safe}\nsteps: []\n"
+    )
+    canonical = vi.build_programmatic_argv(
+        "estate-execute", "bounded", {"mode": "observed"}, tmp_path, "session-fixture"
+    )
+    spoken = vi.build_argv(
+        "estate-execute", "bounded", {"mode": "observed"}, tmp_path, "session-fixture"
+    )
+    assert spoken == canonical
+    assert "mode=observed" in spoken and "--mode=observed" not in spoken
 
 
 def test_real_catalog_collision_cannot_be_hidden_by_arguments(monkeypatch, tmp_path):

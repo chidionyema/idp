@@ -202,6 +202,13 @@ class ObservationTruth(unittest.TestCase):
         self.assertEqual(payload["errors"], [])
         self.assertEqual(payload["scanned"], 1)
 
+    def test_epoch_zero_is_a_commit_timestamp_not_an_empty_history(self):
+        self.commit(0)
+        code, payload = self.run_observer()
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["stranded"][0]["unpushed_commits"], 1)
+        self.assertEqual(payload["stranded"][0]["oldest_unpushed_age_s"], 10000)
+
     def test_proved_unborn_repository_is_measured_clear(self):
         code, payload = self.run_observer()
         self.assertEqual(code, 0)
