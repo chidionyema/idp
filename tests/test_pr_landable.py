@@ -270,19 +270,18 @@ def test_a_truncated_compare_falls_back_to_the_plain_count():
 
 
 class TestALaneIsLeftToTheGreenlane:
-    """#6069 (2026-10-13): merge-when-green refreshed lane/backstage-release-immutable with
-    update-branch, moving the lane head under the Greenlane, which then landed the refreshed commit."""
+    """#8986 / #9012 retired Greenlane v1: ordinary lane/* PRs now refresh and merge via
+    merge-when-green once green, while Greenlane-stamped synthetic batch PRs remain skipped."""
 
-    def test_a_green_lane_is_not_merged(self, landable):
+    def test_a_green_lane_merges_after_greenlane_v1_retirement(self, landable):
         v = landable.verdict(pr("CLEAN", GREEN, headRefName="lane/x"), REQUIRED)
-        assert v[0] == "SKIP", v
+        assert v[0] == "MERGE", v
 
-    def test_a_behind_lane_is_not_refreshed(self, landable):
-        """update-branch moves the lane head; the Greenlane would read it as new work."""
+    def test_a_behind_lane_is_refreshed_after_greenlane_v1_retirement(self, landable):
         v = landable.verdict(
             pr("BEHIND", GREEN, behind_by=3, headRefName="lane/x"), REQUIRED
         )
-        assert v[0] == "SKIP", v
+        assert v[0] == "UPDATE", v
 
     @pytest.mark.parametrize(
         "stamp", ["Greenlane-Lane: lane/feat/x", "Greenlane-Batch: candidate abc"]
