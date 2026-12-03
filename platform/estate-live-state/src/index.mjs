@@ -3,6 +3,8 @@ import { EstateLiveStateDO } from "./live-state-do.mjs";
 import { AgentSessionDO } from "./agent-session-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
+import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
+import { projectFleetReactor } from "./fleet-reactor.mjs";
 
 export { EstateLiveStateDO, AgentSessionDO };
 
@@ -164,6 +166,20 @@ export default {
       return res;
     }
 
+    if ((pathname === "/api/atlas" || pathname === "/api/fleet" || pathname === "/api/specialists") && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
+      const now = Date.now();
+      const payload =
+        pathname === "/api/atlas"
+          ? projectAtlasCatalog(snap, now)
+          : pathname === "/api/fleet"
+            ? projectFleetReactor(snap, now)
+            : projectSpecialistSurfaces(snap, now);
+      return json(payload, 200, { "cache-control": "no-store" });
+    }
+
     // --- Cloud-Native Interactive Live Agent Sessions (#8705, #8061) ----------
     if (pathname === "/sessions" && request.method === "POST") {
       const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
@@ -175,7 +191,7 @@ export default {
       } catch {
         return json({ error: "body is not JSON" }, 400);
       }
-      const sessionId = String(body?.session_id ?? `sess-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`).trim();
+      const sessionId = String(body?.session_id ?? `sess-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`).trim();
       if (!SESSION_ID_RE.test(sessionId)) return json({ error: "invalid session_id" }, 422);
       const sStub = env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sessionId));
       const created = await sStub.fetch(
