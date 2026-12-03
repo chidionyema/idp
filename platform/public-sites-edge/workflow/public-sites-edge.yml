@@ -172,12 +172,10 @@ jobs:
         if: always() && steps.mint.outputs.id != ''
         env:
           ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
-        run: |
-          curl -sS -X DELETE -H "Authorization: Bearer $ROOT" \
-            "https://api.cloudflare.com/client/v4/user/tokens/${{ steps.mint.outputs.id }}" \
-            | jq -e '.success' >/dev/null \
-            && echo "ok      cloudflare  ephemeral token deleted" \
-            || echo "WARN    cloudflare  token delete returned non-success; expires within 2h"
+          ID: ${{ steps.mint.outputs.id }}
+        # idp#9114: expiry is not reclamation -- an expired token still holds one of Cloudflare's
+        # 50 slots. A delete that did not happen fails the run; it is not a warning.
+        run: bin/cf-ephemeral-token revoke "$ID"
 
       - name: Final verification probe + publish to live state + Telegram alert
         id: verify

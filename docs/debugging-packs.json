@@ -443,6 +443,16 @@
       "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
       "status": "active",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-045",
+      "title": "Cloudflare refuses a release with 12144: no more than 50 tokens",
+      "symptom": "a release workflow fails at its mint step with {\"code\":12144,\"message\":\"Quota limit exceeded. You can create no more than 50 tokens\"}; the live worker stays on an old commit",
+      "cause": "ephemeral tokens minted by workflows were never deleted; expired tokens still occupy the 50-token cap",
+      "falsifier": "bin/cf-ephemeral-token audit .github/workflows platform refuses any minting workflow without an always() revoke; optimus.cloudflare.unrevoked_token_minters reads 0",
+      "remedy": "ROOT=<SEED_CLOUDFLARE_ROOT_TOKEN> bin/cf-ephemeral-token reap (runs automatically before every mint and on the estate-live-state-release schedule); then rerun the release",
+      "status": "active",
+      "law": "a credential's minter owns its deletion on every exit path (idp#9114)"
     }
   ]
 }

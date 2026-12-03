@@ -942,6 +942,17 @@
       "better": "lower",
       "owner": "claude-sonnet-ls",
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "cloudflare.unrevoked_token_minters",
+      "measure": [
+        "bin/cf-ephemeral-token",
+        "optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "How many workflows that mint a Cloudflare API token (POST /user/tokens) lack an always() revoke of it, router-freeze exemptions excluded. Every such workflow leaks one token per run into Cloudflare's 50-token cap (idp#9114). 2 on main before this change; target 0."
     }
   ]
 }

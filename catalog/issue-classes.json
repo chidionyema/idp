@@ -933,6 +933,17 @@
       "recurrence_checks": [
         "2026-12-03"
       ]
+    },
+    {
+      "class": "ephemeral-credential-never-revoked",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9114: estate-live-state-release minted a 2-hour Workers token on every 15-minute schedule and never deleted it; lightspeed-promoter-release never deleted either; Cloudflare 12144 (50-token cap) refused releases in runs 47097131512 and 47154842971"
+      ],
+      "gap": "a minted credential had no owner for its deletion: expiry was treated as cleanup, but expired tokens still count against the provider quota",
+      "compensating_action": "bin/cf-ephemeral-token: mint only when deploying, revoke in an always() step and verify, reap abandoned estate ephemerals before every mint and on the 15-minute schedule",
+      "falsifier": "bin/cf-ephemeral-token audit .github/workflows platform (run before every mint); optimus.cloudflare.unrevoked_token_minters target 0",
+      "owner": "claude-forge"
     }
   ]
 }

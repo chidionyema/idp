@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# bin/cf-ephemeral-token -- the lifecycle of every short-lived Cloudflare API token the estate mints.
+#
+# idp#9114, measured 2026-12-03 11:33Z and 16:48Z (runs 47097131512, 47154842971):
+#   {"code":12144,"message":"Quota limit exceeded. You can create no more than 50 tokens"}
+# Cloudflare counts EXPIRED tokens against the 50-token cap until they are deleted. Release
+# workflows minted a 2-hour Workers token on every run and never deleted it, and
+# estate-live-state-release minted one every 15 minutes on its schedule even though the schedule
+# never deploys (up to 96 tokens a day). Once the cap filled, every Workers release stopped
+# before production, and live.meridianlabs.cloud stayed on 8a24d2ef3c.
+#
+# The class, closed three ways:
+#   reap    reconcile: delete every estate ephemeral token that has expired or outlived the
+#           longest TTL any minter here uses. Runs before a mint (quota restored before it is
+#           needed) and on the 15-minute schedule (abandoned tokens never accumulate).
+#   revoke  delete one token by id and VERIFY it is gone; a revoke that did not happen fails.
+#   audit   static falsifier: every workflow that mints a token revokes it in an always() step.
+#
+# Only tokens whose name is "<known minter>[ zone-read] <GitHub run id>" are ever reaped. The root
+# ("estate-root <date>"), the caller's own token and every other name are never touched.
+#
+#   ROOT=<cloudflare root token> bin/cf-ephemeral-token reap
+#   ROOT=<cloudflare root token> bin/cf-ephemeral-token revoke <token-id>
+#   bin/cf-ephemeral-token audit <dir>...
+#   bin/cf-ephemeral-token optimus        optimus.cloudflare.unrevoked_token_minters <n> (target 0)
+set -euo pipefail
+
+API=${CF_API:-https://api.cloudflare.com/client/v4}
+# Every minter that names its tokens "<workflow> [zone-read ]<run id>". A new minter is added here
+# in the same change that adds its mint, or audit refuses it.
+MINTERS='estate-live-state-release|lightspeed-promoter-release|router-edge-release|router-recovery|bytesync-web-deploy|founder-passkey-deploy|public-sites-edge'
+EPHEMERAL_RE="^(${MINTERS})( zone-read)? [0-9]{6,}$"
+# The longest expires_on any minter sets is 2 hours; 15 minutes of margin for a slow release.
+MAX_AGE_S=${CF_EPHEMERAL_MAX_AGE_S:-8100}
+# Cloudflare's per-user token cap, and the slots ordinary releases may never take: recovery
+# (router-recovery, a reaper run by hand) must always be able to mint even when releases cannot.
+CAP=50
+RESERVE=${CF_TOKEN_RESERVE:-5}
+# Minters that may not be edited without a founder instruction (the router freeze). Their tokens
+# carry expires_on, match EPHEMERAL_RE and are reaped, so they cannot exhaust the quota.
+AUDIT_EXEMPT='router-edge-release.yml|router-recovery.yml'
+
+say() { printf '%-7s cftokens  %s\n' "$1" "${*:2}"; }
+cf() { local tok=$1; shift; curl -sS --max-time 20 -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' "$@"; }
+need_root() { [ -n "${ROOT:-}" ] || { say BLIND "ROOT (the Cloudflare root token) is not set"; exit 2; }; }
+
+revoke() {
+  need_root
+  local id=${1:?usage: revoke <token-id>} out
+  out=$(cf "$ROOT" -X DELETE "$API/user/tokens/$id")
+  if ! jq -e '.success' <<<"$out" >/dev/null 2>&1; then
+    # Already gone is the goal state, not a failure (a reap or an earlier exit path got there first).
+    if [ "$(cf "$ROOT" "$API/user/tokens/$id" | jq -r '.success')" = false ]; then
+      say ok "token $id already absent"; return 0
+    fi
+    say FAIL "DELETE /user/tokens/$id refused: $(jq -c '.errors // .' <<<"$out" 2>/dev/null || printf '%s' "$out" | head -c 200)"
+    return 1
+  fi
+  # Verified, not assumed: the token must no longer be readable.
+  if [ "$(cf "$ROOT" "$API/user/tokens/$id" | jq -r '.success')" = true ]; then
+    say FAIL "token $id still exists after DELETE"; return 1
+  fi
+  say ok "token $id revoked and verified absent"
+}
+
+reap() {
+  need_root
+  local self now page=1 pages=1 list all='[]' victims total n=0 failed=0
+  self=$(cf "$ROOT" "$API/user/tokens/verify" | jq -r '.result.id // empty')
+  [ -n "$self" ] || { say FAIL "the root token does not verify"; return 1; }
+  while [ "$page" -le "$pages" ]; do
+    list=$(cf "$ROOT" "$API/user/tokens?per_page=50&page=$page")
+    jq -e '.success' <<<"$list" >/dev/null || { say FAIL "GET /user/tokens refused: $(jq -c '.errors' <<<"$list")"; return 1; }
+    all=$(jq -c --argjson a "$all" '$a + .result' <<<"$list")
+    pages=$(jq -r '.result_info.total_pages // 1' <<<"$list"); page=$((page + 1))
+  done
+  now=$(date -u +%s)
+  victims=$(jq -r --arg re "$EPHEMERAL_RE" --arg self "$self" --argjson now "$now" --argjson max "$MAX_AGE_S" '
+    def t: sub("\\.[0-9]+"; "") | fromdateiso8601;
+    .[] | select(.id != $self and (.name | test($re)))
+        | select(.status == "expired"
+                 or ((.expires_on // "") != "" and (.expires_on | t) <= $now)
+                 or ((.issued_on // "") != "" and (.issued_on | t) <= ($now - $max)))
+        | "\(.id)\t\(.name)"' <<<"$all")
+  total=$(jq 'length' <<<"$all")
+  while IFS=$'\t' read -r id name; do
+    [ -n "$id" ] || continue
+    if revoke "$id" >/dev/null; then n=$((n + 1)); else failed=$((failed + 1)); say FAIL "could not delete $name ($id)"; fi
+  done <<<"$victims"
+  local in_use=$((total - n))
+  say "$([ "$failed" -eq 0 ] && echo ok || echo FAIL)" "reaped $n abandoned ephemeral token(s); $in_use of $CAP slots in use; $failed failed"
+  [ "$failed" -eq 0 ] || return 1
+  # Admission for the shared quota: a release that would eat into the recovery reserve stops here,
+  # before it mints, with the count -- not at Cloudflare with 12144 after its tests passed.
+  if [ "$in_use" -ge $((CAP - RESERVE)) ]; then
+    say FAIL "$in_use of $CAP token slots in use after reaping; the last $RESERVE are reserved for recovery"
+    return 1
+  fi
+}
+
+audit() {
+  [ "$#" -gt 0 ] || { say BLIND "audit needs at least one directory"; exit 2; }
+  local f bad=0 seen=0 bad_n=0
+  while IFS= read -r f; do
+    # A mint is a POST to the tokens collection; permission_groups, verify and DELETE are not.
+    grep -Eq -- '-X POST .*/user/tokens"?\)?$|POST [^|]*"\$API/user/tokens"\)' "$f" || continue
+    seen=$((seen + 1))
+    if printf '%s' "$(basename "$f")" | grep -Eq "^(${AUDIT_EXEMPT})$"; then
+      say ok "$f exempt (router freeze); its tokens expire and are reaped"; continue
+    fi
+    if grep -Eq 'if: \$\{\{ *always\(\)|if: always\(\)' "$f" \
+       && { grep -q 'cf-ephemeral-token revoke' "$f" \
+            || { grep -q -- '-X DELETE' "$f" && grep -Eq '/user/tokens/\$\{\{ *steps\.[a-z_]+\.outputs\.id' "$f"; }; }; then
+      say ok "$f revokes its token on every exit path"
+    else
+      say FAIL "$f mints a Cloudflare token with no always() revoke (idp#9114)"; bad=1; bad_n=$((bad_n + 1))
+    fi
+  done < <(find "$@" -type f \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | sort)
+  [ "$seen" -gt 0 ] || { say BLIND "no token-minting workflow found under $*"; exit 2; }
+  AUDIT_BAD=$bad_n
+  return "$bad"
+}
+
+# The Optimus reading: how many token-minting workflows lack an always() revoke. A tree with no
+# minter at all is BLIND (exit 2, no reading), never a silent 0.
+optimus() {
+  local root; root=$(cd "$(dirname "$0")/.." && pwd)
+  AUDIT_BAD=0
+  audit "$root/.github/workflows" "$root/platform" >/dev/null || true
+  printf 'optimus.cloudflare.unrevoked_token_minters %s\n' "$AUDIT_BAD"
+}
+
+case "${1:-}" in
+  reap) reap ;;
+  revoke) shift; revoke "$@" ;;
+  audit) shift; audit "$@" ;;
+  optimus) optimus ;;
+  *) sed -n '2,24p' "$0" >&2; exit 2 ;;
+esac
