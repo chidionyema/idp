@@ -942,6 +942,18 @@
       "better": "lower",
       "owner": "claude-sonnet-ls",
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "forge.export_guards_failing",
+      "measure": [
+        "python3",
+        "forge/tests/test_export_gguf.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Guards in forge/tests/test_export_gguf.py that fail or do not run: the converter runs on its own venv, passes only flags the pinned llama.cpp defines, is preflighted before training, and every GPU home builds one toolchain. Five ci-flake-triage runs passed both gates and lost the model at export (idp#8410)."
     }
   ]
 }

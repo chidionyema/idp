@@ -10,16 +10,16 @@ import json
 import os
 import shutil
 import subprocess  # noqa: S404  llama.cpp's own converter and quantiser, argv lists only
-import sys
 
 import torch
 import yaml
 from datasets import load_dataset
 
+import export_toolchain
 from common import envelope, frontier, grade, label_probs, majority_agreement, next_move
 
 # Where forge/modal_app.py bakes llama.cpp into the image; a laptop run points it elsewhere.
-LLAMA_CPP_DIR = os.environ.get("LLAMA_CPP_DIR", "/opt/llama.cpp")
+LLAMA_CPP_DIR = os.environ.get("LLAMA_CPP_DIR", export_toolchain.DEFAULT_DIR)
 
 
 def export_gguf(model, tokenizer, out: str) -> None:
@@ -34,18 +34,9 @@ def export_gguf(model, tokenizer, out: str) -> None:
     merged = os.path.join(out, "merged")
     model.save_pretrained_merged(merged, tokenizer, save_method="merged_16bit")
 
-    # THE TOKENIZER, PASSED EXPLICITLY, AND THIS IS THE BUG THAT ATE EVERY ARTIFACT.
-    #
-    # `convert_hf_to_gguf.py` looks for `tokenizer.model` -- a SentencePiece file -- and Qwen2 does
-    # not have one. It uses a BPE `tokenizer.json`, which `save_pretrained_merged` writes and the
-    # converter does not look for by default. So the export died with
-    #     FileNotFoundError: File not found: artifact/merged/tokenizer.model
-    # AFTER both quality gates had passed. Run 34597942691: agreement 0.9846 against a 0.95 gate,
-    # abstain 0.1875 against 0.20 -- and artifact=None.
-    #
-    # `--vocab-only` would write a tokenizer rather than read the right one; `--tokenizer-json`
-    # points the converter at the file that exists. Named here rather than guessed: if neither file
-    # is present the export fails loudly below instead of producing a model that cannot tokenise.
+    # The converter needs the BPE `tokenizer.json` Qwen2 ships (there is no SentencePiece
+    # `tokenizer.model`); `save_pretrained_merged` writes it. Checked here so a merge that lost
+    # it fails with this sentence rather than inside llama.cpp.
     tokenizer_json = os.path.join(merged, "tokenizer.json")
     if not os.path.exists(tokenizer_json):
         raise RuntimeError(
@@ -53,24 +44,26 @@ def export_gguf(model, tokenizer, out: str) -> None:
             "without a tokenizer is a model that answers nothing"
         )
 
+    # The converter runs on ITS OWN interpreter (forge/export_toolchain.py), never this one:
+    # the training stack's transformers 4.57.2 cannot load a local Qwen2 tokenizer (run
+    # 34623164859), and the old `--tokenizer-json` flag does not exist in llama.cpp at all.
+    tools = export_toolchain.ensure(LLAMA_CPP_DIR)
     f16 = os.path.join(out, "model-f16.gguf")
     subprocess.run(  # noqa: S603
         [
-            sys.executable,
-            os.path.join(LLAMA_CPP_DIR, "convert_hf_to_gguf.py"),
+            tools["python"],
+            tools["convert"],
             merged,
             "--outfile",
             f16,
             "--outtype",
             "f16",
-            "--tokenizer-json",
-            tokenizer_json,
         ],
         check=True,
     )
     subprocess.run(  # noqa: S603
         [
-            os.path.join(LLAMA_CPP_DIR, "build", "bin", "llama-quantize"),
+            tools["quantize"],
             f16,
             os.path.join(out, "model.gguf"),
             "Q4_K_M",
@@ -119,6 +112,9 @@ def main() -> None:
 
     with open(args.task, encoding="utf-8") as f:
         task = yaml.safe_load(f)
+    # The export path proven BEFORE the GPU trains: five runs passed both gates and then lost
+    # the model at the converter. Seconds here; a refused export costs the whole run.
+    export_toolchain.preflight(LLAMA_CPP_DIR, task["base"])
     max_seq_length = 2048
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=task["base"],

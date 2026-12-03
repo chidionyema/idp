@@ -443,6 +443,16 @@
       "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
       "status": "active",
       "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-046",
+      "title": "A Forge run passes both gates and publishes no model (refusal_kind: export)",
+      "symptom": "forge/experiments/<stamp>-<task>.md shows verdict refused, refusal_kind export, exit_code 1, artifact null after both gates were met",
+      "cause": "the GGUF conversion failed after training: an interpreter or flag mismatch between the trainer and llama.cpp's convert_hf_to_gguf.py",
+      "falsifier": "python3 forge/tests/test_export_gguf.py --optimus reads 0; train.py runs export_toolchain.preflight before the base model loads",
+      "remedy": "python3 forge/export_toolchain.py --dir /opt/llama.cpp --preflight <base> on the GPU image; fix the converter venv, never the trainer's pins",
+      "status": "active",
+      "law": "the export path is proven before the GPU is billed (idp#8410)"
     }
   ]
 }
