@@ -1,12 +1,18 @@
-// Real-cryptography WebAuthn (Face ID / Touch ID Passkey) end-to-end & falsifier tests.
+// Real-cryptography WebAuthn (Face ID / Touch ID Passkey) end-to-end & VIP falsifier tests.
 // Generates genuine ECDSA P-256 keys and ASN.1 DER WebAuthn assertions via WebCrypto.
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
-import { b64uEncode, derToP1363 } from "../src/passkey-auth.mjs";
+import {
+  b64uEncode,
+  derToP1363,
+  isOriginAllowedForRpId,
+  resolveSharedRpId,
+  SESSION_TTL_SECONDS,
+} from "../src/passkey-auth.mjs";
 
-function makeRig() {
+function makeRig({ host = "live.meridianlabs.cloud" } = {}) {
   const m = new Map();
   const storage = {
     async get(k) { return m.get(k); },
@@ -26,19 +32,19 @@ function makeRig() {
     LIVE_STATE_INGEST_TOKEN: "i-secret",
     COMMIT_SHA: "passkeysha",
   };
-  const call = (p, { method = "GET", headers = {}, body } = {}) =>
+  const call = (p, { method = "GET", headers = {}, body, reqHost = host } = {}) =>
     worker.fetch(
-      new Request(`https://live.meridianlabs.cloud${p}`, {
+      new Request(`https://${reqHost}${p}`, {
         method,
         headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
       }),
       env,
     );
-  return { call };
+  return { call, storage: m };
 }
 
-/** Encode a 64-byte IEEE P1363 (r || s) ECDSA signature into ASN.1 DER format (as WebAuthn authenticators emit). */
+/** Encode a 64-byte IEEE P1363 (r || s) ECDSA signature into ASN.1 DER format. */
 function p1363ToDer(sig64) {
   const encodeInt = (bytes) => {
     let i = 0;
@@ -61,7 +67,7 @@ async function buildAssertion({
   privateKey,
   credentialId,
   challenge,
-  rpId = "live.meridianlabs.cloud",
+  rpId = "meridianlabs.cloud",
   origin = "https://live.meridianlabs.cloud",
   flags = 0x05, // UP (0x01) | UV (0x04)
   signCount = 1,
@@ -99,6 +105,21 @@ async function buildAssertion({
   };
 }
 
+test("shared founder RP ID and origin validator accept *.meridianlabs.cloud and refuse lookalikes", () => {
+  assert.equal(resolveSharedRpId("live.meridianlabs.cloud"), "meridianlabs.cloud");
+  assert.equal(resolveSharedRpId("passkey.meridianlabs.cloud"), "meridianlabs.cloud");
+  assert.equal(resolveSharedRpId("meridianlabs.cloud"), "meridianlabs.cloud");
+  assert.equal(resolveSharedRpId("evil-meridianlabs.cloud"), "evil-meridianlabs.cloud");
+  assert.equal(resolveSharedRpId("localhost"), "localhost");
+
+  assert.equal(isOriginAllowedForRpId("https://live.meridianlabs.cloud", "meridianlabs.cloud"), true);
+  assert.equal(isOriginAllowedForRpId("https://atlas.meridianlabs.cloud", "meridianlabs.cloud"), true);
+  assert.equal(isOriginAllowedForRpId("https://meridianlabs.cloud", "meridianlabs.cloud"), true);
+  assert.equal(isOriginAllowedForRpId("https://evil-meridianlabs.cloud", "meridianlabs.cloud"), false);
+  assert.equal(isOriginAllowedForRpId("http://live.meridianlabs.cloud", "meridianlabs.cloud"), false);
+  assert.equal(isOriginAllowedForRpId("https://evil.example", "meridianlabs.cloud"), false);
+});
+
 test("derToP1363 round-trips valid ECDSA signatures and rejects malformed DER", () => {
   const raw = new Uint8Array(64);
   crypto.getRandomValues(raw);
@@ -108,105 +129,191 @@ test("derToP1363 round-trips valid ECDSA signatures and rejects malformed DER", 
   assert.throws(() => derToP1363(new Uint8Array([...der, 0x00])));
 });
 
-test("Face ID Passkey lifecycle: fail-closed enroll -> real ES256 login -> HttpOnly cookie -> replay/tamper/UV/origin/signCount falsifiers", async () => {
+test("VIP 1-tap invite flow: zero token pasting, immediate 30-day .meridianlabs.cloud cookie, single-use invite falsifier", async () => {
   const { call } = makeRig();
 
-  // Before enrollment: status reports enrolled=false, login challenge returns 404
+  // Anonymous invite minting MUST fail closed (401)
+  assert.equal((await call("/auth/passkey/invite", { method: "POST" })).status, 401);
+
+  // Authorized invite minting (via ingest token, as Telegram/CLI does) returns fragment #invite= URL
+  const invRes = await call("/auth/passkey/invite", {
+    method: "POST",
+    headers: { authorization: "Bearer i-secret" },
+    body: { label: "Founder iPhone" },
+  });
+  assert.equal(invRes.status, 201);
+  const inv = await invRes.json();
+  assert.equal(inv.ok, true);
+  assert.match(inv.url, /^https:\/\/live\.meridianlabs\.cloud\/login#invite=[A-Za-z0-9_-]{32,}$/);
+
+  // Wrong invite MUST fail closed (401)
+  assert.equal(
+    (await call("/auth/passkey/register/options", { method: "POST", body: { invite: "bogus-invite-nonce" } })).status,
+    401,
+  );
+
+  // Valid invite obtains registration options WITHOUT any Bearer token (zero token pasting!)
+  const optRes = await call("/auth/passkey/register/options", {
+    method: "POST",
+    body: { invite: inv.invite, label: "Founder iPhone" },
+  });
+  assert.equal(optRes.status, 200);
+  const opts = await optRes.json();
+  assert.equal(opts.rp.id, "meridianlabs.cloud");
+  assert.equal(opts.rp.name, "Meridian");
+
+  // Completing Face ID enrollment immediately mints the 30-day shared .meridianlabs.cloud session cookie!
+  const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const spki = b64uEncode(await crypto.subtle.exportKey("spki", kp.publicKey));
+  const credentialId = b64uEncode(crypto.getRandomValues(new Uint8Array(32)));
+
+  const regRes = await call("/auth/passkey/register/verify", {
+    method: "POST",
+    body: { invite: inv.invite, challenge: opts.challenge, credentialId, publicKeySpki: spki, label: "Founder iPhone" },
+  });
+  assert.equal(regRes.status, 201);
+  const regBody = await regRes.json();
+  assert.equal(regBody.ok, true);
+  assert.equal(regBody.session_issued, true);
+  assert.equal(regBody.rp_id, "meridianlabs.cloud");
+
+  const setCookie = regRes.headers.get("set-cookie") ?? "";
+  assert.match(
+    setCookie,
+    new RegExp(
+      `^aei_session=[0-9a-f]{64}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SECONDS}; Domain=\\.meridianlabs\\.cloud; Secure$`,
+    ),
+  );
+  const cookie = setCookie.split(";")[0];
+
+  // Immediately unlocks /snapshot and /auth/session/verify with ZERO second tap
+  assert.equal((await call("/snapshot", { headers: { cookie } })).status, 200);
+  const verifyRes = await call("/auth/session/verify", { headers: { cookie } });
+  assert.equal(verifyRes.status, 200);
+  const verifyJson = await verifyRes.json();
+  assert.equal(verifyJson.ok, true);
+  assert.equal(verifyJson.scope, "meridianlabs.cloud");
+
+  // Falsifier: reusing the same invite nonce MUST be refused (401)
+  assert.equal(
+    (await call("/auth/passkey/register/options", { method: "POST", body: { invite: inv.invite } })).status,
+    401,
+  );
+});
+
+test("Face ID Passkey lifecycle: fail-closed enroll -> shared rpId ES256 login -> 30d cookie -> replay/tamper/UV/origin/signCount falsifiers", async () => {
+  const { call } = makeRig();
+
   const st0 = await (await call("/auth/passkey/status")).json();
-  assert.deepEqual(st0, { enrolled: false, count: 0, rp_id: "live.meridianlabs.cloud" });
+  assert.deepEqual(st0, { enrolled: false, count: 0, rp_id: "meridianlabs.cloud" });
   assert.equal((await call("/auth/passkey/challenge", { method: "POST" })).status, 404);
 
   // Unauthenticated enrollment MUST fail closed (401)
   assert.equal((await call("/auth/passkey/register/options", { method: "POST" })).status, 401);
   assert.equal((await call("/auth/passkey/register/verify", { method: "POST", body: {} })).status, 401);
 
-  // Generate genuine hardware-like ES256 P-256 passkey pair
   const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const spki = b64uEncode(await crypto.subtle.exportKey("spki", kp.publicKey));
   const credentialId = b64uEncode(crypto.getRandomValues(new Uint8Array(32)));
 
-  // Authenticated enrollment via Bearer LIVE_STATE_READ_TOKEN
   const bearer = { authorization: "Bearer r-secret" };
-  const optRes = await call("/auth/passkey/register/options", { method: "POST", headers: bearer, body: { label: "Founder iPhone" } });
+  const optRes = await call("/auth/passkey/register/options", { method: "POST", headers: bearer, body: { label: "Founder Mac" } });
   assert.equal(optRes.status, 200);
   const opts = await optRes.json();
-  assert.equal(opts.rp.id, "live.meridianlabs.cloud");
+  assert.equal(opts.rp.id, "meridianlabs.cloud");
 
   const regRes = await call("/auth/passkey/register/verify", {
     method: "POST",
     headers: bearer,
-    body: { challenge: opts.challenge, credentialId, publicKeySpki: spki, label: "Founder iPhone" },
+    body: { challenge: opts.challenge, credentialId, publicKeySpki: spki, label: "Founder Mac" },
   });
   assert.equal(regRes.status, 201);
-  const regBody = await regRes.json();
-  assert.equal(regBody.ok, true);
-  assert.equal(regBody.count, 1);
 
-  // Status now reflects enrolled=true (and snapshot/registry never leak passkeys!)
   const st1 = await (await call("/auth/passkey/status")).json();
-  assert.deepEqual(st1, { enrolled: true, count: 1, rp_id: "live.meridianlabs.cloud" });
+  assert.deepEqual(st1, { enrolled: true, count: 1, rp_id: "meridianlabs.cloud" });
   const snap = await (await call("/snapshot", { headers: bearer })).json();
   assert.equal(JSON.stringify(snap).includes(credentialId), false, "passkeys must never leak into /snapshot");
 
-  // Full Face ID login ceremony -> HttpOnly SameSite=Strict Secure session cookie
+  // Full Face ID login ceremony -> 30-day shared .meridianlabs.cloud HttpOnly SameSite=Lax Secure cookie
   const ch1 = await (await call("/auth/passkey/challenge", { method: "POST" })).json();
+  assert.equal(ch1.rp_id, "meridianlabs.cloud");
   assert.deepEqual(ch1.allow_credentials, [credentialId]);
   const assertion1 = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch1.challenge, signCount: 5 });
   const ver1 = await call("/auth/passkey/verify", { method: "POST", body: assertion1 });
   assert.equal(ver1.status, 200);
   const setCookie = ver1.headers.get("set-cookie") ?? "";
-  assert.match(setCookie, /^aei_session=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=43200; Secure$/);
+  assert.match(
+    setCookie,
+    /^aei_session=[0-9a-f]{64}; HttpOnly; SameSite=Lax; Path=\/; Max-Age=2592000; Domain=\.meridianlabs\.cloud; Secure$/,
+  );
   const cookie = setCookie.split(";")[0];
 
-  // Cookie issued by Face ID unlocks read routes (/snapshot) and CANNOT write (/append)
   assert.equal((await call("/snapshot", { headers: { cookie } })).status, 200);
-  assert.equal((await call("/snapshot")).status, 401, "anonymous /snapshot must still fail closed");
+  assert.equal((await call("/snapshot")).status, 401);
   assert.equal(
     (await call("/append", { method: "POST", headers: { cookie }, body: [{ source: "x", kind: "k", subject: "s", status: "DIRECT", value: 1 }] })).status,
     401,
     "Face ID read cookie must never authorize ingest writes",
   );
 
-  // Falsifier 1: Replay of the exact same valid assertion MUST be refused (401)
+  // Cross-subdomain Face ID login on another *.meridianlabs.cloud surface works with the SAME passkey!
+  const chSub = await (await call("/auth/passkey/challenge", { method: "POST", reqHost: "pulse.meridianlabs.cloud" })).json();
+  const subAssertion = await buildAssertion({
+    privateKey: kp.privateKey,
+    credentialId,
+    challenge: chSub.challenge,
+    rpId: "meridianlabs.cloud",
+    origin: "https://pulse.meridianlabs.cloud",
+    signCount: 6,
+  });
+  assert.equal(
+    (await call("/auth/passkey/verify", { method: "POST", reqHost: "pulse.meridianlabs.cloud", body: subAssertion })).status,
+    200,
+  );
+
+  // Falsifier 1: Replay MUST be refused (401)
   assert.equal((await call("/auth/passkey/verify", { method: "POST", body: assertion1 })).status, 401);
 
   // Falsifier 2: Tampered signature MUST be refused (401)
   const ch2 = await (await call("/auth/passkey/challenge", { method: "POST" })).json();
-  const tampered = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch2.challenge, signCount: 6, tamperSig: true });
+  const tampered = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch2.challenge, signCount: 7, tamperSig: true });
   assert.equal((await call("/auth/passkey/verify", { method: "POST", body: tampered })).status, 401);
 
-  // Falsifier 3: Missing UV (Face ID not verified: flags=0x01 without 0x04) MUST be refused (401)
+  // Falsifier 3: Missing UV (Face ID not verified) MUST be refused (401)
   const ch3 = await (await call("/auth/passkey/challenge", { method: "POST" })).json();
-  const noUv = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch3.challenge, flags: 0x01, signCount: 6 });
+  const noUv = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch3.challenge, flags: 0x01, signCount: 7 });
   assert.equal((await call("/auth/passkey/verify", { method: "POST", body: noUv })).status, 401);
 
   // Falsifier 4: Wrong origin MUST be refused (401)
   const ch4 = await (await call("/auth/passkey/challenge", { method: "POST" })).json();
-  const badOrigin = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch4.challenge, origin: "https://evil.example", signCount: 6 });
+  const badOrigin = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch4.challenge, origin: "https://evil.example", signCount: 7 });
   assert.equal((await call("/auth/passkey/verify", { method: "POST", body: badOrigin })).status, 401);
 
-  // Falsifier 5: Cloned authenticator (signCount 5 -> 5 regression) MUST be refused (401)
+  // Falsifier 5: Cloned authenticator (signCount 6 -> 6 regression) MUST be refused (401)
   const ch5 = await (await call("/auth/passkey/challenge", { method: "POST" })).json();
-  const regressed = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch5.challenge, signCount: 5 });
+  const regressed = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch5.challenge, signCount: 6 });
   assert.equal((await call("/auth/passkey/verify", { method: "POST", body: regressed })).status, 401);
 
-  // Advancing signCount (5 -> 6) succeeds
+  // Advancing signCount (6 -> 7) succeeds
   const ch6 = await (await call("/auth/passkey/challenge", { method: "POST" })).json();
-  const goodNext = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch6.challenge, signCount: 6 });
+  const goodNext = await buildAssertion({ privateKey: kp.privateKey, credentialId, challenge: ch6.challenge, signCount: 7 });
   assert.equal((await call("/auth/passkey/verify", { method: "POST", body: goodNext })).status, 200);
 });
 
-test("GET /login serves hardened Face ID page with pre-fetched challenge (idp#8025), zero polling, zero innerHTML, zero localhost", async () => {
+test("GET /login serves VIP Face ID page with pre-fetched challenges, zero jargon, zero polling, zero innerHTML, zero localhost", async () => {
   const { call } = makeRig();
   const res = await call("/login");
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("x-frame-options"), "DENY");
   assert.match(res.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
   const html = await res.text();
-  assert.match(html, /Sign in with Face ID/);
+  assert.match(html, /Continue with Face ID/);
+  assert.match(html, /Enable Face ID/);
   assert.match(html, /prefetchLoginChallenge/);
+  assert.match(html, /prefetchRegisterChallenge/);
   assert.match(html, /navigator\.credentials\.get/);
   assert.match(html, /userVerification:\s*"required"/);
+  assert.equal(/LIVE_STATE_READ_TOKEN|Durable Object|SameSite=Strict/.test(html), false, "/login must stay VIP-clean with zero dev jargon");
   assert.equal(/innerHTML/.test(html), false, "/login must not use innerHTML");
   assert.equal(/setInterval\s*\(/.test(html), false, "/login must not poll");
   assert.equal(/127\.0\.0\.1|localhost/.test(html), false, "/login must not reference localhost");
