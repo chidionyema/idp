@@ -942,6 +942,18 @@
       "better": "lower",
       "owner": "claude-sonnet-ls",
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "founder.grants_mintable_without_passkey",
+      "measure": [
+        "node",
+        "bin/idp-founder-seal-link.mjs",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "1 when the live-state worker mints a founder grant from a CI token alone (no Face ID assertion), 0 when it refuses. 1 before idp#9141."
     }
   ]
 }
