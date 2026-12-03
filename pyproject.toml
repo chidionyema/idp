@@ -33,9 +33,3 @@ typeCheckingMode = "basic"
 # Parallelism stays opt-in: `-n auto` here made every pytest call in an environment
 # without pytest-xdist die with "unrecognized arguments: -n" (measured 2026-11-06 in CI).
 addopts = "--ignore=tests/browser"
-# idp#9130: a hung test is named, not hidden. lane-tests run 47161783686 sat at 19% for 24 minutes
-# and was cancelled with "0 failing test(s)": a stall the job ceiling swallowed. pytest-timeout
-# (sovereign/requirements-dev.txt) fails the one test that exceeds this, with its stack, long before
-# the 25-minute job ceiling. 900 s is the longest subprocess bound any test declares (the cargo
-# engine build); a test slower than its own bound is hung. Without the plugin this is a no-op.
-timeout = 900

@@ -74,3 +74,15 @@ def _git_config_without_operator_hooks() -> Path:
 
 if "GIT_CONFIG_GLOBAL" not in os.environ:
     os.environ["GIT_CONFIG_GLOBAL"] = str(_git_config_without_operator_hooks())
+
+
+# idp#9130: a hung test is named, not hidden. lane-tests run 47161783686 sat at 19% for 24 minutes
+# and was cancelled with "0 failing test(s)": a stall the job ceiling swallowed. pytest-timeout
+# (sovereign/requirements-dev.txt) fails the one test that exceeds 900 s, with its stack, long
+# before the 25-minute job ceiling; 900 s is the longest subprocess bound any test declares (the
+# cargo engine build). It is set through the plugin's own environment variable, never as a
+# `timeout` key in pyproject.toml: jobs that install pytest alone run --strict-config, and an ini
+# key no installed plugin declares is "ERROR: Unknown config option: timeout" (production-readiness
+# on PR #9150, 2026-12-03). A caller's own PYTEST_TIMEOUT or --timeout still wins.
+SUITE_TIMEOUT_SECONDS = "900"
+os.environ.setdefault("PYTEST_TIMEOUT", SUITE_TIMEOUT_SECONDS)
