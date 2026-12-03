@@ -3,6 +3,10 @@ import { EstateLiveStateDO } from "./live-state-do.mjs";
 import { AgentSessionDO } from "./agent-session-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
+import { PASSKEY_PAGE } from "./passkey-page.mjs";
+import { b64uEncode, importP256Spki, verifyPasskeyAssertion } from "./passkey-auth.mjs";
+import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
+import { projectFleetReactor } from "./fleet-reactor.mjs";
 import {
   deriveEstateStateFromSnapshot,
   identifyLinearDynamics,
@@ -134,6 +138,19 @@ export default {
       });
     }
 
+    if (pathname === "/login" && request.method === "GET") {
+      return new Response(PASSKEY_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+
     if (pathname === "/auth/session" && request.method === "POST") {
       const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
       if (!auth.ok) return json({ error: auth.error }, auth.status);
@@ -155,6 +172,150 @@ export default {
 
     const stub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
 
+    // --- Native Face ID / Touch ID Passkey Auth (WebAuthn ES256 P-256) --------
+    if (pathname === "/auth/passkey/status" && request.method === "GET") {
+      const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
+      return json(
+        { enrolled: credentials.length > 0, count: credentials.length, rp_id: url.hostname },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/passkey/challenge" && request.method === "POST") {
+      if (typeof env.LIVE_STATE_READ_TOKEN !== "string" || env.LIVE_STATE_READ_TOKEN.length === 0) {
+        return json({ error: "secret not provisioned" }, 503);
+      }
+      const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
+      if (credentials.length === 0) return json({ error: "no passkey enrolled" }, 404);
+      const chRes = await stub.fetch(
+        new Request("https://live-state/passkey/challenge", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "login" }),
+        }),
+      );
+      const ch = await chRes.json();
+      return json(
+        {
+          challenge: ch.challenge,
+          rp_id: url.hostname,
+          allow_credentials: credentials.map((c) => c.credentialId),
+          expires_at: ch.expires_at,
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/passkey/verify" && request.method === "POST") {
+      if (typeof env.LIVE_STATE_READ_TOKEN !== "string" || env.LIVE_STATE_READ_TOKEN.length === 0) {
+        return json({ error: "secret not provisioned" }, 503);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const consumeRes = await stub.fetch(
+        new Request("https://live-state/passkey/consume", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ challenge: body?.challenge, kind: "login" }),
+        }),
+      );
+      if (!consumeRes.ok) {
+        const err = await consumeRes.json().catch(() => ({ error: "challenge invalid or expired" }));
+        return json({ error: err.error ?? "challenge invalid or expired" }, 401);
+      }
+      const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
+      const matched = credentials.find((c) => c.credentialId === body?.credentialId);
+      if (!matched) return json({ error: "credential not enrolled" }, 401);
+      const verified = await verifyPasskeyAssertion({
+        credential: matched,
+        assertion: body,
+        expectedChallenge: body.challenge,
+        expectedRpId: matched.rpId || url.hostname,
+        expectedOrigin: url.origin,
+      });
+      if (!verified.ok) return json({ error: verified.error }, 401);
+      await stub.fetch(
+        new Request("https://live-state/passkey/sign-count", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ credentialId: matched.credentialId, signCount: verified.signCount }),
+        }),
+      );
+      const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
+      const secure = url.protocol === "https:" ? "; Secure" : "";
+      return json({ ok: true, method: "webauthn-passkey" }, 200, {
+        "cache-control": "no-store",
+        "set-cookie": `${SESSION_COOKIE}=${val}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`,
+      });
+    }
+
+    if (pathname === "/auth/passkey/register/options" && request.method === "POST") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const chRes = await stub.fetch(
+        new Request("https://live-state/passkey/challenge", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "register" }),
+        }),
+      );
+      const ch = await chRes.json();
+      const userId = b64uEncode(new TextEncoder().encode("founder@meridianlabs.cloud"));
+      return json(
+        {
+          challenge: ch.challenge,
+          rp: { id: url.hostname, name: "Meridian AEI-2300" },
+          user: { id: userId, name: "founder@meridianlabs.cloud", displayName: "Founder" },
+          expires_at: ch.expires_at,
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/passkey/register/verify" && request.method === "POST") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const consumeRes = await stub.fetch(
+        new Request("https://live-state/passkey/consume", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ challenge: body?.challenge, kind: "register" }),
+        }),
+      );
+      if (!consumeRes.ok) return json({ error: "registration challenge invalid or expired" }, 401);
+      try {
+        await importP256Spki(body?.publicKeySpki);
+      } catch (e) {
+        return json({ error: `invalid P-256 SPKI public key: ${e.message}` }, 400);
+      }
+      const enrolled = await stub.fetch(
+        new Request("https://live-state/passkey/credentials", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            credentialId: body?.credentialId,
+            publicKeySpki: body?.publicKeySpki,
+            rpId: url.hostname,
+            label: body?.label ?? "Founder Passkey",
+          }),
+        }),
+      );
+      return enrolled;
+    }
+
     if (pathname === "/append" && request.method === "POST") {
       const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
       return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
@@ -171,6 +332,20 @@ export default {
       return res;
     }
 
+    if ((pathname === "/api/atlas" || pathname === "/api/fleet" || pathname === "/api/specialists") && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
+      const now = Date.now();
+      const payload =
+        pathname === "/api/atlas"
+          ? projectAtlasCatalog(snap, now)
+          : pathname === "/api/fleet"
+            ? projectFleetReactor(snap, now)
+            : projectSpecialistSurfaces(snap, now);
+      return json(payload, 200, { "cache-control": "no-store" });
+    }
+
     // --- Cloud-Native Interactive Live Agent Sessions (#8705, #8061) ----------
     if (pathname === "/sessions" && request.method === "POST") {
       const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
@@ -182,7 +357,7 @@ export default {
       } catch {
         return json({ error: "body is not JSON" }, 400);
       }
-      const sessionId = String(body?.session_id ?? `sess-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`).trim();
+      const sessionId = String(body?.session_id ?? `sess-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`).trim();
       if (!SESSION_ID_RE.test(sessionId)) return json({ error: "invalid session_id" }, 422);
       const sStub = env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sessionId));
       const created = await sStub.fetch(

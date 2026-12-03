@@ -265,4 +265,7 @@ test("AC-S7 & AC-S8: /pulse serves interactive live session controls with zero l
   const wrangler = fs.readFileSync(path.resolve(__dirname, "../wrangler.toml"), "utf8");
   assert.match(wrangler, /class_name\s*=\s*"AgentSessionDO"/);
   assert.match(wrangler, /new_sqlite_classes\s*=\s*\["AgentSessionDO"\]/);
+
+  const doSource = fs.readFileSync(path.resolve(__dirname, "../src/agent-session-do.mjs"), "utf8");
+  assert.doesNotMatch(doSource, /Math\.random\s*\(/, "AgentSessionDO must use crypto.randomUUID, never Math.random (CodeQL #832)");
 });

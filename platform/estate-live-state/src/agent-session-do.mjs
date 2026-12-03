@@ -172,7 +172,7 @@ export class AgentSessionDO {
     if (!clean) return { ok: false, status: 422, error: "message is required" };
 
     const directive = {
-      id: `steer-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      id: `steer-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
       at: new Date().toISOString(),
       actor,
       message: clean,
