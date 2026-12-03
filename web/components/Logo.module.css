@@ -1,0 +1,33 @@
+.wordmark {
+  display: inline-grid;
+  gap: 3px;
+  align-content: center;
+  white-space: nowrap;
+}
+.brandName {
+  font-family: var(--serif, Georgia, serif);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: .075em;
+  text-transform: uppercase;
+}
+.descriptor {
+  font-family: var(--sans, Arial, sans-serif);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  color: #80602F;
+}
+:global(.mi-header) .axis,
+:global(.mi-footer) .axis,
+:global(.logo-light) .axis { stroke: #C5A36B; }
+:global(.mi-header) .descriptor,
+:global(.mi-footer) .descriptor,
+:global(.logo-light) .descriptor { color: #EAC47E; }
+@media (forced-colors: active) {
+  :global(.logo) .axis { stroke: currentColor; }
+  :global(.logo) .descriptor { color: currentColor; }
+}
