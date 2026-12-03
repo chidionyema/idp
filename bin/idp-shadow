@@ -1419,10 +1419,15 @@ def observe(kind, ns, name):
             }
         )
     elif kind == "CronJob":
-        obs.update({"succeeded": True, "ready": True})
+        # idp#9149: this used to be {"succeeded": True, "ready": True} -- a value this process
+        # decided, for a schedule that had not run. A CronJob is proved by running it once: one Job
+        # from its own template, observed to completion like any Job.
+        ok, proof = prove_cronjob(ns, name)
+        obs.update({"succeeded": ok, "ready": ok, "proof_job": proof})
 
     # Probes: the real per-container readiness the kubelet recorded on the pods Flux created.
-    obs["probes"] = pod_probes(ns, obj)
+    # A Job's evidence is completion; its containers are not Ready after they exit by design.
+    obs["probes"] = None if kind in ("Job", "CronJob") else pod_probes(ns, obj)
     # Tests: a workload declares its own by annotation; absent means none, which grade() accepts
     # only as an explicit empty set.
     ann = (obj.get("metadata") or {}).get("annotations") or {}
@@ -1432,6 +1437,30 @@ def observe(kind, ns, name):
         else [{"name": ann["shadow.estate/tests"], "passed": False}]
     )
     return obs
+
+
+CRONJOB_PROOF_SECONDS = 90
+
+
+def prove_cronjob(ns, name):
+    """Run one Job from the CronJob's own template and wait for it to finish. (ok, job name)."""
+    run = f"{name}-shadow-proof"[:52]
+    kube(["delete", "job", run, "-n", ns, "--ignore-not-found"], check=False, timeout=30)
+    made = kube(["create", "job", run, f"--from=cronjob/{name}", "-n", ns], check=False, timeout=30)
+    if made.returncode != 0:
+        return False, run
+    deadline = time.monotonic() + CRONJOB_PROOF_SECONDS
+    while time.monotonic() < deadline:
+        p = kube(["get", "job", run, "-n", ns, "-o", "json"], check=False, timeout=30)
+        if p.returncode == 0:
+            st = json.loads(p.stdout).get("status") or {}
+            if int(st.get("succeeded") or 0) > 0:
+                return True, run
+            conds = st.get("conditions") or []
+            if any(c.get("type") == "Failed" and c.get("status") == "True" for c in conds):
+                return False, run
+        time.sleep(5)
+    return False, run
 
 
 def pod_probes(ns, owner):
