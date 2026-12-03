@@ -1,0 +1,28 @@
+# Build artefacts
+/target
+
+# Runtime data (ledger, incident and quarantine files) — never committed
+/data
+/data*
+*.quarantine-*
+*.incident
+
+# Run directories written by tools/run-node.sh and tools/provision.py.
+# `--dir DIR` makes the location configurable, so match the CONTENTS a run
+# directory holds rather than any single fixed path: the private seeds, the
+# materialised run config (the only file carrying a private key) and the
+# ledger must never be committable, wherever an operator points them.
+/node/
+.tempo/
+node.seed
+owner.seed
+*.seed
+tempo.run.json
+keys/
+ledger.jsonl
+ledger.jsonl.*
+node.pid
+node.log
+
+# Editor / OS noise
+.DS_Store

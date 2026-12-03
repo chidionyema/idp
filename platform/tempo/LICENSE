@@ -1,0 +1,22 @@
+Tempo — licensing summary
+=========================
+
+Tempo source in this repository is made available under the Business Source
+License 1.1 ("BSL 1.1") with the following parameters:
+
+    Licensor:       The Tempo project
+    Licensed Work:  Tempo v2.0 (this workspace)
+    Change Date:    Four (4) years after the release date of the applicable
+                    version
+    Change License: GNU General Public License v3.0 or later (GPL-3.0-or-later)
+
+The canonical BSL 1.1 text is published by MariaDB at:
+    https://mariadb.com/bsl11/
+
+Each released version of Tempo becomes GPL-3.0-or-later on its Change Date.
+Until then, use beyond the BSL 1.1 Additional Use Grant requires a commercial
+license from the licensor.
+
+NOTE: replace this summary file with an executed copy of the canonical BSL 1.1
+text (with the Additional Use Grant filled in for your distribution terms)
+before any public distribution.

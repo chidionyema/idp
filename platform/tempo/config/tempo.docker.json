@@ -1,0 +1,31 @@
+{
+  "node_id": "estate-node-1",
+  "listen": "0.0.0.0:8080",
+  "log_path": "/var/lib/tempo/ledger.jsonl",
+  "node_seed_hex": "0909090909090909090909090909090909090909090909090909090909090909",
+  "checkpoint_every": 100,
+  "stale_after_ms": 1800000,
+  "dormant_after_ms": 86400000,
+  "max_backstep_ms": 2000,
+  "device_ts_skew_ms": 600000,
+  "quorum": 2,
+  "time_lock_ms": 86400000,
+  "bus_queue_capacity": 256,
+  "principals": [
+    {
+      "id": "alice",
+      "pubkey_hex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "granted": "U2"
+    },
+    {
+      "id": "bob",
+      "pubkey_hex": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+      "granted": "U2"
+    },
+    {
+      "id": "carol",
+      "pubkey_hex": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+      "granted": "U1"
+    }
+  ]
+}
