@@ -36876,6 +36876,7 @@
       "summary": "estate-discovery: prove what the estate has before an agent says it is blocked.",
       "contract": {
         "inputs": [
+          "--mobilisable-json",
           "--require-fresh"
         ],
         "outputs": [
