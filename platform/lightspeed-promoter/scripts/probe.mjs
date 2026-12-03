@@ -5,6 +5,7 @@ const url = (process.env.PROMOTER_URL ?? "https://lightspeed.meridianlabs.cloud"
 const expectSha = process.env.EXPECT_SHA ?? "";
 const expectMode = process.env.EXPECT_MODE ?? "production";
 const expectBranch = process.env.EXPECT_TARGET_BRANCH ?? (expectMode === "production" ? "main" : "canary/lightspeed");
+const expectGithubAuth = process.env.EXPECT_GITHUB_AUTH ?? "";
 const fails = [];
 
 const health = await fetch(`${url}/health`).catch((e) => ({ status: 0, text: async () => String(e) }));
@@ -21,6 +22,9 @@ if (expectMode === "production") {
   fails.push(`target_branch ${JSON.stringify(body.target_branch)}, want ${expectBranch}`);
 }
 if (expectSha && body.commit_sha !== expectSha) fails.push(`commit_sha ${body.commit_sha}, want ${expectSha}`);
+if (expectGithubAuth && body.github_auth !== expectGithubAuth) {
+  fails.push(`github_auth ${JSON.stringify(body.github_auth)}, want ${expectGithubAuth}`);
+}
 
 for (const path of ["/admit", "/promote"]) {
   const r = await fetch(`${url}${path}`, { method: "POST", body: "{}" }).catch(() => ({ status: 0 }));
@@ -33,4 +37,4 @@ if (fails.length) {
   for (const f of fails) console.log(`FAIL    probe  ${f}`);
   process.exit(1);
 }
-console.log(`ok      probe  ${url} service=${body.service} mode=${body.mode} target=${body.target_branch} commit=${body.commit_sha} anonymous /admit /promote /webhook all 401`);
+console.log(`ok      probe  ${url} service=${body.service} mode=${body.mode} target=${body.target_branch} commit=${body.commit_sha} github_auth=${body.github_auth ?? "none"} anonymous /admit /promote /webhook all 401`);

@@ -1,7 +1,10 @@
 import { fold, snapshotHash, eventProblem, keyOf } from "./fold.mjs";
+import { CHALLENGE_TTL_MS, MAX_PASSKEYS, mintChallenge } from "./passkey-auth.mjs";
 
 const HEAD = "head";
 const PREFIX = "k:";
+const PASSKEYS_KEY = "passkeys:v1";
+const CHALLENGE_PREFIX = "pk_ch:";
 const MAX_BATCH = 100;
 const TICK_MS = 30_000; // a hibernating object still tells its readers when a producer has gone silent
 
@@ -24,7 +27,125 @@ export class EstateLiveStateDO {
     if (pathname === "/append" && request.method === "POST") return this.append(request);
     if (pathname === "/snapshot" && request.method === "GET") return json(await this.snapshot());
     if (pathname === "/ws") return this.upgrade(request);
+    if (pathname === "/passkey/challenge" && request.method === "POST") return this.passkeyChallenge(request);
+    if (pathname === "/passkey/consume" && request.method === "POST") return this.passkeyConsume(request);
+    if (pathname === "/passkey/credentials" && request.method === "GET") return this.passkeyList();
+    if (pathname === "/passkey/credentials" && request.method === "POST") return this.passkeyEnroll(request);
+    if (pathname === "/passkey/sign-count" && request.method === "POST") return this.passkeySignCount(request);
     return json({ error: "not found" }, 404);
+  }
+
+  async passkeyChallenge(request) {
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      /* default kind */
+    }
+    const kind = body?.kind === "register" ? "register" : "login";
+    const challenge = mintChallenge();
+    const now = Date.now();
+    const expiresAt = now + CHALLENGE_TTL_MS;
+    await this.state.storage.put(`${CHALLENGE_PREFIX}${challenge}`, {
+      challenge,
+      kind,
+      created_at: now,
+      expires_at: expiresAt,
+      consumed: false,
+    });
+    return json({ challenge, kind, expires_at: expiresAt }, 200);
+  }
+
+  async passkeyConsume(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ ok: false, error: "body is not JSON" }, 400);
+    }
+    const challenge = typeof body?.challenge === "string" ? body.challenge : "";
+    const kind = body?.kind === "register" ? "register" : "login";
+    if (!challenge) return json({ ok: false, error: "challenge required" }, 400);
+    const key = `${CHALLENGE_PREFIX}${challenge}`;
+    const now = Date.now();
+    let result = { ok: false, error: "challenge invalid or expired" };
+    await this.state.storage.transaction(async (txn) => {
+      const rec = await txn.get(key);
+      if (!rec || rec.consumed || rec.kind !== kind || typeof rec.expires_at !== "number" || rec.expires_at < now) {
+        return;
+      }
+      if (typeof txn.delete === "function") {
+        await txn.delete(key);
+      } else {
+        await txn.put(key, { ...rec, consumed: true });
+      }
+      result = { ok: true };
+    });
+    return json(result, result.ok ? 200 : 401);
+  }
+
+  async passkeyList() {
+    const list = (await this.state.storage.get(PASSKEYS_KEY)) ?? [];
+    return json({ credentials: Array.isArray(list) ? list : [] }, 200);
+  }
+
+  async passkeyEnroll(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "body is not JSON" }, 400);
+    }
+    const { credentialId, publicKeySpki, rpId, label } = body ?? {};
+    if (typeof credentialId !== "string" || typeof publicKeySpki !== "string" || typeof rpId !== "string") {
+      return json({ error: "credentialId, publicKeySpki, and rpId required" }, 400);
+    }
+    let outcome = null;
+    await this.state.storage.transaction(async (txn) => {
+      const list = (await txn.get(PASSKEYS_KEY)) ?? [];
+      if (list.some((c) => c.credentialId === credentialId)) {
+        outcome = { status: 409, body: { error: "credential already enrolled" } };
+        return;
+      }
+      if (list.length >= MAX_PASSKEYS) {
+        outcome = { status: 429, body: { error: `max ${MAX_PASSKEYS} founder passkeys enrolled` } };
+        return;
+      }
+      const next = {
+        credentialId,
+        publicKeySpki,
+        rpId,
+        label: String(label ?? "Founder Passkey").slice(0, 80),
+        signCount: 0,
+        created_at: new Date().toISOString(),
+        last_used_at: null,
+      };
+      list.push(next);
+      await txn.put(PASSKEYS_KEY, list);
+      outcome = { status: 201, body: { ok: true, credentialId, count: list.length } };
+    });
+    return json(outcome.body, outcome.status);
+  }
+
+  async passkeySignCount(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "body is not JSON" }, 400);
+    }
+    const { credentialId, signCount } = body ?? {};
+    if (typeof credentialId !== "string" || typeof signCount !== "number") {
+      return json({ error: "credentialId and signCount required" }, 400);
+    }
+    await this.state.storage.transaction(async (txn) => {
+      const list = (await txn.get(PASSKEYS_KEY)) ?? [];
+      const idx = list.findIndex((c) => c.credentialId === credentialId);
+      if (idx < 0) return;
+      list[idx] = { ...list[idx], signCount, last_used_at: new Date().toISOString() };
+      await txn.put(PASSKEYS_KEY, list);
+    });
+    return json({ ok: true }, 200);
   }
 
   async snapshot(now = Date.now()) {
