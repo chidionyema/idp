@@ -186,6 +186,7 @@ jobs:
       - name: mint the secrets the runtime declares, from the roots the estate already holds
         env:
           OPENAI_ROOT: ${{ secrets.SEED_OPENAI_API_KEY }}
+          MERIDIAN_CLIENT: ${{ secrets.SEED_MERIDIAN_CLIENT_KEY }}
           MINIMAX_ROOT: ${{ secrets.SEED_MINIMAX_API_KEY }}
         run: |
           set -euo pipefail
@@ -270,9 +271,21 @@ jobs:
           # (MiniMax-M2.7 is text-only: it answered "I don't have the screenshot".) The runtime picks
           # its endpoint from VISION_BASE_URL, so MiniMax needs no code change.
           if [ -n "$MINIMAX_ROOT" ]; then
+            # THE ROUTER IS THE LANE (idp#8373): mums_concierge.model_lane reads MERIDIAN_CLIENT_KEY and
+            # PENNYD_BASE_URL (set in the image). The client key is the estate's own, the one
+            # router-edge-release already uses; the router itself is not touched. Live release eval
+            # 2026-12-03 (151/172): without it every everyday request was "didn't quite catch that".
+            router_args=()
+            if [ -n "${MERIDIAN_CLIENT:-}" ]; then
+              router_args=(MERIDIAN_CLIENT_KEY="$MERIDIAN_CLIENT")
+              echo "ok      vision-lane carries the router client key (intent goes through Pennyd)"
+            else
+              echo "FAIL    concierge-deploy  SEED_MERIDIAN_CLIENT_KEY is not set: the intent lane has no router"
+              exit 1
+            fi
             modal secret create vision-lane VISION_API_KEY="$MINIMAX_ROOT" \
               VISION_BASE_URL="https://api.minimax.io/v1" \
-              CONCIERGE_VISION_MODEL="MiniMax-M3" --force >/dev/null
+              CONCIERGE_VISION_MODEL="MiniMax-M3" "${router_args[@]}" --force >/dev/null
             echo "ok      vision-lane holds the current MiniMax key (MiniMax-M3)"
           else
             echo "FAIL    concierge-deploy  SEED_MINIMAX_API_KEY is not set: intent and vision have no lane"
@@ -511,6 +524,11 @@ jobs:
         if: ${{ inputs.dry_run != true }}
         env:
           CF_ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          # The Guardian's notes (HEALTH, WELLBEING, SAFEGUARDING, SCAM, R1) are sent with the
+          # estate's existing notify bot. Outbound only: no webhook is set on that bot, so nothing
+          # that reads it is disturbed. Live proof 2026-12-03 found these notes reaching no one.
+          TG_TOKEN: ${{ secrets.NOTIFY_TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.NOTIFY_TELEGRAM_CHAT_ID }}
         run: |
           set -euo pipefail
           # Read the URL back from the platform that issued it, with the API that actually carries it.
@@ -540,7 +558,14 @@ jobs:
             echo "::add-mask::$aes_ingest"
             aes_args=(LIVE_STATE_URL="https://live.meridianlabs.cloud" LIVE_STATE_INGEST_TOKEN="$aes_ingest")
           fi
-          modal secret create concierge-tunnel PUBLIC_SERVER_URL="$URL" PUBLIC_WSS_URL="$WSS" "${aes_args[@]}" --force >/dev/null
+          tg_args=()
+          if [ -n "${TG_TOKEN:-}" ] && [ -n "${TG_CHAT:-}" ]; then
+            tg_args=(TELEGRAM_BOT_TOKEN="$TG_TOKEN" TELEGRAM_GUARDIAN_CHAT_ID="$TG_CHAT")
+            echo "ok      guardian notes go to the notify bot (outbound only)"
+          else
+            echo "note    NOTIFY_TELEGRAM_* not set: guardian notes fall back to his WhatsApp"
+          fi
+          modal secret create concierge-tunnel PUBLIC_SERVER_URL="$URL" PUBLIC_WSS_URL="$WSS" "${aes_args[@]}" "${tg_args[@]}" --force >/dev/null
           # A secret is read when a container starts, so redeploy: the warm container
           # (min_containers=1) is replaced by one that sees the URL.
           modal deploy code/ephemeral/webapp.py >/dev/null
