@@ -143,23 +143,24 @@ def kernel_epoch() -> float | None:
     and it is the last witness asked. Returns None when the kernel will not say.
     """
     binary = shutil.which("sysctl")
-    if binary is not None:
-        try:
-            result = subprocess.run(  # noqa: S603 -- sysctl resolved from PATH, argv constant
-                [binary, "-n", "kern.boottime"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-        except (OSError, subprocess.SubprocessError):
-            result = None
-        if result is not None and result.returncode == 0:
-            match = _BOOTTIME.search(result.stdout or "")
-            if match:
-                boot = float(match.group(1))
-                if match.group(2):
-                    boot += float(match.group(2)) / 1_000_000.0
-                return boot + monotonic()
+    if binary is None:
+        return None
+    try:
+        result = subprocess.run(  # noqa: S603 -- sysctl resolved from PATH, argv constant
+            [binary, "-n", "kern.boottime"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result is not None and result.returncode == 0:
+        match = _BOOTTIME.search(result.stdout or "")
+        if match:
+            boot = float(match.group(1))
+            if match.group(2):
+                boot += float(match.group(2)) / 1_000_000.0
+            return boot + monotonic()
     # Linux cloud runners (ubuntu-24.04) expose boot epoch in /proc/stat (btime)
     # and elapsed boot seconds in /proc/uptime.
     proc_stat = Path("/proc/stat")
