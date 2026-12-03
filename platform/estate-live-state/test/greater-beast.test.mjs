@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fold } from "../src/fold.mjs";
+import worker from "../src/index.mjs";
+import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 import {
   GREATER_BEAST_SCHEMA,
   projectGreaterBeast,
@@ -179,4 +181,88 @@ test("renderGreaterBeastPanelHtml is token-pure (zero hex literals) and escapes 
     false,
     "panel HTML must use CSS design tokens only, zero hardcoded hex colors"
   );
+});
+
+test("worker route /api/greater-beast fails closed anonymously and serves live Greater Beast projection with Bearer auth", async () => {
+  const m = new Map();
+  const storage = {
+    async get(k) { return m.get(k); },
+    async put(k, v) { m.set(k, structuredClone(v)); },
+    async list({ prefix }) {
+      return new Map([...m].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)));
+    },
+    async transaction(fn) { return fn(storage); },
+    async getAlarm() { return null; },
+    async setAlarm() {},
+  };
+  const obj = new EstateLiveStateDO({ storage, getWebSockets: () => [], acceptWebSocket() {} }, {});
+  const env = {
+    LIVE_STATE: { idFromName: (n) => n, get: () => ({ fetch: (req) => obj.fetch(req) }) },
+    LIVE_STATE_READ_TOKEN: "r-secret",
+    LIVE_STATE_INGEST_TOKEN: "i-secret",
+    COMMIT_SHA: "testsha",
+  };
+  const call = (p, { method = "GET", headers = {}, body } = {}) =>
+    worker.fetch(
+      new Request(`https://live.meridianlabs.cloud${p}`, {
+        method,
+        headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      env,
+    );
+
+  // Anonymous and bad bearer MUST fail closed (401)
+  assert.equal((await call("/api/greater-beast")).status, 401);
+  assert.equal((await call("/api/greater-beast", { headers: { authorization: "Bearer wrong" } })).status, 401);
+
+  // Empty buffer answers 200 with truthful BLIND counters (never fake 0)
+  const emptyRes = await call("/api/greater-beast", { headers: { authorization: "Bearer r-secret" } });
+  assert.equal(emptyRes.status, 200);
+  assert.equal(emptyRes.headers.get("cache-control"), "no-store");
+  const emptyBody = await emptyRes.json();
+  assert.equal(emptyBody.schema, GREATER_BEAST_SCHEMA);
+  assert.equal(emptyBody.overall_state, "BLIND");
+  assert.equal(emptyBody.blind_counters.length, 6);
+
+  // Append live will + resource topology -> /api/greater-beast reflects exact counts
+  const now = Date.now();
+  const ap = await call("/append", {
+    method: "POST",
+    headers: { authorization: "Bearer i-secret" },
+    body: [
+      {
+        source: "continuity-store",
+        kind: "will",
+        subject: "reduction",
+        ts: now,
+        status: "DIRECT",
+        value: {
+          total_instruction_history: 5,
+          active_will_count: 2,
+          verified_fulfilment_count: 3,
+          unresolved_obligations_count: 2,
+          continuity_violations_count: 0,
+        },
+      },
+      {
+        source: "estate-discovery",
+        kind: "discovery",
+        subject: "topology",
+        ts: now,
+        status: "DIRECT",
+        value: { mobilisable_count: 10, total_resources: 19 },
+      },
+    ],
+  });
+  assert.equal(ap.status, 200);
+
+  const liveRes = await call("/api/greater-beast", { headers: { authorization: "Bearer r-secret" } });
+  assert.equal(liveRes.status, 200);
+  const liveBody = await liveRes.json();
+  assert.equal(liveBody.overall_state, "UP");
+  assert.equal(liveBody.counters.total_instruction_history.value, 5);
+  assert.equal(liveBody.counters.verified_fulfilment.value, 3);
+  assert.equal(liveBody.counters.mobilisable_resources.value, 10);
+  assert.equal(liveBody.counters.continuity_violations.value, 0);
 });
