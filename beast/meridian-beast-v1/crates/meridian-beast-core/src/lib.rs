@@ -116,6 +116,9 @@ pub enum BeastDeny {
     CurrencyMismatch { expected: String, got: String },
     InsufficientEscrow { requested: i64, available: i64 },
     InvalidCost { cost: i64 },
+    UnknownReservation { reservation_id: String },
+    ReplaySettlementDetected { reservation_id: String },
+    DuplicateReservationDetected { reservation_id: String },
     Ring3EgressTaintBlocked,
     NoFitLaneInClass { billing_class: BillingClass },
     ProxyGreenUrlBlocked { url: String },
@@ -337,6 +340,7 @@ pub struct DomainBulkhead {
     pub auto_remediations_spawned: u64,
     pub founder_interrupts: u64,
     reservations: BTreeMap<String, i64>,
+    settled_reservations: HashSet<String>,
     lanes: BTreeMap<String, LaneSlot>,
     consumed_marks: HashSet<String>,
 }
@@ -368,6 +372,7 @@ impl DomainBulkhead {
             auto_remediations_spawned: 0,
             founder_interrupts: 0,
             reservations: BTreeMap::new(),
+            settled_reservations: HashSet::new(),
             lanes: lane_map,
             consumed_marks: HashSet::new(),
         }
@@ -722,6 +727,22 @@ impl BeastEngine {
                 },
             };
         }
+        if dom.settled_reservations.contains(instruction_id) {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: dom_id,
+                deny: BeastDeny::ReplaySettlementDetected {
+                    reservation_id: instruction_id.to_string(),
+                },
+            };
+        }
+        if dom.reservations.contains_key(instruction_id) {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: dom_id,
+                deny: BeastDeny::DuplicateReservationDetected {
+                    reservation_id: instruction_id.to_string(),
+                },
+            };
+        }
         let avail = dom.available_minor_units();
         if cost > avail {
             return BeastReflex::RejectedFailClosed {
@@ -826,14 +847,33 @@ impl BeastEngine {
                 }
             }
         };
-        let reserved = dom.reservations.remove(reservation_id).unwrap_or(0);
+        if dom.settled_reservations.contains(reservation_id) {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: domain_id.to_string(),
+                deny: BeastDeny::ReplaySettlementDetected {
+                    reservation_id: reservation_id.to_string(),
+                },
+            };
+        }
+        let reserved = match dom.reservations.get(reservation_id) {
+            Some(&amount) => amount,
+            None => {
+                return BeastReflex::RejectedFailClosed {
+                    domain_id: domain_id.to_string(),
+                    deny: BeastDeny::UnknownReservation {
+                        reservation_id: reservation_id.to_string(),
+                    },
+                };
+            }
+        };
         if actual_cost < 0 || actual_cost > reserved {
-            dom.reservations.insert(reservation_id.to_string(), reserved);
             return BeastReflex::RejectedFailClosed {
                 domain_id: domain_id.to_string(),
                 deny: BeastDeny::InvalidCost { cost: actual_cost },
             };
         }
+        dom.reservations.remove(reservation_id);
+        dom.settled_reservations.insert(reservation_id.to_string());
         dom.spent_minor_units = dom.spent_minor_units.saturating_add(actual_cost);
         dom.fencing_token = dom.fencing_token.saturating_add(1);
         dom.settled_yield_count = dom.settled_yield_count.saturating_add(1);
