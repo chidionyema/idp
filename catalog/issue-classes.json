@@ -1032,6 +1032,17 @@
       "compensating_action": "submit-gate's promote job opens the lane's PR with the App token, once; later promotions move its head",
       "falsifier": "tests/test_submit_gate_door.py::test_the_door_opens_the_lanes_pull_request_once",
       "owner": "claude-forge"
+    },
+    {
+      "class": "founder-grant-without-the-founder",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9141: POST /auth/passkey/grant/mint on live.meridianlabs.cloud minted a 'founder' batch grant for any caller holding a CI token (LIVE_STATE_INGEST_TOKEN or BATCH_GRANT_BROKER_TOKEN); no passkey assertion was checked, so the founder's approval did not need the founder"
+      ],
+      "gap": "the approval broker trusted the caller's token instead of the founder's signature",
+      "compensating_action": "a grant is minted only with the founder's Face ID assertion over SHA-256 of the exact canonical manifest, verified against the enrolled credential; /seal shows the change and signs it from one Telegram tap",
+      "falsifier": "node bin/idp-founder-seal-link.mjs --optimus prints 1 on the previous worker, 0 now; platform/estate-live-state/test/seal-founder.test.mjs (6 of 7 fail on the previous worker)",
+      "owner": "claude-forge"
     }
   ]
 }

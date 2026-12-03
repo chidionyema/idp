@@ -463,6 +463,16 @@
       "remedy": "post the HANDOVER naming the old agent's last commit, re-stamp your CLAIM, push again; never rewrite the old agent's commits away",
       "status": "fixed",
       "law": "capacity exhausted -> preserve state -> fence old lease -> resume exact obligation -> verify effect (founder 2026-12-03)"
+    },
+    {
+      "id": "DBG-054",
+      "title": "A founder approval exists that the founder never gave",
+      "symptom": "a batch grant shows on /auth/passkey/grant/status with no Face ID tap behind it",
+      "cause": "the grant was minted by a token holder; the broker did not require the founder's passkey assertion",
+      "falsifier": "node bin/idp-founder-seal-link.mjs --optimus must print 0; platform/estate-live-state/test/seal-founder.test.mjs",
+      "remedy": "revoke the grant; mint only through /seal (Face ID over the exact manifest)",
+      "status": "fixed",
+      "law": "the founder's seal is the founder's signature, never a caller's credential (idp#9141)"
     }
   ]
 }

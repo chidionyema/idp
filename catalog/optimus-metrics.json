@@ -966,6 +966,18 @@
       "better": "lower",
       "owner": "claude-forge",
       "description": "Rule violations in extensionless Python scripts (bin/, scripts/), which ruff's discovery skips. 1 on 2026-12-03 (bin/claim-gate duplicate renewer), 0 after idp#9125."
+    },
+    {
+      "name": "founder.grants_mintable_without_passkey",
+      "measure": [
+        "node",
+        "bin/idp-founder-seal-link.mjs",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "1 when the live-state worker mints a founder grant from a CI token alone (no Face ID assertion), 0 when it refuses. 1 before idp#9141."
     }
   ]
 }
