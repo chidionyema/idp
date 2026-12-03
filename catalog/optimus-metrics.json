@@ -942,6 +942,18 @@
       "better": "lower",
       "owner": "claude-sonnet-ls",
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "tests.untracked_xfails",
+      "measure": [
+        "python3",
+        "tests/test_every_xfail_is_strict_and_tracked.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "xfails in tests/ that are not strict or name no issue. 4 on 2026-12-03 (pre-existing, baselined; may only shrink) (idp#9137)."
     }
   ]
 }

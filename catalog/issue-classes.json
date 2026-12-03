@@ -933,6 +933,50 @@
       "recurrence_checks": [
         "2026-12-03"
       ]
+    },
+    {
+      "class": "spec-merged-without-implementation",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9137: tests/test_claim_open_worktree.py (#7905) and tests/test_idp_machine_submit.py (#7983) specified behaviour that no ref ever implemented; 10 cases red on main from 2026-11-11, unseen because no PR check ran tests/ (idp#9130)"
+      ],
+      "gap": "a specification could land as a red test, read as coverage, and rot",
+      "compensating_action": "the PR path runs tests/ (idp#9130); unbuilt specs are strict xfails naming the issue that builds or retires them; tests/test_every_xfail_is_strict_and_tracked.py refuses a non-strict or untracked xfail",
+      "falsifier": "a non-strict, issue-less xfail fails tests/test_every_xfail_is_strict_and_tracked.py (measured)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "falsifier-in-no-ref",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9137: 17 debug packs claimed 'fixed' on falsifiers (tests/test_edge_cutover.py and others) that exist on no disk and in no ref of chidionyema/idp, full history checked; DBG-043/044 carried status 'active', which bin/debug-packs refuses; the validator ran in no CI job"
+      ],
+      "gap": "a pack could claim fixed on a proof nobody can run, and the validator that would say so was never run",
+      "compensating_action": "the 17 packs are 'diagnosed' with a note; tests/test_debug_packs_contract.py runs bin/debug-packs --check on the PR path",
+      "falsifier": "tests/test_debug_packs_contract.py and tests/test_debugging_packs_provable.py",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "copied-interpreter-cannot-start",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9137: GOV-015's falsifier copied the Python binary to name a decoy; on Linux a copied interpreter cannot find its prefix (-I ignores PYTHONHOME), so the decoy never started and the law gate was red on every Linux host"
+      ],
+      "gap": "a falsifier's setup was proven on macOS only",
+      "compensating_action": "symlink on Linux (the kernel names the process after the exec path), copy on macOS",
+      "falsifier": "python3 estate/gates/tests/api-port-guard.test.py: 32/32 on Linux; python3 bin/estate-law-gate exits 0",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "unbounded-door-subprocess",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9137: bin/claim-open ran subprocesses with no timeout; measured 2026-11-10 blocking 45 s silently, teaching sessions to hand-post CLAIM comments"
+      ],
+      "gap": "the claim door could hang forever",
+      "compensating_action": "SUBPROCESS_BUDGET_S bounds every call; a stall raises ClaimPreconditionError naming the command and saying no claim was posted",
+      "falsifier": "tests/test_claim_open_worktree.py::test_a_stalled_subprocess_is_bounded_and_named",
+      "owner": "claude-forge"
     }
   ]
 }
