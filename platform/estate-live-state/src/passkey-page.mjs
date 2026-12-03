@@ -73,6 +73,11 @@ a{color:var(--tx);opacity:.78;text-decoration:none}a:hover{opacity:1;text-decora
     <span>Enable Face ID</span>
   </button>
 
+  <a class="btn primary hidden" id="safariBtn" href="/login">
+    <span>Open in Safari</span>
+  </a>
+  <p class="sub hidden" id="safariHint">Face ID only works in Safari. If Safari does not open, tap the menu (three dots) and choose Open in Safari.</p>
+
   <p class="status" id="status"></p>
 
   <details id="recoveryDetails">
@@ -139,6 +144,50 @@ try {
   }
 } catch (_) {}
 
+// In-app browsers (Telegram, Instagram, Facebook, LinkedIn, Line) are WKWebViews on iOS: they
+// expose PublicKeyCredential but refuse credentials.create/get with NotAllowedError for any
+// relying party the host app holds no associated-domains entitlement for (idp#9156).
+const UA = navigator.userAgent || "";
+const IOS = /iPhone|iPad|iPod/.test(UA) || (UA.indexOf("Macintosh") !== -1 && navigator.maxTouchPoints > 1);
+const IN_APP_MARKERS = ["Telegram", "FBAN", "FBAV", "Instagram", "LinkedInApp", "Line/", "GSA/"];
+const EMBEDDED = Boolean(window.TelegramWebviewProxy || window.TelegramWebview) ||
+  IN_APP_MARKERS.some((m) => UA.indexOf(m) !== -1) ||
+  (IOS && UA.indexOf("Safari/") === -1);
+
+function handoffUrl() {
+  const base = location.origin + location.pathname + location.search;
+  const full = inviteNonce ? base + "#invite=" + encodeURIComponent(inviteNonce) : base;
+  return IOS ? "x-safari-" + full : full;
+}
+
+function showOpenInSafari(headline, intro) {
+  $("headline").textContent = headline;
+  $("intro").textContent = intro;
+  $("faceIdBtn").classList.add("hidden");
+  $("inviteEnrollBtn").classList.add("hidden");
+  $("safariBtn").setAttribute("href", handoffUrl());
+  $("safariBtn").classList.remove("hidden");
+  $("safariHint").classList.remove("hidden");
+}
+
+function faceIdFailure(prefix, e) {
+  const name = e && e.name ? e.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    if (EMBEDDED) {
+      showOpenInSafari("Open in Safari", "Telegram's browser cannot use Face ID. Safari opens this same link, and your invite stays valid.");
+      say("", "");
+      return;
+    }
+    say(prefix + ": Face ID was cancelled or timed out. Tap the button to try again.", "bad");
+    return;
+  }
+  if (name === "InvalidStateError") {
+    say("Face ID is already set up on this device. Use Continue with Face ID.", "ok");
+    return;
+  }
+  say(prefix + ": " + (e && e.message ? e.message : String(e)), "bad");
+}
+
 function guessDeviceLabel() {
   const ua = navigator.userAgent || "";
   if (/iPhone/i.test(ua)) return "Founder iPhone";
@@ -184,6 +233,13 @@ async function prefetchRegisterChallenge(invite) {
 }
 
 async function init() {
+  if (EMBEDDED) {
+    showOpenInSafari(
+      inviteNonce ? "Enable Face ID in Safari" : "Open in Safari",
+      "Telegram's browser cannot use Face ID. One tap opens this same link in Safari" + (inviteNonce ? ", and your invite stays valid." : ".")
+    );
+    return;
+  }
   if (!window.PublicKeyCredential || !navigator.credentials) {
     $("headline").textContent = "Browser unsupported";
     $("intro").textContent = "Face ID is not available in this browser. Open in Safari or use Recovery below.";
@@ -268,7 +324,7 @@ $("faceIdBtn").addEventListener("click", async () => {
     say("Signed in.", "ok");
     location.replace(nextDest);
   } catch (e) {
-    say("Not completed: " + (e && e.message ? e.message : String(e)), "bad");
+    faceIdFailure("Not completed", e);
     $("faceIdBtn").disabled = false;
     prefetchLoginChallenge();
   }
@@ -321,7 +377,7 @@ $("inviteEnrollBtn").addEventListener("click", async () => {
     say("Face ID enabled. Opening Meridian\\u2026", "ok");
     location.replace(nextDest);
   } catch (e) {
-    say("Could not enable Face ID: " + (e && e.message ? e.message : String(e)), "bad");
+    faceIdFailure("Could not enable Face ID", e);
     $("inviteEnrollBtn").disabled = false;
     if (inviteNonce) prefetchRegisterChallenge(inviteNonce);
   }
@@ -379,7 +435,7 @@ $("enrollBtn").addEventListener("click", async () => {
     say("Face ID enabled. Opening Meridian\\u2026", "ok");
     location.replace(nextDest);
   } catch (e) {
-    say("Setup refused: " + (e && e.message ? e.message : String(e)), "bad");
+    faceIdFailure("Setup refused", e);
   } finally {
     $("enrollBtn").disabled = false;
   }
