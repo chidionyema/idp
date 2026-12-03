@@ -18,6 +18,18 @@ FOUNDER_PUBLIC_KEY_PEM = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA2EjNXBPwj0
 pattern = "lightspeed.meridianlabs.cloud/*"
 zone_name = "meridianlabs.cloud"
 
+[[routes]]
+pattern = "submit.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[routes]]
+pattern = "beast.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[routes]]
+pattern = "mcp.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
 [[durable_objects.bindings]]
 name = "PROMOTER"
 class_name = "PromoterDO"
