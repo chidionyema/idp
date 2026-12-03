@@ -933,6 +933,105 @@
       "recurrence_checks": [
         "2026-12-03"
       ]
+    },
+    {
+      "class": "ephemeral-credential-never-revoked",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9114: release workflows minted Cloudflare tokens and never deleted them; expired tokens hold slots in the 50-token cap; Cloudflare 12144 refused releases in runs 47097131512 and 47154842971"
+      ],
+      "gap": "a minted credential had no owner for its deletion; expiry was treated as reclamation; capacity was checked before minting, not after",
+      "compensating_action": "bin/idp-cf-token-lease.mjs: one controller for the pool -- owned names only, admission decided on the provider's count after the mint, unknown outcomes reconciled by name, verified release, reserve for recovery",
+      "falsifier": "tests/test_cf_token_lease_node.py; optimus.cloudflare.token_lease_falsifiers_failing target 0",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "takeover-without-a-fence",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: antigravity-legion-p0 ran out of capacity on #9126; the successor's commits on top of its work were refused by claim-gate ('names 2 agents'), leaving only history rewrite or restart"
+      ],
+      "gap": "no mechanical way to move a live obligation from one agent to another while preserving the first agent's commits",
+      "compensating_action": "bin/claim-gate admits a multi-agent range only behind 'HANDOVER from=<old> to=<new> head=<sha>' on the claim issue, with every old-agent commit at or behind the fence",
+      "falsifier": "tests/test_claim_gate_takeover_fence.py (6 of 7 fail on the previous gate)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "script-outside-lint-scope",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: bin/claim-gate carried two byte-identical 'def renewer' blocks; ruff discovers by extension, so 357 extensionless Python scripts were never linted"
+      ],
+      "gap": "the lint gate's file discovery skipped every Python script without a .py suffix",
+      "compensating_action": "tests/test_python_scripts_are_linted.py lints every shebang-python script with the pyproject rules plus F811",
+      "falsifier": "the test fails on the previous bin/claim-gate (measured)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "exemption-wider-than-its-name",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: claim-gate's runner_pin_only admitted any diff with a `jobs:` line or only indented changed lines (new workflows, tests, #9132's staged deploy workflow); image_bump_only admitted any line containing `$imagepolicy`"
+      ],
+      "gap": "a no-claim exemption was decided by a loose text property instead of the exact edit it is named for, so whole changes landed with no claim judged",
+      "compensating_action": "runner_pin_only: only runs-on re-pins in existing .github/workflows files; image_bump_only: only the controller's `field: value # {\"$imagepolicy\": ...}` lines in existing YAML",
+      "falsifier": "tests/test_claim_gate.py::test_runner_pin_admits_only_a_runs_on_repin_in_an_existing_workflow and ::test_image_bump_admits_only_the_controllers_own_field_edit fail on the previous gate",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "submit-door-parity-gap",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: #9126, #9132 and #9119 passed submit-gate and were promoted, then went red on their PRs' required guarded-paths (unsigned head) and claim-gate (two agents) -- both knowable at submit time"
+      ],
+      "gap": "the submit door graded fast-gate only, a subset of what the pull request requires",
+      "compensating_action": "submit-gate's parity job runs bin/idp-ci-guarded-paths and bin/claim-gate on the submitted commit; promote and tell-the-owner need it",
+      "falsifier": "tests/test_submit_gate_door.py::test_only_a_green_commit_reaches_a_lane",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "agent-checkout-without-hooks",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: claude-forge worktrees had no core.hooksPath, so .githooks/commit-msg never stamped X-Idp-Signed and every head was refused as unsigned by the required guarded-paths check"
+      ],
+      "gap": "a checkout made by git worktree add (or a clone) carries no hooks until bin/idp-install-hooks runs, and nothing at the door noticed",
+      "compensating_action": "submit-gate parity runs guarded-paths at submit time; the affected heads were re-stamped by a hooked commit without rewriting history",
+      "falsifier": "bin/idp-ci-guarded-paths on an unstamped head prints 'HEAD is unsigned' and exits 1",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "gate-judges-the-wrong-commit",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: control-primitive-freeze read the message of GitHub's PR test-merge commit, which can never carry the seal, so a sealed protected change was refused exactly like an unsealed one"
+      ],
+      "gap": "the check graded a commit nobody authored",
+      "compensating_action": "the freeze grades pull_request.head.sha (as guarded-paths.yml already does); the protected list and seal rule are unchanged",
+      "falsifier": "a PR whose head carries the seal passes control-primitive-freeze",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "duplicate-work-across-claims",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: claim-gate checked only the issue a change names, so two agents on two issues could change the same files and both pass; a Rust workspace fix was built twice (#9123 and a duplicate lane) an hour apart. Measured today across 19 open agent PRs: one cross-agent overlap (#9092 / #9120, platform/estate-live-state/src)"
+      ],
+      "gap": "'no other live agent holds these files' was printed without ever looking at other agents' work",
+      "compensating_action": "claim-gate compares the change's files with every other open PR's files; overlap with another agent's PR is refused unless it is a dependency either way; the shared registry files never count",
+      "falsifier": "tests/test_claim_gate_takeover_fence.py::test_another_agents_open_pr_on_the_same_files_is_refused",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "promoted-lane-with-no-landing-path",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: #9012 retired Greenlane, which opened the PR for every promoted lane; nothing replaced it, so lanes promoted by submit-gate (#9130, #9136, #9137, #9140 today) had no PR and could not land, while agents are forbidden to open PRs"
+      ],
+      "gap": "the landing path lost the step that turns a promoted lane into a pull request",
+      "compensating_action": "submit-gate's promote job opens the lane's PR with the App token, once; later promotions move its head",
+      "falsifier": "tests/test_submit_gate_door.py::test_the_door_opens_the_lanes_pull_request_once",
+      "owner": "claude-forge"
     }
   ]
 }
