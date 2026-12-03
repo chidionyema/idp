@@ -220,17 +220,21 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 
 <section class="auth-overlay hidden" id="authGate" aria-label="Founder authentication">
   <div class="auth-card glass">
-    <h2 class="sheet-title">Authenticate to Estate Live State</h2>
-    <div class="sheet-sub">Fail-closed Cloudflare Edge Durable Object. Sign in with Face ID / Touch ID Passkey or read token (exchanges for an HttpOnly SameSite=Strict cookie; never stored in localStorage or URLs).</div>
+    <div class="brand-cluster"><span class="brand-orb"></span><span class="brand-name">Meridian</span><span class="brand-era">FOUNDER</span></div>
+    <h2 class="sheet-title" id="authHeadline">Welcome back</h2>
+    <div class="sheet-sub" id="authSub">Verify with Face ID to enter Meridian. One passkey unlocks all meridianlabs.cloud surfaces for 30 days.</div>
     <div class="controls-row" id="passkeyRow">
-      <button class="dock-btn primary" id="faceIdBtn" type="button">Sign in with Face ID</button>
-      <a class="dock-btn" id="passkeyLoginLink" href="/login">Passkey / Enroll</a>
+      <button class="dock-btn primary in-grow" id="faceIdBtn" type="button">Continue with Face ID</button>
+      <a class="dock-btn" id="passkeyLoginLink" href="/login">Device setup</a>
     </div>
-    <form id="authForm" class="controls-row">
-      <input class="field in-grow" id="tokenInput" type="password" autocomplete="off" required aria-label="LIVE_STATE_READ_TOKEN" placeholder="Or paste LIVE_STATE_READ_TOKEN&#x2026;">
-      <button class="dock-btn" type="submit">Token Sign In</button>
-    </form>
-    <div class="sheet-sub mono tx-red" id="authErr"></div>
+    <details id="authRecovery">
+      <summary class="sheet-sub">Recovery key</summary>
+      <form id="authForm" class="controls-row">
+        <input class="field in-grow" id="tokenInput" type="password" autocomplete="off" required aria-label="Recovery key" placeholder="Emergency recovery key&#x2026;">
+        <button class="dock-btn" type="submit">Sign In</button>
+      </form>
+    </details>
+    <div class="sheet-sub tx-red" id="authErr"></div>
   </div>
 </section>
 
