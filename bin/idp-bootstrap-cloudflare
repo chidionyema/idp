@@ -180,6 +180,20 @@ fi
 verify "$ROOT" || fail verify "the root token does not verify at $API/user/tokens/verify"
 say ok root "root token verifies (User API Tokens: Edit)"
 
+# 3b. Finite-resource conservation (#9114): sweep expired/abandoned ephemeral tokens and confirm
+# quota headroom (0 <= R(t) <= R_max - R_reserve) before minting any new child credentials.
+# Never skipped silently: a bootstrap that cannot reconcile cannot know it has headroom (R1).
+command -v node >/dev/null 2>&1 || fail quota "node is not installed: token quota reconciliation cannot run"
+[ -f "$IDP/bin/idp-cf-token-lease.mjs" ] || fail quota "bin/idp-cf-token-lease.mjs is missing"
+if true; then
+  reconcile_out=$(CLOUDFLARE_ROOT_TOKEN="$ROOT" CLOUDFLARE_API_URL="$API" \
+    node "$IDP/bin/idp-cf-token-lease.mjs" reconcile --role recovery) \
+    || fail quota "Cloudflare token quota reconciliation or recovery-reserve check failed"
+  reclaimed_n=$(jq -r '.reclaimed_count // 0' <<<"$reconcile_out")
+  after_n=$(jq -r '.count_after // -1' <<<"$reconcile_out")
+  say ok quota "reconciled $reclaimed_n expired/abandoned token(s); active count=$after_n"
+fi
+
 # 4. API-minted children. Permission group ids are looked up by name, never typed (LAW 46).
 groups=$(cf "$ROOT" GET /user/tokens/permission_groups)
 gid() { jq -r --arg n "$1" --arg s "$2" '.result[] | select(.name==$n and (.scopes|index($s))) | .id' <<<"$groups" | head -1; }

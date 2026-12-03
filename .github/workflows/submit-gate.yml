@@ -94,8 +94,37 @@ jobs:
               | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
+  # Parity with the pull request (idp#9048). The door promoted on fast-gate alone, but the PR the
+  # lane feeds also requires guarded-paths and claim-gate, so a lane could be green here and red
+  # there for reasons known at submit time: an unsigned head (a checkout without the estate
+  # hooks), or a range naming two agents with no HANDOVER fence. Measured 2026-12-03 on #9126,
+  # #9132 and #9119: all promoted, all red on guarded-paths. The same two scripts, the same base,
+  # judged here before anything is promoted.
+  parity:
+    needs: breaker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: read, issues: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: guarded-paths and claim-gate, as the pull request will judge them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          git fetch -q origin main
+          base=$(git merge-base origin/main "$SHA") || { echo "BLIND   parity  no merge base with main"; exit 1; }
+          rc=0
+          bin/idp-ci-guarded-paths "$base" || rc=1
+          CLAIM_GATE_NO_RENEW=1 bin/claim-gate "$base" "$SHA" || rc=1
+          exit "$rc"
+
   promote:
-    needs: gate
+    needs: [gate, parity]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -119,6 +148,7 @@ jobs:
           app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
           private-key: ${{ steps.pem.outputs.key }}
           permission-contents: write
+          permission-pull-requests: write
       - name: Promote the checked commit to its lane
         env:
           TOKEN: ${{ steps.app.outputs.token }}
@@ -133,9 +163,33 @@ jobs:
           git fetch -q --depth=1 origin "$SHA"
           git -c "http.extraHeader=Authorization: Basic $auth" push -q origin "+$SHA:refs/heads/lane/$name"
           echo "promoted $SHA -> lane/$name after fast-gate passed on this exact commit" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The machine opens the pull request (founder decision 2026-11-30: only the machine opens PRs;
+      # no agent credential may). Greenlane did this until #9012 retired it, and nothing replaced
+      # it: lanes were promoted and then sat with no PR, so nothing could land them (idp#9048).
+      # One PR per lane, opened once; a later promotion only moves its head.
+      - name: Open the lane's pull request if it has none
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          name="${REF#submit/}"
+          owner="${GITHUB_REPOSITORY%%/*}"
+          open=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${owner}:lane/${name}" --jq 'length')
+          if [ "$open" != 0 ]; then
+            echo "lane/$name already has an open pull request; its head moved to $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git fetch -q --depth=1 origin "$SHA"
+          title=$(git log -1 --format=%s "$SHA")
+          trailers=$(git log -1 --format=%B "$SHA" | grep -E '^(Claim|Agent): ' || true)
+          body=$(printf 'Opened by submit-gate after fast-gate and parity passed on %s.\n\n%s\n' "$SHA" "$trailers")
+          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="lane/$name" -f base=main -f body="$body" --jq .number)
+          echo "opened #$num for lane/$name" | tee -a "$GITHUB_STEP_SUMMARY"
 
   tell-the-owner:
-    needs: gate
+    needs: [gate, parity]
     if: failure()
     runs-on: ubuntu-24.04
     timeout-minutes: 3

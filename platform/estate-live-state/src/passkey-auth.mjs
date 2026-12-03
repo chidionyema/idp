@@ -1,10 +1,16 @@
-// Native WebAuthn (Face ID / Touch ID Passkey) cryptographic verification for Cloudflare Edge.
+// Native WebAuthn (Face ID / Touch ID Passkey) cryptographic verification and shared-domain
+// VIP session helpers for Cloudflare Edge (*.meridianlabs.cloud).
 // Pure WebCrypto (zero Node-only imports): runs identically on Cloudflare Workers and Node 20+.
 // Matches the estate's canonical ES256 (P-256) passkey protocol from platform/founder-passkey/worker.js
 // and bin/idp-passkey-verify.mjs.
 
 const B64U_RE = /^[A-Za-z0-9_-]+$/;
+const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes, single-use
+export const INVITE_TTL_MS = 10 * 60 * 1000; // 10 minutes, single-use 1-tap enrollment link
+export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days (founder 2026-10-05 ruling: 720h)
+export const SHARED_FOUNDER_DOMAIN = "meridianlabs.cloud";
 export const MAX_PASSKEYS = 10;
 
 export function b64uEncode(input) {
@@ -41,6 +47,73 @@ export function mintChallenge() {
 }
 
 /**
+ * Resolve the canonical WebAuthn RP ID for a request hostname.
+ * Every founder surface under *.meridianlabs.cloud shares rpId="meridianlabs.cloud" so one
+ * iCloud Keychain Face ID passkey unlocks every surface without per-subdomain re-enrollment.
+ */
+export function resolveSharedRpId(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
+  if (host === SHARED_FOUNDER_DOMAIN || host.endsWith(`.${SHARED_FOUNDER_DOMAIN}`)) {
+    return SHARED_FOUNDER_DOMAIN;
+  }
+  return host;
+}
+
+/**
+ * Verify that a WebAuthn origin is a valid HTTPS (or loopback for local test) origin
+ * governed by expectedRpId, rejecting lookalike suffixes such as evil-meridianlabs.cloud.
+ */
+export function isOriginAllowedForRpId(origin, expectedRpId) {
+  if (typeof origin !== "string" || typeof expectedRpId !== "string" || !expectedRpId) return false;
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== origin) return false;
+  const host = parsed.hostname.toLowerCase();
+  const rp = expectedRpId.toLowerCase();
+  const isLoopback = host === "localhost" || host === "127.0.0.1";
+  if (parsed.protocol !== "https:" && !(isLoopback && parsed.protocol === "http:")) return false;
+  if (host === rp) return true;
+  if (!host.endsWith(`.${rp}`)) return false;
+  const prefix = host.slice(0, host.length - rp.length - 1);
+  if (!prefix) return false;
+  return prefix.split(".").every((label) => LABEL_RE.test(label));
+}
+
+/**
+ * Build the Set-Cookie header(s) for the unified founder session cookie.
+ * On *.meridianlabs.cloud, issues a 30-day HttpOnly Secure SameSite=Lax cookie scoped to
+ * Domain=.meridianlabs.cloud so navigating from Telegram or between founder surfaces stays
+ * signed in seamlessly without re-prompting.
+ */
+export function buildSessionCookieHeader({ cookieName = "aei_session", value, url, maxAge = SESSION_TTL_SECONDS }) {
+  const parsed = url instanceof URL ? url : new URL(String(url));
+  const host = parsed.hostname.toLowerCase();
+  const secure = parsed.protocol === "https:" ? "; Secure" : "";
+  const isShared = host === SHARED_FOUNDER_DOMAIN || host.endsWith(`.${SHARED_FOUNDER_DOMAIN}`);
+  const domain = isShared ? `; Domain=.${SHARED_FOUNDER_DOMAIN}` : "";
+  return `${cookieName}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${domain}${secure}`;
+}
+
+/**
+ * Build Set-Cookie headers that clear both shared-domain and legacy host-only cookies on sign-out.
+ */
+export function buildLogoutCookieHeaders({ cookieName = "aei_session", url }) {
+  const parsed = url instanceof URL ? url : new URL(String(url));
+  const host = parsed.hostname.toLowerCase();
+  const secure = parsed.protocol === "https:" ? "; Secure" : "";
+  const isShared = host === SHARED_FOUNDER_DOMAIN || host.endsWith(`.${SHARED_FOUNDER_DOMAIN}`);
+  const headers = [`${cookieName}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`];
+  if (isShared) {
+    headers.push(`${cookieName}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Domain=.${SHARED_FOUNDER_DOMAIN}${secure}`);
+  }
+  return headers;
+}
+
+/**
  * Convert an ASN.1 DER ECDSA signature (as returned by WebAuthn authenticators) into the
  * 64-byte raw IEEE P1363 (r || s) format required by WebCrypto ECDSA P-256 verification.
  * Strictly rejects trailing bytes, invalid tags, negative integers, or oversized components.
@@ -63,7 +136,7 @@ export function derToP1363(der) {
     let len = der[pos++];
     if (len === 0 || pos + len > der.length) throw new Error("invalid DER INTEGER length");
     if (der[pos] & 0x80) throw new Error("negative DER INTEGER");
-    let slice = der.subarray(pos, pos + len);
+    let slice = der[pos] === 0x00 && len > 1 ? der.subarray(pos, pos + len) : der.subarray(pos, pos + len);
     pos += len;
     if (slice.length > 1 && slice[0] === 0x00) {
       if ((slice[1] & 0x80) === 0) throw new Error("non-minimal DER INTEGER padding");
@@ -111,6 +184,9 @@ export async function verifyPasskeyAssertion({
   try {
     if (!credential || typeof credential !== "object") return { ok: false, error: "credential not enrolled" };
     if (!assertion || typeof assertion !== "object") return { ok: false, error: "missing assertion" };
+    if (!isOriginAllowedForRpId(expectedOrigin, expectedRpId)) {
+      return { ok: false, error: "origin not permitted for RP ID" };
+    }
 
     const expectedCredId = b64uDecode(credential.credentialId, 512);
     const givenCredId = b64uDecode(assertion.credentialId, 512);

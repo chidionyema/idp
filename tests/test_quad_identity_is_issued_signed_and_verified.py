@@ -177,7 +177,7 @@ def test_the_estate_issues_and_the_door_checks_without_refusing_yet():
     script = "\n".join(s.get("run", "") for s in ident["steps"])
     assert "bin/quad verify" in script
     assert "exit 1" not in script, "phase 1 reports; phase 2 refuses"
-    assert door["jobs"]["promote"]["needs"] == "gate", (
+    assert "identity" not in door["jobs"]["promote"]["needs"], (
         "identity does not gate promotion yet"
     )
 
