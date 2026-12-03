@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,11 +119,23 @@ def _loader_problems(test_file: Path) -> list[str]:
 
 @functools.lru_cache(maxsize=1)
 def _orphans() -> dict:
+    """Every tracked Python file, not only tests (idp#9153): production loaders orphaned the same
+    way -- platform/intent/observer.py (signals.py), platform/executor/fleetview_register.py
+    (mutations.py, from platform/ as root) and bin/redteam_promoter/promoter.py (bin/bin/...)
+    each failed to load the module it exists to call. About 4 s for ~1,700 files."""
+    tracked = subprocess.run(  # noqa: S603
+        ["git", "ls-files", "*.py"],  # noqa: S607
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout.split()
     found = {}
-    for test_file in sorted(TESTS.rglob("*.py")):
-        problems = _loader_problems(test_file)
+    for rel in sorted(tracked):
+        problems = _loader_problems(ROOT / rel)
         if problems:
-            found[str(test_file.relative_to(ROOT))] = problems
+            found[rel] = problems
     return found
 
 

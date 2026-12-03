@@ -26,7 +26,14 @@ MANIFEST = (
     "--- a/wm_deploy.yaml\n+++ b/wm_deploy.yaml\n@@ -0,0 +1,2 @@\n"
     "+apiVersion: apps/v1\n+kind: Deployment\n"
 )
-CODE = "--- a/wm_tool.py\n+++ b/wm_tool.py\n@@ -0,0 +1,1 @@\n+VALUE = 1\n"
+CODE = (
+    "--- a/wm_tool.py\n+++ b/wm_tool.py\n@@ -0,0 +1,2 @@\n"
+    "+def add(a, b):\n"
+    "+    return a + b\n"
+)
+# The gauntlet's execution stage runs the supplied tests over the code; a ledger without one has
+# nothing to prove and fails there (measured on PR #9166's lane-tests).
+TESTS = "def test_add():\n    from wm_tool import add\n    assert add(1, 2) == 3\n"
 
 
 def _module():
@@ -171,7 +178,7 @@ def _verify(d: _Door) -> tuple[str, dict]:
             "code_patch": CODE,
             "manifest_patch": MANIFEST,
             "sql_migration": "",
-            "tests": "",
+            "tests": TESTS,
             "claim": "world model",
             "envelope": _envelope(),
         }
@@ -211,7 +218,7 @@ def test_a_safe_mutation_verifies_and_admits_only_against_its_graded_state(
         assert verdict.get("violation_code") is None, verdict
         assert "z3" in verdict.get("stderr", ""), verdict
         return
-    assert verdict.get("ok") is True, verdict
+    assert verdict.get("ok") is True, (verdict.get("stderr"), verdict.get("stages"))
     sealed = d.request({"verb": "seal_mutation", "ledger_id": ledger})
     assert sealed.get("ok") is True, sealed
     moved = d.request(
