@@ -25,8 +25,6 @@ IGNORED = re.compile(r"(^tests/(fixtures|browser)/|node_modules|/fixtures/)")
 
 KNOWN_UNBOUND = frozenset(
     {
-        "bin/tests/test_cloudflare_bootstrap_preflight.py",
-        "bin/tests/test_cloudflare_r2_bootstrap.py",
         "experiments/model-evolution/evaluator.test.mjs",
         "forge/tests/test_collect_ci_runs.py",
         "forge/tests/test_export_gguf.py",

@@ -25,7 +25,9 @@ NODE_SUITES = {
 }
 # forge/tests is bound by the Forge export lane (#8410), which also repairs the two guards that
 # rotted on main while nothing ran them (FakeModel writes no tokenizer.json).
-PY_SUITES: dict[str, int] = {}
+# bin/tests: the Cloudflare bootstrap falsifiers. No job ran them; 5 of 14 cases were red on main
+# against the I-8455 scoped-R2 contract (idp#9137) until this lane bound them.
+PY_SUITES: dict[str, int] = {"bin/tests": 9}
 
 
 @pytest.mark.parametrize("pkg,minimum", sorted(NODE_SUITES.items()))
