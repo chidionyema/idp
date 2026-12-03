@@ -53,6 +53,9 @@ a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .tx-good{color:var(--good-ink)} .tx-need{color:var(--need-ink)} .tx-red{color:var(--red-ink)} .tx-stale{color:var(--stale-ink)} .tx-blind{color:var(--blind-ink)} .tx-muted{color:var(--txm)} .tx-ac{color:var(--ac)}
 .hidden{display:none !important}
+button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.dock-btn:hover{text-decoration:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none !important;animation:none !important}}
 #appWorkspace{width:100vw;height:100vh;pointer-events:none}
 
 #universe{position:fixed;inset:0;width:100vw;height:100vh;display:block;cursor:grab;background:
@@ -76,14 +79,18 @@ a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 }
 .hud-top > *{pointer-events:auto}
 .brand-cluster{display:flex;align-items:center;gap:10px;justify-self:start;min-width:0}
-.brand-orb{width:10px;height:10px;border-radius:var(--r-pill);background:var(--good-ink);box-shadow:0 0 14px var(--good-ink);flex-shrink:0}
+.brand-mark{position:relative;display:inline-grid;place-items:center;width:30px;height:30px;flex-shrink:0;color:var(--tx)}
+.brand-glyph{position:absolute;inset:0;width:100%;height:100%}
+.brand-orb{position:relative;width:9px;height:9px;border-radius:var(--r-pill);background:var(--good-ink);box-shadow:0 0 0 3px var(--canvas),0 0 14px var(--good-ink);flex-shrink:0;transition:background 240ms var(--ease),box-shadow 240ms var(--ease)}
 .brand-orb.paused{background:var(--red-ink);box-shadow:0 0 14px var(--red-ink)}
 .brand-orb.warn{background:var(--need-ink);box-shadow:0 0 14px var(--need-ink)}
-.brand-name{margin:0;font-size:var(--md);font-weight:700;letter-spacing:0.12em;text-transform:uppercase;white-space:nowrap}
+.brand-name{margin:0;font-size:var(--lg);font-weight:700;letter-spacing:-0.01em;white-space:nowrap}
 .brand-era{font-family:var(--mono);font-size:var(--xs);color:var(--ac);padding:2px 8px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--ac) 14%,transparent);border:1px solid color-mix(in srgb,var(--ac) 30%,transparent);white-space:nowrap}
 .status-whisper{font-family:var(--mono);font-size:var(--xs);color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-.lens-bar{display:flex;align-items:center;gap:3px;padding:4px;border-radius:var(--r-pill);justify-self:center;overflow-x:auto;max-width:100%}
+.lens-bar{display:flex;align-items:center;gap:3px;padding:4px;border-radius:var(--r-pill);justify-self:center;overflow-x:auto;max-width:100%;min-width:0;scrollbar-width:none;scroll-snap-type:x proximity;overscroll-behavior-x:contain}
+.lens-bar::-webkit-scrollbar,.hud-right::-webkit-scrollbar{display:none}
+.lens-btn{scroll-snap-align:center;flex-shrink:0}
 .lens-btn{
   border:none;background:transparent;color:var(--tx2);font-family:var(--sans);font-size:var(--xs);font-weight:500;
   padding:0 11px;min-height:var(--tap-min);border-radius:var(--r-pill);cursor:pointer;white-space:nowrap;
@@ -136,7 +143,8 @@ a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 .dock-btn{
   border:1px solid color-mix(in srgb,var(--tx) 12%,var(--bd));
   background:color-mix(in srgb,var(--s2) 72%,transparent);
-  color:var(--tx2);font-family:var(--mono);font-size:var(--xs);
+  color:var(--tx2);font-family:var(--sans);font-size:var(--xs);font-weight:600;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;
   padding:0 13px;min-height:var(--tap-min);border-radius:var(--r-pill);cursor:pointer;white-space:nowrap;
   transition:color 160ms var(--ease),border-color 160ms var(--ease);
 }
@@ -155,7 +163,7 @@ a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 .cam-btn.danger{color:var(--red-ink)}
 
 .auth-overlay{position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:color-mix(in srgb,var(--canvas) 78%,transparent);backdrop-filter:blur(12px);padding:20px}
-.auth-card{width:min(520px,96vw);border-radius:var(--r-lg);padding:var(--sp6);display:flex;flex-direction:column;gap:var(--sp4)}
+.auth-card{width:min(520px,100%);border-radius:var(--r-lg);padding:var(--sp6);display:flex;flex-direction:column;gap:var(--sp4)}
 .field{background:var(--canvas);color:var(--tx);border:1px solid var(--bd2);border-radius:var(--r-md);padding:0 var(--sp3);font-family:var(--mono);font-size:var(--xs);min-height:var(--tap-min);width:100%}
 .field:focus{outline:2px solid var(--ac);outline-offset:1px}
 .in-sm{width:140px} .in-md{width:220px} .in-lg{width:270px} .in-auto{width:auto} .in-grow{flex:1;min-width:180px}
@@ -205,7 +213,19 @@ tr.clickable{cursor:pointer} tr.clickable:hover td{background:color-mix(in srgb,
 .trunc{max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in srgb,var(--canvas) 84%,transparent);border:1px solid var(--bd);font-family:var(--mono);font-size:var(--xs);color:var(--tx2);overflow:auto;white-space:pre-wrap;word-break:break-word}
 
+@media (min-width:1081px){
+  .voice-stage{width:min(680px,calc(100vw - 600px))}
+}
+@media (min-width:1081px) and (max-width:1440px){
+  .hud-top{flex-wrap:wrap;row-gap:10px}
+  .lens-bar{order:3;margin:0 auto}
+  .kpi-halo{top:136px}
+  .cam-dock{bottom:auto;top:136px}
+}
 @media (max-width:1080px){
+  .hud-right{flex:1 1 100%;order:2;overflow-x:auto;scrollbar-width:none;justify-content:flex-start}
+  .hud-right > *{flex-shrink:0}
+  .status-whisper{display:none}
   .kpi-halo,.ticker-wrap,.cam-dock{display:none}
   .hud-top{flex-wrap:wrap;gap:8px;top:10px;left:10px;right:10px}
   .lens-bar{width:100%;order:3}
@@ -220,7 +240,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 
 <section class="auth-overlay hidden" id="authGate" aria-label="Founder authentication">
   <div class="auth-card glass">
-    <div class="brand-cluster"><span class="brand-orb"></span><span class="brand-name">Meridian</span><span class="brand-era">FOUNDER</span></div>
+    <div class="brand-cluster"><span class="brand-mark"><svg class="brand-glyph" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12.5" fill="none" stroke="currentColor" stroke-width="2.2"/><ellipse cx="16" cy="16" rx="5.2" ry="12.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.55"/><path d="M16 1.5v29" stroke="var(--ac)" stroke-width="2.6" stroke-linecap="round"/></svg><span class="brand-orb"></span></span><span class="brand-name">Meridian</span><span class="brand-era">FOUNDER</span></div>
     <h2 class="sheet-title" id="authHeadline">Welcome back</h2>
     <div class="sheet-sub" id="authSub">Verify with Face ID to enter Meridian. One passkey unlocks all meridianlabs.cloud surfaces for 30 days.</div>
     <div class="controls-row" id="passkeyRow">
@@ -241,7 +261,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 <div id="appWorkspace" class="hidden">
   <header class="hud-top">
     <div class="brand-cluster">
-      <span class="brand-orb paused" id="liveDot"></span>
+      <span class="brand-mark"><svg class="brand-glyph" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12.5" fill="none" stroke="currentColor" stroke-width="2.2"/><ellipse cx="16" cy="16" rx="5.2" ry="12.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.55"/><path d="M16 1.5v29" stroke="var(--ac)" stroke-width="2.6" stroke-linecap="round"/></svg><span class="brand-orb paused" id="liveDot"></span></span>
       <h1 class="brand-name">Meridian</h1>
       <span class="brand-era">AEI&#x00B7;2400</span>
       <span class="status-whisper" id="parityPill">Parity: unverified</span>
