@@ -953,7 +953,7 @@
       "unit": "count",
       "better": "lower",
       "owner": "claude-forge",
-      "description": "1 when the required guarded-paths checker admits an unsigned change to a guarded path, 0 when it refuses. 1 on main from #9014 (2026-12-02) to idp#9136."
+      "description": "1 when the required guarded-paths checker admits an unsigned change to a guarded path, 0 when it refuses. 1 on main from #3702 (2026-09-17) to idp#9136."
     }
   ]
 }
