@@ -58,6 +58,9 @@ def worker(database, lease, target, mode):
                 flush=True,
             )
             return 0
+        if mode == "intended":
+            print("INTENDED_NOT_DISPATCHED", flush=True)
+            sys.stdin.readline()
         store.assert_fence("e004", lease["attempt_id"], lease["lease_epoch"])
         with Path(target).open("ab") as output:
             output.write(PAYLOAD)
@@ -74,7 +77,7 @@ def worker(database, lease, target, mode):
         store.close()
 
 
-def setup(tmp_path, *, seconds=300):
+def setup(tmp_path, *, seconds=300, client_accept=False):
     signer = Ed25519PrivateKey.generate()
     database = tmp_path / "custody.sqlite"
     store = MissionStore(
@@ -83,22 +86,40 @@ def setup(tmp_path, *, seconds=300):
             "isolated-observer": signer.public_key().public_bytes_raw()
         },
     )
-    store.accept_mission(
-        {
-            "mission_id": "e004",
-            "instruction_id": "idp-8415-e004-component",
-            "mandate_id": "pytest-isolated-component",
-            "goal": GOAL,
-            "acceptance_contract_digest": digest_of(
-                {"target": "pytest-owned-file", "bytes": PAYLOAD.decode()}
-            ),
-            "risk_class": "I",
-            "retry_budget": 4,
-        },
-        extra_initial={
-            "source_revision": os.environ.get("GITHUB_SHA", "UNVERIFIED_LOCAL_SOURCE")
-        },
-    )
+    record = {
+        "mission_id": "e004",
+        "instruction_id": "idp-8415-e004-component",
+        "mandate_id": "pytest-isolated-component",
+        "goal": GOAL,
+        "acceptance_contract_digest": digest_of(
+            {"target": "pytest-owned-file", "bytes": PAYLOAD.decode()}
+        ),
+        "risk_class": "I",
+        "retry_budget": 4,
+    }
+    checkpoint = {
+        "source_revision": os.environ.get("GITHUB_SHA", "UNVERIFIED_LOCAL_SOURCE")
+    }
+    if client_accept:
+        captured = tmp_path / "client-state"
+        captured.write_text(json.dumps({"record": record, "checkpoint": checkpoint}))
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__)),
+                "--component-client",
+                str(database),
+                str(captured),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.strip() == "CLIENT_COMMITTED"
+    else:
+        store.accept_mission(record, extra_initial=checkpoint)
     store.transition(
         "e004", "READY", "fixture-controller", "isolated component fixture"
     )
@@ -265,9 +286,10 @@ def test_provider_process_loss_requires_a_successor_lease(tmp_path):
 
 
 def test_removing_client_state_does_not_remove_runner_custody(tmp_path):
-    store, lease, _, target = setup(tmp_path)
+    store, lease, _, target = setup(tmp_path, client_accept=True)
     client = tmp_path / "client-state"
-    client.write_text("presentation client only")
+    assert json.loads(client.read_text())["record"]["goal"] == GOAL
+    assert store.get_mission("e004")["goal"] == GOAL
     client.unlink()
     try:
         assert finish(store, lease, target) == "DISPATCHED"
@@ -363,6 +385,37 @@ def test_retiring_worker_entry_preserves_portable_intent(tmp_path):
         replacement.close()
 
 
+def test_kill_between_intent_persistence_and_effect_keeps_uncertainty(tmp_path):
+    store, lease, _, target = setup(tmp_path)
+    try:
+        child = launch(store, lease, target, "intended")
+        marker(child, "INTENDED_NOT_DISPATCHED")
+        assert len(store.pending_effects("e004")) == 1 and not target.exists()
+        kill_and_reassign(store, lease, child)
+        assert len(store.pending_effects("e004")) == 1 and not target.exists()
+        assert store.get_mission("e004")["state"] == "RECOVERY_PENDING"
+        assert store.restore_latest_checkpoint("e004")["goal_digest"] == digest_of(GOAL)
+    finally:
+        store.close()
+
+
+def test_suspended_worker_rechecks_fence_before_touching_target(tmp_path):
+    store, lease, _, target = setup(tmp_path)
+    child = launch(store, lease, target, "intended")
+    try:
+        marker(child, "INTENDED_NOT_DISPATCHED")
+        store.begin_recovery("e004", "PROVIDER_REVOKED", "fixture-provider-revocation")
+        stdout, stderr = child.communicate(input="resume\n", timeout=10)
+        assert child.returncode == 23, (stdout, stderr)
+        assert "STALE_AUTHORITY_REFUSED" in stdout and not target.exists()
+        assert len(store.pending_effects("e004")) == 1
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.communicate(timeout=10)
+        store.close()
+
+
 if (
     __name__ == "__main__"
     and len(sys.argv) == 6
@@ -371,3 +424,19 @@ if (
     raise SystemExit(
         worker(sys.argv[2], json.loads(sys.argv[3]), Path(sys.argv[4]), sys.argv[5])
     )
+
+
+if (
+    __name__ == "__main__"
+    and len(sys.argv) == 4
+    and sys.argv[1] == "--component-client"
+):
+    captured = json.loads(Path(sys.argv[3]).read_text())
+    client_store = MissionStore(sys.argv[2])
+    try:
+        client_store.accept_mission(
+            captured["record"], extra_initial=captured["checkpoint"]
+        )
+        print("CLIENT_COMMITTED", flush=True)
+    finally:
+        client_store.close()

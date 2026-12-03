@@ -115,33 +115,11 @@ def test_the_intent_writes_the_events_file_the_page_reads():
     assert "--never-pay" in step["cmd"]
 
 
-def test_start_after_admission_runs_the_intent_detached_with_the_goal_and_task_id(
-    laptop, monkeypatch
-):
-    # Isolate argv/detachment here; actual admission and refusal are tested in test_command2300_invocation.py.
-    monkeypatch.setattr(
-        vi,
-        "require_effect_admission",
-        lambda *a, **k: {
-            "decision_id": "fixture-decision",
-            "session_id": "fixture-session",
-            "effect_id": "fixture-effect",
-        },
-    )
-    out = ct.start(
-        "check bytesync.io on namecheap", url="https://www.namecheap.com/", by="founder"
-    )
-    assert out["state"] == "running" and out["by"] == "founder"
-    argv = laptop.argv()
-    assert argv[0] == "concierge-task"
-    assert argv[1] == "goal=check bytesync.io on namecheap"
-    assert argv[2] == f"task_id={out['task_id']}"
-    assert argv[3] == "url=https://www.namecheap.com/"
-    assert (
-        (laptop.dir / f"{out['task_id']}.log")
-        .read_text()
-        .startswith("started by founder")
-    )
+def test_withdrawn_start_refuses_before_a_process_or_log_exists(laptop):
+    with pytest.raises(ct.TaskRefused, match="CONSUMER_UNVERIFIED") as refused:
+        ct.start("bounded isolated browser task", by="founder")
+    assert refused.value.status == 403
+    assert not laptop.dir.exists()
 
 
 def test_an_empty_or_oversized_goal_is_refused_before_anything_runs(laptop):

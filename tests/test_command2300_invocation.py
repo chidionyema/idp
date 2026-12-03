@@ -155,7 +155,7 @@ def test_programmatic_mutation_cannot_borrow_service_authority(monkeypatch, tmp_
     (intents / "flux-reconcile.yaml").write_text("name: flux-reconcile\nsteps: []\n")
     monkeypatch.setattr(vi, "executor", lambda: "/trusted/estate-execute")
     monkeypatch.setenv("BEAST_DECISION_ID", "ambient-service-lease")
-    with patch.object(vi.subprocess, "run") as run:
+    with patch("subprocess.run") as run:
         answer = vi.execute_programmatic("flux-reconcile", directory=intents)
         assert answer["ok"] is False
         assert answer["exit_code"] == 403
@@ -166,7 +166,7 @@ def test_programmatic_mutation_cannot_borrow_service_authority(monkeypatch, tmp_
 def test_direct_voice_executor_also_requires_bound_authority(monkeypatch, tmp_path):
     (tmp_path / "flux-reconcile.yaml").write_text("name: flux-reconcile\nsteps: []\n")
     monkeypatch.setattr(vi, "executor", lambda: "/trusted/estate-execute")
-    with patch.object(vi.subprocess, "run") as run:
+    with patch("subprocess.run") as run:
         status, text, code, _ = vi.execute("flux-reconcile", directory=tmp_path)
         assert status == "error" and code == 403
         assert "AUTHORITY" in text
@@ -190,158 +190,61 @@ def test_concierge_refuses_before_any_process_or_log_creation(monkeypatch, tmp_p
 
     monkeypatch.setattr(concierge_tasks, "executor", lambda: "/trusted/estate-execute")
     monkeypatch.setenv("FLEETVIEW_CONCIERGE_DIR", str(tmp_path / "not-created"))
-    with patch.object(concierge_tasks.subprocess, "Popen") as popen:
+    with patch("subprocess.Popen") as popen:
         with pytest.raises(concierge_tasks.TaskRefused, match="AUTHORITY"):
             concierge_tasks.start("observe isolated test target")
         popen.assert_not_called()
     assert not (tmp_path / "not-created").exists()
 
 
-@pytest.fixture
-def admitted_mission(monkeypatch, tmp_path):
-    """Unit fixture for composition; the native policy is tested separately on its host."""
-    monkeypatch.syspath_prepend(str(ROOT / "platform/estate"))
-    from continuity import MissionStore
-    from governance import executor_permission
-
-    database = tmp_path / "existing-custody.sqlite"
-    store = MissionStore(database)
-    store.accept_mission(
+@pytest.mark.parametrize(
+    "context",
+    [
+        None,
+        {},
         {
-            "mission_id": "mission-8415",
-            "instruction_id": "instruction-8415",
-            "mandate_id": "isolated-unit-fixture",
-            "goal": "bounded fixture objective",
-            "acceptance_contract_digest": "predicate-fixture",
-            "risk_class": "I",
-        }
-    )
-    store.transition("mission-8415", "READY", "fixture-controller", "dispatch")
-    attempt = store.acquire_lease(
-        "mission-8415",
-        dict.fromkeys(
-            [
-                "agent_adapter",
-                "provider",
-                "model",
-                "execution_host",
-                "failure_domain",
-                "worktree_id",
-                "base_sha",
-            ],
-            "explicit-unit-fixture",
-        ),
-    )
-    store.transition(
-        "mission-8415",
-        "EXECUTING",
-        "fixture-worker",
-        "run fixture",
-        attempt_id=attempt["attempt_id"],
-        lease_epoch=attempt["lease_epoch"],
-    )
-    store.close()
-    monkeypatch.setenv("FLEETVIEW_CUSTODY_DB", str(database))
-    monkeypatch.setattr(
-        executor_permission,
-        "read",
-        lambda session: {
-            "session": session,
-            "granted": True,
-            "claim_verified": True,
-            "locked": False,
-            "laws": 1,
+            "decision_id": "signed-reference",
+            "session_id": "session-fixture",
+            "instruction_id": "instruction-fixture",
+            "mission_id": "mission-fixture",
+            "attempt_id": "attempt-fixture",
+            "lease_epoch": 7,
         },
-    )
-    context = {
-        "decision_id": "decision-fixture",
-        "session_id": "session-fixture",
-        "instruction_id": "instruction-8415",
-        "mission_id": "mission-8415",
-        "attempt_id": attempt["attempt_id"],
-        "lease_epoch": attempt["lease_epoch"],
-    }
-
-    def native(request):
-        assert request["consume_step"] is True
-        assert request["action"]["protected_effect"] is True
-        assert request["action"]["mutating"] is True
-        assert request["action"]["read_only"] is False
-        lease = {
-            "decision_id": context["decision_id"],
-            "session_id": context["session_id"],
-            "fence": 7,
-            "policy_sha256": "a" * 64,
-            "expires_at": int(vi.time.time()) + 300,
-            "allowed_files": [request["action"]["target"]],
-            "delivery_plan": {"goal": "bounded fixture objective"},
-        }
-        return {
-            "ok": True,
-            "admitted": True,
-            "decision_id": context["decision_id"],
-            "fence": 7,
-            "policy_sha256": "a" * 64,
-            "lease": lease,
-        }
-
-    monkeypatch.setattr(vi, "_native_admission", native)
-    return context, database, native
+    ],
+)
+def test_supplied_context_cannot_revive_withdrawn_execution(context):
+    with pytest.raises(vi.EffectAdmissionRefused, match="CONSUMER_UNVERIFIED"):
+        vi.require_effect_admission("agent-job", {"task": "fixture"}, context)
 
 
-def test_common_admission_persists_before_effect_and_refuses_replay(admitted_mission):
-    from continuity import MissionStore
-
-    context, database, _ = admitted_mission
-    permit = vi.require_effect_admission(
-        "isolated-fixture", {"target": "pytest-owned"}, context
-    )
-    store = MissionStore(database)
-    try:
-        pending = store.pending_effects(context["mission_id"])
-        assert len(pending) == 1 and pending[0]["effect_id"] == permit["effect_id"]
-        assert pending[0]["state"] == "INTENDED"
-        with pytest.raises(vi.EffectAdmissionRefused, match="RECONCILIATION_REQUIRED"):
-            vi.require_effect_admission(
-                "isolated-fixture", {"target": "pytest-owned"}, context
-            )
-        assert len(store.pending_effects(context["mission_id"])) == 1
-        assert store.get_mission(context["mission_id"])["state"] == "EXECUTING"
-    finally:
-        store.close()
+def test_real_catalog_collision_cannot_be_hidden_by_arguments(monkeypatch, tmp_path):
+    for stem in ("first", "second"):
+        (tmp_path / f"{stem}.yaml").write_text(
+            "name: repeated\nargs:\n  value: {type: string}\nsteps: []\n"
+        )
+    monkeypatch.setenv("FLEETVIEW_INTENTS_DIR", str(tmp_path))
+    answer = vi.handle("MERIDIAN :: 1 :: repeated", "session-test", {"value": "x"})
+    assert answer["status"] == "error"
+    assert "collision" in answer["text"].lower()
 
 
-def test_wrong_session_never_reaches_native_admission(admitted_mission, monkeypatch):
-    context, _, _ = admitted_mission
-    with patch.object(vi, "_native_admission") as native:
-        with pytest.raises(vi.EffectAdmissionRefused, match="AUTHORITY_SESSION"):
-            vi.require_effect_admission(
-                "fixture", {}, context, session_id="another-session"
-            )
-        native.assert_not_called()
-
-
-def test_unbound_native_allow_does_not_authorise_effect(admitted_mission, monkeypatch):
-    context, _, real_fixture = admitted_mission
-
-    def wrong_target(request):
-        response = real_fixture(request)
-        response["lease"]["allowed_files"] = ["source-file-edit-lease"]
-        return response
-
-    monkeypatch.setattr(vi, "_native_admission", wrong_target)
-    with pytest.raises(vi.EffectAdmissionRefused, match="not bound"):
-        vi.require_effect_admission("fixture", {"different": "arguments"}, context)
-
-
-def test_executor_permission_remains_a_separate_prerequisite(
-    admitted_mission, monkeypatch
+def test_real_unreadable_definition_is_blind_not_an_invented_filename(
+    monkeypatch, tmp_path
 ):
-    from governance import executor_permission
+    (tmp_path / "broken.yaml").write_text("[not: valid: yaml")
+    monkeypatch.setenv("FLEETVIEW_INTENTS_DIR", str(tmp_path))
+    answer = vi.handle("MERIDIAN :: 1 :: broken", "session-test", {"value": "x"})
+    assert answer["status"] == "error" and "CATALOG_BLIND" in answer["text"]
 
-    context, _, _ = admitted_mission
-    monkeypatch.setattr(executor_permission, "read", lambda _: {"granted": False})
-    with patch.object(vi, "_native_admission") as native:
-        with pytest.raises(vi.EffectAdmissionRefused, match="ELIGIBILITY"):
-            vi.require_effect_admission("fixture", {}, context)
-        native.assert_not_called()
+
+def test_proposal_catalog_fingerprint_changes_with_actual_definition(
+    monkeypatch, tmp_path
+):
+    definition = tmp_path / "bounded.yaml"
+    definition.write_text("name: bounded\nsteps: []\n")
+    monkeypatch.setenv("FLEETVIEW_INTENTS_DIR", str(tmp_path))
+    first = vi.handle("MERIDIAN :: 1 :: bounded", "session-test")["proposal"]
+    definition.write_text("name: bounded\nsteps: []\ndescription: revised meaning\n")
+    second = vi.handle("MERIDIAN :: 1 :: bounded", "session-test")["proposal"]
+    assert first["catalog_sha256"] != second["catalog_sha256"]
+    assert first["intent_definition_sha256"] != second["intent_definition_sha256"]

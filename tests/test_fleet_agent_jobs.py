@@ -12,9 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import re
-import socket
 import sys
 import threading
 import time
@@ -185,11 +183,7 @@ class FakeGitHub:
 def gh(tmp_path, monkeypatch):
     # These tests isolate real HTTP transport/status after admission. The real common
     # authority/custody boundary is exercised in test_command2300_invocation.py.
-    monkeypatch.setattr(
-        _member("voice_intents"),
-        "require_effect_admission",
-        lambda *a, **k: {"effect_id": "unit-admitted-effect"},
-    )
+    # Read-only transport fixture; no authority adapter is replaced.
     fake = FakeGitHub()
     tok = tmp_path / "GITHUB_TOKEN"
     tok.write_text(TOKEN + "\n")
@@ -212,203 +206,7 @@ def _no_token_in(obj):
 # ── submitting ────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_task_is_dispatched_to_the_sandbox_on_main_and_comes_back_as_a_job(gh):
-    job, status = aj.submit("fix the typo in README", "pi", by="founder")
-    assert status == 201
-    (post,) = gh.calls("POST", r"/dispatches$")
-    assert post["body"] == {
-        "ref": "main",
-        "inputs": {"harness": "pi", "task": "fix the typo in README"},
-    }
-    assert post["auth"] == f"Bearer {TOKEN}"
-    assert job["run_id"] == gh.runs[-1]["id"]
-    assert job["run_url"] == gh.runs[-1]["html_url"]
-    assert (job["stage"], job["state"], job["by"], job["harness"]) == (
-        "queued",
-        "running",
-        "founder",
-        "pi",
-    )
-    _no_token_in(job)
-
-
-def test_the_task_is_trimmed_and_the_harness_defaults_to_pi(gh):
-    job, _ = aj.submit("   tidy the docs index   \n")
-    (post,) = gh.calls("POST", r"/dispatches$")
-    assert post["body"]["inputs"] == {"harness": "pi", "task": "tidy the docs index"}
-    assert job["task"] == "tidy the docs index"
-
-
-def test_an_api_that_answers_204_still_names_the_run_it_started(gh):
-    gh.dispatch = "204"
-    job, status = aj.submit("add a test for idp-shadow", "claude-code")
-    assert status == 201
-    assert job["run_id"] == gh.runs[-1]["id"]
-
-
-def test_a_run_github_has_not_listed_yet_is_accepted_and_says_so(gh):
-    gh.dispatch = "204-late"
-    job, status = aj.submit("add a test for idp-shadow", "pi")
-    assert status == 202
-    assert job["run_id"] is None
-    assert "not listed the run yet" in job["reason"]
-
-
-@pytest.mark.parametrize("task", ["", "   ", "\n\t", None, 42, ["a"]])
-def test_an_empty_or_non_text_task_is_refused_before_anything_leaves(gh, task):
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit(task, "pi")
-    assert e.value.status == 400
-    assert "empty" in str(e.value)
-    assert gh.requests == []
-
-
-def test_an_oversized_task_is_refused_and_says_the_limit(gh):
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("x" * (aj.MAX_TASK_CHARS + 1), "pi")
-    assert (e.value.status, str(aj.MAX_TASK_CHARS) in str(e.value)) == (400, True)
-    assert gh.requests == []
-
-
-def test_a_task_at_exactly_the_limit_is_sent(gh):
-    _job, status = aj.submit("y" * aj.MAX_TASK_CHARS, "pi")
-    assert status == 201
-
-
-@pytest.mark.parametrize("harness", ["", "claude", "PI", None, "pi; rm -rf /"])
-def test_an_unknown_harness_is_refused(gh, harness):
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("do a thing", harness)
-    assert e.value.status == 400
-    assert gh.requests == []
-
-
-@pytest.mark.parametrize(
-    "task",
-    [
-        "use GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 to push",
-        "the key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH",
-        "set MINIMAX_API_KEY: abc123def456ghi789 in the workflow",
-    ],
-)
-def test_a_task_that_holds_a_secret_is_refused_and_the_secret_is_not_echoed(gh, task):
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit(task, "pi")
-    assert e.value.status == 400
-    assert "published" in str(e.value)
-    for word in re.findall(r"\S{16,}", task):
-        assert word not in str(e.value)
-    assert gh.requests == []
-
-
-def test_a_double_tap_is_one_job(gh):
-    first, s1 = aj.submit("rename the fleet pill", "pi")
-    second, s2 = aj.submit("rename the fleet pill", "pi")
-    assert (s1, s2) == (201, 200)
-    assert second["duplicate"] is True
-    assert second["run_id"] == first["run_id"]
-    assert len(gh.calls("POST", r"/dispatches$")) == 1
-
-
-def test_two_taps_at_the_same_instant_are_still_one_job(gh):
-    out = []
-    barrier = threading.Barrier(2)
-
-    def tap():
-        barrier.wait()
-        out.append(aj.submit("same instant", "pi")[1])
-
-    threads = [threading.Thread(target=tap) for _ in range(2)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert sorted(out) == [200, 201]
-    assert len(gh.calls("POST", r"/dispatches$")) == 1
-
-
-def test_the_same_task_after_the_first_finished_is_a_new_job(gh):
-    gh.add_run(
-        "agent (pi): same again", status="completed", conclusion="success", age=10
-    )
-    _job, status = aj.submit("same again", "pi")
-    assert status == 201
-
-
-def test_the_same_task_on_another_harness_is_a_new_job(gh):
-    aj.submit("compare harnesses", "pi")
-    _job, status = aj.submit("compare harnesses", "claude-code")
-    assert status == 201
-    assert len(gh.calls("POST", r"/dispatches$")) == 2
-
-
-def test_the_same_task_long_after_is_a_new_job_even_if_the_old_run_hangs(gh):
-    gh.add_run(
-        "agent (pi): stuck one", status="in_progress", age=aj.DUPLICATE_WINDOW_S + 60
-    )
-    _job, status = aj.submit("stuck one", "pi")
-    assert status == 201
-
-
-def test_the_spawn_budget_refuses_a_fourth_running_job(gh):
-    for i in range(aj.MAX_ACTIVE):
-        gh.add_run(f"agent (pi): job {i}", status="in_progress", age=600)
-    gh.add_run("agent (pi): old", status="completed", conclusion="success", age=900)
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("one more", "pi")
-    assert e.value.status == 429
-    assert "already running" in str(e.value)
-    assert gh.calls("POST", r"/dispatches$") == []
-
-
-def test_queued_runs_count_against_the_budget_too(gh):
-    for i in range(aj.MAX_ACTIVE):
-        gh.add_run(f"agent (pi): waiting {i}", status="queued", age=600)
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("one more", "pi")
-    assert e.value.status == 429
-
-
 # ── the credential ────────────────────────────────────────────────────────────────────────
-
-
-def test_no_credential_is_a_503_that_says_so_and_nothing_is_sent(gh, monkeypatch):
-    monkeypatch.delenv("FLEETVIEW_GITHUB_TOKEN_FILE")
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("anything", "pi")
-    assert e.value.status == 503
-    assert "no GitHub credential" in str(e.value)
-    assert gh.requests == []
-
-
-def test_an_empty_or_missing_token_file_is_no_credential(gh, tmp_path, monkeypatch):
-    gh.token_file.write_text("  \n")
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("anything", "pi")
-    assert e.value.status == 503
-    monkeypatch.setenv("FLEETVIEW_GITHUB_TOKEN_FILE", str(tmp_path / "absent"))
-    with pytest.raises(aj.JobRefused):
-        aj.submit("anything", "pi")
-    assert gh.requests == []
-
-
-def test_the_laptop_falls_back_to_gh_auth_token(gh, tmp_path, monkeypatch):
-    monkeypatch.delenv("FLEETVIEW_GITHUB_TOKEN_FILE")
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    fake = bindir / "gh"
-    fake.write_text(f'#!/bin/sh\n[ "$1 $2" = "auth token" ] && echo {TOKEN}-gh\n')
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}/bin{os.pathsep}/usr/bin")
-    aj.submit("via gh", "pi")
-    assert {r["auth"] for r in gh.requests} == {f"Bearer {TOKEN}-gh"}
-
-
-def test_a_rotated_token_is_used_on_the_very_next_call(gh):
-    aj.submit("before rotation", "pi")
-    gh.token_file.write_text("fleet-test-credential-0002\n")
-    aj.submit("after rotation", "pi")
-    assert gh.requests[-1]["auth"] == "Bearer fleet-test-credential-0002"
 
 
 # ── GitHub saying no ──────────────────────────────────────────────────────────────────────
@@ -458,34 +256,6 @@ def test_githubs_own_422_reason_is_shown(gh):
 def test_a_github_outage_is_a_502_with_the_status(gh):
     e = _refusal(gh, 503, {"message": "Service Unavailable"})
     assert (e.status, "503" in str(e)) == (502, True)
-
-
-def test_a_github_answer_that_is_not_json_is_still_a_sentence(gh):
-    gh.fail[r"POST .*/dispatches$"] = (500, None, {})
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("x", "pi")
-    assert "500" in str(e.value)
-
-
-def test_no_network_is_named_as_unreachable(gh, monkeypatch):
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()  # nothing listens here now
-    monkeypatch.setenv("FLEETVIEW_GITHUB_API", f"http://127.0.0.1:{port}")
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("x", "pi")
-    assert (e.value.status, "unreachable" in str(e.value)) == (502, True)
-
-
-def test_a_github_that_hangs_times_out_instead_of_hanging_the_page(gh, monkeypatch):
-    monkeypatch.setattr(aj, "HTTP_TIMEOUT_S", 0.3)
-    gh.delay[r"/runs\?"] = 1.5
-    t0 = time.monotonic()
-    with pytest.raises(aj.JobRefused) as e:
-        aj.submit("x", "pi")
-    assert time.monotonic() - t0 < 1.4
-    assert "unreachable" in str(e.value)
 
 
 # ── watching a job ────────────────────────────────────────────────────────────────────────
@@ -750,13 +520,6 @@ def test_polling_is_served_from_a_short_cache(gh):
     assert len(gh.requests) == n
 
 
-def test_a_submit_makes_the_next_poll_fresh(gh):
-    aj.list_jobs()
-    aj.submit("new one", "pi")
-    body, _ = aj.list_jobs()
-    assert body["jobs"][0]["task"] == "new one"
-
-
 def test_a_list_github_will_not_answer_is_unavailable_not_empty(gh):
     gh.fail[r"GET .*/runs\?"] = (503, {"message": "down"}, {})
     body, status = aj.list_jobs()
@@ -799,28 +562,6 @@ def test_every_harness_offered_is_supported_by_the_workflow():
 
 
 # ── what the page sends ───────────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("body", [None, [], "fix it", 3, {"harness": "pi"}])
-def test_a_malformed_post_is_a_400_sentence_and_nothing_is_sent(gh, body):
-    out, status = aj.handle_post(body)
-    assert status == 400
-    assert isinstance(out["error"], str) and out["error"]
-    assert gh.calls("POST", r"/dispatches$") == []
-
-
-def test_a_post_with_no_harness_runs_pi_and_records_who_asked(gh):
-    out, status = aj.handle_post({"task": "from the phone", "by": "founder"})
-    assert status == 201
-    assert (out["harness"], out["by"]) == ("pi", "founder")
-
-
-def test_every_refusal_reaches_the_page_as_its_status_and_sentence(gh):
-    for i in range(aj.MAX_ACTIVE):
-        gh.add_run(f"agent (pi): busy {i}", status="in_progress", age=600)
-    out, status = aj.handle_post({"task": "one too many", "harness": "pi"})
-    assert status == 429
-    assert "already running" in out["error"]
 
 
 # ── by voice ──────────────────────────────────────────────────────────────────────────────
@@ -939,3 +680,29 @@ def test_the_sidecar_reads_the_portal_token_from_the_file_the_pod_already_holds(
     assert (
         "secret: {secretName: backstage-github" in kust
     )  # the pod-level volume it mounts
+
+
+@pytest.mark.parametrize("by", ["", "founder", "fleet", "voice:phone"])
+def test_legacy_submit_refuses_before_any_github_request(gh, by):
+    with pytest.raises(aj.JobRefused, match="CONSUMER_UNVERIFIED") as refused:
+        aj.submit("bounded isolated task", "pi", by=by)
+    assert refused.value.status == 403
+    assert gh.requests == []
+
+
+@pytest.mark.parametrize(
+    "task", [None, 1, [], {}, "", "   ", "x" * (aj.MAX_TASK_CHARS + 1)]
+)
+def test_task_validation_remains_before_the_withdrawn_route(gh, task):
+    with pytest.raises(aj.JobRefused) as refused:
+        aj.submit(task, "pi")
+    assert refused.value.status == 400
+    assert gh.requests == []
+
+
+def test_request_body_labels_are_not_a_successor_execution_route(gh):
+    answer, status = aj.handle_post(
+        {"task": "bounded task", "by": "founder", "authority": {"granted": True}}
+    )
+    assert status == 403 and "CONSUMER_UNVERIFIED" in answer["error"]
+    assert gh.requests == []
