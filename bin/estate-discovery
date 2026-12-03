@@ -34,7 +34,8 @@ RECEIPT = Path(
 )
 TIMEOUT_S = 8
 UP = {"OPERATIONAL"}
-DOWN = {"DECLARED-NOT-FOUND", "RETIRED", "UNREACHABLE", "DOWN"}
+DOWN = {"DECLARED-NOT-FOUND", "RETIRED", "UNREACHABLE", "DOWN", "UNCONTROLLABLE"}
+UNCONTROLLABLE = {"UNCONTROLLABLE", "RETIRED"}
 
 
 def run_probe(probe):
@@ -63,14 +64,20 @@ def run_probe(probe):
                 f"rc={r.returncode} out={out[:80]!r}",
             )
         if "path_exists" in probe:
-            ok = Path(os.path.expanduser(probe["path_exists"])).exists()
+            raw_path = os.path.expanduser(str(probe["path_exists"]))
+            target = Path(raw_path)
+            if not target.is_absolute():
+                target = ROOT / target
+            ok = target.exists()
             return ok, f"exists={ok}"
     except Exception as e:  # a probe that cannot run is a failed probe, never a pass
         return False, f"probe-error={type(e).__name__}"
     return None, "no-probe"
 
 
-def judge(status, answered):
+def judge(status, answered, *, mobilisable=None):
+    if status in UNCONTROLLABLE and mobilisable is True:
+        return "CONTRADICTED"
     if answered is None:
         return "CLAIM-NO-PROBE" if status in UP else "UNPROBED-OK"
     if status in UP:
@@ -80,13 +87,60 @@ def judge(status, answered):
     return "OK"
 
 
-def discover(ledger):
+def discover_topology(ledger):
+    """Evaluate every resource in ledger and compute mobilisable topology R_t."""
+    entries = []
     lines = []
     for res in ledger["resources"]:
         answered, detail = run_probe(res.get("probe", {}))
-        verdict = judge(res["status"], answered)
+        declared_mob = bool(res.get("mobilisable", False))
+        verdict = judge(res["status"], answered, mobilisable=declared_mob)
+        effective_mob = (
+            declared_mob
+            and res["status"] in UP
+            and verdict == "OK"
+            and res["status"] not in UNCONTROLLABLE
+        )
         lines.append(f"{res['id']}\tdeclared={res['status']}\t{detail}\t{verdict}")
-    return lines
+        entries.append(
+            {
+                "id": res["id"],
+                "kind": res.get("kind", "unknown"),
+                "resource_class": res.get("resource_class", res.get("kind", "unknown")),
+                "status": res["status"],
+                "declared_mobilisable": declared_mob,
+                "effective_mobilisable": effective_mob,
+                "authority_scope": res.get("authority_scope", "unspecified"),
+                "actuator": res.get("actuator", "none"),
+                "detail": detail,
+                "verdict": verdict,
+            }
+        )
+    mobilisable = [e for e in entries if e["effective_mobilisable"]]
+    uncontrollable = [
+        e
+        for e in entries
+        if e["status"] in UNCONTROLLABLE or not e["declared_mobilisable"]
+    ]
+    contradicted = [
+        e for e in entries if e["verdict"] in ("CONTRADICTED", "CLAIM-NO-PROBE")
+    ]
+    return {
+        "schema_version": ledger.get("schema_version", 1),
+        "total_resources": len(entries),
+        "mobilisable_count": len(mobilisable),
+        "uncontrollable_count": len(uncontrollable),
+        "contradicted_count": len(contradicted),
+        "classes_covered": sorted({e["resource_class"] for e in entries}),
+        "mobilisable": mobilisable,
+        "uncontrollable": uncontrollable,
+        "resources": entries,
+        "lines": lines,
+    }
+
+
+def discover(ledger):
+    return discover_topology(ledger)["lines"]
 
 
 def main(argv):
@@ -113,7 +167,8 @@ def main(argv):
         return 0
     ledger_path = Path(os.environ.get("ESTATE_RESOURCES", str(LEDGER)))
     raw = ledger_path.read_bytes()
-    lines = discover(json.loads(raw))
+    topo = discover_topology(json.loads(raw))
+    lines = topo["lines"]
     bad = [ln for ln in lines if ln.endswith(("CONTRADICTED", "CLAIM-NO-PROBE"))]
     body = "\n".join(lines) + "\n"
     rec = {
@@ -121,10 +176,23 @@ def main(argv):
         "ledger_sha256": hashlib.sha256(raw).hexdigest(),
         "receipt_sha256": hashlib.sha256(body.encode()).hexdigest(),
         "clean": not bad,
+        "mobilisable_count": topo["mobilisable_count"],
+        "total_resources": topo["total_resources"],
         "lines": lines,
     }
     RECEIPT.parent.mkdir(parents=True, exist_ok=True)
     RECEIPT.write_text(json.dumps(rec, indent=1))
+    if argv[:1] == ["--mobilisable-json"]:
+        out = {
+            **topo,
+            "at": rec["at"],
+            "ledger_sha256": rec["ledger_sha256"],
+            "receipt_sha256": rec["receipt_sha256"],
+            "clean": rec["clean"],
+        }
+        out.pop("lines", None)
+        print(json.dumps(out, indent=2, sort_keys=True))
+        return 0 if not bad else 1
     sys.stdout.write(body)
     print(
         f"receipt {rec['receipt_sha256']} clean={rec['clean']} contradictions={len(bad)}"
