@@ -92,6 +92,8 @@ jobs:
           [ -n "$ACCOUNT" ] || { echo "BLIND   cloudflare  no SEED_R2_ACCOUNT_ID"; exit 2; }
           API=https://api.cloudflare.com/client/v4
           cf() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
+          CLOUDFLARE_ROOT_TOKEN="$ROOT" node bin/idp-cf-token-lease.mjs reconcile --role deploy >/dev/null \
+            || { echo "FAIL    cloudflare  quota reconciliation or deploy reserve check failed"; exit 1; }
           groups=$(cf "$ROOT" "$API/user/tokens/permission_groups")
           gid() { jq -r --arg n "$1" --arg s "$2" '.result[] | select(.name==$n and (.scopes|index($s))) | .id' <<<"$groups" | head -1; }
           WS=$(gid "Workers Scripts Write" com.cloudflare.api.account)
@@ -107,7 +109,8 @@ jobs:
           echo "::add-mask::$probe_value"
           z_estate=$(cf "$probe_value" "$API/zones?name=$ESTATE_ZONE" | jq -r '.result[0].id // empty')
           z_brand=$(cf "$probe_value" "$API/zones?name=$BRAND_ZONE" | jq -r '.result[0].id // empty')
-          cf "$ROOT" -X DELETE "$API/user/tokens/$probe_id" >/dev/null
+          cf "$ROOT" -X DELETE "$API/user/tokens/$probe_id" | jq -e '.success' >/dev/null \
+            || { echo "FAIL    cloudflare  zone-read probe token delete failed"; exit 1; }
           [ -n "$z_estate" ] || { echo "FAIL    cloudflare  zone $ESTATE_ZONE not found"; exit 1; }
           [ -n "$z_brand" ] || { echo "FAIL    cloudflare  zone $BRAND_ZONE not found"; exit 1; }
 
@@ -168,16 +171,14 @@ jobs:
             echo "waiting for Cloudflare Edge route propagation (attempt $attempt/4)"
           done
 
-      - name: Delete ephemeral Cloudflare token regardless of outcome
+      - name: Delete ephemeral Cloudflare token regardless of outcome (fail-closed verified reclamation)
         if: always() && steps.mint.outputs.id != ''
         env:
-          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
         run: |
-          curl -sS -X DELETE -H "Authorization: Bearer $ROOT" \
-            "https://api.cloudflare.com/client/v4/user/tokens/${{ steps.mint.outputs.id }}" \
-            | jq -e '.success' >/dev/null \
-            && echo "ok      cloudflare  ephemeral token deleted" \
-            || echo "WARN    cloudflare  token delete returned non-success; expires within 2h"
+          set -euo pipefail
+          node bin/idp-cf-token-lease.mjs release --id "${{ steps.mint.outputs.id }}"
+          echo "ok      cloudflare  ephemeral token deleted and confirmed absent"
 
       - name: Final verification probe + publish to live state + Telegram alert
         id: verify

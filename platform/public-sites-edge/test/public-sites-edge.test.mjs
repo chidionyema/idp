@@ -277,4 +277,7 @@ test("staged public-sites-edge workflow wires LIVE_STATE_INGEST_TOKEN secret and
   assert.match(yml, /wrangler@4 secret put LIVE_STATE_INGEST_TOKEN/);
   assert.match(yml, /MUMCHIMP_SHOP_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_SHOP_ORIGIN\s*\}\}/);
   assert.match(yml, /MUMCHIMP_API_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_API_ORIGIN\s*\}\}/);
+  assert.match(yml, /bin\/idp-cf-token-lease\.mjs reconcile --role deploy/);
+  assert.match(yml, /bin\/idp-cf-token-lease\.mjs release --id/);
+  assert.doesNotMatch(yml, /WARN\s+cloudflare\s+token delete/);
 });
