@@ -942,6 +942,90 @@
       "better": "lower",
       "owner": "claude-sonnet-ls",
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "cloudflare.token_lease_falsifiers_failing",
+      "measure": [
+        "python3",
+        "tests/test_cf_token_lease_node.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Lease-controller falsifiers (tests/test_cf_token_conservation.mjs) that fail or do not run: ownership, atomic admission under a race, unknown mint outcomes, refused list, bounded timeout, reserve, crash reconciliation. Reads 5 against the controller as first proposed in #9126; target 0 (idp#9114)."
+    },
+    {
+      "name": "lint.unlinted_script_violations",
+      "measure": [
+        "python3",
+        "tests/test_python_scripts_are_linted.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Rule violations in extensionless Python scripts (bin/, scripts/), which ruff's discovery skips. 1 on 2026-12-03 (bin/claim-gate duplicate renewer), 0 after idp#9125."
+    },
+    {
+      "name": "founder.grants_mintable_without_passkey",
+      "measure": [
+        "node",
+        "bin/idp-founder-seal-link.mjs",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "1 when the live-state worker mints a founder grant from a CI token alone (no Face ID assertion), 0 when it refuses. 1 before idp#9141."
+    },
+    {
+      "name": "cloudflare.root_zone_lookups",
+      "measure": [
+        "python3",
+        "tests/test_zone_is_never_resolved_with_the_root_token.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Deploy workflows that resolve a Cloudflare zone with the root token, which cannot see meridianlabs.cloud. 2 on 2026-12-03 (founder-passkey-deploy, zone-bind); 1 after idp#9143."
+    },
+    {
+      "name": "tests.greenlane_retirement_failures",
+      "measure": [
+        "bash",
+        "-c",
+        "t=0; for f in tests/test_greenlane_github.py tests/test_greenlane_tick_fits_runner_budget.py tests/test_greenlane_noise_never_takes_the_slot.py tests/test_greenlane_founder_assurance.py; do out=$(python3 -m pytest -q -p no:cacheprovider \"$f\" 2>&1 | tail -1); n=$(printf '%s' \"$out\" | grep -oE '[0-9]+ (failed|error|errors)' | awk '{s+=$1} END {print s+0}'); printf '%s' \"$out\" | grep -qE '[0-9]+ passed' || n=$((n>0?n:1)); t=$((t+n)); done; echo \"optimus.tests.greenlane_retirement_failures $t\""
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Failing or uncollectable tests among the four files that judge greenlane.yml. 7 on main after #9012 retired Greenlane v1 and left the tests asserting removed wiring (idp#9130). Each file is run on its own so one collection error cannot hide the others; a file with no 'passed' line counts at least 1, never 0."
+    },
+    {
+      "name": "tests.unbound_test_files",
+      "measure": [
+        "python3",
+        "tests/test_every_test_file_has_a_runner.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Test files no CI runner reaches (no workflow, bin/idp-ci rung or tests/ wrapper names them). 30 on 2026-12-03; KNOWN_UNBOUND in the test may only shrink (idp#9130)."
+    },
+    {
+      "name": "capabilities.lost",
+      "measure": [
+        "python3",
+        "tests/test_capabilities_are_conserved.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Capabilities gone from the registry with no accepted reason: each is a recovery or retirement obligation. 2 on 2026-12-03 (idp-disk-watch, estate-graph-drain) (idp#9140)."
     }
   ]
 }
