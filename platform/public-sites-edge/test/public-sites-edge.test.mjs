@@ -277,7 +277,10 @@ test("staged public-sites-edge workflow wires LIVE_STATE_INGEST_TOKEN secret and
   assert.match(yml, /wrangler@4 secret put LIVE_STATE_INGEST_TOKEN/);
   assert.match(yml, /MUMCHIMP_SHOP_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_SHOP_ORIGIN\s*\}\}/);
   assert.match(yml, /MUMCHIMP_API_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_API_ORIGIN\s*\}\}/);
-  assert.match(yml, /bin\/idp-cf-token-lease\.mjs reconcile --role deploy/);
+  assert.match(yml, /bin\/idp-cf-token-lease\.mjs acquire \\\n\s+--owner public-sites-edge/);
+  assert.match(yml, /trap 'CLOUDFLARE_ROOT_TOKEN="\$ROOT" node bin\/idp-cf-token-lease\.mjs release --id "\$probe_id"/);
+  assert.doesNotMatch(yml, /-X POST -d "\$body" "\$API\/user\/tokens"/);
+  assert.doesNotMatch(yml, /-X DELETE "\$API\/user\/tokens/);
   assert.match(yml, /bin\/idp-cf-token-lease\.mjs release --id/);
   assert.doesNotMatch(yml, /WARN\s+cloudflare\s+token delete/);
 });
