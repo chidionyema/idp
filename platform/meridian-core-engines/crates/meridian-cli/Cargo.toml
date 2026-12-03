@@ -11,6 +11,7 @@ path = "src/main.rs"
 ed25519-dalek.workspace = true
 hex.workspace = true
 meridian-battalion = { path = "../meridian-battalion" }
+meridian-control = { path = "../meridian-control" }
 meridian-greenlane = { path = "../meridian-greenlane" }
 meridian-ledger = { path = "../meridian-ledger" }
 meridian-legion = { path = "../meridian-legion" }

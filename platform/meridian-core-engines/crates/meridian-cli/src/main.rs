@@ -8,6 +8,12 @@
 
 use ed25519_dalek::SigningKey;
 use meridian_battalion::{qualify_pool, CandidateLaneSpec, GoldenMissionProber, ProbeOutcome};
+use meridian_control::{
+    identify_linear_dynamics, reconcile_observation, simulate_mpc_horizon, supervise_estate,
+    AttentionDomainState, CbfConfig, ControlInput, DeliveryDomainState, Disturbance,
+    EconomicsDomainState, EstateState, HostBarrierState, IntentDomainState, KnowledgeDomainState,
+    WorkforceDomainState,
+};
 use meridian_greenlane::{
     parse_and_validate_contract_presubmit, settle_or_auto_recover, verify_presubmit_parity,
     BlackboxProbeRound, PresubmitError, ReleaseVerdict,
@@ -173,7 +179,82 @@ fn run_four_engine_canary() -> ExitCode {
         ReleaseVerdict::AutoRecoveryTriggered(ref lease) if lease.dof_freeze_active && lease.new_revocation_epoch == 2
     );
 
-    let all_ok = battalion_ok && legion_ok && presubmit_ok && op_ok && rec_ok;
+    // Engine 7: Whole-Estate Control Theory Supervisor (CBF + Lyapunov + Queue rho<1 +
+    //           Obligation Conservation + Kalman Divergence + System ID + MPC Rollout)
+    let nominal_state = EstateState {
+        intent: IntentDomainState {
+            u_prev: 1,
+            n_accepted: 1,
+            s_settled: 1,
+            c_cancelled: 0,
+            u_actual: 1,
+        },
+        knowledge: KnowledgeDomainState {
+            freshness_ratio: 0.98,
+            blind_fraction: 0.0,
+            contradiction_count: 0,
+        },
+        workforce: WorkforceDomainState {
+            active_agents: 2,
+            stagnant_agents: 0,
+            fit_lanes: q.fit_lanes.len() as u32,
+        },
+        resources: HostBarrierState {
+            disk_free_mb: 5000.0,
+            disk_delta_mb_per_min: -50.0,
+            swap_used_mb: 200.0,
+            swap_delta_mb_per_min: 5.0,
+            load_1m: 2.0,
+            active_heavy_sessions: 1,
+        },
+        delivery: DeliveryDomainState {
+            arrival_rate_per_hr: 4.0,
+            certifier_service_rate_per_hr: 8.0,
+            prev_defect_potential: 5.0,
+            curr_defect_potential: 2.0,
+            min_lyapunov_drop: 1.0,
+        },
+        economics: EconomicsDomainState {
+            budget_remaining_minor: ledger.ceiling_minor_units - ledger.spent_minor_units,
+            burn_rate_minor_per_hr: 120.0,
+            billing_class_collisions: 0,
+        },
+        attention: AttentionDomainState {
+            pending_founder_interrupts: 0,
+            max_founder_interrupts: 3,
+        },
+        cloud_provider_count: 2,
+    };
+    let sup_ok = supervise_estate(&nominal_state, &CbfConfig::default()).overall_status == "SAFE";
+    let obs_ok = reconcile_observation(0.5, 0.25, 1.0, 0.5, 0.0, 0.01, 0.2)
+        .map(|r| r.epistemic_divergence && r.estimated_state < 0.05)
+        .unwrap_or(false);
+    let sysid_ok = identify_linear_dynamics(&[(0.0, 5000.0), (1.0, 4950.0), (2.0, 4900.0)])
+        .map(|d| (d.slope_per_unit_t + 50.0).abs() < 1e-9)
+        .unwrap_or(false);
+    let mpc_ok = simulate_mpc_horizon(
+        &nominal_state.resources,
+        4.0,
+        8.0,
+        &ControlInput {
+            disk_reclaim_mb_per_min: 0.0,
+            swap_relief_mb_per_min: 0.0,
+            arrival_throttle_fraction: 0.0,
+            dt_minutes: 1.0,
+        },
+        &Disturbance {
+            extra_disk_burn_mb_per_min: 0.0,
+            extra_swap_growth_mb_per_min: 0.0,
+            certifier_rate_multiplier: 1.0,
+        },
+        &CbfConfig::default(),
+        5,
+    )
+    .map(|v| v.horizon_safe)
+    .unwrap_or(false);
+    let control_ok = sup_ok && obs_ok && sysid_ok && mpc_ok;
+
+    let all_ok = battalion_ok && legion_ok && presubmit_ok && op_ok && rec_ok && control_ok;
     println!("optimus.estate.four_engines_interconnected={}", if all_ok { 1 } else { 0 });
     if all_ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
@@ -182,6 +263,29 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(String::as_str).unwrap_or("") {
         "--optimus" => run_four_engine_canary(),
+        "control" => {
+            let mut raw = String::new();
+            if io::stdin().read_to_string(&mut raw).is_err() {
+                return ExitCode::from(2);
+            }
+            match serde_json::from_str::<EstateState>(&raw) {
+                Ok(state) => {
+                    let decision = supervise_estate(&state, &CbfConfig::default());
+                    if let Ok(j) = serde_json::to_string_pretty(&decision) {
+                        println!("{j}");
+                    }
+                    match decision.overall_status.as_str() {
+                        "SAFE" => ExitCode::SUCCESS,
+                        "BLIND" => ExitCode::from(2),
+                        _ => ExitCode::from(1),
+                    }
+                }
+                Err(e) => {
+                    eprintln!("BLIND: invalid EstateState JSON: {e}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         "presubmit" => {
             let mut raw = String::new();
             if io::stdin().read_to_string(&mut raw).is_err() {

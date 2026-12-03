@@ -1,0 +1,11 @@
+{
+  "name": "public-sites-edge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "watch": "node scripts/watch-and-heal.mjs --check",
+    "reconcile": "node scripts/reconcile-cloudflare.mjs"
+  }
+}
