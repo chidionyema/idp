@@ -106,6 +106,39 @@ jobs:
           modal volume put mumchimp-store-data "$RUNNER_TEMP/shop-backup/verified.db" /store.db
           echo "ok      volume  hydrated verified /data/store.db into mumchimp-store-data"
 
+      # modal_app.py declares modal.Secret.from_name("mumchimp-store-api-env") and nothing created
+      # it, so every deploy died at `modal deploy` (run 47271413022, 2026-12-04). The values live in
+      # the vault entry the retired cluster read (platform/prospector/store-api-external-secret.yaml),
+      # so this carries that entry to Modal on every run (--force: the vault is the one truth and a
+      # rotation lands on the next deploy). The --require keys are the ones MoneyRailConfigGate and
+      # AuthServiceCollectionExtensions refuse to boot without; the --const keys are the non-secret
+      # config the cluster manifest set (prospector deploy/k8s/base/api.yaml). Values never printed.
+      - name: OCI CLI for the vault read
+        run: python -m pip install --quiet -r .github/requirements/oci-cli.txt
+      - name: OCI session token from the GitHub OIDC token
+        uses: gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40 # v2
+        with:
+          oidc_client_identifier: ${{ secrets.OIDC_CLIENT_IDENTIFIER }}
+          domain_base_url: ${{ vars.DOMAIN_BASE_URL }}
+          oci_tenancy: ${{ secrets.OCI_TENANCY_OCID }}
+          oci_region: ${{ vars.OCI_REGION }}
+      - name: Carry the store-api env from the vault to Modal
+        env:
+          OCI_CLI_AUTH: security_token
+          OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
+          IDP_VAULT_TO_MODAL_DRY: ${{ inputs.dry_run == true && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          bin/idp-vault-to-modal prospector-store-api-env mumchimp-store-api-env \
+            --require Jwt__SigningKeyPem --require Store__InternalApiKey \
+            --require Store__EntitlementsApiKey --require Stripe__ApiKey \
+            --require Stripe__WebhookSecret --stripe-key Stripe__ApiKey \
+            --const Jwt__Issuer=store-api --const Jwt__Audience=store-web \
+            --const payments__active_provider=stripe --const Data__KeyRingPath=/data/keys \
+            --const Store__StorefrontUrl=https://mumchimp.com \
+            --const RateLimiting__PermitPerMinute=600 \
+            --const "Security__KnownNetworks=::/0,0.0.0.0/0"
+
       - name: Deploy Store.Api + Store.Web on Modal and verify live HTTPS 200
         if: ${{ inputs.dry_run != true }}
         run: |

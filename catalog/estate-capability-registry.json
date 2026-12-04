@@ -12080,6 +12080,7 @@
           "--label",
           "--lane",
           "--limit",
+          "--paginate",
           "--repo",
           "--root",
           "--runner",
@@ -12088,9 +12089,8 @@
           "--source",
           "--state",
           "--task",
-          "--title",
-          "--url",
-          "--worktree"
+          "--test",
+          "--title"
         ],
         "outputs": [
           "stdout",
@@ -45670,6 +45670,7 @@
         "cap:tool/idp-vault-put",
         "cap:tool/idp-vault-refs",
         "cap:tool/idp-vault-split-guard",
+        "cap:tool/idp-vault-to-modal",
         "cap:tool/idp-verdict",
         "cap:tool/idp-workstation-bootstrap",
         "cap:workflow/gha-concierge-deploy",
@@ -59309,6 +59310,67 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/idp-vault-to-modal",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "Carry one JSON vault entry into one Modal secret, values never printed (idp#9144).",
+      "contract": {
+        "inputs": [
+          "--const",
+          "--force",
+          "--from-file",
+          "--help",
+          "--require",
+          "--stripe-key"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:workflow/gha-mumchimp-deploy"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-vault-to-modal",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-cloud",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/idp-vendor-render",
       "schema_version": 1,
       "kind": "tool",
@@ -70984,7 +71046,8 @@
         "uses": [
           "./.github/actions/github-app-token",
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40"
         ]
       },
       "owner": "@chidionyema",
@@ -71010,6 +71073,10 @@
       "depends_on": [
         {
           "id": "cap:tool/idp-oci-s3",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-vault-to-modal",
           "edge": "invokes"
         }
       ],
