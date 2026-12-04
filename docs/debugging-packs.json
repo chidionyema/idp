@@ -555,6 +555,16 @@
       "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)"
     },
     {
+      "id": "DBG-088",
+      "title": "A Modal service built from unchanged source crashes on every request",
+      "symptom": "Kokoro selftest (and /health on the deployed app) raises TypeError: get_logger() takes 1 positional argument but 3 positional arguments (and 1 keyword-only argument) were given, from fastapi/telemetry/_asgi.py; teardown then fails with 'App is already stopped' and buries the traceback.",
+      "cause": "The image installed fastapi[standard]>=0.115,<1. A later fastapi release added native ASGI telemetry whose logger call does not match the logging module resolved beside it, so the image built on a new day is a different service. Modal stops an app whose container raises, so the rehearsal's teardown found it already stopped.",
+      "falsifier": "tests/test_kokoro_voice_core.py::test_web_stack_is_pinned_exactly and ::test_teardown_of_an_app_modal_already_stopped_is_success",
+      "remedy": "Pin the web stack exactly (WEB_STACK in platform/kokoro-voice/modal_app.py); treat 'already stopped' as a successful teardown. Measure: the submit-gate job 'rehearse (kokoro-voice)' prints 'ok      kokoro-selftest'.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion); idp#8415, idp#9312"
+    },
+    {
       "id": "DBG-086",
       "title": "AI Studio apps hold the work but the estate never took custody of it",
       "symptom": "the founder says AI Studio has work that must be ingested; the app repos sit untouched since the last manual sweep and no surface shows which are ingested.",
