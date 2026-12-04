@@ -78,6 +78,7 @@ def run(
     seal_late_ms=None,
     expect_refusal=False,
     client_skew_ms=0,
+    seal_ua=None,
 ):
     srv = subprocess.Popen(  # noqa: S603 -- fixed argv: node, this repo's rig, a port
         [NODE, RIG, ROOT, str(PORT)], stdout=subprocess.PIPE, text=True
@@ -159,6 +160,31 @@ def run(
             )
             b.close()
             return ok
+        if ok and seal_ua:
+            # founder 2026-12-04 12:20 and 12:35: the seal button opened in Telegram's browser and
+            # Face ID said "not allowed by the user agent or the platform". The page must hand the
+            # exact approval to Safari and never ask the webview for Face ID.
+            sent_at = datetime.datetime.now(datetime.timezone.utc)
+            blob = seal_blob(sent_at)
+            ctx3 = b.new_context(user_agent=seal_ua)
+            p3 = ctx3.new_page()
+            p3.goto(f"{BASE}/seal#{blob}")
+            p3.wait_for_timeout(800)
+            safari = p3.locator("#safari")
+            href = (safari.get_attribute("href") or "") if safari.count() else ""
+            ok = (
+                safari.count() == 1
+                and safari.is_visible()
+                and href.startswith("x-safari-http")
+                and href.endswith("#" + blob)
+                and not p3.locator("#go").is_visible()
+            )
+            said = p3.locator("#say").inner_text()
+            print(
+                f"{'PASS' if ok else 'FAIL'} {name}: Safari hand-off shown={safari.count() == 1 and safari.is_visible()} carries the approval={href.endswith('#' + blob)} page says '{said[:80]}'"
+            )
+            b.close()
+            return ok
         if ok and seal_late_ms is not None:
             # the manifest is stamped when the link is sent; the founder taps seal_late_ms later
             sent_at = datetime.datetime.fromtimestamp(
@@ -210,6 +236,13 @@ with sync_playwright() as pw:
             client_skew_ms=-2 * 60_000,
         ),
         run("seal approved at once", 0, 0, pw, seal_late_ms=0),
+        run(
+            "seal opened inside Telegram's browser",
+            0,
+            0,
+            pw,
+            seal_ua="Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Telegram-iOS/11.4",
+        ),
         run(
             "seal approved 2 hours after it was sent",
             0,
