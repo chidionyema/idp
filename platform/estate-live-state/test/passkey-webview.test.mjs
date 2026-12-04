@@ -36,7 +36,7 @@ async function boot({ ua, hash = "#invite=abcDEF123_-abcDEF123_-abcDEF1234", tel
   const els = Object.fromEntries(IDS.map((i) => [i, el(i)]));
   const fetches = [];
   const ctx = {
-    document: { getElementById: (i) => els[i] },
+    document: { getElementById: (i) => els[i], addEventListener() {}, visibilityState: "visible" },
     navigator: {
       userAgent: ua, maxTouchPoints: 5,
       credentials: { create: create || (async () => { throw Object.assign(new Error("raw"), { name: "NotAllowedError" }); }), get: async () => null },
