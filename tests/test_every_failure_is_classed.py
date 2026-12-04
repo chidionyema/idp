@@ -256,5 +256,7 @@ def test_a_refused_dispatch_is_a_note_never_a_red_tick(monkeypatch, tmp_path):
 if __name__ == "__main__" and "--optimus" in __import__("sys").argv:
     # The reading: real failure lines the signature catalog cannot name. 0 is the target.
     sigs = _sigs()
-    missed = sum(1 for line in REAL_LINES.values() if not loop.classify_text(line, sigs)[0])
+    missed = sum(
+        1 for line in REAL_LINES.values() if not loop.classify_text(line, sigs)[0]
+    )
     print(f"optimus.incidents.failures_without_a_class={missed}")
