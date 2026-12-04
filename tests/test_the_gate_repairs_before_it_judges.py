@@ -52,3 +52,52 @@ def test_a_repair_is_idempotent(tmp_path):
         assert "fixed  ruff" not in r2.stdout
     finally:
         f.unlink()
+
+
+def stub_ruff(tmp_path, version):
+    """A ruff that only reports a version: the host's formatter is the thing under test."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "ruff"
+    stub.write_text(
+        '#!/bin/sh\n[ "$1" = --version ] && echo "ruff %s"\nexit 0\n' % version
+    )
+    stub.chmod(0o755)
+    return bindir
+
+
+def run_fix_with(rel, bindir, **extra):
+    return subprocess.run(
+        ["bash", str(REPO / "bin" / "idp-ci"), "--fix"],
+        cwd=REPO,
+        env={
+            "IDP_CI_FIX_FILES": rel,
+            "PATH": "%s:/usr/bin:/bin:/usr/local/bin" % bindir,
+            **extra,
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_a_host_with_another_ruff_defers_the_format_repair_to_the_cloud(tmp_path):
+    """idp#8719: ruff 0.16.9 and no package network refused every commit touching Python."""
+    rel, f = probe(tmp_path)
+    try:
+        r = run_fix_with(rel, stub_ruff(tmp_path, "0.16.9"))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "DEFER  ruff-format" in r.stderr
+        assert "0.15.18" in r.stderr
+        assert f.read_text() == UGLY, "an unpinned ruff must not rewrite the file"
+    finally:
+        f.unlink()
+
+
+def test_ci_with_another_ruff_stays_blind(tmp_path):
+    rel, f = probe(tmp_path)
+    try:
+        r = run_fix_with(rel, stub_ruff(tmp_path, "0.16.9"), GITHUB_ACTIONS="true")
+        assert r.returncode == 2, r.stdout + r.stderr
+        assert "BLIND  ruff-format" in r.stderr
+    finally:
+        f.unlink()
