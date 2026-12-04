@@ -137,3 +137,22 @@ def store_web() -> None:
     env.setdefault("HOSTNAME", "0.0.0.0")  # noqa: S104
     # /usr/local/bin/node: where the official node images install it.
     subprocess.Popen(["/usr/local/bin/node", "server.js"], cwd="/app", env=env)
+
+
+# Artifact identity (#9284, Meridian 2300). Store.Api maps no /health and Store.Web is a Next.js
+# server, so neither can say which commit it runs. This endpoint is deployed by the same
+# `modal deploy` as both runtimes and carries the commit that deploy shipped (COMMIT_SHA, set by
+# mumchimp-deploy.yml and the rehearsal): production-proof reads it and refuses any other commit.
+# Labelled per app, so the rehearsal app's endpoint never collides with production's.
+COMMIT_SHA = os.environ.get("COMMIT_SHA", "")
+identity_image = (
+    modal.Image.debian_slim()
+    .pip_install("fastapi[standard]")
+    .env({"COMMIT_SHA": COMMIT_SHA})
+)
+
+
+@app.function(image=identity_image, scaledown_window=60)
+@modal.fastapi_endpoint(method="GET", label=f"{APP_NAME}-identity")
+def store_identity() -> dict:
+    return {"app": APP_NAME, "commit_sha": os.environ.get("COMMIT_SHA") or None}
