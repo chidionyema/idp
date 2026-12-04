@@ -30,7 +30,8 @@
       "deadline_s": 420,
       "production": {
         "origins": {
-          "web": "https://mumchimp.com"
+          "web": "https://mumchimp.com",
+          "identity": "https://chidionyema--mumchimp-store-identity.modal.run"
         },
         "probes": [
           {
@@ -39,7 +40,12 @@
             "contains": "<title>Mumchimp"
           }
         ],
-        "deadline_s": 180
+        "deadline_s": 180,
+        "identity": {
+          "origin": "identity",
+          "path": "/",
+          "field": "commit_sha"
+        }
       }
     },
     {
