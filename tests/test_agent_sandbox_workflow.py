@@ -8,6 +8,7 @@ real git repository.
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -709,17 +710,104 @@ def test_a_manual_founder_can_explicitly_request_one_admitted_fallback():
     expected = (
         "${{ (github.event_name == 'issues' || "
         "(github.event_name == 'workflow_dispatch' && "
-        "github.actor == vars.ESTATE_FOUNDER_LOGIN && inputs.failover)) "
+        "github.actor == vars.ESTATE_FOUNDER_LOGIN && "
+        "inputs.harness == 'auto' && inputs.failover)) "
         "&& '1' || '0' }}"
     )
     for job, name in (("admit", "Admit exact scope"), ("agent", "Run the agent")):
         assert _step(job, name)["env"]["LEGION_FAILOVER"] == expected
 
 
-def test_a_manual_nonfounder_cannot_opt_into_provider_failover():
-    """Reject an unauthorized opt-in before the job measures fitness or calls a model."""
-    guard = JOBS["admit"]["if"]
-    assert (
-        "github.event_name == 'workflow_dispatch' && "
-        "(!inputs.failover || github.actor == vars.ESTATE_FOUNDER_LOGIN)"
-    ) in guard
+def _admission_condition(overrides: dict) -> bool:
+    """Evaluate the actual gate's boolean subset without executing arbitrary code."""
+    context = {
+        "github.event_name": "workflow_dispatch",
+        "github.actor": "other",
+        "vars.ESTATE_FOUNDER_LOGIN": "founder",
+        "inputs.harness": "auto",
+        "inputs.failover": False,
+        "github.event.issue.user.login": "founder",
+        "github.event.action": "opened",
+        "github.event.issue.title": "[LEGION] bounded canary",
+        "github.event.label.name": "legion-run",
+        **overrides,
+    }
+    source = JOBS["admit"]["if"].replace("&&", " and ").replace("||", " or ")
+    source = re.sub(r"!(?!=)", " not ", source)
+
+    def value(node):
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Attribute):
+            return context[ast.unparse(node)]
+        if isinstance(node, ast.BoolOp):
+            values = [value(item) for item in node.values]
+            return all(values) if isinstance(node.op, ast.And) else any(values)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not value(node.operand)
+        if isinstance(node, ast.Compare) and len(node.ops) == 1:
+            left, right = value(node.left), value(node.comparators[0])
+            if isinstance(node.ops[0], ast.Eq):
+                return left == right
+            if isinstance(node.ops[0], ast.NotEq):
+                return left != right
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "startsWith"
+            and len(node.args) == 2
+            and not node.keywords
+        ):
+            return value(node.args[0]).startswith(value(node.args[1]))
+        raise AssertionError(f"Unreviewed workflow gate syntax: {ast.dump(node)}")
+
+    return bool(value(ast.parse(source.strip(), mode="eval").body))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "allowed"),
+    [
+        ({"github.actor": "founder", "inputs.failover": True}, True),
+        ({"inputs.failover": True}, False),
+        (
+            {
+                "github.actor": "founder",
+                "inputs.failover": True,
+                "inputs.harness": "gemini",
+            },
+            False,
+        ),
+        ({}, True),
+        ({"github.event_name": "issues", "github.actor": "founder"}, True),
+        ({"github.event_name": "issues"}, False),
+        (
+            {
+                "github.event_name": "issues",
+                "github.actor": "founder",
+                "github.event.issue.user.login": "other",
+            },
+            False,
+        ),
+        (
+            {
+                "github.event_name": "issues",
+                "github.actor": "founder",
+                "github.event.action": "labeled",
+            },
+            True,
+        ),
+        (
+            {
+                "github.event_name": "issues",
+                "github.actor": "founder",
+                "github.event.action": "labeled",
+                "github.event.label.name": "unrelated",
+            },
+            False,
+        ),
+        ({"github.event_name": "push"}, False),
+    ],
+)
+def test_the_complete_dispatch_gate_requires_the_right_authority(overrides, allowed):
+    """A broad extra OR branch must not authorize a nonfounder opt-in."""
+    assert _admission_condition(overrides) is allowed
