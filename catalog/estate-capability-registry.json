@@ -73093,6 +73093,7 @@
         "inputs": [
           "push",
           "workflow_run",
+          "repository_dispatch",
           "workflow_dispatch"
         ],
         "outputs": [
