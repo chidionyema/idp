@@ -25,6 +25,17 @@
       "owner": "claude-continuity"
     },
     {
+      "class": "gate-refusal-names-the-rule-not-the-repair",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260: claim-gate refused the SHIP-CONTRACT accept line [CBF_PROXY_RAW_MISSING_NEEDLE] twice for agent handover, the submit-gate 2-strike breaker reassigned the claim, and estate-forge's takeover hit the same refusal on its first submit; the gate's own template showed no `contains` clause"
+      ],
+      "gap": "the gate knew exactly which line would pass (the changed file and the contains clause) and printed only the rule it broke, so every agent guessed and each wrong guess was a breaker strike",
+      "compensating_action": "bin/claim-gate appends a ready-to-paste `repair: accept: GET https://raw.githubusercontent.com/<repo>/main/<changed file> expect 200 contains \"...\" within 60m` to every accept refusal, and the contract template shows the contains clause",
+      "falsifier": "tests/test_claim_gate.py::test_a_refused_accept_line_prints_the_repair_built_from_the_change fails when the repair line is dropped or does not match ACCEPT",
+      "owner": "governance"
+    },
+    {
       "class": "capability-lost-in-an-unrelated-change",
       "first_seen": "2026-12-03",
       "instances": [
