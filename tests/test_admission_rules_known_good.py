@@ -75,7 +75,7 @@ KNOWN_BAD = [
     ("code and docs", ("platform/estate/memory/leases.py", "docs/decisions/x.md")),
     (
         "a guarded path without a seal",
-        (".github/workflows/ci.yml", "tests/test_ci.yml"),
+        (".github/workflows/guarded-paths.yml", "tests/test_ci.yml"),
     ),
     ("more files than the lane allows", tuple(f"platform/x/f{i}.py" for i in range(6))),
 ]

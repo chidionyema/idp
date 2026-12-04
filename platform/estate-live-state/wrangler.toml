@@ -26,6 +26,11 @@ class_name = "AgentSessionDO"
 name = "BATCH_GRANTS"
 class_name = "BatchGrantDO"
 
+# idp#7481: one verified fleet exchange (ask -> deliver -> answer -> independent check -> recover).
+[[durable_objects.bindings]]
+name = "FLEET_EXCHANGE"
+class_name = "FleetExchangeDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["EstateLiveStateDO"]
@@ -38,4 +43,15 @@ new_sqlite_classes = ["AgentSessionDO"]
 tag = "v3"
 new_sqlite_classes = ["BatchGrantDO"]
 
-# Secrets, by name only, never in this file: LIVE_STATE_READ_TOKEN, LIVE_STATE_INGEST_TOKEN.
+# Secrets, by name only, never in this file: LIVE_STATE_READ_TOKEN, LIVE_STATE_INGEST_TOKEN,
+# FLEET_GH_APP_ID, FLEET_GH_APP_PEM (the SEED App, put by estate-live-state-release.yml).
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["FleetExchangeDO"]
+
+# The edge's own clock: redeliver lapsed fleet exchanges (src/index.mjs scheduled()). GitHub's
+# */15 schedule fired once a day on 2026-12-01..03, so recovery cannot depend on it.
+[triggers]
+crons = ["* * * * *"]
+

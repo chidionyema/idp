@@ -20,9 +20,16 @@ import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
+# Founder decision D1 (docs/decisions/2026-12-03-anti-stasis-network-protocol.md, "permanently
+# approved"; applied on the founder's explicit instruction "apply D1", 2026-12-04): the Face ID
+# seal applies strictly to the security and trust primitives below. Operational workflows are
+# governed by QUAD + full CI + X-Idp-Signed. The whole .github/workflows/ prefix used to be sealed,
+# which refused every operational workflow lane at pre-push although D1 said otherwise.
 GUARDED_PATHS = (
     "catalog/dof-registry.json",
-    ".github/workflows/",
+    ".github/workflows/guarded-paths.yml",
+    ".github/workflows/deterministic-zero-agent-cicd.yml",
+    ".github/workflows/founder-passkey-deploy.yml",
     "catalog/genesis-protocols.json",
     ".github/CODEOWNERS",
     "AGENTS.md",
@@ -167,7 +174,7 @@ def _introduced_lines(repo_root: str, rel_path: str) -> str:
 def staged_blob(repo_root: str, rel_path: str) -> Optional[bytes]:
     """The exact bytes the next commit will contain for this path."""
     done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["git", "cat-file", "blob", f":{rel_path}"],
+        ["git", "cat-file", "blob", f":{rel_path}"],  # noqa: S607 - git from PATH, as everywhere in bin/
         cwd=repo_root,
         capture_output=True,
         check=False,

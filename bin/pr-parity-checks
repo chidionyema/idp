@@ -23,7 +23,8 @@ case "${1:-}" in
     changed="$(git diff --name-only "$base...$head")"
     seal="$(git log -1 --format=%B "$head")"
     rc=0
-    for protected in "dof-registry" ".github/workflows/" "catalog/genesis-protocols.json" ".github/CODEOWNERS"; do
+    # founder decision D1 (2026-12-03): the seal covers the security/trust primitives only
+    for protected in "dof-registry" ".github/workflows/guarded-paths.yml" ".github/workflows/deterministic-zero-agent-cicd.yml" ".github/workflows/founder-passkey-deploy.yml" "catalog/genesis-protocols.json" ".github/CODEOWNERS"; do
       if printf '%s\n' "$changed" | grep -q "^${protected}"; then
         if ! printf '%s\n' "$seal" | grep -q "^X-Founder-Passkey-Seal: "; then
           echo "FAIL control-primitive-freeze: ${protected} changed without an X-Founder-Passkey-Seal trailer"
