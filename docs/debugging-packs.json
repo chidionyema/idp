@@ -154,6 +154,16 @@
       "law": "AGENTS.md section 8 (the machine is not a database -- never leave an uncommitted change sitting in a working tree across a branch switch) and section 3 (a file you cannot point to in a ref is not backed up)"
     },
     {
+      "id": "DBG-065",
+      "title": "A sync fails or is never observed and the founder has nowhere to see it",
+      "symptom": "a scheduled sync (Phoenix, the AI Studio mirror, the Bitwarden sync) has been red or silent for days and only a manual audit shows it; the founder surface has no view of syncs.",
+      "cause": "a sync reported only inside its own job, and no registry obliged a new sync to appear anywhere, so absence of a signal looked like health.",
+      "falsifier": "platform/estate-live-state/test/sync-visibility.test.mjs",
+      "remedy": "register the sync as an entity in platform/estate-live-state/src/sync-entities.mjs (or, if it moves no data, name it in NOT_A_SYNC with the reason); the sweep observes what it can and an unobserved sync stays BLIND on /syncs, never green.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-021",
       "title": "a git hook refuses a file as unparseable because the hook's PATH cannot see the interpreter",
       "symptom": "pre-push REFUSED: platform/lifeboat/src/brain.js is JavaScript and node is not installed, so it cannot be parsed",
