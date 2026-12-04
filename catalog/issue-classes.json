@@ -689,6 +689,17 @@
       "status": "open"
     },
     {
+      "class": "head-promoted-without-its-proof",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260: the submit door promoted #9287's heads db5e64131 (a fold) and its merge-with-main successor with no Proof-Command: trailer, ran no proof, and the PR was born red on fast-gate bddproof with handover's adcae50f9 proof; the unrun proof also hid a failing sync-visibility test (founder: \"ive seen that failure too many times\")"
+      ],
+      "gap": "the door read Proof-Command: from the head commit alone and promoted with no proof when it was absent, so every merge, refresh or fold head reached the pull request unproven and red",
+      "compensating_action": "bin/submit-proof-command resolves the head's trailer, else the newest Proof-Command: in the lane's range re-run on the exact head, else refuses promotion and prints the repair; the promote job reads the full range (fetch-depth 0)",
+      "falsifier": "tests/test_submit_gate_door.py::test_a_head_nothing_proves_is_not_promoted_and_the_repair_is_printed and ::test_a_head_with_no_trailer_inherits_the_lanes_newest_proof",
+      "owner": "governance"
+    },
+    {
       "class": "FC_PROOF_FORMAT_WITHOUT_FALSIFICATION",
       "first_seen": "2026-11-19",
       "gap": "the proof gate matched a 'N passed' line from any suite, bound to no path",
