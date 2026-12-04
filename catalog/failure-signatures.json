@@ -271,6 +271,11 @@
       "class": "legion-submit-utf8",
       "pattern": "UnicodeDecodeError: 'utf-8' codec can't decode",
       "root_cause": "a tool decodes truncated UTF-8 output strictly"
+    },
+    {
+      "class": "main-red-from-an-unrequired-check",
+      "pattern": "names the Telegram API outside the door|route founder messages through bin/estate-founder-gate|the notifier footer and the edge REF_RE drifted apart",
+      "root_cause": "an invariant test that only lane-tests runs was merged red; it belongs in a check ci-success needs (law-gate)"
     }
   ]
 }

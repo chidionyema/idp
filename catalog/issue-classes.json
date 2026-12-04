@@ -450,6 +450,17 @@
       "owner": "claude-forge"
     },
     {
+      "class": "main-red-from-an-unrequired-check",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9228: main d4a747301 failed tests/test_founder_telegram_ratchet.py (9 files named the Telegram API outside the allowlist, each merged 11-28..12-03 with lane-tests red) and tests/test_notify_done_never_loses_a_completion.py::test_the_edge_reads_the_ref_from_the_same_regex (#9077 changed the edge REF_RE, its notifier twin was never updated), tests/test_lifeboat_secrets_are_wired.py (#9150 reads AI_STUDIO_PUBLIC_RELEASE_MANIFEST_JSON, bin/idp-otto-homes never sets it) and tests/test_retired_guardian_cannot_still_guard.py (#8148 deleted the bin/idp-disk-watch tombstone the runtime sync overwrites a stale guardian with); every pull request's lane-tests went red on main's debt"
+      ],
+      "gap": "the invariant tests ran only in lane-tests, which no ruleset requires and ci-success does not need, so a pull request merged with them red and main carried the red into every later lane",
+      "compensating_action": "the senders build their URL from one door per runtime (bin/estate-fleet-telegram, platform/lifeboat/src/telegram.js); GOV-016 runs the ratchet in law-gate, which ci-success needs, so the merge refuses; the edge-regex twin follows the edge, the manifest is wired from the vault, and the tombstone is restored",
+      "falsifier": "python3 tests/test_founder_telegram_ratchet.py --allow-none exits 1 (GOV-016 falsifier); --optimus reads 9 on d4a747301 and 0 after idp#9228",
+      "owner": "governance"
+    },
+    {
       "class": "lane-push-blind-on-a-dropped-connection",
       "first_seen": "2026-11-30",
       "instances": [
