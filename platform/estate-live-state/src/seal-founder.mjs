@@ -137,7 +137,13 @@ async function challengeOf(m) {
     document.addEventListener("visibilitychange", () => { if (!document.hidden) location.reload(); }, { once: true });
     return;
   }
-  request.rp_id = status.rp_id;
+  // Ask for the passkey exactly as /login does (the founder's working path): the relying party the
+  // enrolled passkeys belong to and their ids. Without allowCredentials and with the wrong rpId iOS
+  // has no passkey to offer and refuses with the same NotAllowedError (2026-12-04 12:42).
+  const opts = await fetch("/auth/passkey/challenge", { method: "POST", cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  request.rp_id = (opts && opts.rp_id) || status.rp_id;
+  request.allow = (opts && Array.isArray(opts.allow_credentials)) ? opts.allow_credentials : [];
   // The challenge is ready before the tap, so the tap goes straight to Face ID: Safari grants
   // WebAuthn only while the tap's activation is fresh.
   request.challenge = await challengeOf(request.manifest);
@@ -150,7 +156,12 @@ $("go").addEventListener("click", async () => {
   try {
     const challenge = request.challenge || (await challengeOf(request.manifest));
     const cred = await navigator.credentials.get({
-      publicKey: { challenge: b64u.dec(challenge), rpId: request.rp_id || location.hostname, userVerification: "required" },
+      publicKey: {
+        challenge: b64u.dec(challenge),
+        rpId: request.rp_id || location.hostname,
+        userVerification: "required",
+        allowCredentials: (request.allow || []).map((id) => ({ type: "public-key", id: b64u.dec(id), transports: ["internal", "hybrid"] })),
+      },
     });
     const res = await fetch("/seal/approve", {
       method: "POST",

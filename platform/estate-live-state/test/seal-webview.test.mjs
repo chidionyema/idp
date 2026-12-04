@@ -54,7 +54,7 @@ async function boot({ ua, telegram = false, get }) {
     atob: (s) => Buffer.from(s, "base64").toString("binary"),
     btoa: (s) => Buffer.from(s, "binary").toString("base64"),
     setTimeout, clearTimeout, console,
-    fetch: async (url) => ({ ok: true, status: 200, json: async () => (url === "/auth/passkey/status" ? { enrolled: true, rp_id: "meridianlabs.cloud" } : { ok: true }) }),
+    fetch: async (url) => ({ ok: true, status: 200, json: async () => (url === "/auth/passkey/status" ? { enrolled: true, rp_id: "meridianlabs.cloud" } : url === "/auth/passkey/challenge" ? { rp_id: "live.meridianlabs.cloud", allow_credentials: ["AQID"] } : { ok: true }) }),
   };
   if (telegram) ctx.TelegramWebviewProxy = { postEvent() {} };
   ctx.window = ctx;
@@ -81,7 +81,10 @@ test("in Safari the tap goes straight to Face ID with the challenge already comp
   assert.equal(els.safari.classList.contains("hidden"), true);
   await els.go.fire("click");
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].publicKey.rpId, "meridianlabs.cloud");
+  // the passkey is asked for exactly as /login asks: its own relying party and its own ids
+  assert.equal(calls[0].publicKey.rpId, "live.meridianlabs.cloud");
+  assert.equal(calls[0].publicKey.allowCredentials.length, 1);
+  assert.deepEqual([...calls[0].publicKey.allowCredentials[0].id], [1, 2, 3]);
   assert.equal(els.say.textContent, "Approved for exactly these commits.");
 });
 
