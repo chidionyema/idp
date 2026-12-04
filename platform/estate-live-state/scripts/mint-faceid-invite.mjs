@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Mint a single-use 10-minute VIP Face ID setup link for Meridian (*.meridianlabs.cloud)
+ * Mint a single-use 24-hour VIP Face ID setup link for Meridian (*.meridianlabs.cloud)
  * and optionally deliver it as a one-tap Telegram button.
  *
  * Reads credentials strictly from environment or ~/.config/estate/estate.env
@@ -73,7 +73,7 @@ if (sendTelegram) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
-      text: "Meridian Face ID setup is ready.\nTap once to enable Face ID across all meridianlabs.cloud surfaces for 30 days (link expires in 10 minutes).",
+      text: "Meridian Face ID setup is ready.\nTap once to enable Face ID across all meridianlabs.cloud surfaces for 30 days (link valid for 24 hours, once).",
       reply_markup: {
         inline_keyboard: [[{ text: "Enable Face ID", url: data.url }]],
       },

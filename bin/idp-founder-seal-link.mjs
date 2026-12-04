@@ -17,7 +17,7 @@ import { telegramMethodUrl } from "../platform/lifeboat/src/telegram.js";
 
 const SEAL_URL = process.env.FOUNDER_SEAL_URL || "https://live.meridianlabs.cloud/seal";
 const REPO = process.env.GITHUB_REPOSITORY || "chidionyema/idp";
-const TTL_SECONDS = 600; // the grant contract's ceiling; the founder taps within 10 minutes
+const TTL_SECONDS = 600; // the grant's life once minted (contract ceiling); the link itself lives 24 h
 
 function fail(msg) {
   process.stderr.write(`REFUSED founder-seal-link: ${msg}\n`);
@@ -92,7 +92,7 @@ async function main() {
   const url = sealLink(manifest, baseSha);
   process.stdout.write(`${url}\n`);
   if (args.send) {
-    const text = `${args.change}\n${targets.map((t) => `PR #${t.pr}`).join(", ")} -- one tap, valid 10 minutes.`;
+    const text = `${args.change}\n${targets.map((t) => `PR #${t.pr}`).join(", ")} -- one tap, valid 24 hours.`;
     process.stderr.write(`${await sendTelegram(text, url)}\n`);
   }
 }
