@@ -254,6 +254,17 @@
       ]
     },
     {
+      "class": "green-pr-refreshed-forever",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "merge-when-green 2026-12-04 05:00-06:20Z: 8 ticks, 21 refreshes, 1 landing; #9191 fully green 4 times and refreshed 4 times; runner pool 120-185 queued vs 6-9 running (idp#9129)"
+      ],
+      "gap": "the landing verdict refreshed every behind PR, so under a slow suite and concurrent landings a green PR was re-tested whenever main moved and never merged, and each refresh of a red PR spent a full CI fan-out it could not use",
+      "compensating_action": "bin/idp-pr-landable merges a green PR GitHub reports mergeable (CLEAN/UNSTABLE) while at most LANDABLE_MERGE_BEHIND_MAX behind, refreshes red PRs at most LANDABLE_RED_REFRESH_BUDGET per tick, never refreshes one red on the control-primitive seal, and falls back to defaults on a malformed knob",
+      "falsifier": "tests/test_pr_landable.py; python3 tests/test_pr_landable.py --optimus prints optimus.delivery.landable_livelock_scenarios (3 before, 0 after)",
+      "owner": "claude-handover"
+    },
+    {
       "class": "test-file-without-a-runner",
       "first_seen": "2026-12-03",
       "instances": [
@@ -988,10 +999,11 @@
       "class": "retired-component-tests-left-wired",
       "first_seen": "2026-12-03",
       "instances": [
-        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red"
+        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red",
+        "idp#9231: portal-phone drove https://catalogue.<zone>, whose origin (the OKE cluster) was retired with no replacement; every pull request touching backstage/ went red on 8 x Cloudflare 525 (runs 47289452037, 47292937921, 47295879540), and the class was recorded twice with the wrong root cause"
       ],
       "gap": "retiring a component did not retire or convert the tests that read its wiring",
-      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential)",
+      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential); a suite that drives a deployed surface reads the resource ledger; while that surface is RETIRED it runs a check that proves the host has no origin instead (backstage/playwright.mobile.config.ts, e2e-tests/retired-portal.check.ts), and a host that answers again fails it until the ledger is corrected",
       "falsifier": "optimus.tests.greenlane_retirement_failures target 0",
       "owner": "claude-forge"
     },
