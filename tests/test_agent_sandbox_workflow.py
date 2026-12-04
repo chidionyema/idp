@@ -521,11 +521,13 @@ def test_manual_gemini_failure_does_not_silently_switch_providers(tmp_path):
     assert not (out / "google.failed.stdout").exists()
 
 
-def test_legion_failover_disabled_for_manual_workflow_dispatch():
+def test_legion_manual_failover_defaults_to_disabled():
     step = _step("agent", "Run the agent")
-    assert (
-        "github.event_name == 'issues' && '1' || '0'" in step["env"]["LEGION_FAILOVER"]
-    )
+    document = yaml.safe_load(WORKFLOW.read_text())
+    triggers = document.get("on", document.get(True))
+    assert triggers["workflow_dispatch"]["inputs"]["failover"]["default"] is False
+    assert "inputs.failover" in step["env"]["LEGION_FAILOVER"]
+    assert "inputs.harness == 'auto'" in step["env"]["LEGION_FAILOVER"]
     assert JOBS["agent"]["permissions"] == {"contents": "read"}
     # The firewall is still mandatory after the cloud provider switch.
     assert "firewall" in JOBS["submit-lane"]["needs"]

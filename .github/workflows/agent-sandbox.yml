@@ -64,6 +64,11 @@ on:
         required: false
         default: ""
         type: string
+      failover:
+        description: "Founder only, auto harness: separately admit one zero-marginal-cost backup"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -74,7 +79,9 @@ jobs:
     # claude-native selects genuine Claude Code with the same founder authorization,
     # sealed transcript firewall and patch-only submission boundaries.
     if: >-
-      github.event_name != 'issues' || (
+      (github.event_name == 'workflow_dispatch' &&
+       (!inputs.failover || (github.actor == vars.ESTATE_FOUNDER_LOGIN && inputs.harness == 'auto'))) || (
+        github.event_name == 'issues' &&
         github.actor == vars.ESTATE_FOUNDER_LOGIN &&
         github.event.issue.user.login == vars.ESTATE_FOUNDER_LOGIN &&
         ((github.event.action == 'opened' && startsWith(github.event.issue.title, '[LEGION] ')) ||
@@ -145,8 +152,8 @@ jobs:
           LEGION_PAID_PROVIDERS: ${{ vars.LEGION_PAID_PROVIDERS }}
           LEGION_DISABLED_PROVIDERS: ${{ vars.LEGION_DISABLED_PROVIDERS }}
           MODEL: ${{ inputs.model }}
-          # Only founder-issued Legion missions receive a bounded provider fallback.
-          LEGION_FAILOVER: ${{ github.event_name == 'issues' && '1' || '0' }}
+          # Founder-issued issues or explicit founder auto dispatches may admit one backup.
+          LEGION_FAILOVER: ${{ (github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && github.actor == vars.ESTATE_FOUNDER_LOGIN && inputs.harness == 'auto' && inputs.failover)) && '1' || '0' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/admission"
@@ -231,8 +238,8 @@ jobs:
           LEGION_PAID_PROVIDERS: ${{ vars.LEGION_PAID_PROVIDERS }}
           LEGION_DISABLED_PROVIDERS: ${{ vars.LEGION_DISABLED_PROVIDERS }}
           MODEL: ${{ inputs.model }}
-          # Only founder-issued Legion missions receive a bounded provider fallback.
-          LEGION_FAILOVER: ${{ github.event_name == 'issues' && '1' || '0' }}
+          # The same founder authorization as admission; a primary never admits its backup.
+          LEGION_FAILOVER: ${{ (github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && github.actor == vars.ESTATE_FOUNDER_LOGIN && inputs.harness == 'auto' && inputs.failover)) && '1' || '0' }}
           ADMITTED_PROVIDER: ${{ needs.admit.outputs.provider }}
           ADMITTED_FALLBACK: ${{ needs.admit.outputs.fallback }}
         run: |

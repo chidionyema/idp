@@ -768,22 +768,27 @@ def test_a_list_with_no_credential_is_unavailable_not_empty(gh, monkeypatch):
 
 def test_the_workflow_titles_its_runs_the_way_this_module_reads_them():
     wf = yaml.safe_load(WORKFLOW.read_text())
-    rendered = (
-        wf["run-name"]
-        .replace("${{ inputs.harness }}", "pi")
-        .replace("${{ inputs.task }}", "fix: the thing (now)")
+    # The workflow now has a conditional issue-event branch. Render the actual manual
+    # format template rather than look for the obsolete standalone interpolations.
+    manual = re.search(
+        r"format\('([^']+)',\s*inputs.harness,\s*inputs.task\)", wf["run-name"]
     )
+    assert manual, "the manual workflow title must name the harness and task"
+    rendered = manual.group(1).format("pi", "fix: the thing (now)")
     assert rendered == aj.title_for("pi", "fix: the thing (now)")
     m = aj._TITLE.match(rendered)
     assert (m.group("harness"), m.group("task")) == ("pi", "fix: the thing (now)")
 
 
-def test_the_harnesses_offered_are_exactly_the_workflows_options():
+def test_every_offered_legacy_harness_and_required_input_is_accepted():
     wf = yaml.safe_load(WORKFLOW.read_text())
     on = wf.get("on") or wf.get(True)
     inputs = on["workflow_dispatch"]["inputs"]
-    assert sorted(inputs["harness"]["options"]) == sorted(aj.HARNESSES)
-    assert set(inputs) == {"harness", "task"}
+    # A conservative legacy client may offer fewer harnesses than the workflow. It
+    # must never offer an unknown harness or omit a newly required workflow input.
+    assert set(aj.HARNESSES) <= set(inputs["harness"]["options"])
+    required = {key for key, spec in inputs.items() if spec.get("required") is True}
+    assert required == {"harness", "task"}
 
 
 # ── what the page sends ───────────────────────────────────────────────────────────────────
@@ -872,7 +877,8 @@ def test_a_yes_after_the_window_sends_nothing(voice, monkeypatch):
     vi.handle("give an agent a job fix the typo", "s1")
     real = time.monotonic
     monkeypatch.setattr(vi.time, "monotonic", lambda: real() + vi.PENDING_TTL_S + 1)
-    assert vi.handle("yes", "s1") is None
+    result = vi.handle("yes", "s1")
+    assert result["status"] == "expired"
     assert voice.calls("POST", r"/dispatches$") == []
 
 
