@@ -191,9 +191,7 @@ def test_deploy_workflows_carry_the_secret_before_modal_deploy():
         carry = text.find(
             "bin/idp-vault-to-modal prospector-store-api-env mumchimp-store-api-env"
         )
-        deploy = text.find(
-            "modal deploy prospector/store_platform/deploy/modal/modal_app.py"
-        )
+        deploy = text.find("modal deploy platform/prospector/modal/mumchimp_store.py")
         exchange = text.find("gtrevorrow/oci-token-exchange-action@")
         assert -1 < exchange < carry < deploy, wf
         for key in SECRET_VALUES:
