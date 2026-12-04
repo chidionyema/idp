@@ -1322,6 +1322,7 @@ def overlap_problems(
     head: str,
     agent: str,
     others: list[dict],
+    own_number: int | None = None,
 ) -> list[str]:
     """Refusals for files another agent's open pull request is already changing.
 
@@ -1341,6 +1342,12 @@ def overlap_problems(
         if o.get("head") in range_shas or head in set(o.get("shas", ())):
             continue
         if o.get("agent") == agent:
+            continue
+        if own_number is not None and int(o.get("number") or 0) > int(own_number):
+            # The pull request opened FIRST holds the files (idp#9220). The rule refused both sides,
+            # so a later lane overlapping an earlier one turned the earlier, correct PR red too
+            # (2026-12-04: #9214 red for #9217 opened after it, #9216 red for #9205's newer head).
+            # PR numbers are issued in order; the newer one is told to yield, never the older.
             continue
         if o.get("live") is False:
             # Its owner's claim has lapsed (the 15-minute rule above): the files are free, exactly
@@ -1438,6 +1445,7 @@ def main(argv: list[str]) -> int:
                 git("rev-parse", head).strip(),
                 names[0],
                 others,
+                int(num) if str(num or "").isdigit() else None,
             )
     for p in problems:
         print(f"FAIL  claim-gate  {p}")
