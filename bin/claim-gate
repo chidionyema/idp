@@ -1403,10 +1403,114 @@ def _owner_claim_live(repo: str, commits: list[dict], agent: str) -> bool:
     return False
 
 
+RENEW_AFTER = timedelta(minutes=10)
+
+
+def renew_from_message(
+    message: str, repo: str, fetch_comments, post, now: datetime, env=os.environ
+) -> list[str]:
+    """Re-stamp the committer's own claim when the commit is made (idp#9197).
+
+    Class lane-lapses-in-the-queue: 54 failed jobs 2026-12-02..04, every one a head authored
+    more than 15 minutes after its holder's last heartbeat. Delivery is LightSpeed (#8986), which
+    promotes certified candidates and renews no claim; the only cloud renewal was the retired
+    Greenlane's (CLAIM_GATE_RENEW_LANE). A push through the submit door is --no-verify, so the
+    pre-push renewal never ran either. A commit is the one step every
+    agent's work passes through, so the commit-msg hook calls this: the holder's own newest CLAIM,
+    older than RENEW_AFTER, is re-posted with the same paths -- exactly a manual re-stamp. Never
+    in CI, never for another agent's claim, never for a claim that lapsed to a rival.
+    """
+    if env.get("GITHUB_ACTIONS") or env.get("CI") or env.get("CLAIM_GATE_NO_RENEW"):
+        return ["skip: CI judges read-only"]
+    agents = sorted(set(AGENT.findall(message)))
+    if len(agents) != 1:
+        return ["skip: the message names no single Agent"]
+    agent = agents[0]
+    notes: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for ref_repo, num in CLAIM_REF.findall(message):
+        key = (ref_repo or repo, num)
+        if key in seen:
+            continue
+        seen.add(key)
+        where = f"{key[0]}#{num}"
+        try:
+            comments = fetch_comments(key[0], int(num))
+        except Exception as exc:  # noqa: BLE001 -- best effort: the CI gate still judges
+            notes.append(f"{where}: comments unreadable ({exc})")
+            continue
+        claims = [m for c in comments for m in CLAIM.finditer(c.get("body", ""))]
+        if not claims:
+            notes.append(f"{where}: no CLAIM to renew")
+            continue
+        c = claims[-1]
+        if c["agent"] != agent:
+            notes.append(f"{where}: newest CLAIM is {c['agent']}'s, not renewed")
+            continue
+        try:
+            hb = datetime.fromisoformat(c["hb"].replace("Z", "+00:00"))
+        except ValueError:
+            notes.append(f"{where}: unreadable heartbeat {c['hb']!r}")
+            continue
+        if now - hb < RENEW_AFTER:
+            notes.append(f"{where}: heartbeat {int((now - hb).total_seconds() // 60)}m old, fresh")
+            continue
+        stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        ok = post(key[0], int(num), f"CLAIM agent={agent} paths={c['paths']} heartbeat={stamp}")
+        notes.append(f"{where}: {'renewed' if ok else 'renewal FAILED'} at {stamp}")
+    return notes
+
+
+def _renew_cli(path: str) -> int:
+    message = Path(path).read_text(encoding="utf-8", errors="replace")
+
+    def fetch_comments(r: str, n: int) -> list[dict]:
+        out = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+            [  # noqa: S607
+                "gh",
+                "api",
+                "--paginate",
+                f"repos/{r}/issues/{n}/comments?per_page=100",
+                "--jq",
+                ".[] | {body}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout
+        return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+    def post(r: str, n: int, body: str) -> bool:
+        try:
+            run = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+                ["gh", "api", "-X", "POST", f"repos/{r}/issues/{n}/comments", "-f", f"body={body}"],  # noqa: S607
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return run.returncode == 0
+
+    # The origin remote names the repo with no API call (`gh repo view` is GraphQL, which some
+    # agent sessions are refused).
+    url = git("remote", "get-url", "origin").strip()
+    m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?$", url)
+    if not m:
+        return 0
+    repo = m.group(1)
+    for note in renew_from_message(message, repo, fetch_comments, post, datetime.now(timezone.utc)):
+        print(f"claim-renew  {note}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv[1:] == ["--optimus"]:
         print(optimus_reading(datetime.now(timezone.utc)))
         return 0
+    if len(argv) == 3 and argv[1] == "--renew-message":
+        return _renew_cli(argv[2])
     base, head = argv[1], argv[2]
     global RENEW
     RENEW = renewer()
