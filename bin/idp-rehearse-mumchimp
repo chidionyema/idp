@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Rehearse the Mumchimp Modal runtime at this checkout, under rehearsal names (idp#9198).
+# Called by bin/idp-deploy-rehearsal, which owns the probes: this script only deploys and prints
+#   origin web <url>
+#   origin api <url>
+# Same descriptor and images as mumchimp-deploy.yml under the rehearsal's own app and volume; the
+# live secret is mounted read-only and never written. The volume starts empty: Store.Api migrates
+# store.db on boot and /catalog answers from it.
+#   bin/idp-rehearse-mumchimp            deploy and print origins
+#   bin/idp-rehearse-mumchimp teardown   stop the rehearsal app (always run by the caller)
+# Env: MODAL_TOKEN_ID/SECRET, MUMCHIMP_STORE_PLATFORM (prospector checkout).
+set -euo pipefail
+APP=mumchimp-store-rehearsal
+if [ "${1:-}" = teardown ]; then
+  # min_containers=1 keeps a rehearsal billing until it is stopped, so a failed stop is a failure.
+  # --yes: since modal 1.4.2 `app stop` asks for confirmation and a gate job has no terminal
+  # (submit-gate run 47298562633: both probes 200, teardown exited 1 on the prompt).
+  if out=$(modal app stop --yes "$APP" 2>&1); then
+    echo "ok      rehearse-mumchimp  $APP stopped"; exit 0
+  fi
+  case "$out" in
+    *"not found"*|*"No app"*|*"no app"*) echo "ok      rehearse-mumchimp  $APP was never deployed"; exit 0 ;;
+  esac
+  echo "FAIL    rehearse-mumchimp  stopping $APP: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; exit 1
+fi
+: "${MUMCHIMP_STORE_PLATFORM:?prospector checkout}"
+# The API boots on the live secret, mounted read-only: the vault that fills it answers only main's
+# OIDC identity (submit-gate run 47293636245: OCI token exchange 401 on a submit/ branch), and that
+# boundary stays. Nothing here writes a secret; app and volume are the rehearsal's own.
+export MUMCHIMP_MODAL_APP=$APP MUMCHIMP_MODAL_VOLUME=mumchimp-store-rehearsal-data
+unset MUMCHIMP_MODAL_SECRET
+modal deploy platform/prospector/modal/mumchimp_store.py >&2
+python3 - <<'PY'
+import modal
+for label, fn in (("web", "store_web"), ("api", "store_api")):
+    url = (modal.Function.from_name("mumchimp-store-rehearsal", fn).get_web_url() or "").rstrip("/")
+    print(f"origin {label} {url}")
+PY

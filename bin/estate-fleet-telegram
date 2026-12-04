@@ -6,6 +6,8 @@
 
 Same two variables as bin/estate-founder and platform/jit/broker/telegram.py:
 $TELEGRAM_BOT_TOKEN, $TELEGRAM_HOME_CHANNEL. $TELEGRAM_API_BASE overrides https://api.telegram.org (tests).
+It is also the one Python door to the Bot API (idp#9228): every Python sender builds its URL with
+api_url() below (load_door() loads this file by path), so no other Python file names the API.
 Exit 0 ok, 1 FAIL (Telegram refused), 2 BLIND (no credentials or Telegram unreachable): never silence as success.
 """
 
@@ -18,6 +20,13 @@ import urllib.request
 from pathlib import Path
 
 FLEET = Path(__file__).resolve().parent / "estate-fleet"
+API_BASE = "https://api.telegram.org"
+
+
+def api_url(token, method, base=None):
+    """The URL of one Bot API method; `base` (or $TELEGRAM_API_BASE) points a test at a fake."""
+    root = (base or os.environ.get("TELEGRAM_API_BASE") or API_BASE).rstrip("/")
+    return f"{root}/bot{token}/{method}"
 
 
 def tg_send(text):
@@ -30,9 +39,8 @@ def tg_send(text):
             "BLIND   estate-fleet-telegram  TELEGRAM_BOT_TOKEN / TELEGRAM_HOME_CHANNEL not set"
         )
         sys.exit(2)
-    base = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
     req = urllib.request.Request(  # noqa: S310 -- base is an https literal; only tests override it
-        f"{base}/bot{token}/sendMessage",
+        api_url(token, "sendMessage"),
         data=json.dumps({"chat_id": chat, "text": text[:4000]}).encode(),
         headers={"Content-Type": "application/json"},
     )

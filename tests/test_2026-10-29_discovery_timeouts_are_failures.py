@@ -120,6 +120,13 @@ class ExecutorTimeoutRegression(unittest.TestCase):
             "_intent_budget": lambda intent: (1, "test caller deadline"),
             "_inject_from": lambda *args: None,
             "interpolate": lambda cmd, args: cmd,
+            "interpolate_parts": lambda cmd, args: (cmd, ""),
+            # The plan gate and the command allow-list are judged elsewhere; this test is the timeout path.
+            "_session_identity": lambda: "",
+            "_plan_gate": lambda cmd, session: (True, "ok", ""),
+            "_record_unplanned": lambda *args: None,
+            "_plan_refusal": lambda *args: None,
+            "check_command_allowed": lambda cmd: (True, ""),
             "log_step": lambda *args: None,
             "close_ticket": lambda *args: None,
             "log": print,
