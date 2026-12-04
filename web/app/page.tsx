@@ -61,9 +61,10 @@ export default function HomePage() {
             <div className="mi-editorial-copy">
               <p className="mi-editorial-overline">RESEARCH. ENGINEERING. VENTURES.</p>
               <h1 id="mi-hero-title" className="mi-hero-title">INTELLIGENCE,<br/><em>MADE REAL.</em></h1>
-              <p className="mi-editorial-intro">We investigate the foundations of intelligence, build dependable autonomous systems, and translate scientific discovery into useful technology.</p>
+              <p className="mi-editorial-intro">Intelligence that learns. Intelligence that acts. Intelligence that proves. We investigate the foundations of intelligence and engineer systems designed to turn human intent into verified outcomes and cumulative knowledge.</p>
               <div className="mi-hero-actions">
                 <Link href="/research" className="mi-button mi-button-gold">Explore the laboratory <span aria-hidden="true">→</span></Link>
+                <Link href="/research#playground" className="mi-button mi-button-outline">Explore the scientific playground <span aria-hidden="true">→</span></Link>
                 <Link href="/consulting" className="mi-button mi-button-outline">Work with us <span aria-hidden="true">→</span></Link>
               </div>
             </div>
@@ -138,6 +139,7 @@ export default function HomePage() {
         </div>
       </section>
 
+      <section className="mi-services mi-section" aria-labelledby="mi-learning-products"><div className="mi-shell"><div className="mi-section-intro"><span className="mi-eyebrow">05 / AUTONOMOUS LEARNING SYSTEMS</span><p>THREE PRODUCT DIRECTIONS / ONE RESEARCH CORE</p></div><div className="mi-split-heading"><h2 id="mi-learning-products">Intelligence that compounds.</h2><p>Proposed product directions. Availability and operational capability require separate verification.</p></div><div className="mi-services-grid">{[{title:"Meridian IDE",stage:"Architecture preview",text:"A developer environment designed around portable learning and user-provided model credentials."},{title:"Meridian One Brain",stage:"In development",text:"Shared organisational knowledge across engineering tools and agents."},{title:"Meridian Assurance",stage:"Design partner discussions",text:"Governed execution, independent evaluation and verification."}].map(p=><Link className="mi-service-card" href="/contact" key={p.title}><div className="mi-service-top"><span>{p.stage}</span><span aria-hidden="true">→</span></div><div><h3>{p.title}</h3><p>{p.text}</p></div><div className="mi-service-rule"/></Link>)}</div><p><Link className="mi-text-action" href="/research#deep-learning">Explore the shared intelligence research programme <span aria-hidden="true">→</span></Link></p></div></section>
       <section className="mi-close" aria-labelledby="mi-close-heading">
         <div className="mi-shell mi-close-inner"><span className="mi-eyebrow">NEXT / WORK WITH MERIDIAN</span><h2 id="mi-close-heading">THE NEXT<br/>MOVE IS <em>YOURS.</em></h2><div className="mi-close-bottom"><p>Have an AI problem worth solving, a platform worth building or an idea worth testing? Bring it to Meridian.</p><Link href="/contact" className="mi-button mi-button-gold">Start a conversation <span aria-hidden="true">→</span></Link></div></div>
       </section>
