@@ -2,7 +2,8 @@
 
 Every case in the spec's edge-case table that is provable offline -- a grader that did not answer,
 a stale hash, an expired proposal, an UNKNOWN verdict, two proposals touching one object, execute
-without simulating -- is graded here on the pure core of mcp/plugins/estate_simulate.py, so the
+without simulating -- is graded here on the pure core of mcp/plugins/estate_world_model.py (the door #3956 deleted,
+ported into the one execute door by idp#9153), so the
 door never depends on a live cluster to be proven. Cluster-grounded graders (admission dry-run
 through the bin programs, Calico flows, node capacity) are themselves graded by their own estate
 gates; this file grades the guard that sits in front of them.
@@ -19,7 +20,7 @@ import pytest
 
 SPEC = importlib.util.spec_from_file_location(
     "estate_simulate",
-    Path(__file__).resolve().parents[1] / "mcp" / "plugins" / "estate_simulate.py",
+    Path(__file__).resolve().parents[1] / "mcp" / "plugins" / "estate_world_model.py",
 )
 sim = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sim)
@@ -241,7 +242,7 @@ def test_the_laws_grader_is_unknown_when_its_door_is_off():
 
 def test_the_laws_door_flips_on_when_explicitly_enabled():
     """The laws door is a real, intentional opt-in: setting ESTATE_MCP_GRADE_LAWS_DOOR=1 turns the
-    config key on (the grader then shells to bin/idp-rules; gating it here keeps the suite offline)."""
+    config key on (the grader then shells to bin/estate-law-gate; gating it here keeps the suite offline)."""
     os.environ["ESTATE_MCP_GRADE_LAWS_DOOR"] = "1"
     try:
         assert sim.config()["grade_laws_door"] is True

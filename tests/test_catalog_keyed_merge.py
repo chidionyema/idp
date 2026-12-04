@@ -30,6 +30,15 @@ ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "bin" / "catalog-merge"
 CLASSES = "catalog/issue-classes.json"
 METRICS = "catalog/optimus-metrics.json"
+
+
+def _canonical(idents: list[str]) -> list[str]:
+    """The order the driver writes (idp#9164): by a stable hash of each identity."""
+    import hashlib
+
+    return sorted(idents, key=lambda i: hashlib.sha256(i.encode("utf-8")).hexdigest())
+
+
 GIT_ENV = {
     **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
     "GIT_AUTHOR_NAME": "t",
@@ -75,7 +84,7 @@ def _drive(tmp: Path, base, ours, theirs, path: str = CLASSES) -> tuple[int, obj
 def test_two_different_keys_merge(tmp_path):
     rc, out = _drive(tmp_path, _doc("a"), _doc("a", "mine"), _doc("a", "theirs"))
     assert rc == 0
-    assert [e["class"] for e in out["classes"]] == ["a", "mine", "theirs"]
+    assert [e["class"] for e in out["classes"]] == _canonical(["a", "mine", "theirs"])
 
 
 def test_same_key_changed_differently_conflicts_and_keeps_ours(tmp_path):
@@ -93,7 +102,7 @@ def test_same_key_changed_differently_conflicts_and_keeps_ours(tmp_path):
 def test_one_side_deletes_the_other_left_it(tmp_path):
     rc, out = _drive(tmp_path, _doc("a", "b"), _doc("a", "b", "new"), _doc("a"))
     assert rc == 0
-    assert [e["class"] for e in out["classes"]] == ["a", "new"]
+    assert [e["class"] for e in out["classes"]] == _canonical(["a", "new"])
 
 
 def test_delete_against_edit_conflicts(tmp_path):
@@ -106,7 +115,7 @@ def test_delete_against_edit_conflicts(tmp_path):
 def test_identical_additions_merge_once(tmp_path):
     rc, out = _drive(tmp_path, _doc("a"), _doc("a", "same"), _doc("a", "same"))
     assert rc == 0
-    assert [e["class"] for e in out["classes"]] == ["a", "same"]
+    assert [e["class"] for e in out["classes"]] == _canonical(["a", "same"])
 
 
 def test_top_level_field_three_way(tmp_path):
@@ -122,7 +131,7 @@ def test_metrics_catalog_keys_on_name(tmp_path):
 
     rc, out = _drive(tmp_path, m("a"), m("a", "p"), m("a", "q"), METRICS)
     assert rc == 0
-    assert [e["name"] for e in out["metrics"]] == ["a", "p", "q"]
+    assert [e["name"] for e in out["metrics"]] == _canonical(["a", "p", "q"])
 
 
 def test_what_it_cannot_judge_is_a_conflict(tmp_path):
@@ -157,7 +166,9 @@ def test_an_inherited_duplicate_merges_and_the_merge_repairs_it(tmp_path):
     theirs = _doc("a", "a")
     rc, out = _drive(tmp_path, base, ours, theirs)
     assert rc == 0, "an inherited duplicate blocked the merge"
-    assert [e["class"] for e in out["classes"]] == ["a", "mine"], out["classes"]
+    assert [e["class"] for e in out["classes"]] == _canonical(["a", "mine"]), out[
+        "classes"
+    ]
 
 
 def test_a_duplicate_whose_copies_differ_is_still_a_conflict(tmp_path):
@@ -303,7 +314,8 @@ def test_greenlane_cherry_pick_merges_two_different_keys(tmp_path):
     pick = _git(repo, *_greenlane_args(), "cherry-pick", "--no-commit", "theirs")
     assert pick.returncode == 0, pick.stderr
     names = [e["class"] for e in json.loads((repo / CLASSES).read_text())["classes"]]
-    assert names[-2:] == ["lane-mine", "lane-theirs"]
+    assert {"lane-mine", "lane-theirs"} <= set(names)
+    assert names == _canonical(names), "the merge kept the canonical order"
 
 
 def test_greenlane_cherry_pick_still_conflicts_on_the_same_key(tmp_path):

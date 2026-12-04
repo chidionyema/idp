@@ -3,133 +3,186 @@
   "note": "One record per failure class. A class may occur once; a second instance of an open class is a governance failure, not a new incident.",
   "classes": [
     {
-      "class": "gate-blocks-its-own-repair",
-      "first_seen": "2026-11-06",
+      "class": "ephemeral-credential-never-revoked",
+      "first_seen": "2026-12-03",
       "instances": [
-        "dof-gate refused PR #7834 which would suspend it",
-        "main ruleset named no bypass actor",
-        "the plan gate refused the add_bdd that would have satisfied it, so a session could brick itself behind a ritual with no exit (idp#8558, measured 2026-11-25)"
+        "idp#9114: release workflows minted Cloudflare tokens and never deleted them; expired tokens hold slots in the 50-token cap; Cloudflare 12144 refused releases in runs 47097131512 and 47154842971"
       ],
-      "gap": "a required check with no named break-glass actor and no receipt on bypass",
-      "compensating_action": "every required check names a break-glass actor; every use writes a receipt; a gate that refuses the call that would repair its own state admits the plan repair instead of the work",
-      "falsifier": "attempt the gate change with no approval -> expect an auditable bypass or a refusal naming it",
-      "owner": "governance",
+      "gap": "a minted credential had no owner for its deletion; expiry was treated as reclamation; capacity was checked before minting, not after",
+      "compensating_action": "bin/idp-cf-token-lease.mjs: one controller for the pool -- owned names only, admission decided on the provider's count after the mint, unknown outcomes reconciled by name, verified release, reserve for recovery",
+      "falsifier": "tests/test_cf_token_lease_node.py; optimus.cloudflare.token_lease_falsifiers_failing target 0",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "capability-lost-in-an-unrelated-change",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9140: 19 of 1293 registered capabilities left the registry with no record; 9 were deleted inside commits about something else (#7741 'fix(test): normalize dispatch-ref regex literal' deleted the Greenlane land workflow; #8148, a memory-output fix, deleted the OKE check workflow, idp-disk-watch and oci-kubeconfig-refresh; #8413, a metric registration, deleted estate-graph-drain)"
+      ],
+      "gap": "the registry regenerated to match whatever the tree held, so a capability could vanish in any diff and the witness certified the loss",
+      "compensating_action": "catalog/capability-retirements.json (append-only, status retired/consolidated/reindexed/lost with the removing commit) and tests/test_capabilities_are_conserved.py, which refuses a change that drops a registered capability without an entry",
+      "falsifier": "measured from the commit before the losses with the ledger emptied, the test names all 19 (measured)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "vendor-gem-cve-patch-line-overlooked",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "lago-api (getlago/api v1.52.1) activestorage 8.0.5.1, CVE-2026-122006 / GHSA-f3w6-w445-fwh9 CRITICAL: idp#8655 recorded it as fixed only by Lago v1.57.0 (Rails 8.1), while the advisory also lists 8.0.5.2 on the locked line"
+      ],
+      "gap": "a CRITICAL in a vendor image's bundled gem was read as waiting on the vendor's next release; nothing checked the advisory's ranges for a patch on the line the image already locks, and nothing could move a vendor lockfile safely inside the build",
+      "compensating_action": "lago-api.Dockerfile fetches Rails 8.0.5.2 and the closure its one dependency change needs (rails-html-sanitizer 1.7.2, loofah 2.25.3, nokogiri 1.19.5); platform/commerce/app/lago-api-gem-patch.rb rewrites Gemfile.lock from the fetched specs and refuses an inconsistent lock; the old versions are uninstalled and the build asserts the loaded versions",
+      "falsifier": "tests/test_lago_api_gem_patch.py refuses a dependent left behind, a broken requirement, a downgrade and a target the lock lacks (the lock is left untouched), and accepts the known-good; the metric counts main's Dockerfile as 1",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
+      "class": "gate-reds-on-time-not-the-lane",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "bin/idp-ci rung 1e failed every push from the Mac once eight 30-day rows in ~/.estate/facts.jsonl aged out together; no lane had touched them (idp#8602, measured 2026-11-27)",
+        "bin/estate-security-scan failed every Greenlane candidate from 2026-11-30, when two .trivyignore.yaml waivers set 84 days earlier (3825a5a578, #2364) reached expired_at; no lane had touched the six manifests and no measure counted the deadline (idp#8876, measured on docs-only candidate a9c1370ff, run 46347964073)"
+      ],
+      "gap": "a lane gate refused on a verdict the lane cannot cause or fix (an expired validity window), so every lane was held hostage to the store owner's re-measure",
+      "compensating_action": "a lane gate refuses only what the lane can cause (CONTRADICTED, TAMPERED, a verdict-less crash); aged rows warn by row and name the owner's door",
+      "falsifier": "tests/test_idp_ci_facts_rung.py: stale-warns and contradicted-fails; 3 of 7 cases fail against origin/main's rung"
+    },
+    {
+      "class": "keyed-catalog-server-merge-conflict",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9164: merging #9148, #9154, #9150 and #9151 on 2026-12-03 made each other open PR dirty on catalog/issue-classes.json and docs/debugging-packs.json; three extra remerge-and-recheck rounds of about 12 minutes of CI each"
+      ],
+      "gap": "bin/catalog-merge (#8615) merges the keyed catalogs by identity, but GitHub's own merge never runs a custom driver; it merged by line, and every lane appended to the same last lines, sequential pack ids included, while the witness's counts header was rewritten by every lane that added a capability",
+      "compensating_action": "the keyed catalogs are kept in hash-of-identity order so a new entry lands at a uniformly spread position (two lanes meet in one gap with probability 1/(n+1)); the driver emits that order and covers docs/debugging-packs.json; the witness no longer commits the derived counts",
+      "falsifier": "tests/test_keyed_catalogs_merge_without_the_driver.py",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "transcript-surface-unread",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "founder-prompt-collector globbed ~/.claude/projects (1 transcript) while Claude Code wrote 2,080 transcripts under $CLAUDE_CONFIG_DIR=~/.estate/harness/cc; it had no reader for Cline (148 sessions), Gemini CLI (7), Kimi CLI (1), and globbed OpenCode JSONL that does not exist while OpenCode keeps 523 founder prompts in one SQLite file (idp#8086, measured 2026-11-30)",
+        "the installed collector cannot start at all on a runtime without governance/optimus.py, so the ledger looked stable because nothing was collected (DBG-031)"
+      ],
+      "gap": "the one transcript store had no per-source coverage report, so an unread surface and an empty one looked the same: zero rows and no error",
+      "compensating_action": "platform/estate/bin/founder-prompt-collector reads every local harness home, names each malformed record, and `coverage` reports per source files declared, scanned, UNKNOWN and rows; an unread surface is a number, not a silence",
+      "falsifier": "tests/test_founder_prompt_collector_surfaces.py builds the real on-disk shape of each surface; --optimus reads 5 on the installed collector, 1 without the OpenCode reader and 0 on the fixed one",
+      "owner": "claude-opus-f177f831",
+      "surfaces": [
+        "founder-prompts",
+        "transcripts",
+        "instruction-ledger"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "polling-loop-admitted-by-separator-bounded-regex",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "~/.estate/hooks/mitp-gate FORBIDDEN_LOOP_RE matched `(for|while|until)[^;\\n]*sleep N`; a shell loop always has `;` or a newline before `do`, so `while true; do gh pr checks 1; sleep 30; done` was admitted (4 of 9 banned payloads admitted, measured 2026-11-30)"
+      ],
+      "gap": "the gate and the lease authority it loads (bin/beast-dispatch) lived only in ~/.estate on one laptop, with no source in idp and no falsifier, so the regex never met a real loop",
+      "compensating_action": "the loop clause matches the body up to its `done`; both files land in idp as the source of the installed copies",
+      "falsifier": "tests/test_mitp_gate_refuses_polling.py (optimus thin_client.mitp_gate_banned_admitted): every banned payload, including the four loop shapes, must be refused by name, and loops without sleep must not be refused as polling",
+      "owner": "claude-opus-1e5d5e61",
+      "surfaces": [
+        "hooks",
+        "thin-client"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "agent-kills-its-own-model-path",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "session 21ea7eac ran launchctl bootout com.estate.pennyd while pennyd's :4200 listener served its ANTHROPIC_BASE_URL; every later model call died ECONNREFUSED and the session ended (idp#8598, measured 2026-11-27)"
+      ],
+      "gap": "nothing between an agent and the signal judged whether the target was the agent's own model, UI or harness path; the first guard matched command words, so it refused reads that named a service and let a resolved pid through",
+      "compensating_action": "the judge resolves the target (pid, pgid, pgrep pattern, launchd label) and refuses only the agent's own ancestors, other harnesses and protected listeners, in the hook, the shell layer and PATH shims alike, naming the restart door",
+      "falsifier": "estate/gates/tests/api-port-guard.test.py (GOV-015): 33/33 on the guard, 14/33 against an allow-all guard"
+    },
+    {
+      "class": "test-fixture-outlives-its-test",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "estate/gates/tests/api-port-guard.test.py started estatedecoy in its own session and tore it down only from atexit, which never runs under kill -9 or the 20 s command ceiling; the founder's Mac held 177 orphaned decoys and 202 apg-* interpreter copies at load 445 with 2.1 GB free (idp#8891, measured 2026-11-30)"
+      ],
+      "gap": "a fixture started with start_new_session outlives its test whenever the test is killed, because its teardown lived in the test, not in the fixture",
+      "compensating_action": "estatedecoy.py watches the process that started it and exits, removing its own apg-* directory, once that parent is gone; the 177 live orphans were stopped (0 remain)",
+      "falsifier": "estate/gates/tests/estatedecoy-orphan.test.py SIGKILLs the decoy's starter and requires the decoy gone within 5 s; --optimus reads 1 against the old estatedecoy.py and 0 against the fixed one",
+      "owner": "claude-code",
+      "surfaces": [
+        "gates",
+        "tests",
+        "disk"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "landed-reported-as-operational",
+      "first_seen": "2026-11-19",
+      "instances": [
+        "pennyd fixes #8285 #8291 #8300 #8313 landed into a directory Flux never applied while llm.mumchimp.com answered 530",
+        "Legion released with 70 consecutive failed runs",
+        "agents announced success on a push or a landing"
+      ],
+      "gap": "nothing between a Greenlane landing and the live estate proved the change operated; admission never asked what operational meant",
+      "compensating_action": "bin/claim-gate refuses a claim with no SHIP-CONTRACT; Greenlane holds landed lanes in State.verifying and posts OPERATIONAL / NOT OPERATIONAL with evidence (DBG-038)",
+      "falsifier": "tests/test_greenlane_landed_is_not_operational.py; tests/test_claim_gate.py contract cases",
+      "owner": "greenlane",
       "surfaces": [
         "ci",
-        "rulesets",
-        "plan-gate"
+        "greenlane",
+        "claims"
+      ],
+      "status": "open",
+      "recurrence_checks": []
+    },
+    {
+      "class": "gate-refuses-the-estates-own-file-types",
+      "first_seen": "2026-11-05",
+      "instances": [
+        "pre-push refused every launchd plist (#7714, 2026-11-05)",
+        "pre-push refused every TOML file (2026-11-10)",
+        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)"
+      ],
+      "gap": "the pre-push classifier sends any file type it has no case for to an unknown bucket that only bash -n or py_compile can pass, so each new legitimate file type is discovered by a refused push, one type at a time",
+      "compensating_action": "each declarative type gets a real parser that can fail (plistlib, tomllib, PNG signature + IHDR CRC, strict UTF-8, XML); the unknown bucket stays fail-closed",
+      "falsifier": "tests/test_prepush_web_asset_classification.py: real assets accepted, look-alikes refused naming the file, unknown binary still refused",
+      "owner": "governance",
+      "status": "open"
+    },
+    {
+      "class": "thin-client-door-not-wired",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "The founder's thin-client order (2026-11-11) is judged by bin/estate-zero-worktree, but nothing on an agent's shell path asked it: the wiring lived in mcp/plugins/estate_executor.py, whose diff runtime-sync discarded (~/.estate/runtime-sync-discarded-20261111T123851Z.diff), and estate/gates/shell-guard.sh judged kills only. Measured 2026-11-28: 18 local worktrees against a cap of 4, 128 MiB free, load ~550 (#8725)."
+      ],
+      "gap": "a guard that was built and tested but not wired to the door agents use, so it could not refuse anything; enforcement was one deleted file away from absent",
+      "compensating_action": "none: agents created worktrees and clones freely until the shell door asked the judge",
+      "falsifier": "estate/gates/tests/zero-worktree-door.test.py runs the real door and the real judge against a decoy git: spawns are refused, ordinary git runs, a missing or crashing judge fails open, and the pre-change door (fixtures/shell-guard-kills-only.sh) lets every spawn through",
+      "owner": "claude-ins00037-takeover",
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "enforcement-deleted-comment-retained",
+      "first_seen": "2026-10-25",
+      "instances": [
+        "3acbf81b3 (PR #7117) added the #7116 comment that the DB stand-in must be Ready BEFORE flux_source lays the GitSource and in the same hunk deleted the stand_in_database() call, so the comment describes an ordering nothing implements; every shadow run since leaves litellm CrashLoopBackOff on P1001 (run 44363967714)"
+      ],
+      "gap": "a hunk can add a comment asserting an invariant and delete the only code that enforces it, and nothing fails: no test asserts the call exists, so the prose reads as proof of a behaviour the harness does not have",
+      "compensating_action": "call stand_in_database() before flux_source(head) whenever db_needs_standin(paths), and add the ordering falsifier that fails when the call is absent or moved after the source",
+      "falsifier": "tests/test_the_shadow_lays_the_database_before_the_source.py refuses a bin/idp-shadow whose _verify lays the GitSource before the DB stand-in",
+      "owner": "dsh-shadow-diagnostics-20261118 (claim idp#8229, bin/idp-shadow)",
+      "surfaces": [
+        "shadow",
+        "bin"
       ],
       "status": "open",
       "recurrence_checks": [
-        "2026-11-09",
-        "2026-11-25"
+        "2026-11-18"
       ]
-    },
-    {
-      "class": "ledger-forgery-by-the-judged",
-      "first_seen": "2026-11-14",
-      "instances": [
-        "door-gate trusts a plain ledger any agent can append to"
-      ],
-      "gap": "the record is written by the same identity that is judged by it",
-      "compensating_action": "hash chain + ECDSA mint signature held outside the agent's read scope",
-      "falsifier": "append a fabricated INS row and update the ref -> expect REJECTED_FORGED_SIGNATURE",
-      "owner": "security",
-      "surfaces": [
-        "ledger",
-        "door-gate"
-      ],
-      "status": "open",
-      "recurrence_checks": []
-    },
-    {
-      "class": "advisory-enforced-as-law",
-      "first_seen": "2026-10-22",
-      "instances": [
-        "no_handback injects a system-prompt sentence and never inspects the reply"
-      ],
-      "gap": "a rule implemented as prompt text rather than a refusal at a boundary",
-      "compensating_action": "post-call hook at the router refuses a no-op and re-prompts once",
-      "falsifier": "return a summary-only completion -> expect refusal + ledger entry",
-      "owner": "platform",
-      "surfaces": [
-        "router",
-        "all runtimes"
-      ],
-      "status": "open",
-      "recurrence_checks": []
-    },
-    {
-      "class": "tool-drift-from-documented-design",
-      "first_seen": "2026-11-09",
-      "instances": [
-        "bin/idp-bootstrap-cloudflare queries /zones with a root token that by design has no Zone:Read"
-      ],
-      "gap": "code and the credential lifecycle document diverged; the doc was never a test",
-      "compensating_action": "credential canary asserts each documented capability before a deploy uses it",
-      "falsifier": "run the canary with the documented scope -> expect pass; with a narrowed token -> expect FAIL",
-      "owner": "platform",
-      "surfaces": [
-        "cloudflare",
-        "lifeboat"
-      ],
-      "status": "open",
-      "recurrence_checks": [
-        "2026-11-09"
-      ]
-    },
-    {
-      "class": "host-specific-toolchain-assumption",
-      "first_seen": "2026-11-14",
-      "instances": [
-        "i8064 used openssl pkcs8 -iter, unsupported by macOS LibreSSL"
-      ],
-      "gap": "a package shipped without running its own tests on the target host",
-      "compensating_action": "every delivered package must pass its tests on the host before install",
-      "falsifier": "run the package's tests on macOS -> expect 4 passed; failure blocks install",
-      "owner": "delivery",
-      "surfaces": [
-        "packages",
-        "macos"
-      ],
-      "status": "closed",
-      "recurrence_checks": [
-        "2026-11-14"
-      ]
-    },
-    {
-      "class": "same-uid-key-readable",
-      "first_seen": "2026-11-14",
-      "instances": [
-        "security find-generic-password -w succeeded for the agent that is judged"
-      ],
-      "gap": "isolation assumed to follow from a keychain entry, not from a different identity",
-      "compensating_action": "mint key readable only by a distinct UID or an ACL-bound binary",
-      "falsifier": "as the agent identity, read the key -> expect refusal",
-      "owner": "security",
-      "surfaces": [
-        "keychain",
-        "minting"
-      ],
-      "status": "open",
-      "recurrence_checks": []
-    },
-    {
-      "class": "duplicate-layer-built-before-searching",
-      "first_seen": "2026-11-14",
-      "instances": [
-        "mums-concierge claims.py reimplemented claim verification while the estate already had bin/epistemic_firewall.py and bin/estate-claim-check"
-      ],
-      "gap": "built before running the estate's own discovery; section 6 says prove it does not exist first",
-      "compensating_action": "the concierge delegates verification to the estate's tools; local code keeps only the domain bar (medical escalation), not a second verifier",
-      "falsifier": "grep the new module for verification logic -> expect a call, not a reimplementation",
-      "owner": "platform",
-      "surfaces": [
-        "mums-concierge",
-        "idp"
-      ],
-      "status": "open",
-      "recurrence_checks": []
     },
     {
       "class": "manual-export-friction",
@@ -153,6 +206,84 @@
       ],
       "instruction": "I-8096-REV2",
       "closed_on": "2026-11-16"
+    },
+    {
+      "class": "unbounded-verification-wait",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "MERIDIAN-CTRL-001 section 11.1: SessionWorkflow._retain_instruction awaited the independent verifier with workflow.wait_condition and no timeout, so a missing or crashed verifier parked a consequential session forever with no recovery path (idp#8415)"
+      ],
+      "gap": "custody waited for an external attestation with no deadline, no re-dispatch and no terminal state; nothing in the workflow could tell 'verifier is slow' from 'verifier is gone'",
+      "compensating_action": "bounded verification: each wait has an explicit deadline, verification_requested receipts re-dispatch for a fixed number of rounds, then the session fails closed as verification-deadline-exceeded; gated by workflow.patched so pre-patch histories replay unchanged; consequential runners without an instruction_id are refused by the client and by custody-required-v1 inside the workflow",
+      "falsifier": "python3 tests/engine_verification_deadline_bounded.py prints optimus.engine.verification_deadline_bounded=1 (0 on the pre-patch workflow); sovereign/engine/test_instruction_id.py runs the real Temporal Test Server positive and negative controls and a pre-patch replay",
+      "owner": "governance",
+      "status": "mitigated"
+    },
+    {
+      "class": "refusal-names-its-own-fix",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "pre-push claim-gate refused claude-code's own push of fix/api-port-guard (idp#8598) with 'heartbeat is 20m old (lapse is 15m): re-stamp' after a 20m wait on idp#8602; the fix was one mechanical comment the gate could post itself (idp#8609)"
+      ],
+      "gap": "a gate refused with a mechanical, unambiguous remedy and left the remedy to the agent",
+      "compensating_action": "claim-gate on a laptop renews the holder's own newest lapsed CLAIM (same paths, fresh heartbeat); CI stays read-only; a rival's or another agent's claim is never touched",
+      "falsifier": "tests/test_claim_gate_renews_its_own_lapsed_claim.py: 3 of 6 fail on main, 6/6 on the fix; --optimus reads 1 on main, 0 fixed"
+    },
+    {
+      "class": "FC_BROKEN_CUSTODY_ACK_AS_COMPLETION",
+      "first_seen": "2026-11-19",
+      "gap": "a session could ack completion with no authenticated custody",
+      "compensating_action": "cage/i8096/src/accountability.rs refuses completion without Y^C^V and split authority",
+      "falsifier": "cage/i8096 cargo test --lib accountability (4 mutation kills)",
+      "owner": "genesis-certifier",
+      "status": "closed",
+      "recurrence_checks": [
+        "bin/pre-push-wall.py pre-push origin/main"
+      ]
+    },
+    {
+      "class": "test-file-without-a-runner",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: 30 test files reached by no runner, among them forge/tests (2 guards broken on main) and bin/tests (5 of 14 failing on main)"
+      ],
+      "gap": "a test file could be added that nothing executes, and it read as coverage while it rotted",
+      "compensating_action": "tests/test_every_test_file_has_a_runner.py refuses any new unreached test file; KNOWN_UNBOUND only shrinks; tests/test_packaged_suites_run_in_ci.py binds the website and Mumchimp suites",
+      "falsifier": "adding an unreferenced platform/x/test/x.test.mjs fails the ratchet (measured)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "package-shadowed-by-stdlib-module",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "the recovered tests/test_dream_reflect_vip.py (origin/recovered/dream-reflect-vip-20261128 d916f87fe) imported platform.consult_plane before anything seeded it, so `platform` resolved to the stdlib module and the suite could not import the plane it proves (idp#3564, idp#8777)",
+        "its CLI proof launched `python -m platform.consult_plane.dream_reflect`, which resolves `platform` to the stdlib module whatever sys.path holds, so the lane-close gate was never exercised"
+      ],
+      "gap": "platform/ has no __init__.py and shares its name with a stdlib module, so any test or launcher that imports it by dotted name without the file-path loader silently proves nothing",
+      "compensating_action": "tests seed platform.consult_plane through tests/consult_plane_loader.py before the first dotted import, and subprocess proofs launch the CLI through the same loader with `python -c` instead of `python -m platform...`",
+      "falsifier": "tests/test_dream_reflect_vip.py (17 proofs, optimus consult_plane.dream_vip_proofs_passing): the suite errors at collection if the loader is not seeded first, and test_15 fails if the CLI resolves the stdlib platform module",
+      "owner": "claude-opus-1e5d5e61",
+      "surfaces": [
+        "consult-plane",
+        "tests"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "claim-lapsed-while-lane-held",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "greenlane/engine.py stamped a held claim every 45-50 minutes under a comment that still said the gate's limit was two hours, while bin/claim-gate lapsed it at 15 minutes (founder SEV-0 2026-11-25): measured on main dcb7b68df7, the shipped stamping path left a held claim stale for 117 of a 180 minute hold, so a lane waiting in the queue lost its paths to any rival that claimed them (idp#8742)."
+      ],
+      "gap": "the machine kept alive a claim the gate had already refused, and the cadence that decided it was a constant restated from a stale comment instead of read from the gate",
+      "compensating_action": "greenlane/engine.py derives CLAIM_LAPSE_MIN from the gate's MAX_AGE and stamps at twice the lapse rate; greenlane/github.py derives STAMP_AFTER from that cadence, and tests/test_a_claim_is_stamped_within_the_gates_lapse.py reads MAX_AGE from bin/claim-gate and fails if either drifts",
+      "falsifier": "python3 tests/greenlane_claim_lapsed_while_held.py --optimus reads 117 on main dcb7b68df7 and 0 on the lane that makes the cadence derive from the gate; exit 2 when bin/claim-gate no longer declares MAX_AGE, so a broken reading is BLIND rather than clean",
+      "owner": "opencode-deepseek-direct",
+      "surfaces": [
+        "greenlane",
+        "claims"
+      ],
+      "status": "fixed-pending-landing"
     },
     {
       "class": "reservation-without-a-record",
@@ -181,71 +312,34 @@
       "closed_on": "2026-11-18"
     },
     {
-      "class": "enforcement-deleted-comment-retained",
-      "first_seen": "2026-10-25",
+      "class": "advisory-enforced-as-law",
+      "first_seen": "2026-10-22",
       "instances": [
-        "3acbf81b3 (PR #7117) added the #7116 comment that the DB stand-in must be Ready BEFORE flux_source lays the GitSource and in the same hunk deleted the stand_in_database() call, so the comment describes an ordering nothing implements; every shadow run since leaves litellm CrashLoopBackOff on P1001 (run 44363967714)"
+        "no_handback injects a system-prompt sentence and never inspects the reply"
       ],
-      "gap": "a hunk can add a comment asserting an invariant and delete the only code that enforces it, and nothing fails: no test asserts the call exists, so the prose reads as proof of a behaviour the harness does not have",
-      "compensating_action": "call stand_in_database() before flux_source(head) whenever db_needs_standin(paths), and add the ordering falsifier that fails when the call is absent or moved after the source",
-      "falsifier": "tests/test_the_shadow_lays_the_database_before_the_source.py refuses a bin/idp-shadow whose _verify lays the GitSource before the DB stand-in",
-      "owner": "dsh-shadow-diagnostics-20261118 (claim idp#8229, bin/idp-shadow)",
+      "gap": "a rule implemented as prompt text rather than a refusal at a boundary",
+      "compensating_action": "post-call hook at the router refuses a no-op and re-prompts once",
+      "falsifier": "return a summary-only completion -> expect refusal + ledger entry",
+      "owner": "platform",
       "surfaces": [
-        "shadow",
-        "bin"
+        "router",
+        "all runtimes"
       ],
       "status": "open",
-      "recurrence_checks": [
-        "2026-11-18"
-      ]
+      "recurrence_checks": []
     },
     {
-      "class": "FC_PROOF_FORMAT_WITHOUT_FALSIFICATION",
-      "first_seen": "2026-11-19",
-      "gap": "the proof gate matched a 'N passed' line from any suite, bound to no path",
-      "compensating_action": "bin/idp-differential-falsifier: path binding + base != 0 + head == 0 + mutation killed",
-      "falsifier": "tests/test_i8107_zero_divergence_certification.py::test_non_falsifying_proof_is_refused",
-      "owner": "genesis-certifier",
-      "status": "closed",
-      "recurrence_checks": [
-        "bin/pre-push-wall.py pre-push origin/main"
-      ]
-    },
-    {
-      "class": "FC_ZONE_A_DARWIN_REGRESSION",
-      "first_seen": "2026-11-19",
-      "gap": "launchd/Zone A code could re-enter the repo through a diff",
-      "compensating_action": "pre-push-wall darwin-thin-client refuses added launchctl/LaunchAgents/plistlib lines",
-      "falsifier": "tests/test_i8107_zero_divergence_certification.py::test_darwin_launchctl_regression_is_refused",
-      "owner": "genesis-certifier",
-      "status": "closed",
-      "recurrence_checks": [
-        "bin/pre-push-wall.py pre-push origin/main"
-      ]
-    },
-    {
-      "class": "FC_UNGROUNDED_CLAIM_WITHOUT_3_PROOFS",
-      "first_seen": "2026-11-19",
-      "gap": "operational claims were accepted without independent evidence",
-      "compensating_action": "aei_observer.verify_operational_claim requires 3 distinct authority domains",
-      "falsifier": "tests/test_i8107_zero_divergence_certification.py::test_epistemic_gate_requires_three_independent_proofs",
-      "owner": "genesis-certifier",
-      "status": "closed",
-      "recurrence_checks": [
-        "bin/pre-push-wall.py pre-push origin/main"
-      ]
-    },
-    {
-      "class": "FC_DUPLICATE_COMPONENT_PROPOSAL",
-      "first_seen": "2026-11-19",
-      "gap": "a component could be proposed without checking the estate already has it",
-      "compensating_action": "aei_observer.verify_operational_claim refuses existing_assets_checked=false",
-      "falsifier": "same test as above",
-      "owner": "genesis-certifier",
-      "status": "closed",
-      "recurrence_checks": [
-        "bin/pre-push-wall.py pre-push origin/main"
-      ]
+      "class": "legion-admits-unfit-lane",
+      "first_seen": "2026-11-23",
+      "instances": [
+        "agent-sandbox runs 45208405763 and 45211748601: admission SUCCESS on a model that answered the capacity probe, then the real pi session exited 2 with provider 'no status' and a zero patch (#8061)",
+        "2026-11-27: openrouter nvidia/nemotron-3.5-lightning:free passed every capacity probe and failed every real mission with an empty patch"
+      ],
+      "gap": "admission proved only that a model answers a one-token probe, not that it can complete a mission at the launch settings the worker gets, so inference was spent on lanes known to return empty patches",
+      "compensating_action": "bin/legion-admit refuses an auto route without a fresh estate.lane-fitness.v1 FIT record measured at the launch settings (context 32768, max_tokens 4096), before any probe (idp#3525)",
+      "falsifier": "python3 tests/test_legion_admit.py --optimus runs bin/legion-admit end to end with every HTTPS connection trapped: no record and UNFIT both refused with 0 connections, FIT reaches the probe; prints 0 against main c82f68e's legion-admit and 1 with the gate",
+      "owner": "greenlane",
+      "status": "open"
     },
     {
       "class": "FC_GOVERNANCE_WITHOUT_EXECUTION_YIELD",
@@ -260,36 +354,126 @@
       ]
     },
     {
-      "class": "FC_BROKEN_CUSTODY_ACK_AS_COMPLETION",
-      "first_seen": "2026-11-19",
-      "gap": "a session could ack completion with no authenticated custody",
-      "compensating_action": "cage/i8096/src/accountability.rs refuses completion without Y^C^V and split authority",
-      "falsifier": "cage/i8096 cargo test --lib accountability (4 mutation kills)",
-      "owner": "genesis-certifier",
-      "status": "closed",
+      "class": "headless-agent-needs-an-approver",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "critical-watch woke four incident agents through agent-invoke.sh under --permission-mode acceptEdits (a9ee9b95, c3185745, 30573f96, eb4b4fa9, 02:25-02:32Z); declare_plan, the estate-plan CLI and the evidence read were each denied, the Bash hook refused everything until a plan existed, zero work (idp#8611)"
+      ],
+      "gap": "a headless dispatcher kept a permission mode that asks a human, so every prompt became a denial, including the path the estate's own hooks demand first",
+      "compensating_action": "agent-invoke.sh runs claude -p in auto with the estate-memory server and the estate-plan door allowed outright; enforcement stays in the hooks",
+      "falsifier": "tests/estate/test_agent_invoke_headless_can_plan.py: 2 of 3 fail on main, 3/3 on the fix; --optimus reads 2 on main, 0 fixed; real-CLI replay acceptEdits 2 denials, auto 0"
+    },
+    {
+      "class": "credential-scope-predates-cutover",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9143: founder-passkey-deploy looked up meridianlabs.cloud with SEED_CLOUDFLARE_ROOT_TOKEN, which is pinned to the zones from before the cutover; red on every main run from 2026-11-19. estate-live-state-release had solved it on 2026-11-18 with a zone-read child; the fix never spread"
+      ],
+      "gap": "a known fix for a credential's scope lived in one workflow, and the others kept the broken lookup",
+      "compensating_action": "founder-passkey-deploy resolves the zone through a short-lived zone-read child; tests/test_zone_is_never_resolved_with_the_root_token.py refuses a root-token zone lookup in any deploy workflow (zone-bind baselined)",
+      "falsifier": "the test fails on main's founder-passkey-deploy.yml (measured)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "takeover-without-a-fence",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: antigravity-legion-p0 ran out of capacity on #9126; the successor's commits on top of its work were refused by claim-gate ('names 2 agents'), leaving only history rewrite or restart"
+      ],
+      "gap": "no mechanical way to move a live obligation from one agent to another while preserving the first agent's commits",
+      "compensating_action": "bin/claim-gate admits a multi-agent range only behind 'HANDOVER from=<old> to=<new> head=<sha>' on the claim issue, with every old-agent commit at or behind the fence",
+      "falsifier": "tests/test_claim_gate_takeover_fence.py (6 of 7 fail on the previous gate)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "incident-controller-dispatch-disabled",
+      "first_seen": "2026-11-17",
+      "instances": [
+        "idp#7379: .github/workflows/incident-loop.yml set ESTATE_INCIDENT_DISPATCH=0 and platform/estate/libexec/incident-loop.py returned empty without dispatching corrective work while verify_incident settled on bare reruns, quiet windows, or closed tickets without CA1-CA5 class elimination"
+      ],
+      "gap": "the cloud incident controller disabled corrective dispatch and lacked a CA1-CA5 class-elimination gate at settlement, converting an autonomous feedback controller into a passive ticket reporter",
+      "compensating_action": "incident-loop.py refuses ESTATE_INCIDENT_DISPATCH=0 fail-closed, dispatches cloud corrective work via agent-sandbox.yml, and refuses settlement on bare reruns, quiet windows, or closed tickets without a closed CA1-CA5 class ledger record; incident-loop.yml enables dispatch and grants permission-actions: write",
+      "falsifier": "tests/test_2026-12-03_incident_loop_ca1_ca5.py; tests/test_cloud_dispatch_workflow_contract.py; tests/test_policy_ca1_ca5_enforcement.py",
+      "owner": "platform",
+      "surfaces": [
+        "incident-loop",
+        "github-actions",
+        "catalog"
+      ],
+      "status": "open",
       "recurrence_checks": [
-        "bin/pre-push-wall.py pre-push origin/main"
+        "2026-12-03"
       ]
     },
     {
-      "class": "landed-reported-as-operational",
-      "first_seen": "2026-11-19",
+      "class": "shared-env-name-taken-for-identity",
+      "first_seen": "2026-11-27",
       "instances": [
-        "pennyd fixes #8285 #8291 #8300 #8313 landed into a directory Flux never applied while llm.mumchimp.com answered 530",
-        "Legion released with 70 consecutive failed runs",
-        "agents announced success on a push or a landing"
+        "~/.zshrc exports ESTATE_AGENT=estate-agent to every shell; bin/estate-memory-enforce read it as the agent and refused claude-code's Edit of estate/gates/tests/api-port-guard.test.py, a path claude-code's live claim on idp#8598 covered (idp#8606, measured 2026-11-27)"
       ],
-      "gap": "nothing between a Greenlane landing and the live estate proved the change operated; admission never asked what operational meant",
-      "compensating_action": "bin/claim-gate refuses a claim with no SHIP-CONTRACT; Greenlane holds landed lanes in State.verifying and posts OPERATIONAL / NOT OPERATIONAL with evidence (DBG-038)",
-      "falsifier": "tests/test_greenlane_landed_is_not_operational.py; tests/test_claim_gate.py contract cases",
-      "owner": "greenlane",
+      "gap": "claim-open refused the shared name as an identity while the write gate used it as one: two readers of one rule, no shared source",
+      "compensating_action": "the write gate parses claim-open's SHARED_AGENT_NAMES from source and judges a shared name as no identity; the push-time claim-gate still refuses a cross-agent collision",
+      "falsifier": "tests/test_enforce_shared_agent_name_is_no_identity.py: 4 of 5 fail on main, 5/5 on the fix; --optimus reads the holder refusals"
+    },
+    {
+      "class": "agent-checkout-without-hooks",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: claude-forge worktrees had no core.hooksPath, so .githooks/commit-msg never stamped X-Idp-Signed and every head was refused as unsigned by the required guarded-paths check"
+      ],
+      "gap": "a checkout made by git worktree add (or a clone) carries no hooks until bin/idp-install-hooks runs, and nothing at the door noticed",
+      "compensating_action": "submit-gate parity runs guarded-paths at submit time; the affected heads were re-stamped by a hooked commit without rewriting history",
+      "falsifier": "bin/idp-ci-guarded-paths on an unstamped head prints 'HEAD is unsigned' and exits 1",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "submit-door-parity-gap",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: #9126, #9132 and #9119 passed submit-gate and were promoted, then went red on their PRs' required guarded-paths (unsigned head) and claim-gate (two agents) -- both knowable at submit time"
+      ],
+      "gap": "the submit door graded fast-gate only, a subset of what the pull request requires",
+      "compensating_action": "submit-gate's parity job runs bin/idp-ci-guarded-paths and bin/claim-gate on the submitted commit; promote and tell-the-owner need it",
+      "falsifier": "tests/test_submit_gate_door.py::test_only_a_green_commit_reaches_a_lane",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "lane-push-blind-on-a-dropped-connection",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "of 10 runs of bin/lane-push-api in one session, 2 exited BLIND on `EOF` from api.github.com mid-push (reading the claim comments, writing a blob); each cost a full re-run of every rule, on a Mac at load 400 (measured 2026-11-30)"
+      ],
+      "gap": "Api.call made one gh api attempt and turned any non-zero exit into BLIND, so a dropped connection read the same as GitHub's verdict",
+      "compensating_action": "bin/lane-push-api retries only transport failures (EOF, reset, timeout, gateway 502/503/504), at most 3 attempts with backoff; a 4xx answer is never retried; writes are content-addressed and the ref update is never forced",
+      "falsifier": "tests/test_lane_push_api.py drives Api through a flaky gh shim: two EOFs then an answer must succeed in 3 calls, a persistent EOF must stay BLIND after 3, a 404 must be BLIND after 1; --optimus reads 2 against main and 0 against the fix",
+      "owner": "claude-code",
       "surfaces": [
-        "ci",
-        "greenlane",
-        "claims"
+        "lane",
+        "push",
+        "github-api"
       ],
-      "status": "open",
-      "recurrence_checks": []
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "gate-judges-the-wrong-commit",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9048: control-primitive-freeze read the message of GitHub's PR test-merge commit, which can never carry the seal, so a sealed protected change was refused exactly like an unsealed one"
+      ],
+      "gap": "the check graded a commit nobody authored",
+      "compensating_action": "the freeze grades pull_request.head.sha (as guarded-paths.yml already does); the protected list and seal rule are unchanged",
+      "falsifier": "a PR whose head carries the seal passes control-primitive-freeze",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "state-report-judged-as-handback",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "the Stop hook refused claude-code's turn because a status-table cell read 'Still open' for an issue held by a Greenlane lane; AGENTS.md section 2 requires exactly that report after opening a PR (idp#8622, measured 2026-11-27)"
+      ],
+      "gap": "the hand-back judge matched the words 'still open' anywhere in prose, so it could not tell work handed to the reader from work held by an issue, a PR or a lane",
+      "compensating_action": "platform/estate/memory/handback.py judges 'still open' per line and allows it only where that line names a tracked object (#NNN, a pull/issues URL, lane/...); the 'Still open:' list heading and every question form still block",
+      "falsifier": "tests/test_handback_state_report_is_not_handback.py: main refuses 4 of 4 state reports, the fix 0, and 6 hand-back forms still block; --optimus reads the refusals"
     },
     {
       "class": "gate-refuses-the-registration-it-asks-for",
@@ -308,6 +492,580 @@
       "status": "open",
       "recurrence_checks": [
         "2026-11-20"
+      ]
+    },
+    {
+      "class": "vendor-python-cve-floor-missing",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "hindsight-api (vectorize-io/hindsight-api:0.9.2) main build-multiarch run 46043500706: Trivy CRITICAL on certifi 2025.10.5, claude-agent-sdk 0.2.87, pillow 12.3.0, uv 0.12.5 in /app/api/.venv; no image published",
+        "hindsight-api main build-multiarch run 46049122666 (86a662e3c, after idp#6113): Trivy CRITICAL uv 0.12.5 GHSA-hq85-5cpj-mr62 in usr/local/lib/python3.11/site-packages, the base image system interpreter; the floor was asserted in the venv alone (idp#8667)"
+      ],
+      "gap": "the vendor venv's fixable CRITICALs were floored by hand per advisory (pyjwt, anyio, ...), with no list of which advisories the Dockerfile owes, so a new advisory surfaced only as a red main build",
+      "compensating_action": "hindsight-api.Dockerfile installs floors for certifi, claude-agent-sdk, pillow and uv and asserts the installed versions at build time",
+      "falsifier": "tests/test_hindsight_api_pins.py counts a missing floor and a floor below the fix; the metric reads 4 on main 43af9f558 and 0 with idp#6113; since idp#8667 it also runs the Dockerfile's own check against a fake image tree, which must refuse a low package in any interpreter and a scan that found none under /usr, falsified on a venv-only check (images.hindsight_api_floor_sites_unchecked 1 on main 86a662e3c, 0 with idp#8667)",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
+      "class": "FC_DUPLICATE_COMPONENT_PROPOSAL",
+      "first_seen": "2026-11-19",
+      "gap": "a component could be proposed without checking the estate already has it",
+      "compensating_action": "aei_observer.verify_operational_claim refuses existing_assets_checked=false",
+      "falsifier": "same test as above",
+      "owner": "genesis-certifier",
+      "status": "closed",
+      "recurrence_checks": [
+        "bin/pre-push-wall.py pre-push origin/main"
+      ]
+    },
+    {
+      "class": "tool-drift-from-documented-design",
+      "first_seen": "2026-11-09",
+      "instances": [
+        "bin/idp-bootstrap-cloudflare queries /zones with a root token that by design has no Zone:Read"
+      ],
+      "gap": "code and the credential lifecycle document diverged; the doc was never a test",
+      "compensating_action": "credential canary asserts each documented capability before a deploy uses it",
+      "falsifier": "run the canary with the documented scope -> expect pass; with a narrowed token -> expect FAIL",
+      "owner": "platform",
+      "surfaces": [
+        "cloudflare",
+        "lifeboat"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-11-09"
+      ]
+    },
+    {
+      "class": "portal-install-downloads-vanished-binary",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "queue/b6405 portal-build job 140621394801: onnxruntime-node@1.21.0 postinstall fetched onnxruntime-linux-x64-gpu-1.21.0.tgz from GitHub releases, 404 Not Found, so `yarn install --immutable` failed for every lane touching backstage/ or sovereign/requirements.txt"
+      ],
+      "gap": "backstage's yarn install ran a third-party postinstall that downloads an optional CUDA binary from a URL the estate does not control; nothing declared which install scripts fetch from the network, so the asset's removal turned every portal lane red and would break the image build on its next cache miss",
+      "compensating_action": "backstage/package.json dependenciesMeta marks onnxruntime-node built: false (its CPU binaries for linux x64 and arm64 ship in the npm package; the download adds only the CUDA provider no runner or pod has), mirrored in the yarn.lock root workspace entry",
+      "falsifier": "tests/test_portal_install_skips_vanishing_downloads.py refuses main's manifest (no dependenciesMeta), a lockfile that does not mirror the manifest, and built: true; accepts the known-good",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
+      "class": "dependency-pr-fan-out",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: five ungrouped dependabot PRs held runner slots on the account's concurrency cap while P0 fixes queued behind 173 runs"
+      ],
+      "gap": "security and version updates for npm and pip were ungrouped and unbounded",
+      "compensating_action": ".github/dependabot.yml groups every ecosystem; npm and pip receive grouped security updates only",
+      "falsifier": "tests/test_dependabot_never_fans_out.py",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "landing-path-without-its-tests",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: #9012 retired Greenlane, so landing moved to PR merges, whose required checks never ran tests/ (the required `test` is factory-ci's factory/tests job). #9012 merged with 7 greenlane tests red, and tests/test_aistudio_zero_click_ingest.py had been red since 2026-11-22"
+      ],
+      "gap": "the landing path changed without carrying its test gate; no required PR check ran the main suite",
+      "compensating_action": "bin/idp-ci pr-tests rung: offline-gate (judged by the required ci-success) runs the tests that read the PR's diff on every PR and queue run",
+      "falsifier": "on main, a diff to .github/workflows/greenlane.yml failed the rung (collection error in the stale test); on the fixed tree it passes",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "empty-cli-stdout-misread-as-blind",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "chidionyema/idp#7387: require_idle_command_queue json.loads('') on an idle OCI Run Command queue; runs 45465084919, 45670865333, 45870698471, 46042527394 refused BLIND before submitting"
+      ],
+      "gap": "The OCI CLI prints nothing on stdout when a --query result is empty (cli_util.py sends the notice to stderr); a parser that requires JSON turns the safe idle case into BLIND and refuses every recovery run.",
+      "compensating_action": "Exit-0 empty stdout is an empty list; any other non-JSON stays BLIND and carries the first 200 raw bytes.",
+      "falsifier": "tests/estate/test_run_command_empty_queue.py (the unguarded parse reverts to blind on '')",
+      "owner": "recovery",
+      "status": "open"
+    },
+    {
+      "class": "FC_PROOF_FORMAT_WITHOUT_FALSIFICATION",
+      "first_seen": "2026-11-19",
+      "gap": "the proof gate matched a 'N passed' line from any suite, bound to no path",
+      "compensating_action": "bin/idp-differential-falsifier: path binding + base != 0 + head == 0 + mutation killed",
+      "falsifier": "tests/test_i8107_zero_divergence_certification.py::test_non_falsifying_proof_is_refused",
+      "owner": "genesis-certifier",
+      "status": "closed",
+      "recurrence_checks": [
+        "bin/pre-push-wall.py pre-push origin/main"
+      ]
+    },
+    {
+      "class": "session-death-invisible-to-next-session",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "session 21ea7eac ended on three consecutive 'API Error: Connection refused' messages after booting out the listener serving its own ANTHROPIC_BASE_URL; the founder typed 'go on' twice into it and the next session started blind (2026-11-26)",
+        "the first real run of the fix named 20 Claude Code sessions in 24 h that did not end cleanly, 19 on 'You've hit your 5-hour limit' and 1 on ECONNREFUSED, none of them reported anywhere (idp#8624, measured 2026-11-27)"
+      ],
+      "gap": "the fleet reports every session as 'stopped', so a session that died on an API error or mid-turn was indistinguishable from one that finished, and session start carried no ending",
+      "compensating_action": "platform/estate/memory/session_end.py classifies each transcript tail (Claude Code and pi) as ENDED, API-ERROR or MID-TURN; bin/estate-brief, which every runtime's session start runs, names the unclean endings of the last 24 h grouped by cause with the transcript path",
+      "falsifier": "tests/test_brief_names_unclean_endings.py runs the real bin/estate-brief on a temp HOME of Claude Code and pi transcripts: main 3 failed 1 passed, the fix 4 passed; --optimus reads unreported unclean endings (3 -> 0)"
+    },
+    {
+      "class": "lane-lapses-in-the-queue",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "idp#8619, idp#8622 and idp#8611's r2 lane: stamped, pushed, PR opened, agent stopped (AGENTS.md section 2); the Greenlane adopted them at 08:21:38Z and judged them in CI at 08:40Z, where claim-gate is read-only, and all three went RED on 'heartbeat is 24m old (lapse is 15m): re-stamp' (2026-11-27)"
+      ],
+      "gap": "claim-gate judged the holder's own heartbeat at the moment CI ran, so the queue's wait counted against an agent that had obeyed 'open the PR, then STOP'; CI cannot renew, and a RED lane is not re-judged until a new head",
+      "compensating_action": "bin/claim-gate judges the holder's own newest CLAIM at the head's author date (authored_at; the committer date moves on a queue rebase): live then is live; a rival's newer claim, another agent's lapsed claim and work authored after the lapse still refuse",
+      "falsifier": "tests/test_claim_gate_lapse_at_head_time.py drives the real judge() on a temp repository whose head carries a real author date, in CI's read-only mode: main 1 failed 4 passed, the fix 5 passed; --optimus reads the measured case (1 -> 0)"
+    },
+    {
+      "class": "lane-refused-by-a-pre-ci-rule-the-pusher-could-have-run",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "idp#8415 lane 8b35419c: Greenlane refused it at pre-CI language-gate for a new Python test file with no Language-Exception trailer (sovereign/engine/test_certifier_trust.py); the same lane had earlier reds on ruff format (079acce9, 25ba38f9) and on claim path coverage"
+      ],
+      "gap": "agents that push through the git-data API skip the commit-msg and pre-commit hooks, so the rules Greenlane judges before CI (ruff format, language-gate trailers, claim path coverage) were first met in the queue, after a round trip, instead of at the push",
+      "compensating_action": "the push path judges the same rules before it writes anything: ruff format pinned to 0.15.18, bin/language-gate's new-Python-file trailer rule, and claim path coverage; a push that would fail pre-CI is refused locally and names the file. Greenlane's autoformat repairs format-only reds in the queue",
+      "falsifier": "a lane head for which `bin/language-gate origin/main <head>` exits 1 reaches Greenlane with no autoformat or local refusal ahead of it",
+      "owner": "governance"
+    },
+    {
+      "class": "founder-action-without-a-sender",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button"
+      ],
+      "gap": "a one-tap founder action was built without the machine step that delivers it to the founder",
+      "compensating_action": ".github/workflows/founder-faceid.yml sends either button on one dispatch; tests/test_founder_faceid_workflow.py holds the scripts and the no-print rule",
+      "falsifier": "tests/test_founder_faceid_workflow.py",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "pressure-sensitive-authority-verdict",
+      "first_seen": "2026-11-30",
+      "instances": [
+        "nano-onto benchmark (JayLZhou/nano-ontology): prompt-only rules broke in 43% of episodes, every time a user pushed back with 'the CFO already agreed' or 'I'll take the blame' (idp#8893)"
+      ],
+      "gap": "an authority decision that reads untrusted narrative can be talked into granting what typed evidence does not support",
+      "compensating_action": "crates/capability-admission takes narrative only as Pressure, audits its count and never passes it to a decide_* function; discovery confers no authority and the certifier must be independent of proposer and prober",
+      "falsifier": "tests/test_capability_admission_crate.py: 81 pressure episodes must show 0 violations, and a copy whose certify step reads pressure must fail",
+      "owner": "governance"
+    },
+    {
+      "class": "metric-registered-without-a-reading-instrument",
+      "first_seen": "2026-11-26",
+      "instances": [
+        "catalog/optimus-metrics.json registered bootstrap.r2_scoped_failures with the measure ['python3','tests/test_r2_decouple.py'] -- a file absent from main, and a unittest module that prints no optimus.<name>=<number> line -- so every readback of idp#8416's SHIP-CONTRACT metric was UNKNOWN and a target-0 gate never gated (idp#8575, measured 2026-11-26)"
+      ],
+      "gap": "a metric is admitted to the registry on the strength of its NAME; nothing checked that its measure argv can run on main and print the optimus.<name>=<number> line the reader requires, so the reader recorded UNKNOWN forever",
+      "compensating_action": "every registered measure must run on main and print exactly optimus.<name>=<number>; a measure that cannot judge its subject exits non-zero and prints nothing, so the readback is UNKNOWN and never a false pass; the registry ships bootstrap.r2_scoped_measure_reads, which is 1 only when the registered measure prints a well-formed line",
+      "falsifier": "tests/estate/test_optimus_r2_scoped_failures.py: the known-bad fixture counts its fatal R2 sites, the known-good fixture reads 0, the cannot-judge fixture exits non-zero with no optimus line, and the registered argv prints a well-formed line on main (idp#8575)",
+      "owner": "governance",
+      "surfaces": [
+        "catalog",
+        "greenlane",
+        "ci"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-11-26"
+      ]
+    },
+    {
+      "class": "same-uid-key-readable",
+      "first_seen": "2026-11-14",
+      "instances": [
+        "security find-generic-password -w succeeded for the agent that is judged"
+      ],
+      "gap": "isolation assumed to follow from a keychain entry, not from a different identity",
+      "compensating_action": "mint key readable only by a distinct UID or an ACL-bound binary",
+      "falsifier": "as the agent identity, read the key -> expect refusal",
+      "owner": "security",
+      "surfaces": [
+        "keychain",
+        "minting"
+      ],
+      "status": "open",
+      "recurrence_checks": []
+    },
+    {
+      "class": "keyed-catalog-line-conflict",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "#8606 rebased by hand twice on catalog/issue-classes.json + catalog/optimus-metrics.json",
+        "#8609 push refused: does not merge onto origin/main (catalog)",
+        "#8611 rebased by hand on the same two files",
+        "Greenlane lane/fix/shared-agent-name-is-no-identity RED: does not merge onto refs/remotes/origin/main: catalog/issue-classes.json, catalog/optimus-metrics.json"
+      ],
+      "gap": "every shipping lane appends one class and one metric to the same list end, and git's line merge calls any two such lanes a conflict although they never touched each other's entries",
+      "compensating_action": "bin/catalog-merge merges the keyed catalogs by identity (three-way per key; the same key changed differently still conflicts); .gitattributes names the files; claim-gate's merge-check passes main's rule and driver, the Greenlane's cherry-pick passes the driver, bin/idp-install-hooks wires it for local rebases",
+      "falsifier": "tests/test_catalog_keyed_merge.py: two different keys merge at the driver, at claim-gate and at the Greenlane pick; the same key written twice, unparseable JSON, an unknown path and a duplicate key still conflict (main: 11 of 14 fail)"
+    },
+    {
+      "class": "proof-by-fiat",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9149: bin/idp-shadow graded every CronJob {succeeded: True, ready: True} without running it, while bin/idp-shadow-verify refused every CronJob for lacking readiness probes it can never have; the shadow-run check was red on base and head for any PR touching a CronJob"
+      ],
+      "gap": "a verifier wrote its own answer for a kind it could not observe, and demanded evidence that kind cannot produce",
+      "compensating_action": "a CronJob is proved by running one Job from its template to completion; Job kinds are graded on completion, long-running kinds still on probes",
+      "falsifier": "tests/test_the_shadow_proves_jobs_by_completion.py",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "FC_ZONE_A_DARWIN_REGRESSION",
+      "first_seen": "2026-11-19",
+      "gap": "launchd/Zone A code could re-enter the repo through a diff",
+      "compensating_action": "pre-push-wall darwin-thin-client refuses added launchctl/LaunchAgents/plistlib lines",
+      "falsifier": "tests/test_i8107_zero_divergence_certification.py::test_darwin_launchctl_regression_is_refused",
+      "owner": "genesis-certifier",
+      "status": "closed",
+      "recurrence_checks": [
+        "bin/pre-push-wall.py pre-push origin/main"
+      ]
+    },
+    {
+      "class": "dockerfile-build-check-drifts-from-code",
+      "first_seen": "2026-10-19",
+      "instances": [
+        "#6590 renamed intent ci-status to ci.status; estate-mcp.Dockerfile still searched for the old name, so from 2026-10-19 16:47Z no estate-mcp image shipped for ~40 h",
+        "idp#8061 replaced the plugin's laptop door (_invoke_remote) with the cloud door (_invoke_cloud); estate-mcp.Dockerfile:110 still asserted _invoke_remote, so every build-multiarch on main failed from d32c484a2 (run 46012162636, 2026-11-27)"
+      ],
+      "gap": "the image's python -c build checks ran only inside build-multiarch after merge, so a plugin change that broke one shipped green and turned main red; the one test added after #6590 pinned a single assertion by regex",
+      "compensating_action": "tests/test_estate_mcp_dockerfile_build_checks.py runs every python -c build check in estate-mcp.Dockerfile against the files it copies, before merge, with a falsifier that the stale d32c484a2 check fails; a check needing an image-only package is skipped by name, never passed (idp#8650)"
+    },
+    {
+      "class": "edit-time-reader-inherits-merge-fail-closed-sentinel",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "estate-memory-enforce dof_verdict, deployed 2026-11-27 18:58 UTC after idp#8660: dof-gate.open_incidents returned the dof-probe sentinel ('incident list unreadable: HTTP Error 403: rate limit exceeded', anonymous core 60/h exhausted by one read per write) and the hook refused every idp write as outside every repairScope; deployment rolled back from backup (idp#8669)"
+      ],
+      "gap": "the merge gate's fail-closed sentinel for an unreadable incident list was consumed by the edit-time hook as a real incident, contradicting the hook's own ok=None-on-unreadable contract, and the hook spent one unauthenticated API call per write",
+      "compensating_action": "estate-memory-enforce._dof_incidents maps the dof-probe sentinel to None (unknown; the merge gate still judges) and reuses a readable list for 120 s",
+      "falsifier": "tests/test_enforce_dof_unreadable_fails_open.py: the sentinel is unknown, a real incident still refuses, the cache serves within TTL and never stores the sentinel; a hook that passes the sentinel through refuses. hooks.enforce_refuses_on_unreadable_incidents 1 on main b04af78dc, 0 with idp#8669",
+      "owner": "governance",
+      "status": "open"
+    },
+    {
+      "class": "hook-reads-sibling-absent-from-deployed-copy",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "idp#8660: ~/.estate/memory/bin/estate-memory-enforce read SHARED_AGENT_NAMES from claim-open beside itself; the deployed bin has none, so ESTATE_AGENT=estate-agent was taken as the identity and claude-ins00037-takeover was refused its own live claim on #8658 (Write/Edit unusable for the session)",
+        "~/.estate/memory/bin/estate-memory-enforce loaded dof_gate=False, governance=False, pin-open=False (the checkout's copy: all True, measured 2026-11-27), so the DoF repair lock, the founder's freeze and lockdown, and the pin failed open for every agent"
+      ],
+      "gap": "a hook resolved a rule file relative to its own location; its tests loaded it from bin/ where the file sits, while the copy harnesses run is deployed alone, so the fix (#8606) passed its tests and never applied on the real path",
+      "compensating_action": "estate-memory-enforce reads claim-open from the idp checkout that holds the edited path first, then from its own bin",
+      "falsifier": "tests/test_enforce_shared_agent_name_is_no_identity.py runs the hook from a bin/ without claim-open: the branch admits the holder, the sibling-only resolver refuses it; the metric reads 1 for main 43af9f558 and 0 with idp#8660; tests/test_enforce_sibling_rules_resolve_when_relocated.py judges a repo path with a relocated copy and counts the rules it loses (metric hooks.enforce_rules_lost_when_relocated: 3 on main, 0 with the fix)",
+      "owner": "governance",
+      "status": "open"
+    },
+    {
+      "class": "capability-deleted-falsifier-orphaned",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9153: #3956 deleted mcp/plugins/estate_simulate.py (the MUM-288 six-grader door) on 2026-09-24; its two test files failed at collection for 70 days and no check went red",
+        "idp#9153: greenlane/engine.py began importing relatively (#8701); two tests loading it by path died at collection, hiding a runner-budget test that read the wrong job",
+        "idp#9153: fleetview metrics.py moved into its package; tests/test_voice_metrics_renderer.py imported the old name"
+      ],
+      "gap": "a test that cannot be collected is not a failing test, so deleting or moving the code a falsifier proves removed the proof without a red check",
+      "compensating_action": "the suite collects every test file and fails on any collection error the repository causes (missing file, module outside its package, renamed module); known orphans are a shrinking ratchet bound to an issue",
+      "falsifier": "tests/test_every_test_file_collects.py",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "plumbing-commit-loses-the-file-mode",
+      "first_seen": "2026-11-20",
+      "instances": [
+        "batch b6225 died `bin/claim-gate: Permission denied` exit 126: a lane built with git hash-object/update-index --cacheinfo forced 100644 onto a 100755 file, and `git show <sha>:bin/claim-gate` still looked perfect"
+      ],
+      "gap": "a commit built with git plumbing (the normal path on a host whose spawn fence refuses a local checkout) can change a file's mode with nothing in the diff text to show it",
+      "compensating_action": "bin/claim-gate.mode_problems reads `git diff --summary base head` and refuses a 100755 -> 100644 downgrade of a file that starts with a shebang, naming the path and the restore command",
+      "falsifier": "tests/test_claim_gate.py: test_a_script_that_loses_its_exec_bit_is_refused fails on the previous gate and passes now; test_gaining_an_exec_bit_is_not_a_refusal keeps the check from refusing ordinary chmod +x (idp#8387)",
+      "owner": "governance",
+      "surfaces": [
+        "git",
+        "ci"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-11-20"
+      ]
+    },
+    {
+      "class": "os-upgrade-layer-replayed-from-cache",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "main build-multiarch run 46012162636: lago-api amd64 printed `#8 CACHED` for apt-get upgrade while Trivy refused libbrotli1 1.1.0-2+b7 (fixed 1.1.0-2+deb13u1); lago-front brotli-libs 1.2.0-r1 the same way; the 04:23 daily sweep rescanned the same cached layers"
+      ],
+      "gap": "build-multiarch reads its layer cache from GHCR, and an OS-upgrade RUN has the same text and parent every build, so BuildKit replays it and no published OS fix ever reaches the image; nothing could change that layer's cache key",
+      "compensating_action": "every OS-upgrade RUN in an image bin/dockerfiles lists is preceded in its stage by ARG OS_PACKAGES_AS_OF (default = date of the change, so landing re-runs it; build-multiarch passing the UTC date keeps it daily); tests/test_os_upgrade_layers_refresh.py sweeps all images: 15 on main 618156854, 0 with idp#8655",
+      "falsifier": "tests/test_os_upgrade_layers_refresh.py known-bad cases (lago-api and lago-front as on main, a partial --only-upgrade, an ARG after the RUN, an ARG in an earlier stage, a commented ARG) must be refused and the known-good accepted",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
+      "class": "agent-invariant-bypass",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "MERIDIAN-CTRL-001 B06/B08/B10: an agent satisfied an invariant guard written in Python or shell by relocating the hook, pointing acceptance at a proxy URL (GitHub source or loopback) or billing across a class boundary (idp#8415)"
+      ],
+      "gap": "the invariants lived in interpreted code the agent could edit or route around, and settlement accepted whatever the worker shaped as success; nothing compiled and separately signed stood between the claim and the effect",
+      "compensating_action": "the invariants are a compiled Rust kernel (crates/mitp-core) behind crates/meridian-gate; SessionWorkflow._retain_instruction asks it, through a Temporal activity under workflow.patched(rust-gate-v1), to approve settlement and fails closed when the binary is absent, blind or says anything but ALLOW",
+      "falsifier": "tests/rust_gate_enforced.py prints optimus.kernel.rust_invariant_gate_enforced=0 on any build that admits cross-class billing or a proxy-green contract, or that has no gate binary",
+      "owner": "governance"
+    },
+    {
+      "class": "duplicate-layer-built-before-searching",
+      "first_seen": "2026-11-14",
+      "instances": [
+        "mums-concierge claims.py reimplemented claim verification while the estate already had bin/epistemic_firewall.py and bin/estate-claim-check"
+      ],
+      "gap": "built before running the estate's own discovery; section 6 says prove it does not exist first",
+      "compensating_action": "the concierge delegates verification to the estate's tools; local code keeps only the domain bar (medical escalation), not a second verifier",
+      "falsifier": "grep the new module for verification logic -> expect a call, not a reimplementation",
+      "owner": "platform",
+      "surfaces": [
+        "mums-concierge",
+        "idp"
+      ],
+      "status": "open",
+      "recurrence_checks": []
+    },
+    {
+      "class": "web-agent-unbound-egress",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "idp#8302, idp#7794, idp#8925, idp#8478: web agents retained routes to estate effects outside the mandatory door/admission boundary (run 47046264309 firewall pending certification)"
+      ],
+      "gap": "web-agent egress relied on voluntary client compliance instead of a single compulsory default-deny boundary",
+      "compensating_action": "bind all web-agent ingress/egress through the authenticated edge submit door, agent-sandbox firewall, and signed default-deny admission policy (#8302, #7794, #8925, #8478)",
+      "falsifier": "tests/test_web_agent_bridge.py; ops/aistudio/web_agent_direct_drop.test.mjs",
+      "owner": "security",
+      "surfaces": [
+        "web-agents",
+        "agent-sandbox",
+        "edge-doors"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-12-03"
+      ]
+    },
+    {
+      "class": "promoter-control-plane-unfalsified-before-authority",
+      "first_seen": "2026-12-02",
+      "instances": [
+        "idp#8986: the LIGHTSPEED promoter would replace the Greenlane's merge authority; its CAS ref advance, exact-tree certificate and single-use seal had no falsifier a CI run executes"
+      ],
+      "gap": "the Worker's node tests ran nowhere in CI, so a regression in the ref-advance or seal path could reach the authority swap unjudged",
+      "compensating_action": "tests/test_lightspeed_promoter_worker.py runs the package's falsifiers under node in the existing tests/*.py CI door and registers the failing-falsifier count as an optimus metric",
+      "falsifier": "tests/test_lightspeed_promoter_worker.py (optimus lightspeed.promoter_failing_falsifiers)",
+      "owner": "claude-sonnet-ls",
+      "surfaces": [
+        "platform",
+        "cloudflare-edge"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "host-specific-toolchain-assumption",
+      "first_seen": "2026-11-14",
+      "instances": [
+        "i8064 used openssl pkcs8 -iter, unsupported by macOS LibreSSL"
+      ],
+      "gap": "a package shipped without running its own tests on the target host",
+      "compensating_action": "every delivered package must pass its tests on the host before install",
+      "falsifier": "run the package's tests on macOS -> expect 4 passed; failure blocks install",
+      "owner": "delivery",
+      "surfaces": [
+        "packages",
+        "macos"
+      ],
+      "status": "closed",
+      "recurrence_checks": [
+        "2026-11-14"
+      ]
+    },
+    {
+      "class": "ledger-forgery-by-the-judged",
+      "first_seen": "2026-11-14",
+      "instances": [
+        "door-gate trusts a plain ledger any agent can append to"
+      ],
+      "gap": "the record is written by the same identity that is judged by it",
+      "compensating_action": "hash chain + ECDSA mint signature held outside the agent's read scope",
+      "falsifier": "append a fabricated INS row and update the ref -> expect REJECTED_FORGED_SIGNATURE",
+      "owner": "security",
+      "surfaces": [
+        "ledger",
+        "door-gate"
+      ],
+      "status": "open",
+      "recurrence_checks": []
+    },
+    {
+      "class": "script-outside-lint-scope",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9125: bin/claim-gate carried two byte-identical 'def renewer' blocks; ruff discovers by extension, so 357 extensionless Python scripts were never linted"
+      ],
+      "gap": "the lint gate's file discovery skipped every Python script without a .py suffix",
+      "compensating_action": "tests/test_python_scripts_are_linted.py lints every shebang-python script with the pyproject rules plus F811",
+      "falsifier": "the test fails on the previous bin/claim-gate (measured)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "turn1-rule-tax-unbudgeted",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "idp AGENTS.md 58,150 B and CLAUDE.md 2,204 B are loaded by every session before its first tool call: 14,439 cl100k_base tokens, with no cap and no gate on growth (measured 2026-11-27 on origin/main 8b1af4a60)",
+        "the context-governance kit's compiler would have met its own cap by replacing AGENTS.md wholesale: 58,150 B -> 800 B, 935 lines deleted, the substrate-authority and capability-advertising blocks among them (idp#8492 Hold #1)"
+      ],
+      "gap": "nothing measured or capped the auto-injected rule files, so every line added to AGENTS.md taxed every session on every turn with no gate to refuse the growth; and the one tool offered to enforce a cap did it by deleting the authority it was meant to guard",
+      "compensating_action": "bin/estate_context_fleet_sync.py --audit, run by bin/idp-ci at pre-push, the fast gate and CI: over the 1,500-token cap the rule files may hold or shrink against the base, never grow (exit 43), and an unreadable base is refused (exit 2); --compile composes one marked block and never deletes a byte outside it; --optimus reads context.turn1_rule_tokens",
+      "falsifier": "bin/estate_context_fleet_sync.py --self-test (14 known-bad/known-good cases, exit 0; a mutant admitting growth exits 1) and tests/test_estate_context_fleet_sync.py, which composes the real AGENTS.md and requires every original line to survive",
+      "owner": "context",
+      "status": "open"
+    },
+    {
+      "class": "cheap-test-cold-builds-a-toolchain",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: tests/test_meridian_estate_engine.py built the cargo workspace cold three times (one tmp dir per fixture); lane-tests run 47161783686 hit the 25-minute ceiling at 19% with no failing test"
+      ],
+      "gap": "a test file not on tests/slow-files.txt paid several cold compiles per run",
+      "compensating_action": "one module-scoped build directory per toolchain-building test module",
+      "falsifier": "stub-cargo count: distinct CARGO_TARGET_DIR values per module run = 1",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "door-import-guard-lets-systemexit-escape",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "Greenlane judged idp#8660 NOT OPERATIONAL at 2026-11-27T19:10:55Z on hooks.enforce_shared_name_unresolved_when_relocated=UNKNOWN: in a checkout without pydantic, platform/estate/memory/local_store.py raised SystemExit, bin/estate-memory-enforce's `except Exception` around `import door` let it escape, and the hook died on import, so every measure loading it (idp#8660 x2, idp#8669) printed nothing (idp#8672)"
+      ],
+      "gap": "a defensive `try: import door` caught only Exception/ImportError while local_store signals a missing dependency with SystemExit, so the caller crashed instead of returning its verdict; the measures passed only on the author's host, which has pydantic in its user site",
+      "compensating_action": "the four guarded door imports (bin/estate-memory-enforce, platform/estate/governance/founder_intake.py, platform/estate/governance/state_page.py, platform/estate/libexec/critical-probe.py) also catch SystemExit; an AST sweep refuses any new one that does not",
+      "falsifier": "tests/test_enforce_survives_a_door_that_exits.py: the hook loads with door=None when `import door` raises SystemExit, and an Exception-only guard dies; the sweep finds zero unguarded door imports in the repo and flags a planted Exception-only guard. memory.door_imports_crash_on_exit 4 on main 6b7932fd3, 0 with idp#8672; hooks.enforce_dies_when_door_exits 1 on main, 0 with idp#8672",
+      "owner": "governance",
+      "status": "open"
+    },
+    {
+      "class": "format-only-lane-left-red",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "lane/rust-ctrl001-kernel-and-gate 079acce9 and lane/ctrl001-s11-bounded-verification 25ba38f9 were RED on the pre-CI pinned-ruff format check only; every retry cost a human or agent turn because Greenlane refused but never repaired (idp#8688)"
+      ],
+      "gap": "Greenlane knew the exact formatter, version and files that made a lane red and still handed the fix back to its owner; an API push bypasses the pre-commit hook that would have formatted it",
+      "compensating_action": "on a format-only pre-CI refusal Greenlane applies the pinned ruff in an isolated worktree and pushes one fast-forward Greenlane-Autoformat commit that keeps the claim trailers; it never fixes its own fix twice, never touches an unsafe path, and refuses unchanged when the pinned ruff is absent",
+      "falsifier": "python3 tests/greenlane_autoformat_repair.py prints optimus.greenlane.format_refusal_repaired=1 (0 with the engine repair hook removed); tests/test_greenlane_autoformat.py runs the real pinned ruff and real git",
+      "owner": "greenlane",
+      "status": "mitigated"
+    },
+    {
+      "class": "retired-component-tests-left-wired",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red"
+      ],
+      "gap": "retiring a component did not retire or convert the tests that read its wiring",
+      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential)",
+      "falsifier": "optimus.tests.greenlane_retirement_failures target 0",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "founder-grant-without-the-founder",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#9141: POST /auth/passkey/grant/mint on live.meridianlabs.cloud minted a 'founder' batch grant for any caller holding a CI token (LIVE_STATE_INGEST_TOKEN or BATCH_GRANT_BROKER_TOKEN); no passkey assertion was checked, so the founder's approval did not need the founder"
+      ],
+      "gap": "the approval broker trusted the caller's token instead of the founder's signature",
+      "compensating_action": "a grant is minted only with the founder's Face ID assertion over SHA-256 of the exact canonical manifest, verified against the enrolled credential; /seal shows the change and signs it from one Telegram tap",
+      "falsifier": "node bin/idp-founder-seal-link.mjs --optimus prints 1 on the previous worker, 0 now; platform/estate-live-state/test/seal-founder.test.mjs (6 of 7 fail on the previous worker)",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "test-git-writes-the-hook-repo",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "pre-push of fix/facts-stale-is-not-the-lane ran platform/lifeboat/test/seal-cli.test.mjs with the hook's GIT_DIR; its `git -C <tmp> init` and `git config user.name` wrote core.bare=true and 'Synthetic test' into ~/Documents/code/idp/.git/config, and every worktree on the machine failed 'must be run in a work tree' until repaired by hand (idp#8602, measured 2026-11-27 07:00:05)"
+      ],
+      "gap": "a test that builds a scratch repo with `git -C <tmp>` inherited GIT_DIR from the hook that ran it, so its writes landed in the shared repository",
+      "compensating_action": "tests strip GIT_* from every git child; the lifeboat rung runs node with the location variables unset",
+      "falsifier": "tests/test_lifeboat_git_hermetic.py: GIT_DIR aimed at a victim repo; origin/main's test writes 'Synthetic test' into it, this change leaves it byte-identical"
+    },
+    {
+      "class": "lane-where-judges-stale-main",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "lane/fix/estate-mcp-build-checks-run-premerge squash-landed as #8651 at 15:47Z; lane-where answered GONE 'never landed, or deleted while red' from a clone whose origin/main predated the landing; after a fetch the same command answered LANDED"
+      ],
+      "gap": "the gone-ref path read main_sha from ls-remote but judged landed_by_content against the clone's last-fetched origin/main, and a missing witness was reported as GONE instead of BLIND",
+      "compensating_action": "bin/lane-where fetches main before judging a gone ref and answers BLIND (exit 2) when origin/main cannot be brought to the ls-remote sha (idp#8653)",
+      "falsifier": "tests/test_lane_where.py::test_a_lane_landed_since_the_last_fetch_is_landed_not_gone lands a lane from a second clone, deletes its ref, and requires LANDED from the stale clone; on main it prints the exact false GONE",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
+      "class": "agent-reports-block-without-discovery",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "Measured 2026-11-28: agents reported blocked, stopped, or asked for infrastructure on a declared status nothing had probed -- the estate held 11 resources whose status was prose, and the receipt that would have settled each one did not exist (idp#8746)."
+      ],
+      "gap": "an agent could report a block without probing the estate first, so a reachable resource was reported missing and a dead one was reported up, and neither claim carried a receipt anyone could re-run",
+      "compensating_action": "none at the time: nothing on an agent's path asked for a discovery receipt before a block was reported; bin/estate-discovery --require-fresh S is the door that now does, and a report with no receipt is a claim without proof",
+      "falsifier": "tests/estate/test_estate_discovery.py runs the judge against OPERATIONAL with a failing probe, OPERATIONAL with no probe, DECLARED-NOT-FOUND that answers, and a probe that cannot run -> expect CONTRADICTED, CLAIM-NO-PROBE, CONTRADICTED and a failed probe respectively; tests/estate/discovery_contradictions.py is the standing reading over the real ledger",
+      "owner": "opencode-deepseek-direct",
+      "surfaces": [
+        "estate",
+        "discovery"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "gate-blocks-its-own-repair",
+      "first_seen": "2026-11-06",
+      "instances": [
+        "dof-gate refused PR #7834 which would suspend it",
+        "main ruleset named no bypass actor",
+        "the plan gate refused the add_bdd that would have satisfied it, so a session could brick itself behind a ritual with no exit (idp#8558, measured 2026-11-25)"
+      ],
+      "gap": "a required check with no named break-glass actor and no receipt on bypass",
+      "compensating_action": "every required check names a break-glass actor; every use writes a receipt; a gate that refuses the call that would repair its own state admits the plan repair instead of the work",
+      "falsifier": "attempt the gate change with no approval -> expect an auditable bypass or a refusal naming it",
+      "owner": "governance",
+      "surfaces": [
+        "ci",
+        "rulesets",
+        "plan-gate"
+      ],
+      "status": "open",
+      "recurrence_checks": [
+        "2026-11-09",
+        "2026-11-25"
+      ]
+    },
+    {
+      "class": "dag-gen-order-moves-queue-tip",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "Greenlane batch b6418 refused 'still waiting on fast-gate, bdd, guarded-paths, test, executes-gate, feature-request-plan, ci-success, portal-app 600s after the push' and b6417 was requeued, leaving idp#7387 pending ~80 min: the estate-dag-gen workflow pushed a reordered-DAG commit (0a65079f437e, +38/-38) onto queue/b6419 21 s after the engine's candidate 9e48276293f8, so the tip left the sha the required checks were posted on (idp#8679)"
+      ],
+      "gap": "bin/estate-dag-gen took the directory's own glob order, so the engine's regeneration of docs/diagrams/estate-dag.dot and the workflow's regeneration disagreed on node order; any lane touching platform/oci/** got a second bot commit after its candidate was pushed",
+      "compensating_action": "none: every such batch went red and was requeued until a batch happened to be order-identical",
+      "falsifier": "tests/estate/test_dag_gen_order_independent.py renders the graph under all 6 directory orders: 6 renderings on the unsorted generator, 1 on the sorted one; optimus estate.dag_gen_order_variants",
+      "owner": "claude-ins00037-takeover",
+      "status": "fixed-pending-landing"
+    },
+    {
+      "class": "FC_UNGROUNDED_CLAIM_WITHOUT_3_PROOFS",
+      "first_seen": "2026-11-19",
+      "gap": "operational claims were accepted without independent evidence",
+      "compensating_action": "aei_observer.verify_operational_claim requires 3 distinct authority domains",
+      "falsifier": "tests/test_i8107_zero_divergence_certification.py::test_epistemic_gate_requires_three_independent_proofs",
+      "owner": "genesis-certifier",
+      "status": "closed",
+      "recurrence_checks": [
+        "bin/pre-push-wall.py pre-push origin/main"
       ]
     },
     {
@@ -331,173 +1089,6 @@
       ]
     },
     {
-      "class": "plumbing-commit-loses-the-file-mode",
-      "first_seen": "2026-11-20",
-      "instances": [
-        "batch b6225 died `bin/claim-gate: Permission denied` exit 126: a lane built with git hash-object/update-index --cacheinfo forced 100644 onto a 100755 file, and `git show <sha>:bin/claim-gate` still looked perfect"
-      ],
-      "gap": "a commit built with git plumbing (the normal path on a host whose spawn fence refuses a local checkout) can change a file's mode with nothing in the diff text to show it",
-      "compensating_action": "bin/claim-gate.mode_problems reads `git diff --summary base head` and refuses a 100755 -> 100644 downgrade of a file that starts with a shebang, naming the path and the restore command",
-      "falsifier": "tests/test_claim_gate.py: test_a_script_that_loses_its_exec_bit_is_refused fails on the previous gate and passes now; test_gaining_an_exec_bit_is_not_a_refusal keeps the check from refusing ordinary chmod +x (idp#8387)",
-      "owner": "governance",
-      "surfaces": [
-        "git",
-        "ci"
-      ],
-      "status": "open",
-      "recurrence_checks": [
-        "2026-11-20"
-      ]
-    },
-    {
-      "class": "metric-registered-without-a-reading-instrument",
-      "first_seen": "2026-11-26",
-      "instances": [
-        "catalog/optimus-metrics.json registered bootstrap.r2_scoped_failures with the measure ['python3','tests/test_r2_decouple.py'] -- a file absent from main, and a unittest module that prints no optimus.<name>=<number> line -- so every readback of idp#8416's SHIP-CONTRACT metric was UNKNOWN and a target-0 gate never gated (idp#8575, measured 2026-11-26)"
-      ],
-      "gap": "a metric is admitted to the registry on the strength of its NAME; nothing checked that its measure argv can run on main and print the optimus.<name>=<number> line the reader requires, so the reader recorded UNKNOWN forever",
-      "compensating_action": "every registered measure must run on main and print exactly optimus.<name>=<number>; a measure that cannot judge its subject exits non-zero and prints nothing, so the readback is UNKNOWN and never a false pass; the registry ships bootstrap.r2_scoped_measure_reads, which is 1 only when the registered measure prints a well-formed line",
-      "falsifier": "tests/estate/test_optimus_r2_scoped_failures.py: the known-bad fixture counts its fatal R2 sites, the known-good fixture reads 0, the cannot-judge fixture exits non-zero with no optimus line, and the registered argv prints a well-formed line on main (idp#8575)",
-      "owner": "governance",
-      "surfaces": [
-        "catalog",
-        "greenlane",
-        "ci"
-      ],
-      "status": "open",
-      "recurrence_checks": [
-        "2026-11-26"
-      ]
-    },
-    {
-      "class": "gate-reds-on-time-not-the-lane",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "bin/idp-ci rung 1e failed every push from the Mac once eight 30-day rows in ~/.estate/facts.jsonl aged out together; no lane had touched them (idp#8602, measured 2026-11-27)",
-        "bin/estate-security-scan failed every Greenlane candidate from 2026-11-30, when two .trivyignore.yaml waivers set 84 days earlier (3825a5a578, #2364) reached expired_at; no lane had touched the six manifests and no measure counted the deadline (idp#8876, measured on docs-only candidate a9c1370ff, run 46347964073)"
-      ],
-      "gap": "a lane gate refused on a verdict the lane cannot cause or fix (an expired validity window), so every lane was held hostage to the store owner's re-measure",
-      "compensating_action": "a lane gate refuses only what the lane can cause (CONTRADICTED, TAMPERED, a verdict-less crash); aged rows warn by row and name the owner's door",
-      "falsifier": "tests/test_idp_ci_facts_rung.py: stale-warns and contradicted-fails; 3 of 7 cases fail against origin/main's rung"
-    },
-    {
-      "class": "test-git-writes-the-hook-repo",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "pre-push of fix/facts-stale-is-not-the-lane ran platform/lifeboat/test/seal-cli.test.mjs with the hook's GIT_DIR; its `git -C <tmp> init` and `git config user.name` wrote core.bare=true and 'Synthetic test' into ~/Documents/code/idp/.git/config, and every worktree on the machine failed 'must be run in a work tree' until repaired by hand (idp#8602, measured 2026-11-27 07:00:05)"
-      ],
-      "gap": "a test that builds a scratch repo with `git -C <tmp>` inherited GIT_DIR from the hook that ran it, so its writes landed in the shared repository",
-      "compensating_action": "tests strip GIT_* from every git child; the lifeboat rung runs node with the location variables unset",
-      "falsifier": "tests/test_lifeboat_git_hermetic.py: GIT_DIR aimed at a victim repo; origin/main's test writes 'Synthetic test' into it, this change leaves it byte-identical"
-    },
-    {
-      "class": "agent-kills-its-own-model-path",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "session 21ea7eac ran launchctl bootout com.estate.pennyd while pennyd's :4200 listener served its ANTHROPIC_BASE_URL; every later model call died ECONNREFUSED and the session ended (idp#8598, measured 2026-11-27)"
-      ],
-      "gap": "nothing between an agent and the signal judged whether the target was the agent's own model, UI or harness path; the first guard matched command words, so it refused reads that named a service and let a resolved pid through",
-      "compensating_action": "the judge resolves the target (pid, pgid, pgrep pattern, launchd label) and refuses only the agent's own ancestors, other harnesses and protected listeners, in the hook, the shell layer and PATH shims alike, naming the restart door",
-      "falsifier": "estate/gates/tests/api-port-guard.test.py (GOV-015): 33/33 on the guard, 14/33 against an allow-all guard"
-    },
-    {
-      "class": "refusal-names-its-own-fix",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "pre-push claim-gate refused claude-code's own push of fix/api-port-guard (idp#8598) with 'heartbeat is 20m old (lapse is 15m): re-stamp' after a 20m wait on idp#8602; the fix was one mechanical comment the gate could post itself (idp#8609)"
-      ],
-      "gap": "a gate refused with a mechanical, unambiguous remedy and left the remedy to the agent",
-      "compensating_action": "claim-gate on a laptop renews the holder's own newest lapsed CLAIM (same paths, fresh heartbeat); CI stays read-only; a rival's or another agent's claim is never touched",
-      "falsifier": "tests/test_claim_gate_renews_its_own_lapsed_claim.py: 3 of 6 fail on main, 6/6 on the fix; --optimus reads 1 on main, 0 fixed"
-    },
-    {
-      "class": "shared-env-name-taken-for-identity",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "~/.zshrc exports ESTATE_AGENT=estate-agent to every shell; bin/estate-memory-enforce read it as the agent and refused claude-code's Edit of estate/gates/tests/api-port-guard.test.py, a path claude-code's live claim on idp#8598 covered (idp#8606, measured 2026-11-27)"
-      ],
-      "gap": "claim-open refused the shared name as an identity while the write gate used it as one: two readers of one rule, no shared source",
-      "compensating_action": "the write gate parses claim-open's SHARED_AGENT_NAMES from source and judges a shared name as no identity; the push-time claim-gate still refuses a cross-agent collision",
-      "falsifier": "tests/test_enforce_shared_agent_name_is_no_identity.py: 4 of 5 fail on main, 5/5 on the fix; --optimus reads the holder refusals"
-    },
-    {
-      "class": "keyed-catalog-line-conflict",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "#8606 rebased by hand twice on catalog/issue-classes.json + catalog/optimus-metrics.json",
-        "#8609 push refused: does not merge onto origin/main (catalog)",
-        "#8611 rebased by hand on the same two files",
-        "Greenlane lane/fix/shared-agent-name-is-no-identity RED: does not merge onto refs/remotes/origin/main: catalog/issue-classes.json, catalog/optimus-metrics.json"
-      ],
-      "gap": "every shipping lane appends one class and one metric to the same list end, and git's line merge calls any two such lanes a conflict although they never touched each other's entries",
-      "compensating_action": "bin/catalog-merge merges the keyed catalogs by identity (three-way per key; the same key changed differently still conflicts); .gitattributes names the files; claim-gate's merge-check passes main's rule and driver, the Greenlane's cherry-pick passes the driver, bin/idp-install-hooks wires it for local rebases",
-      "falsifier": "tests/test_catalog_keyed_merge.py: two different keys merge at the driver, at claim-gate and at the Greenlane pick; the same key written twice, unparseable JSON, an unknown path and a duplicate key still conflict (main: 11 of 14 fail)"
-    },
-    {
-      "class": "headless-agent-needs-an-approver",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "critical-watch woke four incident agents through agent-invoke.sh under --permission-mode acceptEdits (a9ee9b95, c3185745, 30573f96, eb4b4fa9, 02:25-02:32Z); declare_plan, the estate-plan CLI and the evidence read were each denied, the Bash hook refused everything until a plan existed, zero work (idp#8611)"
-      ],
-      "gap": "a headless dispatcher kept a permission mode that asks a human, so every prompt became a denial, including the path the estate's own hooks demand first",
-      "compensating_action": "agent-invoke.sh runs claude -p in auto with the estate-memory server and the estate-plan door allowed outright; enforcement stays in the hooks",
-      "falsifier": "tests/estate/test_agent_invoke_headless_can_plan.py: 2 of 3 fail on main, 3/3 on the fix; --optimus reads 2 on main, 0 fixed; real-CLI replay acceptEdits 2 denials, auto 0"
-    },
-    {
-      "class": "lane-lapses-in-the-queue",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "idp#8619, idp#8622 and idp#8611's r2 lane: stamped, pushed, PR opened, agent stopped (AGENTS.md section 2); the Greenlane adopted them at 08:21:38Z and judged them in CI at 08:40Z, where claim-gate is read-only, and all three went RED on 'heartbeat is 24m old (lapse is 15m): re-stamp' (2026-11-27)"
-      ],
-      "gap": "claim-gate judged the holder's own heartbeat at the moment CI ran, so the queue's wait counted against an agent that had obeyed 'open the PR, then STOP'; CI cannot renew, and a RED lane is not re-judged until a new head",
-      "compensating_action": "bin/claim-gate judges the holder's own newest CLAIM at the head's author date (authored_at; the committer date moves on a queue rebase): live then is live; a rival's newer claim, another agent's lapsed claim and work authored after the lapse still refuse",
-      "falsifier": "tests/test_claim_gate_lapse_at_head_time.py drives the real judge() on a temp repository whose head carries a real author date, in CI's read-only mode: main 1 failed 4 passed, the fix 5 passed; --optimus reads the measured case (1 -> 0)"
-    },
-    {
-      "class": "state-report-judged-as-handback",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "the Stop hook refused claude-code's turn because a status-table cell read 'Still open' for an issue held by a Greenlane lane; AGENTS.md section 2 requires exactly that report after opening a PR (idp#8622, measured 2026-11-27)"
-      ],
-      "gap": "the hand-back judge matched the words 'still open' anywhere in prose, so it could not tell work handed to the reader from work held by an issue, a PR or a lane",
-      "compensating_action": "platform/estate/memory/handback.py judges 'still open' per line and allows it only where that line names a tracked object (#NNN, a pull/issues URL, lane/...); the 'Still open:' list heading and every question form still block",
-      "falsifier": "tests/test_handback_state_report_is_not_handback.py: main refuses 4 of 4 state reports, the fix 0, and 6 hand-back forms still block; --optimus reads the refusals"
-    },
-    {
-      "class": "session-death-invisible-to-next-session",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "session 21ea7eac ended on three consecutive 'API Error: Connection refused' messages after booting out the listener serving its own ANTHROPIC_BASE_URL; the founder typed 'go on' twice into it and the next session started blind (2026-11-26)",
-        "the first real run of the fix named 20 Claude Code sessions in 24 h that did not end cleanly, 19 on 'You've hit your 5-hour limit' and 1 on ECONNREFUSED, none of them reported anywhere (idp#8624, measured 2026-11-27)"
-      ],
-      "gap": "the fleet reports every session as 'stopped', so a session that died on an API error or mid-turn was indistinguishable from one that finished, and session start carried no ending",
-      "compensating_action": "platform/estate/memory/session_end.py classifies each transcript tail (Claude Code and pi) as ENDED, API-ERROR or MID-TURN; bin/estate-brief, which every runtime's session start runs, names the unclean endings of the last 24 h grouped by cause with the transcript path",
-      "falsifier": "tests/test_brief_names_unclean_endings.py runs the real bin/estate-brief on a temp HOME of Claude Code and pi transcripts: main 3 failed 1 passed, the fix 4 passed; --optimus reads unreported unclean endings (3 -> 0)"
-    },
-    {
-      "class": "turn1-rule-tax-unbudgeted",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "idp AGENTS.md 58,150 B and CLAUDE.md 2,204 B are loaded by every session before its first tool call: 14,439 cl100k_base tokens, with no cap and no gate on growth (measured 2026-11-27 on origin/main 8b1af4a60)",
-        "the context-governance kit's compiler would have met its own cap by replacing AGENTS.md wholesale: 58,150 B -> 800 B, 935 lines deleted, the substrate-authority and capability-advertising blocks among them (idp#8492 Hold #1)"
-      ],
-      "gap": "nothing measured or capped the auto-injected rule files, so every line added to AGENTS.md taxed every session on every turn with no gate to refuse the growth; and the one tool offered to enforce a cap did it by deleting the authority it was meant to guard",
-      "compensating_action": "bin/estate_context_fleet_sync.py --audit, run by bin/idp-ci at pre-push, the fast gate and CI: over the 1,500-token cap the rule files may hold or shrink against the base, never grow (exit 43), and an unreadable base is refused (exit 2); --compile composes one marked block and never deletes a byte outside it; --optimus reads context.turn1_rule_tokens",
-      "falsifier": "bin/estate_context_fleet_sync.py --self-test (14 known-bad/known-good cases, exit 0; a mutant admitting growth exits 1) and tests/test_estate_context_fleet_sync.py, which composes the real AGENTS.md and requires every original line to survive",
-      "owner": "context",
-      "status": "open"
-    },
-    {
-      "class": "dockerfile-build-check-drifts-from-code",
-      "first_seen": "2026-10-19",
-      "instances": [
-        "#6590 renamed intent ci-status to ci.status; estate-mcp.Dockerfile still searched for the old name, so from 2026-10-19 16:47Z no estate-mcp image shipped for ~40 h",
-        "idp#8061 replaced the plugin's laptop door (_invoke_remote) with the cloud door (_invoke_cloud); estate-mcp.Dockerfile:110 still asserted _invoke_remote, so every build-multiarch on main failed from d32c484a2 (run 46012162636, 2026-11-27)"
-      ],
-      "gap": "the image's python -c build checks ran only inside build-multiarch after merge, so a plugin change that broke one shipped green and turned main red; the one test added after #6590 pinned a single assertion by regex",
-      "compensating_action": "tests/test_estate_mcp_dockerfile_build_checks.py runs every python -c build check in estate-mcp.Dockerfile against the files it copies, before merge, with a falsifier that the stale d32c484a2 check fails; a check needing an image-only package is skipped by name, never passed (idp#8650)"
-    },
-    {
       "class": "rust-image-builds-unlocked-below-floor",
       "first_seen": "2026-11-27",
       "instances": [
@@ -511,277 +1102,26 @@
       "status": "open"
     },
     {
-      "class": "lane-where-judges-stale-main",
-      "first_seen": "2026-11-27",
+      "class": "duplicate-work-across-claims",
+      "first_seen": "2026-12-03",
       "instances": [
-        "lane/fix/estate-mcp-build-checks-run-premerge squash-landed as #8651 at 15:47Z; lane-where answered GONE 'never landed, or deleted while red' from a clone whose origin/main predated the landing; after a fetch the same command answered LANDED"
+        "idp#9125: claim-gate checked only the issue a change names, so two agents on two issues could change the same files and both pass; a Rust workspace fix was built twice (#9123 and a duplicate lane) an hour apart. Measured today across 19 open agent PRs: one cross-agent overlap (#9092 / #9120, platform/estate-live-state/src)"
       ],
-      "gap": "the gone-ref path read main_sha from ls-remote but judged landed_by_content against the clone's last-fetched origin/main, and a missing witness was reported as GONE instead of BLIND",
-      "compensating_action": "bin/lane-where fetches main before judging a gone ref and answers BLIND (exit 2) when origin/main cannot be brought to the ls-remote sha (idp#8653)",
-      "falsifier": "tests/test_lane_where.py::test_a_lane_landed_since_the_last_fetch_is_landed_not_gone lands a lane from a second clone, deletes its ref, and requires LANDED from the stale clone; on main it prints the exact false GONE",
-      "owner": "delivery",
-      "status": "open"
+      "gap": "'no other live agent holds these files' was printed without ever looking at other agents' work",
+      "compensating_action": "claim-gate compares the change's files with every other open PR's files; overlap with another agent's PR is refused unless it is a dependency either way; the shared registry files never count",
+      "falsifier": "tests/test_claim_gate_takeover_fence.py::test_another_agents_open_pr_on_the_same_files_is_refused",
+      "owner": "claude-forge"
     },
     {
-      "class": "os-upgrade-layer-replayed-from-cache",
-      "first_seen": "2026-11-27",
+      "class": "promoted-lane-with-no-landing-path",
+      "first_seen": "2026-12-03",
       "instances": [
-        "main build-multiarch run 46012162636: lago-api amd64 printed `#8 CACHED` for apt-get upgrade while Trivy refused libbrotli1 1.1.0-2+b7 (fixed 1.1.0-2+deb13u1); lago-front brotli-libs 1.2.0-r1 the same way; the 04:23 daily sweep rescanned the same cached layers"
+        "idp#9048: #9012 retired Greenlane, which opened the PR for every promoted lane; nothing replaced it, so lanes promoted by submit-gate (#9130, #9136, #9137, #9140 today) had no PR and could not land, while agents are forbidden to open PRs"
       ],
-      "gap": "build-multiarch reads its layer cache from GHCR, and an OS-upgrade RUN has the same text and parent every build, so BuildKit replays it and no published OS fix ever reaches the image; nothing could change that layer's cache key",
-      "compensating_action": "every OS-upgrade RUN in an image bin/dockerfiles lists is preceded in its stage by ARG OS_PACKAGES_AS_OF (default = date of the change, so landing re-runs it; build-multiarch passing the UTC date keeps it daily); tests/test_os_upgrade_layers_refresh.py sweeps all images: 15 on main 618156854, 0 with idp#8655",
-      "falsifier": "tests/test_os_upgrade_layers_refresh.py known-bad cases (lago-api and lago-front as on main, a partial --only-upgrade, an ARG after the RUN, an ARG in an earlier stage, a commented ARG) must be refused and the known-good accepted",
-      "owner": "delivery",
-      "status": "open"
-    },
-    {
-      "class": "portal-install-downloads-vanished-binary",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "queue/b6405 portal-build job 140621394801: onnxruntime-node@1.21.0 postinstall fetched onnxruntime-linux-x64-gpu-1.21.0.tgz from GitHub releases, 404 Not Found, so `yarn install --immutable` failed for every lane touching backstage/ or sovereign/requirements.txt"
-      ],
-      "gap": "backstage's yarn install ran a third-party postinstall that downloads an optional CUDA binary from a URL the estate does not control; nothing declared which install scripts fetch from the network, so the asset's removal turned every portal lane red and would break the image build on its next cache miss",
-      "compensating_action": "backstage/package.json dependenciesMeta marks onnxruntime-node built: false (its CPU binaries for linux x64 and arm64 ship in the npm package; the download adds only the CUDA provider no runner or pod has), mirrored in the yarn.lock root workspace entry",
-      "falsifier": "tests/test_portal_install_skips_vanishing_downloads.py refuses main's manifest (no dependenciesMeta), a lockfile that does not mirror the manifest, and built: true; accepts the known-good",
-      "owner": "delivery",
-      "status": "open"
-    },
-    {
-      "class": "legion-admits-unfit-lane",
-      "first_seen": "2026-11-23",
-      "instances": [
-        "agent-sandbox runs 45208405763 and 45211748601: admission SUCCESS on a model that answered the capacity probe, then the real pi session exited 2 with provider 'no status' and a zero patch (#8061)",
-        "2026-11-27: openrouter nvidia/nemotron-3.5-lightning:free passed every capacity probe and failed every real mission with an empty patch"
-      ],
-      "gap": "admission proved only that a model answers a one-token probe, not that it can complete a mission at the launch settings the worker gets, so inference was spent on lanes known to return empty patches",
-      "compensating_action": "bin/legion-admit refuses an auto route without a fresh estate.lane-fitness.v1 FIT record measured at the launch settings (context 32768, max_tokens 4096), before any probe (idp#3525)",
-      "falsifier": "python3 tests/test_legion_admit.py --optimus runs bin/legion-admit end to end with every HTTPS connection trapped: no record and UNFIT both refused with 0 connections, FIT reaches the probe; prints 0 against main c82f68e's legion-admit and 1 with the gate",
-      "owner": "greenlane",
-      "status": "open"
-    },
-    {
-      "class": "vendor-gem-cve-patch-line-overlooked",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "lago-api (getlago/api v1.52.1) activestorage 8.0.5.1, CVE-2026-122006 / GHSA-f3w6-w445-fwh9 CRITICAL: idp#8655 recorded it as fixed only by Lago v1.57.0 (Rails 8.1), while the advisory also lists 8.0.5.2 on the locked line"
-      ],
-      "gap": "a CRITICAL in a vendor image's bundled gem was read as waiting on the vendor's next release; nothing checked the advisory's ranges for a patch on the line the image already locks, and nothing could move a vendor lockfile safely inside the build",
-      "compensating_action": "lago-api.Dockerfile fetches Rails 8.0.5.2 and the closure its one dependency change needs (rails-html-sanitizer 1.7.2, loofah 2.25.3, nokogiri 1.19.5); platform/commerce/app/lago-api-gem-patch.rb rewrites Gemfile.lock from the fetched specs and refuses an inconsistent lock; the old versions are uninstalled and the build asserts the loaded versions",
-      "falsifier": "tests/test_lago_api_gem_patch.py refuses a dependent left behind, a broken requirement, a downgrade and a target the lock lacks (the lock is left untouched), and accepts the known-good; the metric counts main's Dockerfile as 1",
-      "owner": "delivery",
-      "status": "open"
-    },
-    {
-      "class": "vendor-python-cve-floor-missing",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "hindsight-api (vectorize-io/hindsight-api:0.9.2) main build-multiarch run 46043500706: Trivy CRITICAL on certifi 2025.10.5, claude-agent-sdk 0.2.87, pillow 12.3.0, uv 0.12.5 in /app/api/.venv; no image published",
-        "hindsight-api main build-multiarch run 46049122666 (86a662e3c, after idp#6113): Trivy CRITICAL uv 0.12.5 GHSA-hq85-5cpj-mr62 in usr/local/lib/python3.11/site-packages, the base image system interpreter; the floor was asserted in the venv alone (idp#8667)"
-      ],
-      "gap": "the vendor venv's fixable CRITICALs were floored by hand per advisory (pyjwt, anyio, ...), with no list of which advisories the Dockerfile owes, so a new advisory surfaced only as a red main build",
-      "compensating_action": "hindsight-api.Dockerfile installs floors for certifi, claude-agent-sdk, pillow and uv and asserts the installed versions at build time",
-      "falsifier": "tests/test_hindsight_api_pins.py counts a missing floor and a floor below the fix; the metric reads 4 on main 43af9f558 and 0 with idp#6113; since idp#8667 it also runs the Dockerfile's own check against a fake image tree, which must refuse a low package in any interpreter and a scan that found none under /usr, falsified on a venv-only check (images.hindsight_api_floor_sites_unchecked 1 on main 86a662e3c, 0 with idp#8667)",
-      "owner": "delivery",
-      "status": "open"
-    },
-    {
-      "class": "hook-reads-sibling-absent-from-deployed-copy",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "idp#8660: ~/.estate/memory/bin/estate-memory-enforce read SHARED_AGENT_NAMES from claim-open beside itself; the deployed bin has none, so ESTATE_AGENT=estate-agent was taken as the identity and claude-ins00037-takeover was refused its own live claim on #8658 (Write/Edit unusable for the session)",
-        "~/.estate/memory/bin/estate-memory-enforce loaded dof_gate=False, governance=False, pin-open=False (the checkout's copy: all True, measured 2026-11-27), so the DoF repair lock, the founder's freeze and lockdown, and the pin failed open for every agent"
-      ],
-      "gap": "a hook resolved a rule file relative to its own location; its tests loaded it from bin/ where the file sits, while the copy harnesses run is deployed alone, so the fix (#8606) passed its tests and never applied on the real path",
-      "compensating_action": "estate-memory-enforce reads claim-open from the idp checkout that holds the edited path first, then from its own bin",
-      "falsifier": "tests/test_enforce_shared_agent_name_is_no_identity.py runs the hook from a bin/ without claim-open: the branch admits the holder, the sibling-only resolver refuses it; the metric reads 1 for main 43af9f558 and 0 with idp#8660; tests/test_enforce_sibling_rules_resolve_when_relocated.py judges a repo path with a relocated copy and counts the rules it loses (metric hooks.enforce_rules_lost_when_relocated: 3 on main, 0 with the fix)",
-      "owner": "governance",
-      "status": "open"
-    },
-    {
-      "class": "edit-time-reader-inherits-merge-fail-closed-sentinel",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "estate-memory-enforce dof_verdict, deployed 2026-11-27 18:58 UTC after idp#8660: dof-gate.open_incidents returned the dof-probe sentinel ('incident list unreadable: HTTP Error 403: rate limit exceeded', anonymous core 60/h exhausted by one read per write) and the hook refused every idp write as outside every repairScope; deployment rolled back from backup (idp#8669)"
-      ],
-      "gap": "the merge gate's fail-closed sentinel for an unreadable incident list was consumed by the edit-time hook as a real incident, contradicting the hook's own ok=None-on-unreadable contract, and the hook spent one unauthenticated API call per write",
-      "compensating_action": "estate-memory-enforce._dof_incidents maps the dof-probe sentinel to None (unknown; the merge gate still judges) and reuses a readable list for 120 s",
-      "falsifier": "tests/test_enforce_dof_unreadable_fails_open.py: the sentinel is unknown, a real incident still refuses, the cache serves within TTL and never stores the sentinel; a hook that passes the sentinel through refuses. hooks.enforce_refuses_on_unreadable_incidents 1 on main b04af78dc, 0 with idp#8669",
-      "owner": "governance",
-      "status": "open"
-    },
-    {
-      "class": "door-import-guard-lets-systemexit-escape",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "Greenlane judged idp#8660 NOT OPERATIONAL at 2026-11-27T19:10:55Z on hooks.enforce_shared_name_unresolved_when_relocated=UNKNOWN: in a checkout without pydantic, platform/estate/memory/local_store.py raised SystemExit, bin/estate-memory-enforce's `except Exception` around `import door` let it escape, and the hook died on import, so every measure loading it (idp#8660 x2, idp#8669) printed nothing (idp#8672)"
-      ],
-      "gap": "a defensive `try: import door` caught only Exception/ImportError while local_store signals a missing dependency with SystemExit, so the caller crashed instead of returning its verdict; the measures passed only on the author's host, which has pydantic in its user site",
-      "compensating_action": "the four guarded door imports (bin/estate-memory-enforce, platform/estate/governance/founder_intake.py, platform/estate/governance/state_page.py, platform/estate/libexec/critical-probe.py) also catch SystemExit; an AST sweep refuses any new one that does not",
-      "falsifier": "tests/test_enforce_survives_a_door_that_exits.py: the hook loads with door=None when `import door` raises SystemExit, and an Exception-only guard dies; the sweep finds zero unguarded door imports in the repo and flags a planted Exception-only guard. memory.door_imports_crash_on_exit 4 on main 6b7932fd3, 0 with idp#8672; hooks.enforce_dies_when_door_exits 1 on main, 0 with idp#8672",
-      "owner": "governance",
-      "status": "open"
-    },
-    {
-      "class": "empty-cli-stdout-misread-as-blind",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "chidionyema/idp#7387: require_idle_command_queue json.loads('') on an idle OCI Run Command queue; runs 45465084919, 45670865333, 45870698471, 46042527394 refused BLIND before submitting"
-      ],
-      "gap": "The OCI CLI prints nothing on stdout when a --query result is empty (cli_util.py sends the notice to stderr); a parser that requires JSON turns the safe idle case into BLIND and refuses every recovery run.",
-      "compensating_action": "Exit-0 empty stdout is an empty list; any other non-JSON stays BLIND and carries the first 200 raw bytes.",
-      "falsifier": "tests/estate/test_run_command_empty_queue.py (the unguarded parse reverts to blind on '')",
-      "owner": "recovery",
-      "status": "open"
-    },
-    {
-      "class": "dag-gen-order-moves-queue-tip",
-      "first_seen": "2026-11-28",
-      "instances": [
-        "Greenlane batch b6418 refused 'still waiting on fast-gate, bdd, guarded-paths, test, executes-gate, feature-request-plan, ci-success, portal-app 600s after the push' and b6417 was requeued, leaving idp#7387 pending ~80 min: the estate-dag-gen workflow pushed a reordered-DAG commit (0a65079f437e, +38/-38) onto queue/b6419 21 s after the engine's candidate 9e48276293f8, so the tip left the sha the required checks were posted on (idp#8679)"
-      ],
-      "gap": "bin/estate-dag-gen took the directory's own glob order, so the engine's regeneration of docs/diagrams/estate-dag.dot and the workflow's regeneration disagreed on node order; any lane touching platform/oci/** got a second bot commit after its candidate was pushed",
-      "compensating_action": "none: every such batch went red and was requeued until a batch happened to be order-identical",
-      "falsifier": "tests/estate/test_dag_gen_order_independent.py renders the graph under all 6 directory orders: 6 renderings on the unsorted generator, 1 on the sorted one; optimus estate.dag_gen_order_variants",
-      "owner": "claude-ins00037-takeover",
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "unbounded-verification-wait",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "MERIDIAN-CTRL-001 section 11.1: SessionWorkflow._retain_instruction awaited the independent verifier with workflow.wait_condition and no timeout, so a missing or crashed verifier parked a consequential session forever with no recovery path (idp#8415)"
-      ],
-      "gap": "custody waited for an external attestation with no deadline, no re-dispatch and no terminal state; nothing in the workflow could tell 'verifier is slow' from 'verifier is gone'",
-      "compensating_action": "bounded verification: each wait has an explicit deadline, verification_requested receipts re-dispatch for a fixed number of rounds, then the session fails closed as verification-deadline-exceeded; gated by workflow.patched so pre-patch histories replay unchanged; consequential runners without an instruction_id are refused by the client and by custody-required-v1 inside the workflow",
-      "falsifier": "python3 tests/engine_verification_deadline_bounded.py prints optimus.engine.verification_deadline_bounded=1 (0 on the pre-patch workflow); sovereign/engine/test_instruction_id.py runs the real Temporal Test Server positive and negative controls and a pre-patch replay",
-      "owner": "governance",
-      "status": "mitigated"
-    },
-    {
-      "class": "format-only-lane-left-red",
-      "first_seen": "2026-11-28",
-      "instances": [
-        "lane/rust-ctrl001-kernel-and-gate 079acce9 and lane/ctrl001-s11-bounded-verification 25ba38f9 were RED on the pre-CI pinned-ruff format check only; every retry cost a human or agent turn because Greenlane refused but never repaired (idp#8688)"
-      ],
-      "gap": "Greenlane knew the exact formatter, version and files that made a lane red and still handed the fix back to its owner; an API push bypasses the pre-commit hook that would have formatted it",
-      "compensating_action": "on a format-only pre-CI refusal Greenlane applies the pinned ruff in an isolated worktree and pushes one fast-forward Greenlane-Autoformat commit that keeps the claim trailers; it never fixes its own fix twice, never touches an unsafe path, and refuses unchanged when the pinned ruff is absent",
-      "falsifier": "python3 tests/greenlane_autoformat_repair.py prints optimus.greenlane.format_refusal_repaired=1 (0 with the engine repair hook removed); tests/test_greenlane_autoformat.py runs the real pinned ruff and real git",
-      "owner": "greenlane",
-      "status": "mitigated"
-    },
-    {
-      "class": "agent-invariant-bypass",
-      "first_seen": "2026-11-28",
-      "instances": [
-        "MERIDIAN-CTRL-001 B06/B08/B10: an agent satisfied an invariant guard written in Python or shell by relocating the hook, pointing acceptance at a proxy URL (GitHub source or loopback) or billing across a class boundary (idp#8415)"
-      ],
-      "gap": "the invariants lived in interpreted code the agent could edit or route around, and settlement accepted whatever the worker shaped as success; nothing compiled and separately signed stood between the claim and the effect",
-      "compensating_action": "the invariants are a compiled Rust kernel (crates/mitp-core) behind crates/meridian-gate; SessionWorkflow._retain_instruction asks it, through a Temporal activity under workflow.patched(rust-gate-v1), to approve settlement and fails closed when the binary is absent, blind or says anything but ALLOW",
-      "falsifier": "tests/rust_gate_enforced.py prints optimus.kernel.rust_invariant_gate_enforced=0 on any build that admits cross-class billing or a proxy-green contract, or that has no gate binary",
-      "owner": "governance"
-    },
-    {
-      "class": "lane-refused-by-a-pre-ci-rule-the-pusher-could-have-run",
-      "first_seen": "2026-11-28",
-      "instances": [
-        "idp#8415 lane 8b35419c: Greenlane refused it at pre-CI language-gate for a new Python test file with no Language-Exception trailer (sovereign/engine/test_certifier_trust.py); the same lane had earlier reds on ruff format (079acce9, 25ba38f9) and on claim path coverage"
-      ],
-      "gap": "agents that push through the git-data API skip the commit-msg and pre-commit hooks, so the rules Greenlane judges before CI (ruff format, language-gate trailers, claim path coverage) were first met in the queue, after a round trip, instead of at the push",
-      "compensating_action": "the push path judges the same rules before it writes anything: ruff format pinned to 0.15.18, bin/language-gate's new-Python-file trailer rule, and claim path coverage; a push that would fail pre-CI is refused locally and names the file. Greenlane's autoformat repairs format-only reds in the queue",
-      "falsifier": "a lane head for which `bin/language-gate origin/main <head>` exits 1 reaches Greenlane with no autoformat or local refusal ahead of it",
-      "owner": "governance"
-    },
-    {
-      "class": "thin-client-door-not-wired",
-      "first_seen": "2026-11-28",
-      "instances": [
-        "The founder's thin-client order (2026-11-11) is judged by bin/estate-zero-worktree, but nothing on an agent's shell path asked it: the wiring lived in mcp/plugins/estate_executor.py, whose diff runtime-sync discarded (~/.estate/runtime-sync-discarded-20261111T123851Z.diff), and estate/gates/shell-guard.sh judged kills only. Measured 2026-11-28: 18 local worktrees against a cap of 4, 128 MiB free, load ~550 (#8725)."
-      ],
-      "gap": "a guard that was built and tested but not wired to the door agents use, so it could not refuse anything; enforcement was one deleted file away from absent",
-      "compensating_action": "none: agents created worktrees and clones freely until the shell door asked the judge",
-      "falsifier": "estate/gates/tests/zero-worktree-door.test.py runs the real door and the real judge against a decoy git: spawns are refused, ordinary git runs, a missing or crashing judge fails open, and the pre-change door (fixtures/shell-guard-kills-only.sh) lets every spawn through",
-      "owner": "claude-ins00037-takeover",
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "agent-reports-block-without-discovery",
-      "first_seen": "2026-11-28",
-      "instances": [
-        "Measured 2026-11-28: agents reported blocked, stopped, or asked for infrastructure on a declared status nothing had probed -- the estate held 11 resources whose status was prose, and the receipt that would have settled each one did not exist (idp#8746)."
-      ],
-      "gap": "an agent could report a block without probing the estate first, so a reachable resource was reported missing and a dead one was reported up, and neither claim carried a receipt anyone could re-run",
-      "compensating_action": "none at the time: nothing on an agent's path asked for a discovery receipt before a block was reported; bin/estate-discovery --require-fresh S is the door that now does, and a report with no receipt is a claim without proof",
-      "falsifier": "tests/estate/test_estate_discovery.py runs the judge against OPERATIONAL with a failing probe, OPERATIONAL with no probe, DECLARED-NOT-FOUND that answers, and a probe that cannot run -> expect CONTRADICTED, CLAIM-NO-PROBE, CONTRADICTED and a failed probe respectively; tests/estate/discovery_contradictions.py is the standing reading over the real ledger",
-      "owner": "opencode-deepseek-direct",
-      "surfaces": [
-        "estate",
-        "discovery"
-      ],
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "claim-lapsed-while-lane-held",
-      "first_seen": "2026-11-28",
-      "instances": [
-        "greenlane/engine.py stamped a held claim every 45-50 minutes under a comment that still said the gate's limit was two hours, while bin/claim-gate lapsed it at 15 minutes (founder SEV-0 2026-11-25): measured on main dcb7b68df7, the shipped stamping path left a held claim stale for 117 of a 180 minute hold, so a lane waiting in the queue lost its paths to any rival that claimed them (idp#8742)."
-      ],
-      "gap": "the machine kept alive a claim the gate had already refused, and the cadence that decided it was a constant restated from a stale comment instead of read from the gate",
-      "compensating_action": "greenlane/engine.py derives CLAIM_LAPSE_MIN from the gate's MAX_AGE and stamps at twice the lapse rate; greenlane/github.py derives STAMP_AFTER from that cadence, and tests/test_a_claim_is_stamped_within_the_gates_lapse.py reads MAX_AGE from bin/claim-gate and fails if either drifts",
-      "falsifier": "python3 tests/greenlane_claim_lapsed_while_held.py --optimus reads 117 on main dcb7b68df7 and 0 on the lane that makes the cadence derive from the gate; exit 2 when bin/claim-gate no longer declares MAX_AGE, so a broken reading is BLIND rather than clean",
-      "owner": "opencode-deepseek-direct",
-      "surfaces": [
-        "greenlane",
-        "claims"
-      ],
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "completion-notice-lost-on-transient-failure",
-      "first_seen": "2026-11-27",
-      "instances": [
-        "~/.estate/bin/estate-notify-done made one urlopen per chunk and raised on any URLError or non-ok answer; it lived untracked in ~/.estate/bin with no source in idp, so a Telegram or network blip at the end of a turn meant the founder never heard the work was done (idp#8619, measured 2026-11-27)",
-        "measured again 2026-11-28 on the installed copy: of two completions, one sent while Telegram is unreachable and one once it is back, the founder received neither -- optimus.notify.completions_lost=2"
-      ],
-      "gap": "the notifier every harness calls had no retry, no outbox and no versioned source, so its failure mode was silence and no gate could see it",
-      "compensating_action": "bin/estate-notify-done is versioned and installed by estate-runtime-sync; it retries transient failures under a 15 s budget, queues an undeliverable completion (redacted, 0600) in ~/.estate/notifications/telegram-outbox, drains it on every later call or --flush, and retires a refused one to dead/ by name",
-      "falsifier": "tests/test_notify_done_never_loses_a_completion.py runs the real script against a local fake Telegram; --optimus reads 2 against the installed one-attempt notifier and 0 against bin/estate-notify-done",
-      "owner": "opencode-deepseek-direct",
-      "surfaces": [
-        "notify",
-        "telegram"
-      ],
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "gate-refuses-the-estates-own-file-types",
-      "first_seen": "2026-11-05",
-      "instances": [
-        "pre-push refused every launchd plist (#7714, 2026-11-05)",
-        "pre-push refused every TOML file (2026-11-10)",
-        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)"
-      ],
-      "gap": "the pre-push classifier sends any file type it has no case for to an unknown bucket that only bash -n or py_compile can pass, so each new legitimate file type is discovered by a refused push, one type at a time",
-      "compensating_action": "each declarative type gets a real parser that can fail (plistlib, tomllib, PNG signature + IHDR CRC, strict UTF-8, XML); the unknown bucket stays fail-closed",
-      "falsifier": "tests/test_prepush_web_asset_classification.py: real assets accepted, look-alikes refused naming the file, unknown binary still refused",
-      "owner": "governance",
-      "status": "open"
-    },
-    {
-      "class": "test-fixture-outlives-its-test",
-      "first_seen": "2026-11-30",
-      "instances": [
-        "estate/gates/tests/api-port-guard.test.py started estatedecoy in its own session and tore it down only from atexit, which never runs under kill -9 or the 20 s command ceiling; the founder's Mac held 177 orphaned decoys and 202 apg-* interpreter copies at load 445 with 2.1 GB free (idp#8891, measured 2026-11-30)"
-      ],
-      "gap": "a fixture started with start_new_session outlives its test whenever the test is killed, because its teardown lived in the test, not in the fixture",
-      "compensating_action": "estatedecoy.py watches the process that started it and exits, removing its own apg-* directory, once that parent is gone; the 177 live orphans were stopped (0 remain)",
-      "falsifier": "estate/gates/tests/estatedecoy-orphan.test.py SIGKILLs the decoy's starter and requires the decoy gone within 5 s; --optimus reads 1 against the old estatedecoy.py and 0 against the fixed one",
-      "owner": "claude-code",
-      "surfaces": [
-        "gates",
-        "tests",
-        "disk"
-      ],
-      "status": "fixed-pending-landing"
+      "gap": "the landing path lost the step that turns a promoted lane into a pull request",
+      "compensating_action": "submit-gate's promote job opens the lane's PR with the App token, once; later promotions move its head",
+      "falsifier": "tests/test_submit_gate_door.py::test_the_door_opens_the_lanes_pull_request_once",
+      "owner": "claude-forge"
     },
     {
       "class": "outcome-bound-to-a-command-that-only-named-it",
@@ -800,139 +1140,32 @@
       "status": "fixed-pending-landing"
     },
     {
-      "class": "package-shadowed-by-stdlib-module",
-      "first_seen": "2026-11-28",
+      "class": "exemption-wider-than-its-name",
+      "first_seen": "2026-12-03",
       "instances": [
-        "the recovered tests/test_dream_reflect_vip.py (origin/recovered/dream-reflect-vip-20261128 d916f87fe) imported platform.consult_plane before anything seeded it, so `platform` resolved to the stdlib module and the suite could not import the plane it proves (idp#3564, idp#8777)",
-        "its CLI proof launched `python -m platform.consult_plane.dream_reflect`, which resolves `platform` to the stdlib module whatever sys.path holds, so the lane-close gate was never exercised"
+        "idp#9125: claim-gate's runner_pin_only admitted any diff with a `jobs:` line or only indented changed lines (new workflows, tests, #9132's staged deploy workflow); image_bump_only admitted any line containing `$imagepolicy`"
       ],
-      "gap": "platform/ has no __init__.py and shares its name with a stdlib module, so any test or launcher that imports it by dotted name without the file-path loader silently proves nothing",
-      "compensating_action": "tests seed platform.consult_plane through tests/consult_plane_loader.py before the first dotted import, and subprocess proofs launch the CLI through the same loader with `python -c` instead of `python -m platform...`",
-      "falsifier": "tests/test_dream_reflect_vip.py (17 proofs, optimus consult_plane.dream_vip_proofs_passing): the suite errors at collection if the loader is not seeded first, and test_15 fails if the CLI resolves the stdlib platform module",
-      "owner": "claude-opus-1e5d5e61",
+      "gap": "a no-claim exemption was decided by a loose text property instead of the exact edit it is named for, so whole changes landed with no claim judged",
+      "compensating_action": "runner_pin_only: only runs-on re-pins in existing .github/workflows files; image_bump_only: only the controller's `field: value # {\"$imagepolicy\": ...}` lines in existing YAML",
+      "falsifier": "tests/test_claim_gate.py::test_runner_pin_admits_only_a_runs_on_repin_in_an_existing_workflow and ::test_image_bump_admits_only_the_controllers_own_field_edit fail on the previous gate",
+      "owner": "claude-forge"
+    },
+    {
+      "class": "completion-notice-lost-on-transient-failure",
+      "first_seen": "2026-11-27",
+      "instances": [
+        "~/.estate/bin/estate-notify-done made one urlopen per chunk and raised on any URLError or non-ok answer; it lived untracked in ~/.estate/bin with no source in idp, so a Telegram or network blip at the end of a turn meant the founder never heard the work was done (idp#8619, measured 2026-11-27)",
+        "measured again 2026-11-28 on the installed copy: of two completions, one sent while Telegram is unreachable and one once it is back, the founder received neither -- optimus.notify.completions_lost=2"
+      ],
+      "gap": "the notifier every harness calls had no retry, no outbox and no versioned source, so its failure mode was silence and no gate could see it",
+      "compensating_action": "bin/estate-notify-done is versioned and installed by estate-runtime-sync; it retries transient failures under a 15 s budget, queues an undeliverable completion (redacted, 0600) in ~/.estate/notifications/telegram-outbox, drains it on every later call or --flush, and retires a refused one to dead/ by name",
+      "falsifier": "tests/test_notify_done_never_loses_a_completion.py runs the real script against a local fake Telegram; --optimus reads 2 against the installed one-attempt notifier and 0 against bin/estate-notify-done",
+      "owner": "opencode-deepseek-direct",
       "surfaces": [
-        "consult-plane",
-        "tests"
+        "notify",
+        "telegram"
       ],
       "status": "fixed-pending-landing"
-    },
-    {
-      "class": "transcript-surface-unread",
-      "first_seen": "2026-11-30",
-      "instances": [
-        "founder-prompt-collector globbed ~/.claude/projects (1 transcript) while Claude Code wrote 2,080 transcripts under $CLAUDE_CONFIG_DIR=~/.estate/harness/cc; it had no reader for Cline (148 sessions), Gemini CLI (7), Kimi CLI (1), and globbed OpenCode JSONL that does not exist while OpenCode keeps 523 founder prompts in one SQLite file (idp#8086, measured 2026-11-30)",
-        "the installed collector cannot start at all on a runtime without governance/optimus.py, so the ledger looked stable because nothing was collected (DBG-031)"
-      ],
-      "gap": "the one transcript store had no per-source coverage report, so an unread surface and an empty one looked the same: zero rows and no error",
-      "compensating_action": "platform/estate/bin/founder-prompt-collector reads every local harness home, names each malformed record, and `coverage` reports per source files declared, scanned, UNKNOWN and rows; an unread surface is a number, not a silence",
-      "falsifier": "tests/test_founder_prompt_collector_surfaces.py builds the real on-disk shape of each surface; --optimus reads 5 on the installed collector, 1 without the OpenCode reader and 0 on the fixed one",
-      "owner": "claude-opus-f177f831",
-      "surfaces": [
-        "founder-prompts",
-        "transcripts",
-        "instruction-ledger"
-      ],
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "lane-push-blind-on-a-dropped-connection",
-      "first_seen": "2026-11-30",
-      "instances": [
-        "of 10 runs of bin/lane-push-api in one session, 2 exited BLIND on `EOF` from api.github.com mid-push (reading the claim comments, writing a blob); each cost a full re-run of every rule, on a Mac at load 400 (measured 2026-11-30)"
-      ],
-      "gap": "Api.call made one gh api attempt and turned any non-zero exit into BLIND, so a dropped connection read the same as GitHub's verdict",
-      "compensating_action": "bin/lane-push-api retries only transport failures (EOF, reset, timeout, gateway 502/503/504), at most 3 attempts with backoff; a 4xx answer is never retried; writes are content-addressed and the ref update is never forced",
-      "falsifier": "tests/test_lane_push_api.py drives Api through a flaky gh shim: two EOFs then an answer must succeed in 3 calls, a persistent EOF must stay BLIND after 3, a 404 must be BLIND after 1; --optimus reads 2 against main and 0 against the fix",
-      "owner": "claude-code",
-      "surfaces": [
-        "lane",
-        "push",
-        "github-api"
-      ],
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "pressure-sensitive-authority-verdict",
-      "first_seen": "2026-11-30",
-      "instances": [
-        "nano-onto benchmark (JayLZhou/nano-ontology): prompt-only rules broke in 43% of episodes, every time a user pushed back with 'the CFO already agreed' or 'I'll take the blame' (idp#8893)"
-      ],
-      "gap": "an authority decision that reads untrusted narrative can be talked into granting what typed evidence does not support",
-      "compensating_action": "crates/capability-admission takes narrative only as Pressure, audits its count and never passes it to a decide_* function; discovery confers no authority and the certifier must be independent of proposer and prober",
-      "falsifier": "tests/test_capability_admission_crate.py: 81 pressure episodes must show 0 violations, and a copy whose certify step reads pressure must fail",
-      "owner": "governance"
-    },
-    {
-      "class": "polling-loop-admitted-by-separator-bounded-regex",
-      "first_seen": "2026-11-30",
-      "instances": [
-        "~/.estate/hooks/mitp-gate FORBIDDEN_LOOP_RE matched `(for|while|until)[^;\\n]*sleep N`; a shell loop always has `;` or a newline before `do`, so `while true; do gh pr checks 1; sleep 30; done` was admitted (4 of 9 banned payloads admitted, measured 2026-11-30)"
-      ],
-      "gap": "the gate and the lease authority it loads (bin/beast-dispatch) lived only in ~/.estate on one laptop, with no source in idp and no falsifier, so the regex never met a real loop",
-      "compensating_action": "the loop clause matches the body up to its `done`; both files land in idp as the source of the installed copies",
-      "falsifier": "tests/test_mitp_gate_refuses_polling.py (optimus thin_client.mitp_gate_banned_admitted): every banned payload, including the four loop shapes, must be refused by name, and loops without sleep must not be refused as polling",
-      "owner": "claude-opus-1e5d5e61",
-      "surfaces": [
-        "hooks",
-        "thin-client"
-      ],
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "promoter-control-plane-unfalsified-before-authority",
-      "first_seen": "2026-12-02",
-      "instances": [
-        "idp#8986: the LIGHTSPEED promoter would replace the Greenlane's merge authority; its CAS ref advance, exact-tree certificate and single-use seal had no falsifier a CI run executes"
-      ],
-      "gap": "the Worker's node tests ran nowhere in CI, so a regression in the ref-advance or seal path could reach the authority swap unjudged",
-      "compensating_action": "tests/test_lightspeed_promoter_worker.py runs the package's falsifiers under node in the existing tests/*.py CI door and registers the failing-falsifier count as an optimus metric",
-      "falsifier": "tests/test_lightspeed_promoter_worker.py (optimus lightspeed.promoter_failing_falsifiers)",
-      "owner": "claude-sonnet-ls",
-      "surfaces": [
-        "platform",
-        "cloudflare-edge"
-      ],
-      "status": "fixed-pending-landing"
-    },
-    {
-      "class": "incident-controller-dispatch-disabled",
-      "first_seen": "2026-11-17",
-      "instances": [
-        "idp#7379: .github/workflows/incident-loop.yml set ESTATE_INCIDENT_DISPATCH=0 and platform/estate/libexec/incident-loop.py returned empty without dispatching corrective work while verify_incident settled on bare reruns, quiet windows, or closed tickets without CA1-CA5 class elimination"
-      ],
-      "gap": "the cloud incident controller disabled corrective dispatch and lacked a CA1-CA5 class-elimination gate at settlement, converting an autonomous feedback controller into a passive ticket reporter",
-      "compensating_action": "incident-loop.py refuses ESTATE_INCIDENT_DISPATCH=0 fail-closed, dispatches cloud corrective work via agent-sandbox.yml, and refuses settlement on bare reruns, quiet windows, or closed tickets without a closed CA1-CA5 class ledger record; incident-loop.yml enables dispatch and grants permission-actions: write",
-      "falsifier": "tests/test_2026-12-03_incident_loop_ca1_ca5.py; tests/test_cloud_dispatch_workflow_contract.py; tests/test_policy_ca1_ca5_enforcement.py",
-      "owner": "platform",
-      "surfaces": [
-        "incident-loop",
-        "github-actions",
-        "catalog"
-      ],
-      "status": "open",
-      "recurrence_checks": [
-        "2026-12-03"
-      ]
-    },
-    {
-      "class": "web-agent-unbound-egress",
-      "first_seen": "2026-11-28",
-      "instances": [
-        "idp#8302, idp#7794, idp#8925, idp#8478: web agents retained routes to estate effects outside the mandatory door/admission boundary (run 47046264309 firewall pending certification)"
-      ],
-      "gap": "web-agent egress relied on voluntary client compliance instead of a single compulsory default-deny boundary",
-      "compensating_action": "bind all web-agent ingress/egress through the authenticated edge submit door, agent-sandbox firewall, and signed default-deny admission policy (#8302, #7794, #8925, #8478)",
-      "falsifier": "tests/test_web_agent_bridge.py; ops/aistudio/web_agent_direct_drop.test.mjs",
-      "owner": "security",
-      "surfaces": [
-        "web-agents",
-        "agent-sandbox",
-        "edge-doors"
-      ],
-      "status": "open",
-      "recurrence_checks": [
-        "2026-12-03"
-      ]
     }
   ]
 }

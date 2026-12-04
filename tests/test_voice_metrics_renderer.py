@@ -18,7 +18,8 @@ _SRC = (
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-import metrics  # noqa: E402
+# idp#9153: metrics.py moved into the fleetview_backend package (2e364b4b9, 2026-09-25).
+from fleetview_backend import metrics  # noqa: E402
 
 
 def _summary(**over):
