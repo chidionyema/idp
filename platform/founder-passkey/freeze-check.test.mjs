@@ -96,6 +96,39 @@ test("F6 the real git question: an ancestor with byte-identical primitives, and 
   } finally { process.chdir(cwd); }
 });
 
+test("F6b a refresh that merges main in does not void the approval; an edit after it does", async () => {
+  const { ancestorWithSamePrimitives } = await import("./freeze-check.mjs");
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync, mkdirSync } = await import("node:fs");
+  const dir = mkdtempSync("/tmp/freeze-");
+  const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" }).trim();
+  const put = (f, v) => { mkdirSync(`${dir}/.github/workflows`, { recursive: true }); writeFileSync(`${dir}/${f}`, v); };
+  git("init", "-q", "-b", "main");
+  put(".github/workflows/base.yml", "x: 1\n");
+  git("add", "-A"); git("commit", "-qm", "base");
+  git("checkout", "-qb", "pr");
+  put(".github/workflows/pr.yml", "pr: 1\n");
+  git("add", "-A"); git("commit", "-qm", "the pull request's workflow");
+  const approved = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main");
+  put(".github/workflows/other.yml", "main: 1\n");
+  git("add", "-A"); git("commit", "-qm", "main changes a workflow of its own");
+  const base = git("rev-parse", "HEAD");
+  git("checkout", "-q", "pr");
+  git("merge", "-q", "--no-ff", "-m", "refresh", "main");
+  const refreshed = git("rev-parse", "HEAD");
+  put(".github/workflows/pr.yml", "pr: 2\n");
+  git("add", "-A"); git("commit", "-qm", "the workflow edited after approval");
+  const edited = git("rev-parse", "HEAD");
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    assert.equal(ancestorWithSamePrimitives(approved, refreshed), false, "the whole range reads main's workflow as an edit");
+    assert.equal(ancestorWithSamePrimitives(approved, refreshed, base), true, "the pull request's own change is unchanged");
+    assert.equal(ancestorWithSamePrimitives(approved, edited, base), false, "an edit after the tap is refused");
+  } finally { process.chdir(cwd); }
+});
+
 test("F7 the founder's tap wakes the freeze re-run for every head it approved", async () => {
   const sent = [];
   const m = new Map();
