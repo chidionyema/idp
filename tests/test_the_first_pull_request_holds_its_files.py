@@ -47,3 +47,18 @@ def test_the_later_pr_yields_to_the_earlier_one():
 
 def test_a_lane_with_no_pr_yet_yields_to_every_open_pr():
     assert g.overlap_problems(FILES, {HEAD}, HEAD, "claude-forge", [_other(9217)], None)
+
+
+def test_the_generated_clocks_page_is_a_shared_witness_not_owned_work():
+    # #9284 against #9276: each adds a workflow, so each regenerates docs/scheduling/CLOCKS.md;
+    # neither touches the other's files. bin/estate-clocks --check proves the page, nobody owns it.
+    clocks = ["docs/scheduling/CLOCKS.md"]
+    other = {**_other(9276), "files": clocks}
+    assert (
+        g.overlap_problems(clocks, {HEAD}, HEAD, "delivery-proof", [other], None) == []
+    )
+    # a real overlap beside it still refuses
+    both = {**_other(9276), "files": clocks + FILES}
+    assert g.overlap_problems(
+        clocks + FILES, {HEAD}, HEAD, "delivery-proof", [both], None
+    )

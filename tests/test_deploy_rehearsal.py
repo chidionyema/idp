@@ -268,3 +268,216 @@ def test_a_failed_teardown_reports_what_the_command_said(tmp_path, monkeypatch, 
     cat["surfaces"][0]["teardown"] = "echo 'Are you sure? [y/N]: Aborted'; exit 1"
     assert DR.run(cat, "s", head(), None) == 1
     assert "Aborted" in capsys.readouterr().out
+
+
+# Production proof (founder 2026-12-04 15:36/15:37): after a release, production must run the shipped
+# commit and answer; hourly, it must still answer and run a commit that landed on main.
+SHA = "a" * 40
+ENV = {"ESTATE_ZONE": "example.test"}
+
+
+def ok_probe(url, deadline):
+    return (200, "")
+
+
+def ident(sha):
+    return lambda url: (200, {"commit_sha": sha}, "")
+
+
+def test_every_rehearsed_surface_declares_where_it_runs_in_production():
+    for s in CAT["surfaces"]:
+        prod = s.get("production")
+        assert prod and prod["origins"] and prod["probes"], s["name"]
+        for o in prod["origins"].values():
+            assert o.startswith("https://"), (s["name"], o)
+            assert "meridianlabs" not in o, (
+                "the estate zone is written once (LAW 46): use ${ESTATE_ZONE}"
+            )
+
+
+def test_production_running_the_shipped_commit_is_ok(tmp_path):
+    r = tmp_path / "r.json"
+    assert (
+        DR.prove(CAT, "estate-live-state", SHA, str(r), ENV, ok_probe, ident(SHA)) == 0
+    )
+    rec = json.loads(r.read_text())
+    assert rec["ok"] and rec["identity"]["running"] == SHA
+    assert rec["probes"][0]["url"] == "https://live.example.test/health"
+
+
+def test_production_running_another_commit_fails_and_names_both():
+    assert (
+        DR.prove(CAT, "estate-live-state", SHA, None, ENV, ok_probe, ident("b" * 40))
+        == 1
+    )
+
+
+def test_a_probe_that_does_not_answer_fails():
+    assert (
+        DR.prove(
+            CAT,
+            "public-sites-edge",
+            SHA,
+            None,
+            ENV,
+            lambda u, d: (503, "down"),
+            ident(SHA),
+        )
+        == 1
+    )
+
+
+def test_an_unset_zone_is_blind_never_an_empty_host():
+    assert DR.prove(CAT, "estate-live-state", SHA, None, {}, ok_probe, ident(SHA)) == 2
+
+
+def test_a_surface_that_cannot_say_what_it_runs_is_blind_not_ok():
+    assert DR.prove(CAT, "mumchimp-store", SHA, None, ENV, ok_probe, ident(SHA)) == 2
+
+
+def test_a_malformed_sha_is_blind():
+    assert (
+        DR.prove(CAT, "estate-live-state", "abc", None, ENV, ok_probe, ident(SHA)) == 2
+    )
+
+
+def test_sustained_proof_needs_a_commit_on_main():
+    assert (
+        DR.prove(
+            CAT,
+            "lightspeed-promoter",
+            "",
+            None,
+            ENV,
+            ok_probe,
+            ident(SHA),
+            sustain=True,
+            landed=lambda s: True,
+        )
+        == 0
+    )
+    assert (
+        DR.prove(
+            CAT,
+            "lightspeed-promoter",
+            "",
+            None,
+            ENV,
+            ok_probe,
+            ident(SHA),
+            sustain=True,
+            landed=lambda s: False,
+        )
+        == 1
+    )
+    assert (
+        DR.prove(
+            CAT,
+            "lightspeed-promoter",
+            "",
+            None,
+            ENV,
+            ok_probe,
+            ident(None),
+            sustain=True,
+            landed=lambda s: True,
+        )
+        == 1
+    )
+
+
+def test_proof_events_carry_the_verdict(tmp_path):
+    d = tmp_path / "receipts"
+    d.mkdir()
+    DR.prove(
+        CAT, "estate-live-state", SHA, str(d / "a.json"), ENV, ok_probe, ident(SHA)
+    )
+    DR.prove(
+        CAT,
+        "lightspeed-promoter",
+        SHA,
+        str(d / "b.json"),
+        ENV,
+        ok_probe,
+        ident("b" * 40),
+    )
+    ev = {e["subject"]: e for e in DR.prove_events(str(d), "run")}
+    assert ev["estate-live-state"]["status"] == "DIRECT"
+    assert (
+        ev["lightspeed-promoter"]["status"] == "FAIL"
+        and "not the shipped" in ev["lightspeed-promoter"]["reason"]
+    )
+
+
+def test_optimus_production_proof_scenarios():
+    assert _wrong() == 0
+
+
+def _wrong() -> int:
+    """delivery.production_proof_wrong_verdicts: of 8 production states, how many prove() misjudges."""
+    cases = [
+        (("estate-live-state", SHA, ENV, ok_probe, ident(SHA), False, None), 0),
+        (("estate-live-state", SHA, ENV, ok_probe, ident("b" * 40), False, None), 1),
+        (
+            (
+                "estate-live-state",
+                SHA,
+                ENV,
+                ok_probe,
+                lambda u: (502, None, "bad gateway"),
+                False,
+                None,
+            ),
+            1,
+        ),
+        (
+            (
+                "public-sites-edge",
+                SHA,
+                ENV,
+                lambda u, d: (503, ""),
+                ident(SHA),
+                False,
+                None,
+            ),
+            1,
+        ),
+        (("estate-live-state", SHA, {}, ok_probe, ident(SHA), False, None), 2),
+        (("mumchimp-store", SHA, ENV, ok_probe, ident(SHA), False, None), 2),
+        (
+            (
+                "lightspeed-promoter",
+                "",
+                ENV,
+                ok_probe,
+                ident(SHA),
+                True,
+                lambda s: True,
+            ),
+            0,
+        ),
+        (
+            (
+                "lightspeed-promoter",
+                "",
+                ENV,
+                ok_probe,
+                ident(SHA),
+                True,
+                lambda s: False,
+            ),
+            1,
+        ),
+    ]
+    wrong = 0
+    for (name, sha, env, pr, fe, sus, landed), want in cases:
+        got = DR.prove(CAT, name, sha, None, env, pr, fe, sustain=sus, landed=landed)
+        wrong += got != want
+    return wrong
+
+
+if __name__ == "__main__":
+    import sys
+
+    if "--optimus" in sys.argv:
+        print(f"optimus.delivery.production_proof_wrong_verdicts={_wrong()}")
