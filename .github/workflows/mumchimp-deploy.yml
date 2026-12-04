@@ -1,0 +1,124 @@
+# button: Deploy Mumchimp Store.Api + Store.Web to Modal and wire public-sites-edge
+# founder: Re-hosts the real Mumchimp storefront (chidionyema/prospector/store_platform/) off retired OKE onto Modal with verified OCI SQLite backup hydration (never overwrites an existing live /data/store.db) and live HTTPS 200 verification.
+name: mumchimp-deploy
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/mumchimp-deploy.yml"
+  repository_dispatch:
+    types: [GitRepository/prospector.flux-system]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify tests and Modal credentials without deploying
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.SEED_MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.SEED_MODAL_TOKEN_SECRET }}
+      OCI_OS_NAMESPACE: ${{ vars.OCI_OS_NAMESPACE }}
+      OCI_REGION: ${{ vars.OCI_REGION }}
+      OCI_S3_ACCESS_KEY: ${{ secrets.OCI_S3_ACCESS_KEY }}
+      OCI_S3_SECRET_KEY: ${{ secrets.OCI_S3_SECRET_KEY }}
+      SHOP_BACKUP_BUCKET: estate-shop-backups
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: app
+        uses: ./.github/actions/github-app-token
+        with:
+          seed_app_id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          seed_pem_b64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+          lane: recovery
+          oidc_client_identifier: ${{ secrets.OIDC_CLIENT_IDENTIFIER }}
+          domain_base_url: ${{ vars.DOMAIN_BASE_URL }}
+          oci_tenancy: ${{ secrets.OCI_TENANCY_OCID }}
+          oci_region: ${{ vars.OCI_REGION }}
+          oci_compartment: ${{ vars.OCI_COMPARTMENT_OCID }}
+
+      - name: Check out chidionyema/prospector
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: chidionyema/prospector
+          path: prospector
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run Mumchimp Modal runtime + backup hydration falsifiers
+        run: |
+          set -euo pipefail
+          # prospector/pytest.ini runs the suite with -n/--dist (pytest-xdist); installing pytest alone
+          # turned the first main run into a usage error (idp#9144).
+          python -m pip install --quiet pytest pytest-xdist 'modal==1.5.5'
+          PYTHONPATH=prospector/store_platform/deploy/modal pytest -v prospector/store_platform/deploy/modal/test_modal_deploy.py
+
+      - name: Verify Modal root credentials answer
+        run: |
+          set -euo pipefail
+          test -n "$MODAL_TOKEN_ID" && test -n "$MODAL_TOKEN_SECRET" \
+            || { echo "FAIL    mumchimp-deploy  missing SEED_MODAL_TOKEN_ID / SEED_MODAL_TOKEN_SECRET"; exit 1; }
+          modal secret list >/dev/null
+          echo "ok      modal root answers"
+
+      - name: Hydrate verified SQLite backup into Modal Volume if /data/store.db is absent
+        if: ${{ inputs.dry_run != true }}
+        run: |
+          set -euo pipefail
+          modal volume create mumchimp-store-data >/dev/null 2>&1 || true
+          if modal volume ls mumchimp-store-data / 2>/dev/null | grep -q "store.db"; then
+            echo "ok      volume  /data/store.db already present in mumchimp-store-data; preserving live data"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/shop-backup"
+          bin/idp-oci-s3 get "$SHOP_BACKUP_BUCKET" shop/latest.json > "$RUNNER_TEMP/shop-backup/latest.json"
+          OBJECT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["object"])' "$RUNNER_TEMP/shop-backup/latest.json")
+          bin/idp-oci-s3 get "$SHOP_BACKUP_BUCKET" "$OBJECT" > "$RUNNER_TEMP/shop-backup/backup.db"
+          PYTHONPATH=prospector/store_platform/deploy/modal python3 - "$RUNNER_TEMP/shop-backup" <<'PY'
+          import json, pathlib, sys
+          from hydrate import hydrate_store_db
+          d = pathlib.Path(sys.argv[1])
+          receipt = json.loads((d / "latest.json").read_text(encoding="utf-8"))
+          res = hydrate_store_db(d / "verified.db", d / "backup.db", receipt)
+          print(f"ok      hydrate {res.action} packs={res.packs} bytes={res.bytes} sha256={res.sha256[:16]}")
+          PY
+          modal volume put mumchimp-store-data "$RUNNER_TEMP/shop-backup/verified.db" /store.db
+          echo "ok      volume  hydrated verified /data/store.db into mumchimp-store-data"
+
+      - name: Deploy Store.Api + Store.Web on Modal and verify live HTTPS 200
+        if: ${{ inputs.dry_run != true }}
+        run: |
+          set -euo pipefail
+          modal deploy prospector/store_platform/deploy/modal/modal_app.py
+          python3 - <<'PY'
+          import modal, sys, urllib.request
+          api_url = modal.Function.from_name("mumchimp-store", "store_api").get_web_url()
+          web_url = modal.Function.from_name("mumchimp-store", "store_web").get_web_url()
+          assert api_url and api_url.startswith("https://"), f"bad api_url={api_url!r}"
+          assert web_url and web_url.startswith("https://"), f"bad web_url={web_url!r}"
+          for label, url in [("api", f"{api_url.rstrip('/')}/health"), ("web", f"{web_url.rstrip('/')}/")]:
+              with urllib.request.urlopen(url, timeout=60) as r:
+                  assert r.status == 200, f"{label} returned HTTP {r.status}"
+                  print(f"ok      {label:3s} {url} HTTP {r.status}")
+          print(f"MUMCHIMP_API_ORIGIN={api_url.rstrip('/')}")
+          print(f"MUMCHIMP_SHOP_ORIGIN={web_url.rstrip('/')}")
+          PY

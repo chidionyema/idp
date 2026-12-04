@@ -81,6 +81,13 @@ _PRS: dict[
 ] = {}  # (repo, sha) -> (pull request number, author)
 CLAIM_REF = re.compile(r"^Claim:\s*(?:([\w.-]+/[\w.-]+))?#(\d+)\s*$", re.M)
 AGENT = re.compile(r"^Agent:\s*(\S+)\s*$", re.M)
+# A takeover fence (founder 2026-12-03, the permanent correction for an agent that runs out of
+# capacity mid-obligation: preserve state -> fence the old lease -> resume the exact obligation).
+# Posted on the claim issue by the successor: the old agent's work is frozen at `head`, and the
+# range may carry the old agent's commits only where each is `head` or one of its ancestors.
+HANDOVER = re.compile(
+    r"^HANDOVER\s+from=(\S+)\s+to=(\S+)\s+head=([0-9a-f]{40})\s*$", re.M
+)
 CLAIM = re.compile(
     r"^CLAIM\s+agent=(?P<agent>\S+)\s+(?:model=\S+\s+)?paths=(?P<paths>\S+)\s+"
     r"heartbeat=(?P<hb>\S+)\s*$",
@@ -383,45 +390,74 @@ def dependency_pin_only(files: list[str], diff: str = "") -> bool:
     return True
 
 
+# A Flux image-automation edit is one field, one value, one marker -- the only shapes found in the
+# estate's 40 marked files (2026-12-03): `image:`, `tag:`, `newTag:` (and `name`/`newName`).
+IMAGE_POLICY_LINE = re.compile(
+    r'^[+-]\s*(?:-\s*)?(?:image|tag|newTag|name|newName):\s*\S+\s*#\s*'
+    r'\{"\$imagepolicy":\s*"[^"]+"\}\s*$'
+)
+
+
 def image_bump_only(diff: str) -> bool:
-    """Every changed line (not the +++/--- headers) carries a Flux image-policy marker."""
-    changed = [
-        ln
-        for ln in diff.splitlines()
-        if ln[:1] in "+-" and not ln.startswith(("+++", "---"))
-    ]
-    return bool(changed) and all("$imagepolicy" in ln for ln in changed)
+    """Every changed line is a Flux image-policy field edit, in a YAML file that already exists.
+
+    Until idp#9125 a line merely CONTAINING `$imagepolicy` qualified, so `run: <anything> #
+    $imagepolicy` -- or a new file -- landed with no claim judged. The marker is now required in
+    the exact shape the image-automation controller writes."""
+    files: list[str] = []
+    changed: list[str] = []
+    for ln in diff.splitlines():
+        if ln.startswith(("--- /dev/null", "+++ /dev/null")):
+            return False
+        if ln.startswith("+++ "):
+            files.append(ln[6:] if ln.startswith("+++ b/") else ln[4:])
+            continue
+        if ln.startswith("--- "):
+            continue
+        if ln[:1] in "+-":
+            changed.append(ln)
+    if not changed or not files:
+        return False
+    if not all(f.endswith((".yaml", ".yml")) for f in files):
+        return False
+    return all(IMAGE_POLICY_LINE.match(ln) for ln in changed)
 
 
 def runner_pin_only(diff: str) -> bool:
-    """Every non-header changed line is in a GitHub Actions workflow and is either a
-    `runs-on: ubuntu-NN.NN` pin or indented content within it.
+    """Every changed line re-pins `runs-on:` to `ubuntu-NN.NN` in a workflow that already exists.
 
-    GitHub retires ubuntu-latest on a schedule; pinning to a specific version is mechanical
-    infrastructure hygiene that does not belong to any agent. Like image bumps it
-    requires no claim, and for the same reason: it is the platform's own maintenance, not
-    a product change.
+    GitHub retires ubuntu-latest on a schedule; re-pinning is mechanical hygiene that belongs to
+    no agent, so it needs no claim. That is ALL this exemption may admit. Until idp#9125 it
+    admitted any diff containing a `jobs:` line, and any diff whose changed lines were all
+    indented -- a new workflow with arbitrary `run:` steps, a test file, a staged deploy
+    workflow under platform/ -- so whole changes landed with no claim judged at all (measured:
+    #9132's two-agent range passed as a "runner pin"). An exemption wider than its name is a
+    bypass. New files, other files and every other line now take the ordinary claim path.
     """
-    changed = [
-        ln
-        for ln in diff.splitlines()
-        if ln[:1] in "+-" and not ln.startswith(("+++", "---"))
-    ]
-    if not changed:
+    files: list[str] = []
+    changed: list[str] = []
+    for ln in diff.splitlines():
+        if ln.startswith("--- "):
+            if ln[4:] == "/dev/null":
+                return False  # a new file is not a re-pin
+            continue
+        if ln.startswith("+++ "):
+            if ln[4:] == "/dev/null":
+                return False  # a deleted file is not a re-pin
+            files.append(ln[6:] if ln.startswith("+++ b/") else ln[4:])
+            continue
+        if ln[:1] in "+-":
+            changed.append(ln)
+    if not files or not changed:
         return False
-    in_workflow = False
+    if not all(f.startswith(".github/workflows/") for f in files):
+        return False
     for ln in changed:
-        stripped = ln.lstrip("+- ")
-        if stripped.startswith("jobs:") or stripped.startswith("jobs."):
-            in_workflow = True
-        if stripped.startswith("runs-on:"):
-            if not RUNNER_PIN.match(ln.lstrip("+-")):
-                return False
-            in_workflow = True
-    if not in_workflow:
-        # A new workflow file has no `jobs:` line in the diff; detect it by all
-        # non-header lines being indented (they are the file body).
-        return all(ln[1:].startswith(" ") or ln[1:].startswith("\t") for ln in changed)
+        body = ln[1:]
+        if ln[0] == "+" and not RUNNER_PIN.match(body):
+            return False
+        if ln[0] == "-" and not re.match(r"^\s*runs-on:\s*\S", body):
+            return False
     return True
 
 
@@ -763,6 +799,62 @@ def contract_problems(
     return out
 
 
+def takeover_fence(
+    named: list[str],
+    refs: list[tuple[str, str]],
+    repo: str,
+    fetch,
+    authors: list[tuple[str, str]] | None,
+    is_ancestor,
+) -> tuple[str, list[str]]:
+    """(successor, problems) for a range that names more than one agent.
+
+    One claim still covers one agent's work: the successor is the agent of the NEWEST commit, and
+    every other agent in the range must have been fenced by a HANDOVER comment on a claim issue,
+    naming that successor and the exact commit the old lease ended at. Work the old agent wrote
+    after its fence is refused -- a fenced agent that resumes is the collision this gate exists to
+    stop. Without per-commit authorship the fence cannot be checked, so the range is refused as
+    before.
+    """
+    plural = "the change names %d agents (%s)" % (len(named), ", ".join(named))
+    if not authors or is_ancestor is None:
+        return "", [
+            plural
+            + ": one claim covers one agent's work -- rebase so it carries only the "
+            "claimant's commits, or post HANDOVER from=<old> to=<new> head=<old agent's last sha> "
+            "on the claim issue (a takeover)"
+        ]
+    successor = authors[-1][1]
+    fences: dict[str, list[str]] = {}
+    for ref_repo, num in refs:
+        _issue, comments = fetch(ref_repo or repo, int(num))
+        for c in comments:
+            for m in HANDOVER.finditer(c.get("body", "")):
+                if m.group(2) == successor:
+                    fences.setdefault(m.group(1), []).append(m.group(3))
+    problems: list[str] = []
+    for old in named:
+        if old == successor:
+            continue
+        heads = fences.get(old)
+        if not heads:
+            problems.append(
+                plural + f": {old}'s commits are in this range with no "
+                f"HANDOVER from={old} to={successor} head=<sha> on the claim issue -- a takeover "
+                "must fence the old lease before it resumes the work"
+            )
+            continue
+        for sha, who in authors:
+            if who != old:
+                continue
+            if not any(sha == h or is_ancestor(sha, h) for h in heads):
+                problems.append(
+                    f"{old} committed {sha[:9]} after its lease was fenced at "
+                    f"{heads[-1][:9]} (HANDOVER to {successor}): a fenced agent may not resume"
+                )
+    return successor, problems
+
+
 def verdict(
     text: str,
     files: list[str],
@@ -771,6 +863,8 @@ def verdict(
     now: datetime,
     head: str = "",
     made_at: datetime | None = None,
+    authors: list[tuple[str, str]] | None = None,
+    is_ancestor=None,
 ) -> list[str]:
     """The reasons this change may not land; empty means it passes. `fetch(repo, n)` returns
     (issue dict, comments list). `made_at` is when the work was authored (idp#8629): the holder's
@@ -809,12 +903,13 @@ def verdict(
     # two agents is not one agent's change, and no single claim covers it.
     named = sorted(set(agents))
     if len(named) > 1:
-        return [
-            "the change names %d agents (%s): one claim covers one agent's work, so this range "
-            "cannot land as it stands -- rebase so it carries only the claimant's commits"
-            % (len(named), ", ".join(named))
-        ]
-    agent = named[0]
+        agent, fence_problems = takeover_fence(
+            named, refs, repo, fetch, authors, is_ancestor
+        )
+        if fence_problems:
+            return fence_problems
+    else:
+        agent = named[0]
     problems: list[str] = []
     covered: set[str] = set()
     for ref_repo, num in refs:
@@ -986,7 +1081,29 @@ def judge(
     if dependency_pin_only(files, diff):
         return []
     text = git("log", "--format=%B", f"{base}..{head}") + "\n" + pr_body
-    return verdict(text, files, repo, fetch, now, head, authored_at(head, base=base))
+    return verdict(
+        text,
+        files,
+        repo,
+        fetch,
+        now,
+        head,
+        authored_at(head, base=base),
+        authors=range_authors(base, head),
+        is_ancestor=lambda a, b: (
+            _git_proc("merge-base", "--is-ancestor", a, b).returncode == 0
+        ),
+    )
+
+
+def range_authors(base: str, head: str) -> list[tuple[str, str]]:
+    """(sha, agent) for every commit in base..head that names one, oldest first."""
+    out: list[tuple[str, str]] = []
+    for c in git("rev-list", "--reverse", f"{base}..{head}").split():
+        m = AGENT.search(git("log", "-1", "--format=%B", c))
+        if m:
+            out.append((c, m.group(1)))
+    return out
 
 
 def pr_of_head(repo: str, head: str) -> tuple[str, str]:
@@ -1186,44 +1303,98 @@ def renewer(env=os.environ):
     return renew
 
 
-def renewer(env=os.environ):
-    """The heartbeat renewal a push by the holder may perform, or None where the gate must only
-    read. CI (GITHUB_ACTIONS, CI) judges read-only: there the pusher is a runner, not the agent.
-    CLAIM_GATE_NO_RENEW=1 turns it off on a laptop.
+# Files every lane registers into; overlap on them is the catalog's design, not duplicated work.
+SHARED_REGISTRY = re.compile(
+    r"^(catalog/(estate-capability-registry|issue-classes|optimus-metrics)\.json"
+    r"|docs/debugging-packs\.json)$"
+)
 
-    The renewal used to be a side effect of one path: a laptop running this gate. A push through
-    the GitHub API, a web agent, or the thin client never ran it, so the lane reached the
-    Greenlane (which runs in Actions and judged read-only) with a heartbeat it had no way to
-    renew, and went red on a lease the same agent had kept in spirit. The Greenlane sets
-    CLAIM_GATE_RENEW_LANE=1 and so renews on the holder's behalf -- but only for a head the
-    holder authored after the last heartbeat (`needs_activity`); CI's ci-success never sets it
-    and stays read-only."""
-    in_actions = bool(env.get("GITHUB_ACTIONS") or env.get("CI"))
-    if env.get("CLAIM_GATE_NO_RENEW") or (
-        in_actions and not env.get("CLAIM_GATE_RENEW_LANE")
-    ):
-        return None
 
-    def renew(repo: str, num: int, agent: str, paths: str) -> bool:
-        hb = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        body = f"CLAIM agent={agent} paths={paths} heartbeat={hb}"
+def overlap_problems(
+    files: list[str],
+    range_shas: set[str],
+    head: str,
+    agent: str,
+    others: list[dict],
+) -> list[str]:
+    """Refusals for files another agent's open pull request is already changing.
+
+    A claim is per issue, so two agents on two issues could change the same files and each pass
+    (idp#9125: a Rust workspace fix was built twice, #9123 and a duplicate lane, an hour apart).
+    AGENTS.md law 5 -- overlap with live work means pick other work -- held only where an agent
+    remembered to look. `others` is every other open PR: {number, files, shas, agent}. Overlap is
+    allowed when it is a dependency (their head is in this range, or this head is in theirs) or
+    the same agent's own parallel lane; the shared registry files never count.
+    """
+    mine = {f for f in files if not SHARED_REGISTRY.match(f)}
+    problems: list[str] = []
+    for o in others:
+        both = sorted(mine & set(o.get("files", ())))
+        if not both:
+            continue
+        if o.get("head") in range_shas or head in set(o.get("shas", ())):
+            continue
+        if o.get("agent") == agent:
+            continue
+        if o.get("live") is False:
+            # Its owner's claim has lapsed (the 15-minute rule above): the files are free, exactly
+            # as a lapsed CLAIM frees them for a different agent on the same issue.
+            continue
+        problems.append(
+            f"open PR #{o['number']} ({o.get('agent') or 'unknown agent'}) already changes "
+            f"{', '.join(both[:5])}{' ...' if len(both) > 5 else ''}: that is live work on these "
+            "files -- pick other work, or take it over with a HANDOVER on its claim issue"
+        )
+    return problems
+
+
+def open_pr_others(repo: str, own: str) -> list[dict]:
+    """Every other open PR's changed files; agents and commits only where files overlap later."""
+    import concurrent.futures
+
+    prs = gh_json(f"repos/{repo}/pulls?state=open&per_page=100")
+    prs = [p for p in prs if str(p["number"]) != str(own) and p["user"]["login"] != DEPENDABOT]
+
+    def one(p: dict) -> dict:
+        n = p["number"]
+        files = [f["filename"] for f in gh_json(f"repos/{repo}/pulls/{n}/files?per_page=100")]
+        return {"number": n, "files": files, "head": p["head"]["sha"]}
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        return list(pool.map(one, prs))
+
+
+def with_agents(repo: str, others: list[dict], files: list[str]) -> list[dict]:
+    """Fill agent and commit shas for the PRs whose files overlap (one call each)."""
+    mine = {f for f in files if not SHARED_REGISTRY.match(f)}
+    for o in others:
+        if not mine & set(o["files"]):
+            continue
+        commits = gh_json(f"repos/{repo}/pulls/{o['number']}/commits?per_page=100")
+        o["shas"] = [c["sha"] for c in commits]
+        names = [m for c in commits for m in AGENT.findall(c["commit"]["message"])]
+        o["agent"] = names[-1] if names else ""
+        o["live"] = _owner_claim_live(repo, commits, o["agent"])
+    return others
+
+
+def _owner_claim_live(repo: str, commits: list[dict], agent: str) -> bool:
+    """True when the PR's owner holds a CLAIM younger than MAX_AGE on an issue its commits name."""
+    refs = [m for c in commits for m in CLAIM_REF.findall(c["commit"]["message"])]
+    now = datetime.now(timezone.utc)
+    for ref_repo, num in dict.fromkeys(refs):
+        comments = gh_json(f"repos/{ref_repo or repo}/issues/{num}/comments?per_page=100")
+        claims = [m for c in comments for m in CLAIM.finditer(c.get("body", ""))]
+        mine = [c for c in claims if c["agent"] == agent]
+        if not mine:
+            continue
         try:
-            argv = ["gh", "api", "-X", "POST", f"repos/{repo}/issues/{num}/comments"]
-            argv += ["-f", f"body={body}"]
-            r = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        if r.returncode == 0:
-            print(f"ok    claim-gate  renewed {repo}#{num}: {body}")
-        return r.returncode == 0
-
-    renew.needs_activity = in_actions  # type: ignore[attr-defined]
-    return renew
+            hb = datetime.fromisoformat(mine[-1]["hb"].replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if now - hb <= MAX_AGE:
+            return True
+    return False
 
 
 def main(argv: list[str]) -> int:
@@ -1250,6 +1421,18 @@ def main(argv: list[str]) -> int:
         live_body(repo, num),
         author,
     )
+    if not problems and author != DEPENDABOT:
+        files = [f for f in git("diff", "--name-only", f"{base}...{head}").split("\n") if f]
+        names = AGENT.findall(git("log", "--format=%B", f"{base}..{head}"))
+        if names and files:
+            others = with_agents(repo, open_pr_others(repo, num), files)
+            problems += overlap_problems(
+                files,
+                set(git("rev-list", f"{base}..{head}").split()),
+                git("rev-parse", head).strip(),
+                names[0],
+                others,
+            )
     for p in problems:
         print(f"FAIL  claim-gate  {p}")
     if not problems:
