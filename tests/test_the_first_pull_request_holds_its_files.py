@@ -41,9 +41,7 @@ def test_an_earlier_pr_is_not_refused_for_a_later_one():
 
 
 def test_the_later_pr_yields_to_the_earlier_one():
-    out = g.overlap_problems(
-        FILES, {HEAD}, HEAD, "another-agent", [_other(9214)], 9217
-    )
+    out = g.overlap_problems(FILES, {HEAD}, HEAD, "another-agent", [_other(9214)], 9217)
     assert len(out) == 1 and "#9214" in out[0]
 
 
