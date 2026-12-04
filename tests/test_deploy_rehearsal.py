@@ -274,6 +274,13 @@ def test_a_failed_teardown_reports_what_the_command_said(tmp_path, monkeypatch, 
 # commit and answer; hourly, it must still answer and run a commit that landed on main.
 SHA = "a" * 40
 ENV = {"ESTATE_ZONE": "example.test"}
+# Every production contract marker, so the default text reader never touches the network in tests.
+_ALL_MARKERS = " ".join(
+    p.get("contains", "")
+    for s in CAT["surfaces"]
+    for p in s.get("production", {}).get("probes", [])
+)
+DR.fetch_text = lambda url, timeout=20: (200, _ALL_MARKERS)
 
 
 def ok_probe(url, deadline):
@@ -384,6 +391,31 @@ def test_sustained_proof_needs_a_commit_on_main():
         )
         == 1
     )
+
+
+def test_an_answer_without_the_intended_effect_fails():
+    # lightspeed answers 200, but its contract is the GitHub App identity: github_auth must be app.
+    def no_app(url):
+        return (200, '{"github_auth":"none"}')
+
+    assert (
+        DR.prove(
+            CAT,
+            "lightspeed-promoter",
+            SHA,
+            None,
+            ENV,
+            ok_probe,
+            ident(SHA),
+            texter=no_app,
+        )
+        == 1
+    )
+
+
+def test_every_production_surface_states_an_effect_contract():
+    for s in CAT["surfaces"]:
+        assert any(p.get("contains") for p in s["production"]["probes"]), s["name"]
 
 
 def test_proof_events_carry_the_verdict(tmp_path):
