@@ -27,6 +27,9 @@
 
 // The one JavaScript door to the Telegram Bot API (idp#9228); this file never names the API itself.
 import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
+import { Engine as QueueEngine, emptyState, type State as QueueState } from "./queue-engine.ts";
+import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, type QueueTarget } from "./queue-github.ts";
+import { githubAppClient, githubClient, type Gh } from "./github.ts";
 
 export interface SovereignEnv {
   LIGHTSPEED_BRANCH_DO: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } };
@@ -44,6 +47,14 @@ export interface SovereignEnv {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_FOUNDER_CHAT_ID?: string;
   OCI_SECONDARY_CUSTODY_URL?: string;
+  // The queue (#9277): which branches it owns, the checks a candidate must pass, and the App it
+  // acts as. Unset QUEUE_TARGETS means the queue is off and nothing below runs.
+  QUEUE_TARGETS?: string;
+  QUEUE_REQUIRED_CHECKS?: string;
+  QUEUE_TICK_MS?: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  __gh?: Gh;
   __fetch?: typeof fetch;
   __now?: () => number;
 }
@@ -248,6 +259,29 @@ export async function handleSovereign(request: Request, env: SovereignEnv): Prom
     return coordinator(env).fetch(new Request("https://do.internal/reap-zombie-claims", { method: "POST", body: await request.text() }));
   }
 
+  if (url.pathname === "/v1/queue/tick" || url.pathname === "/v1/queue/state") {
+    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) {
+      return json(401, { ok: false, error: "UNAUTHORIZED_GENESIS_BUS" });
+    }
+    let targets: QueueTarget[];
+    try {
+      targets = parseQueueTargets(env.QUEUE_TARGETS, env.QUEUE_REQUIRED_CHECKS);
+    } catch (e) {
+      return json(500, { ok: false, error: "QUEUE_TARGETS_INVALID", detail: (e as Error).message });
+    }
+    if (!targets.length) return json(503, { ok: false, error: "QUEUE_OFF_NO_TARGETS" });
+    const op = url.pathname.endsWith("/tick") ? "tick" : "state";
+    const out: Record<string, unknown> = {};
+    for (const t of targets) {
+      const key = `${t.repo}:${t.branch}`;
+      const r = await coordinator(env, key).fetch(
+        new Request(`https://do.internal/queue/${op}`, { method: "POST", body: JSON.stringify({ target: key }) }),
+      );
+      out[key] = await r.json();
+    }
+    return json(200, { ok: true, queues: out });
+  }
+
   if (url.pathname === "/v1/receipts/ws") {
     if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) {
       return new Response("UNAUTHORIZED_BUS_STREAM", { status: 401 });
@@ -295,6 +329,8 @@ export class LightspeedBranchDO {
       `CREATE TABLE IF NOT EXISTS instruction_custody_ledger (instruction_id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
          surface TEXT NOT NULL, prompt_verbatim TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
          next_checkpoint_ms INTEGER NOT NULL, status TEXT NOT NULL)`,
+      `CREATE TABLE IF NOT EXISTS queue_state (target TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_ms INTEGER NOT NULL,
+         last_log TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '')`,
     ]) {
       this.sql.exec(stmt);
     }
@@ -308,7 +344,81 @@ export class LightspeedBranchDO {
     const c = this.one("SELECT MIN(deadline_ms) AS m FROM candidates WHERE state IN ('SUBMITTED', 'ADMITTED')")?.m;
     const k = this.one("SELECT MIN(deadline_ms) AS m FROM custody_checkpoints")?.m;
     const ds = [c, k].filter((x): x is number => typeof x === "number");
+    // The queue ticks on its own clock once a target is registered: no cron, no Actions tick.
+    if (this.one("SELECT COUNT(*) AS n FROM queue_state")?.n) ds.push(this.now() + this.queueTickMs());
     if (ds.length) await this.ctx.storage.setAlarm(Math.min(...ds));
+  }
+
+  private queueTickMs(): number {
+    return Math.max(15_000, Number(this.env.QUEUE_TICK_MS ?? 60_000));
+  }
+
+  private queueGh(repo: string): Gh | null {
+    if (this.env.__gh) return this.env.__gh;
+    if (this.env.GITHUB_APP_ID && this.env.GITHUB_APP_PRIVATE_KEY) {
+      return githubAppClient({
+        repo,
+        appId: this.env.GITHUB_APP_ID,
+        privateKeyPem: this.env.GITHUB_APP_PRIVATE_KEY,
+        permissions: QUEUE_PERMISSIONS,
+        fetchImpl: this.fetchImpl,
+      });
+    }
+    if (this.env.GH_PROMOTER_APP_TOKEN) return githubClient({ repo, token: this.env.GH_PROMOTER_APP_TOKEN, fetchImpl: this.fetchImpl });
+    return null;
+  }
+
+  /** One queue tick for `key` (owner/repo:branch). State is written only after a whole tick. */
+  private async queueTick(key: string): Promise<Record<string, unknown>> {
+    const target = parseQueueTargets(this.env.QUEUE_TARGETS, this.env.QUEUE_REQUIRED_CHECKS).find((t) => `${t.repo}:${t.branch}` === key);
+    if (!target) return { ok: false, error: "QUEUE_TARGET_NOT_CONFIGURED", key };
+    const gh = this.queueGh(target.repo);
+    if (!gh) return { ok: false, error: "QUEUE_GITHUB_AUTH_UNPROVISIONED", key };
+    const row = this.one("SELECT state_json FROM queue_state WHERE target = ?", key);
+    const state: QueueState = row ? JSON.parse(String(row.state_json)) : emptyState();
+    const backend = new GithubQueueBackend(gh, target, this.now);
+    const engine = new QueueEngine(backend, state);
+    try {
+      await engine.tick();
+    } catch (e) {
+      const err = (e as Error).message.slice(0, 500);
+      this.sql.exec(
+        `INSERT INTO queue_state (target, state_json, updated_ms, last_error) VALUES (?, ?, ?, ?)
+         ON CONFLICT(target) DO UPDATE SET last_error = excluded.last_error, updated_ms = excluded.updated_ms`,
+        key, JSON.stringify(state), this.now(), err,
+      );
+      return { ok: false, error: "QUEUE_TICK_FAILED", key, detail: err };
+    }
+    const log = [...engine.log, ...backend.log].join("\n").slice(-4000);
+    this.sql.exec(
+      `INSERT INTO queue_state (target, state_json, updated_ms, last_log, last_error) VALUES (?, ?, ?, ?, '')
+       ON CONFLICT(target) DO UPDATE SET state_json = excluded.state_json, updated_ms = excluded.updated_ms,
+         last_log = excluded.last_log, last_error = ''`,
+      key, JSON.stringify(engine.s), this.now(), log,
+    );
+    await this.scheduleEarliestDeadline();
+    return { ok: true, key, ...this.queueSummary(engine.s), log: engine.log };
+  }
+
+  private queueSummary(s: QueueState) {
+    const by: Record<string, number> = {};
+    for (const l of Object.values(s.lanes)) by[l.status] = (by[l.status] ?? 0) + 1;
+    return { lanes: by, batch: s.batch ? { id: s.batch.id, size: s.batch.members.length, tip: s.batch.tip } : null, landed: s.landed, candidates: s.candidates };
+  }
+
+  private queueState(key: string): Record<string, unknown> {
+    const row = this.one("SELECT state_json, updated_ms, last_log, last_error FROM queue_state WHERE target = ?", key);
+    if (!row) return { ok: true, key, registered: false };
+    const s = JSON.parse(String(row.state_json)) as QueueState;
+    return {
+      ok: true,
+      key,
+      registered: true,
+      updatedMs: row.updated_ms,
+      lastError: row.last_error || null,
+      ...this.queueSummary(s),
+      lanes_detail: Object.values(s.lanes).map((l) => ({ name: l.name, head: l.head, status: l.status, reason: l.reason })),
+    };
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -324,6 +434,8 @@ export class LightspeedBranchDO {
     if (url.pathname === "/submit") return this.submit(body);
     if (url.pathname === "/verify-and-promote") return this.verifyAndPromote(String(body.candidateId ?? ""));
     if (url.pathname === "/reap-zombie-claims") return this.reap(body);
+    if (url.pathname === "/queue/tick") return json(200, await this.queueTick(String(body.target ?? "")));
+    if (url.pathname === "/queue/state") return json(200, this.queueState(String(body.target ?? "")));
     return json(404, { ok: false, error: "UNKNOWN_DO_ROUTE" });
   }
 
@@ -512,6 +624,9 @@ export class LightspeedBranchDO {
   }
 
   async alarm(): Promise<void> {
+    for (const r of this.sql.exec("SELECT target FROM queue_state").toArray()) {
+      await this.queueTick(String(r.target)).catch(() => null); // a failed tick is recorded in last_error
+    }
     const nowMs = this.now();
     const due = this.sql.exec("SELECT instruction_id, checkpoint_count FROM custody_checkpoints WHERE deadline_ms <= ?", nowMs).toArray();
     for (const cp of due) {
