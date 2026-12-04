@@ -201,11 +201,31 @@ function guessDeviceLabel() {
 let loginChallenge = null;
 let registerOptions = null;
 
+// A challenge lives 5 minutes on the server. Safari needs it in hand at the tap, so a page left
+// open must renew it before it lapses, or the tap sends a dead challenge (idp#9211: measured in a
+// real browser, a page open 6 minutes failed with "registration challenge invalid or expired").
+// One timer per challenge, re-armed by each renewal, plus a renewal when the page is shown again.
+let renewTimer = null;
+function armRenewal(expiresAt, renew) {
+  if (renewTimer) clearTimeout(renewTimer);
+  const due = Number(expiresAt) - Date.now() - 30000;
+  if (!Number.isFinite(due)) return;
+  renewTimer = setTimeout(renew, Math.max(1000, due));
+}
+function renewChallenges() {
+  if (inviteNonce) return prefetchRegisterChallenge(inviteNonce);
+  if (loginChallenge !== null || !$("faceIdBtn").classList.contains("hidden")) return prefetchLoginChallenge();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") renewChallenges();
+});
+
 async function prefetchLoginChallenge() {
   try {
     const r = await fetch("/auth/passkey/challenge", { method: "POST", cache: "no-store", credentials: "same-origin" });
     if (!r.ok) { loginChallenge = null; return false; }
     loginChallenge = await r.json();
+    armRenewal(loginChallenge.expires_at, prefetchLoginChallenge);
     return true;
   } catch (_) {
     loginChallenge = null;
@@ -225,6 +245,7 @@ async function prefetchRegisterChallenge(invite) {
     const body = await r.json().catch(() => ({}));
     if (!r.ok) { registerOptions = null; return { ok: false, error: body.error || ("HTTP " + r.status) }; }
     registerOptions = body;
+    armRenewal(body.expires_at, () => prefetchRegisterChallenge(invite));
     return { ok: true };
   } catch (e) {
     registerOptions = null;
