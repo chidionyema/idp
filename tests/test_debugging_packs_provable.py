@@ -17,6 +17,7 @@ A missing test is therefore reported twice over: `status: fixed` plus an unlocat
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -104,4 +105,9 @@ def test_every_pack_carries_the_full_contract():
 def test_pack_ids_are_unique_and_ordered():
     ids = [p["id"] for p in _packs()]
     assert len(ids) == len(set(ids)), f"duplicate pack ids: {ids}"
-    assert ids == sorted(ids), "pack ids must stay ordered"
+    # idp#9164: ordered by a stable hash of the id (bin/catalog-merge `position`), not by id:
+    # sequential ids put every new pack on the same last lines, so every merge dirtied every PR.
+    position = lambda i: hashlib.sha256(i.encode("utf-8")).hexdigest()  # noqa: E731
+    assert ids == sorted(ids, key=position), (
+        "packs must stay in the catalog's canonical order"
+    )

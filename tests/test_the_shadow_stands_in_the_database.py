@@ -35,6 +35,13 @@ def load_shadow():
     return mod
 
 
+def _seed_databases(path):
+    import yaml
+
+    with open(path) as f:
+        return [d for d in yaml.safe_load_all(f) if d and d.get("kind") == "Database"]
+
+
 def test_the_seed_is_read_from_the_head_not_from_a_table_in_the_script():
     shadow = load_shadow()
     rows = shadow.database_rows()
@@ -47,9 +54,15 @@ def test_the_seed_is_read_from_the_head_not_from_a_table_in_the_script():
     assert by["via_negativa"][2] == ["vector"]
     assert by["memory"][2] == ["vector"]
     assert by["quad_ledger"][2] == []
-    # temporal owns two databases: the role is minted once, the databases twice.
-    assert len(rows) == 17
-    assert len({owner for _d, owner, _e in rows}) == 16
+    # temporal owns two databases: the role is minted once, the databases twice. The counts
+    # follow the seed (idp#9149: they were literals, 17/16, and went red when the seed grew to 19
+    # databases); a YAML parse independent of the script's regexes is the second opinion.
+    expected = _seed_databases(shadow.DATABASES_ROW)
+    assert len(rows) == len(expected)
+    assert {r[0] for r in rows} == {d["spec"]["name"] for d in expected}
+    assert len({owner for _d, owner, _e in rows}) == len(
+        {d["spec"]["owner"] for d in expected}
+    )
 
 
 def test_the_image_is_what_production_pins_not_what_the_script_guesses():
@@ -63,9 +76,13 @@ def test_the_image_is_what_production_pins_not_what_the_script_guesses():
 def test_the_seed_script_is_guarded_not_blind():
     shadow = load_shadow()
     sql = shadow.db_sql(shadow.database_rows())
-    assert sql.count("CREATE DATABASE") == 17
-    assert sql.count("CREATE ROLE") == 16  # temporal once, though it owns two databases
-    assert sql.count("CREATE EXTENSION") == 5  # vector x4, pg_trgm x1
+    expected = _seed_databases(shadow.DATABASES_ROW)
+    assert sql.count("CREATE DATABASE") == len(expected)
+    # temporal once, though it owns two databases
+    assert sql.count("CREATE ROLE") == len({d["spec"]["owner"] for d in expected})
+    assert sql.count("CREATE EXTENSION") == sum(
+        len(d["spec"].get("extensions") or []) for d in expected
+    )
     for db, owner, _e in shadow.database_rows():
         assert f'CREATE DATABASE "{db}" OWNER "{owner}"' in sql, (db, owner)
     assert "shadow-vault-stand-in" in sql  # the vault stand-in's placeholder, verbatim

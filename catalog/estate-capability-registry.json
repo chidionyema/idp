@@ -2,13 +2,6 @@
   "schema_version": 1,
   "generator": "bin/capability-index emit",
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
-  "counts": {
-    "intent": 121,
-    "layer": 356,
-    "service": 123,
-    "tool": 557,
-    "workflow": 117
-  },
   "records": [
     {
       "id": "cap:intent/agent-invoke",
@@ -10569,7 +10562,9 @@
       "summary": "Render the one estate workflow (AGENTS.md) into what each harness loads, and check for drift.",
       "contract": {
         "inputs": [
+          "--apply",
           "--home",
+          "--json",
           "--source"
         ],
         "outputs": [
@@ -10581,7 +10576,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -20873,6 +20873,7 @@
         "cap:layer/platform-estate-governance-review_gate",
         "cap:layer/platform-estate-governance-self_audit",
         "cap:layer/platform-estate-governance-state_page",
+        "cap:layer/platform-estate-harness-render",
         "cap:layer/platform-estate-karma-observer",
         "cap:layer/platform-estate-libexec-ci-status",
         "cap:layer/platform-estate-libexec-claimed-worktrees",
@@ -34512,6 +34513,7 @@
       "summary": "claim-gate BASE HEAD -- refuse a change that nobody declared (AGENTS.md \u00a75).",
       "contract": {
         "inputs": [
+          "--is-ancestor",
           "--jq",
           "--json",
           "--name-only",
@@ -34566,7 +34568,8 @@
         "cap:tool/media-dept-baseline",
         "cap:tool/pr-parity",
         "cap:tool/process-census",
-        "cap:workflow/gha-ci"
+        "cap:workflow/gha-ci",
+        "cap:workflow/gha-submit-gate"
       ],
       "cost": {
         "estimate": null,
@@ -35450,6 +35453,10 @@
       "writer": "repo",
       "path": "bin/dof-gate",
       "depends_on": [
+        {
+          "id": "cap:tool/idp-bootstrap-cloudflare",
+          "edge": "invokes"
+        },
         {
           "id": "cap:tool/start",
           "edge": "invokes"
@@ -37645,9 +37652,10 @@
       "id": "cap:tool/estate-founder-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "estate-founder-gate: the admission gate for every message bound for the founder's Telegram.",
+      "summary": "estate-founder-gate: the deterministic 1-tap Telegram admission gate for every founder request.",
       "contract": {
         "inputs": [
+          "--channel",
           "--key",
           "--kind",
           "--selftest",
@@ -43611,6 +43619,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/dof-gate",
         "cap:tool/idp-bootstrap-estate",
         "cap:tool/idp-estate-seed",
         "cap:tool/idp-oci-session",
@@ -43629,6 +43638,10 @@
       "depends_on": [
         {
           "id": "cap:tool/idp-bootstrap-tailscale",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-cf-token-lease.mjs",
           "edge": "invokes"
         },
         {
@@ -44524,6 +44537,55 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/idp-cf-token-lease.mjs",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env node",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/idp-bootstrap-cloudflare"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-cf-token-lease.mjs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/idp-checkout-drift",
       "schema_version": 1,
       "kind": "tool",
@@ -45032,7 +45094,8 @@
         "cap:tool/pr-parity",
         "cap:tool/verify_three_proofs.py",
         "cap:tool/web_agent_bridge.py",
-        "cap:workflow/gha-guarded-paths"
+        "cap:workflow/gha-guarded-paths",
+        "cap:workflow/gha-submit-gate"
       ],
       "cost": {
         "estimate": null,
@@ -53510,7 +53573,8 @@
       },
       "consumers": [
         "cap:tool/idp-cloud",
-        "cap:tool/idp-hc-enroll"
+        "cap:tool/idp-hc-enroll",
+        "cap:workflow/gha-mumchimp-deploy"
       ],
       "cost": {
         "estimate": null,
@@ -69410,6 +69474,60 @@
       "mirrors": []
     },
     {
+      "id": "cap:workflow/gha-founder-faceid",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "founder-faceid -- the GitHub Actions workflow founder-faceid.yml.",
+      "contract": {
+        "inputs": [
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/founder-faceid.yml",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics",
+        "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:workflow/gha-founder-passkey-deploy",
       "schema_version": 1,
       "kind": "workflow",
@@ -70678,6 +70796,68 @@
       "mirrors": []
     },
     {
+      "id": "cap:workflow/gha-mumchimp-deploy",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "mumchimp-deploy -- the GitHub Actions workflow mumchimp-deploy.yml.",
+      "contract": {
+        "inputs": [
+          "push",
+          "repository_dispatch",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "./.github/actions/github-app-token",
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/mumchimp-deploy.yml",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-oci-s3",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:workflow/gha-mutation-nightly",
       "schema_version": 1,
       "kind": "workflow",
@@ -71636,6 +71816,63 @@
       "mirrors": []
     },
     {
+      "id": "cap:workflow/gha-public-sites-edge",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "public-sites-edge -- the GitHub Actions workflow public-sites-edge.yml.",
+      "contract": {
+        "inputs": [
+          "push",
+          "workflow_run",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/public-sites-edge.yml",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics",
+        "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:workflow/gha-quad-issue",
       "schema_version": 1,
       "kind": "workflow",
@@ -72456,6 +72693,14 @@
       "writer": "repo",
       "path": ".github/workflows/submit-gate.yml",
       "depends_on": [
+        {
+          "id": "cap:tool/claim-gate",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-ci-guarded-paths",
+          "edge": "invokes"
+        },
         {
           "id": "cap:workflow/gha-fast-gate",
           "edge": "calls"
