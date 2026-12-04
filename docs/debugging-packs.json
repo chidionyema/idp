@@ -485,6 +485,16 @@
       "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
     },
     {
+      "id": "DBG-063",
+      "title": "The Actions queue holds hundreds of runs for heads that no longer exist",
+      "symptom": "100+ queued runs, nine concurrent, checks for a pull request pending for an hour; older runs for superseded heads still queued or in progress",
+      "cause": "a pull-request workflow without concurrency cancel-in-progress queues one run per push; build-multiarch grouped main by sha so every main push built for 90 minutes",
+      "falsifier": "python3 tests/test_pull_request_workflows_cancel_superseded_runs.py --allow-none exits 1",
+      "remedy": "give the workflow a concurrency group keyed by pull request number (or ref) with cancel-in-progress true for pull_request; a state writer that must finish joins SERIAL_WRITERS with its reason. Never cancel runs by hand (the API refuses it from an agent); the group does it on the next push",
+      "status": "fixed",
+      "law": "every failure is classed and its root cause corrected (founder 2026-12-04, idp#9221)"
+    },
+    {
       "id": "DBG-059",
       "title": "A change adds a host-side Mac agent path",
       "symptom": "tests/test_the_mac_is_a_thin_client.py fails naming a file that references /Library/Estate, LaunchAgents or launchctl",
