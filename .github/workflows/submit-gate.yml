@@ -123,8 +123,18 @@ jobs:
           CLAIM_GATE_NO_RENEW=1 bin/claim-gate "$base" "$SHA" || rc=1
           exit "$rc"
 
+  # idp#9198: a lane touching a deploy surface is rehearsed at this exact commit before it is
+  # promoted, so a deploy defect is found here and never reaches a pull request.
+  rehearse:
+    needs: breaker
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-rehearsal.yml
+    secrets: inherit
+
   promote:
-    needs: [gate, parity]
+    needs: [gate, parity, rehearse]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -189,7 +199,7 @@ jobs:
           echo "opened #$num for lane/$name" | tee -a "$GITHUB_STEP_SUMMARY"
 
   tell-the-owner:
-    needs: [gate, parity]
+    needs: [gate, parity, rehearse]
     if: failure()
     runs-on: ubuntu-24.04
     timeout-minutes: 3
