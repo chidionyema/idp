@@ -160,7 +160,10 @@ const LANES = {
   // Bundles and documents only (zips, Docs, markdown): the founder's work products, swept across the
   // whole backlog ahead of the bulk files, so no bundle waits behind thousands of small ones.
   work: { name: 'work', cursorKey: 'WORK_CURSOR', windowKey: 'WORK_WINDOW_HOURS', isHead: false, defaultWindow: MAX_WINDOW_HOURS,
-    extraQ: " and (mimeType = 'application/zip' or mimeType = 'application/x-zip-compressed' or mimeType = 'application/vnd.google-apps.document' or mimeType = 'text/markdown' or name contains '.zip')" },
+    extraQ: " and (mimeType = 'application/zip' or mimeType = 'application/x-zip-compressed' or mimeType = 'application/vnd.google-apps.document' or mimeType = 'text/markdown' or name contains '.zip')",
+    // A computer backup holds copies of repository worktrees (2036 of 2092 work candidates on
+    // 4 Dec): those are already in git, so this lane leaves them to the bulk backlog.
+    skipTops: ['My_MacBook_Pro'] },
   back: { name: 'back', cursorKey: 'LAST_SYNC_ISO', windowKey: 'WINDOW_HOURS', isHead: false, defaultWindow: 24 }
 };
 
@@ -211,6 +214,7 @@ function scanLane_(ctx, lane, capMs) {
         const route = classifyDriveFile_(f, ctx.folderIndex);
         if (!route.include) { r.excluded++; continue; }
         const top = route.destPath.split('/')[1];
+        if (lane.skipTops && lane.skipTops.indexOf(top) !== -1) { r.excluded++; continue; }
         r.topDirs[top] = (r.topDirs[top] || 0) + 1;
         const updatedMs = Date.parse(f.modifiedTime);
         const prevSyncedMs = Number(props.getProperty('FILE_TS_' + f.id) || '0');

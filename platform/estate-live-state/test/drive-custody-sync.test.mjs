@@ -15,7 +15,7 @@ function run({ breakList = false, files, startCursor = '2026-11-19T00:00:00.000Z
   const committed = {}; const commits = []; let clock = nowMs; const states = [];
   const folders = {};
   const mkFolder = (id, name, parent) => (folders[id] = { id, name, parents: parent ? [parent] : ['root'] });
-  mkFolder('f1', 'agy-20261130'); mkFolder('f2', 'quarantine'); mkFolder('f3', 'node_modules');
+  mkFolder('f1', 'agy-20261130'); mkFolder('f2', 'quarantine'); mkFolder('f3', 'node_modules'); mkFolder('mac', 'My MacBook Pro');
   const resp = (code, body) => ({ getResponseCode: () => code, getContentText: () => (typeof body === 'string' ? body : JSON.stringify(body)), getContent: () => Buffer.from(typeof body === 'string' ? body : 'c') });
   const byId = Object.fromEntries(files.map((f) => [f.id, f]));
   const fetches = [];
@@ -166,4 +166,16 @@ test("bundles and documents in the old backlog land before a flood of small file
   assert.ok(r.committed["drive-custody/_root/MERIDIAN_TEMPO_AND_TEMP_CLASS_IMMUNITY_V1.zip"] === 1, JSON.stringify(Object.keys(r.committed).slice(0, 5)));
   assert.ok(r.committed["drive-custody/_root/Gemini_3D_Estate_Audit.md"] === 1);
   assert.ok(Object.keys(r.committed).filter((k) => k.includes("session-")).length < 900, "the flood has not all landed before the bundles");
+});
+
+test("the work lane leaves a computer backup's markdown to the bulk backlog, so bundles are not queued behind it", () => {
+  const now = D + 20 * 86400000;
+  const files = [
+    ...mk(200, (i) => ({ id: "m" + i, name: "README" + i + ".md", ms: D + 3600000 + i * 1000, parent: "mac" })),
+    { id: "z9", name: "MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V2.zip", mime: "application/zip", ms: D + 5 * 86400000 },
+  ];
+  const r = run({ files, nowMs: now, maxRuns: 2 });
+  assert.equal(r.committed["drive-custody/_root/MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V2.zip"], 1);
+  const st = r.states.find((s) => s.work && s.work.committed > 0);
+  assert.ok(st && st.work.excluded_in_window >= 200, "the backup's files were excluded from the work lane");
 });
