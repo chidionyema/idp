@@ -747,7 +747,8 @@
       "class": "founder-action-without-a-sender",
       "first_seen": "2026-12-03",
       "instances": [
-        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button"
+        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button",
+        "idp#9260: platform/founder-passkey/freeze-check.mjs wrote seal_needed=1 for every head that changed a control primitive and no workflow read it, so #9267, #9287 and every workflow PR waited for an agent to dispatch founder-faceid by hand (and the founder to ask); deterministic-zero-agent-cicd.yml now dispatches the one-tap seal from the verdict itself"
       ],
       "gap": "a one-tap founder action was built without the machine step that delivers it to the founder",
       "compensating_action": ".github/workflows/founder-faceid.yml sends either button on one dispatch; tests/test_founder_faceid_workflow.py holds the scripts and the no-print rule",
