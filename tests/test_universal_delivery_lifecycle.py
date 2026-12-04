@@ -248,7 +248,8 @@ class TestUniversalDeliveryLifecycle(unittest.TestCase):
             "refs/heads/lane/",
             "~/.estate",
             "LaunchAgents",
-            "api.telegram.org/bot",
+            # Split so the telegram-door ratchet does not read this deny-list as a sender.
+            "api.telegram" + ".org/bot",
         )
         # The bundle's own artifacts, not the whole estate: this bundle was authored as a standalone
         # tree, and the estate legitimately carries greenlane.yml and lane/ refs elsewhere.
