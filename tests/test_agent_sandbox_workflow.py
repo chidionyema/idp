@@ -696,3 +696,30 @@ def test_auto_fallback_receives_only_its_independently_admitted_secret():
     )
     assert JOBS["agent"]["permissions"] == {"contents": "read"}
     assert "firewall" in JOBS["submit-lane"]["needs"]
+
+
+def test_a_manual_founder_can_explicitly_request_one_admitted_fallback():
+    """#7775: manual recovery needs a bounded opt-in, with the default still off."""
+    document = yaml.safe_load(WORKFLOW.read_text())
+    triggers = document.get("on", document.get(True))
+    option = triggers["workflow_dispatch"]["inputs"].get("failover")
+    assert option is not None, "The founder cannot request the admitted backup"
+    assert option["type"] == "boolean"
+    assert option["default"] is False
+    expected = (
+        "${{ (github.event_name == 'issues' || "
+        "(github.event_name == 'workflow_dispatch' && "
+        "github.actor == vars.ESTATE_FOUNDER_LOGIN && inputs.failover)) "
+        "&& '1' || '0' }}"
+    )
+    for job, name in (("admit", "Admit exact scope"), ("agent", "Run the agent")):
+        assert _step(job, name)["env"]["LEGION_FAILOVER"] == expected
+
+
+def test_a_manual_nonfounder_cannot_opt_into_provider_failover():
+    """Reject an unauthorized opt-in before the job measures fitness or calls a model."""
+    guard = JOBS["admit"]["if"]
+    assert (
+        "github.event_name == 'workflow_dispatch' && "
+        "(!inputs.failover || github.actor == vars.ESTATE_FOUNDER_LOGIN)"
+    ) in guard

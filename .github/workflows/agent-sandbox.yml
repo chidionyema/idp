@@ -92,6 +92,10 @@ jobs:
       model: ${{ steps.admission.outputs.model }}
       key_env: ${{ steps.admission.outputs.key_env }}
       key_secret: ${{ steps.admission.outputs.key_secret }}
+      fallback_provider: ${{ steps.admission.outputs.fallback_provider }}
+      fallback_model: ${{ steps.admission.outputs.fallback_model }}
+      fallback_key_env: ${{ steps.admission.outputs.fallback_key_env }}
+      fallback_key_secret: ${{ steps.admission.outputs.fallback_key_secret }}
       fallback: ${{ steps.admission.outputs.fallback }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -218,8 +222,12 @@ jobs:
           MINIMAX_API_KEY: ${{ (inputs.harness == 'pi' || inputs.harness == 'gemini') && secrets.SEED_MINIMAX_API_KEY || '' }}
           GEMINI_API_KEY: ${{ inputs.harness == 'gemini' && secrets.SEED_GEMINI_API_KEY || '' }}
           LEGION_SELECTED_KEY: ${{ needs.admit.outputs.key_secret != '' && secrets[needs.admit.outputs.key_secret] || '' }}
+          LEGION_FALLBACK_KEY: ${{ needs.admit.outputs.fallback_key_secret != '' && secrets[needs.admit.outputs.fallback_key_secret] || '' }}
           ADMITTED_KEY_ENV: ${{ needs.admit.outputs.key_env }}
           ADMITTED_MODEL: ${{ needs.admit.outputs.model }}
+          ADMITTED_FALLBACK_KEY_ENV: ${{ needs.admit.outputs.fallback_key_env }}
+          ADMITTED_FALLBACK_PROVIDER: ${{ needs.admit.outputs.fallback_provider }}
+          ADMITTED_FALLBACK_MODEL: ${{ needs.admit.outputs.fallback_model }}
           LEGION_PAID_PROVIDERS: ${{ vars.LEGION_PAID_PROVIDERS }}
           LEGION_DISABLED_PROVIDERS: ${{ vars.LEGION_DISABLED_PROVIDERS }}
           MODEL: ${{ inputs.model }}
@@ -600,3 +608,4 @@ jobs:
           git push -q origin "$branch"
           gh issue comment "$NUM" --body "Submitted \`${branch}\` (harness ${HARNESS}). The Greenlane lands it when it is green. Run: ${RUN_URL}"
           echo "submitted $branch for claim #$NUM"
+
