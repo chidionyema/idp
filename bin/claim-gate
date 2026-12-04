@@ -399,7 +399,7 @@ def dependency_pin_only(files: list[str], diff: str = "") -> bool:
 # A Flux image-automation edit is one field, one value, one marker -- the only shapes found in the
 # estate's 40 marked files (2026-12-03): `image:`, `tag:`, `newTag:` (and `name`/`newName`).
 IMAGE_POLICY_LINE = re.compile(
-    r'^[+-]\s*(?:-\s*)?(?:image|tag|newTag|name|newName):\s*\S+\s*#\s*'
+    r"^[+-]\s*(?:-\s*)?(?:image|tag|newTag|name|newName):\s*\S+\s*#\s*"
     r'\{"\$imagepolicy":\s*"[^"]+"\}\s*$'
 )
 
@@ -1310,9 +1310,13 @@ def renewer(env=os.environ):
 
 
 # Files every lane registers into; overlap on them is the catalog's design, not duplicated work.
+# docs/scheduling/CLOCKS.md joins them (2026-12-04, #9284): bin/estate-clocks generates it from the
+# tree and `estate-clocks --check` proves it fresh in lane-tests, so it is a witness, not owned work.
+# Every new workflow changes its count, so without this any two lanes that each add a workflow
+# refuse each other (#9284 against #9276, neither touching the other's files).
 SHARED_REGISTRY = re.compile(
     r"^(catalog/(estate-capability-registry|issue-classes|optimus-metrics)\.json"
-    r"|docs/debugging-packs\.json)$"
+    r"|docs/debugging-packs\.json|docs/scheduling/CLOCKS\.md)$"
 )
 
 
@@ -1366,11 +1370,17 @@ def open_pr_others(repo: str, own: str) -> list[dict]:
     import concurrent.futures
 
     prs = gh_json(f"repos/{repo}/pulls?state=open&per_page=100")
-    prs = [p for p in prs if str(p["number"]) != str(own) and p["user"]["login"] != DEPENDABOT]
+    prs = [
+        p
+        for p in prs
+        if str(p["number"]) != str(own) and p["user"]["login"] != DEPENDABOT
+    ]
 
     def one(p: dict) -> dict:
         n = p["number"]
-        files = [f["filename"] for f in gh_json(f"repos/{repo}/pulls/{n}/files?per_page=100")]
+        files = [
+            f["filename"] for f in gh_json(f"repos/{repo}/pulls/{n}/files?per_page=100")
+        ]
         return {"number": n, "files": files, "head": p["head"]["sha"]}
 
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
@@ -1396,7 +1406,9 @@ def _owner_claim_live(repo: str, commits: list[dict], agent: str) -> bool:
     refs = [m for c in commits for m in CLAIM_REF.findall(c["commit"]["message"])]
     now = datetime.now(timezone.utc)
     for ref_repo, num in dict.fromkeys(refs):
-        comments = gh_json(f"repos/{ref_repo or repo}/issues/{num}/comments?per_page=100")
+        comments = gh_json(
+            f"repos/{ref_repo or repo}/issues/{num}/comments?per_page=100"
+        )
         claims = [m for c in comments for m in CLAIM.finditer(c.get("body", ""))]
         mine = [c for c in claims if c["agent"] == agent]
         if not mine:
@@ -1435,7 +1447,9 @@ def main(argv: list[str]) -> int:
         author,
     )
     if not problems and author != DEPENDABOT:
-        files = [f for f in git("diff", "--name-only", f"{base}...{head}").split("\n") if f]
+        files = [
+            f for f in git("diff", "--name-only", f"{base}...{head}").split("\n") if f
+        ]
         names = AGENT.findall(git("log", "--format=%B", f"{base}..{head}"))
         if names and files:
             others = with_agents(repo, open_pr_others(repo, num), files)
