@@ -172,7 +172,7 @@ class TestJevLayerPolicyIntegration:
         stale = real[:jev_start] + "\n" + real[real.find("\n```", jev_start) :]
         copy = tmp_path / "AGENTS.md"
         copy.write_text(stale)
-        monkeypatch.setenv(policy.AGENTS_MD_ENV, str(copy))
+        monkeypatch.setattr(policy, "agents_md_path", lambda: copy)
         with pytest.raises(policy.PolicyError, match="jev"):
             policy.load()
 

@@ -97,8 +97,10 @@ jobs:
           import json, pathlib, sys
           from hydrate import hydrate_store_db
           d = pathlib.Path(sys.argv[1])
-          receipt = json.loads((d / "latest.json").read_text(encoding="utf-8"))
-          res = hydrate_store_db(d / "verified.db", d / "backup.db", receipt)
+          # hydrate_store_db(verified_db, backup_db, receipt_path) reads and verifies the receipt
+          # itself; passing the parsed dict failed every deploy since 2026-12-03 20:43 with
+          # "AttributeError: 'dict' object has no attribute 'exists'" (runs 47198937215, 47204531721).
+          res = hydrate_store_db(d / "verified.db", d / "backup.db", d / "latest.json")
           print(f"ok      hydrate {res.action} packs={res.packs} bytes={res.bytes} sha256={res.sha256[:16]}")
           PY
           modal volume put mumchimp-store-data "$RUNNER_TEMP/shop-backup/verified.db" /store.db
