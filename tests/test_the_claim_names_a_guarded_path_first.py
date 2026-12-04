@@ -23,8 +23,10 @@ def claim_open():
 
 def test_a_guarded_path_is_named():
     m = claim_open()
-    assert m.guarded_hits([".github/workflows/ci.yml", "bin/x"]) == [
-        ".github/workflows/ci.yml"
+    # Founder decision D1 (2026-12-03): an operational workflow such as ci.yml is not sealed.
+    assert m.guarded_hits([".github/workflows/ci.yml", "bin/x"]) == []
+    assert m.guarded_hits([".github/workflows/guarded-paths.yml", "bin/x"]) == [
+        ".github/workflows/guarded-paths.yml"
     ]
 
 
