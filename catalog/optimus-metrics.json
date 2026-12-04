@@ -554,6 +554,18 @@
       "description": "Pull-request workflows (7 named serial state writers excepted) whose newer head does not cancel the older run. 13 on main 7ee1b4c7d (2026-12-04), 0 after idp#9221. Target 0."
     },
     {
+      "name": "generated_pages.stale",
+      "measure": [
+        "python3",
+        "tests/test_generated_pages_current.py",
+        "--optimus"
+      ],
+      "unit": "pages",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Committed generated pages that differ from what their generator writes. 1 on main (docs/scheduling/CLOCKS.md, 2026-12-04, lane-tests red for every lane), 0 once the page is regenerated. Target 0; a change that leaves one stale is refused by GOV-017 in law-gate, and bin/idp-ci --fix writes the page first (idp#9221)."
+    },
+    {
       "name": "bootstrap.r2_scoped_measure_reads",
       "measure": [
         "python3",
