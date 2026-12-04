@@ -58,4 +58,6 @@ def test_a_moved_main_is_stamped_as_base_moved_not_as_a_strike():
     assert "submit-gate-base-moved fp=" in GATE
     base_moved = "<!-- submit-gate-base-moved fp=aaaa owner=estate-forge -->"
     assert strikes([base_moved, base_moved, base_moved]) == 0
-    assert re.search(r"CONFLICT\|merge conflict\|behind main\|not up to date\|expectedHeadOid", GATE)
+    assert re.search(
+        r"CONFLICT\|merge conflict\|behind main\|not up to date\|expectedHeadOid", GATE
+    )
