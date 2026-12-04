@@ -70161,6 +70161,7 @@
       "contract": {
         "inputs": [
           "schedule",
+          "repository_dispatch",
           "workflow_dispatch"
         ],
         "outputs": [
