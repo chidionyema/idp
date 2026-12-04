@@ -1,0 +1,67 @@
+# LightSpeed's driver (idp#9210). The promoter on the edge was in production mode with nothing feeding
+# it: its only producer was greenlane.yml, retired. This job is the verifier: for every open pull
+# request it certifies an exact head that is green on every required check and already contains live
+# main (so the tree that lands is the tree that was tested), admits it and asks the promoter to land
+# it. The promoter merges the PR at that head (platform/lightspeed-promoter/src/engine.ts).
+# A head behind main is refreshed onto main once its checks finish. A guarded-path change waits for
+# the founder's seal. One landing per run: every other head is behind main after it.
+name: lightspeed-land
+on:
+  workflow_run:
+    workflows: [ci, portal-app]
+    types: [completed]
+  repository_dispatch:
+    types: [lightspeed-land]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  id-token: write # traded for the OCI session that reads the App key
+concurrency:
+  # One driver at a time; a newer trigger replaces a pending one, which is harmless here because
+  # every run reads every open pull request afresh.
+  group: lightspeed-land
+  cancel-in-progress: false
+jobs:
+  land:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - id: app
+        uses: ./.github/actions/github-app-token
+        with:
+          seed_app_id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          seed_pem_b64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+          oidc_client_identifier: ${{ secrets.OIDC_CLIENT_IDENTIFIER }}
+          domain_base_url: ${{ vars.DOMAIN_BASE_URL }}
+          oci_tenancy: ${{ secrets.OCI_TENANCY_OCID }}
+          oci_region: ${{ vars.OCI_REGION }}
+          oci_compartment: ${{ vars.OCI_COMPARTMENT_OCID }}
+      - name: Derive the promoter's verifier, admit and promote secrets from the one root
+        id: tokens
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   lightspeed-land  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          derive() { printf '%s' "lightspeed-promoter:$1:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1; }
+          for n in verifier admit promote; do
+            v=$(derive "$n"); echo "::add-mask::$v"; echo "$n=$v" >> "$GITHUB_OUTPUT"
+          done
+      - name: Certify, admit and land what is finished
+        working-directory: platform/lightspeed-promoter
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          PROMOTER_URL: https://lightspeed.meridianlabs.cloud
+          VERIFIER_KEY: ${{ steps.tokens.outputs.verifier }}
+          ADMIT_TOKEN: ${{ steps.tokens.outputs.admit }}
+          PROMOTE_TOKEN: ${{ steps.tokens.outputs.promote }}
+        run: |
+          set -euo pipefail
+          node scripts/land.mjs | tee -a "$GITHUB_STEP_SUMMARY"
