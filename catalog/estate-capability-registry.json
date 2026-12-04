@@ -45767,9 +45767,7 @@
         "cap:workflow/gha-router-recovery",
         "cap:workflow/gha-vault-bootstrap",
         "cap:workflow/gha-vault-seed",
-        "cap:workflow/gha-verdict-surfaces",
-        "cap:workflow/gha-webhook-diagnose",
-        "cap:workflow/gha-webhook-diagnose-v2"
+        "cap:workflow/gha-verdict-surfaces"
       ],
       "cost": {
         "estimate": null,
@@ -74459,128 +74457,6 @@
         "proof",
         "metrics",
         "dependencies"
-      ],
-      "known_issues": [],
-      "mirrors": []
-    },
-    {
-      "id": "cap:workflow/gha-webhook-diagnose",
-      "schema_version": 1,
-      "kind": "workflow",
-      "summary": "webhook-diagnose -- the GitHub Actions workflow webhook-diagnose.yml.",
-      "contract": {
-        "inputs": [
-          "workflow_dispatch"
-        ],
-        "outputs": [
-          "job verdicts",
-          "artifacts"
-        ],
-        "errors": [
-          "non-zero exit",
-          "a required check that never reports"
-        ],
-        "cost_class": "free",
-        "latency_class": "batch",
-        "uses": [
-          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-          "azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e",
-          "gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40"
-        ]
-      },
-      "owner": "@chidionyema",
-      "plane": "idp",
-      "health": {
-        "state": "declared",
-        "observed_at": null,
-        "source": "idp:.github/workflows"
-      },
-      "proof": {
-        "receipt": null,
-        "proven_at": null,
-        "window_s": 2592000
-      },
-      "consumers": [],
-      "cost": {
-        "estimate": null,
-        "unit": "usd"
-      },
-      "rung": null,
-      "writer": "repo",
-      "path": ".github/workflows/webhook-diagnose.yml",
-      "depends_on": [
-        {
-          "id": "cap:tool/idp-cloud",
-          "edge": "invokes"
-        }
-      ],
-      "metrics": [],
-      "blind": [
-        "health",
-        "proof",
-        "metrics"
-      ],
-      "known_issues": [],
-      "mirrors": []
-    },
-    {
-      "id": "cap:workflow/gha-webhook-diagnose-v2",
-      "schema_version": 1,
-      "kind": "workflow",
-      "summary": "webhook-diagnose-v2 -- the GitHub Actions workflow webhook-diagnose-v2.yml.",
-      "contract": {
-        "inputs": [
-          "workflow_dispatch"
-        ],
-        "outputs": [
-          "job verdicts",
-          "artifacts"
-        ],
-        "errors": [
-          "non-zero exit",
-          "a required check that never reports"
-        ],
-        "cost_class": "free",
-        "latency_class": "batch",
-        "uses": [
-          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-          "azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e",
-          "gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40"
-        ]
-      },
-      "owner": "@chidionyema",
-      "plane": "idp",
-      "health": {
-        "state": "declared",
-        "observed_at": null,
-        "source": "idp:.github/workflows"
-      },
-      "proof": {
-        "receipt": null,
-        "proven_at": null,
-        "window_s": 2592000
-      },
-      "consumers": [],
-      "cost": {
-        "estimate": null,
-        "unit": "usd"
-      },
-      "rung": null,
-      "writer": "repo",
-      "path": ".github/workflows/webhook-diagnose-v2.yml",
-      "depends_on": [
-        {
-          "id": "cap:tool/idp-cloud",
-          "edge": "invokes"
-        }
-      ],
-      "metrics": [],
-      "blind": [
-        "health",
-        "proof",
-        "metrics"
       ],
       "known_issues": [],
       "mirrors": []
