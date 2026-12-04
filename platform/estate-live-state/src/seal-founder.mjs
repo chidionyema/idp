@@ -132,7 +132,7 @@ $("go").addEventListener("click", async () => {
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
-    say("Approved. It lands on its own from here.", "ok");
+    say("Approved for exactly these commits.", "ok");
   } catch (e) {
     say("Not approved: " + (e && e.message ? e.message : String(e)), "bad");
     $("go").disabled = false;
