@@ -54844,6 +54844,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/pre-push-wall.mjs",
         "cap:workflow/gha-deploy-when-green"
       ],
       "cost": {
@@ -63795,7 +63796,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/pre-push-wall.mjs"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -63883,6 +63886,74 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/pre-push-wall.mjs",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env node",
+      "contract": {
+        "inputs": [
+          "--cached",
+          "--name-status",
+          "--self-test"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/pre-push-wall.mjs",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-pr-landable",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/pr-parity-checks",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/pre-push-wall.py",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/verify_three_proofs.py",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/pre-push-wall.py",
       "schema_version": 1,
       "kind": "tool",
@@ -63913,7 +63984,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/pre-push-wall.mjs"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -65180,6 +65253,57 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/sovereign-oneshot-certifier.mjs",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env node",
+      "contract": {
+        "inputs": [
+          "--count",
+          "--live-probes",
+          "--out"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/sovereign-oneshot-certifier.mjs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/spec-factory",
       "schema_version": 1,
       "kind": "tool",
@@ -66364,7 +66488,8 @@
         "cap:tool/claim-open",
         "cap:tool/idp-agent-base-apply.py",
         "cap:tool/idp-ci",
-        "cap:tool/lane-preflight"
+        "cap:tool/lane-preflight",
+        "cap:tool/pre-push-wall.mjs"
       ],
       "cost": {
         "estimate": null,
