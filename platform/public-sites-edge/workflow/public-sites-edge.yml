@@ -8,7 +8,7 @@ on:
       - "platform/public-sites-edge/**"
       - ".github/workflows/public-sites-edge.yml"
   workflow_run:
-    workflows: [argon-guardian-relay, Merdian public release assurance]
+    workflows: [argon-guardian-relay, Merdian public release assurance, mumchimp-deploy]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -32,8 +32,6 @@ jobs:
     timeout-minutes: 15
     env:
       BRAND_ZONE: mumchimp.com
-      MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
-      MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,17 +61,87 @@ jobs:
           fi
           echo "ok      config  resolved ESTATE_ZONE=$EZ BRAND_ZONE=$BRAND_ZONE"
 
+      # mumchimp-deploy printed the Modal origins and nothing carried them here, so the edge never
+      # routed mumchimp.com to the store: vars.MUMCHIMP_* were empty on run 47198936967 (idp#9198).
+      # A repo variable still wins. Without one the origins are read from the live Modal app, and
+      # adopted only when the web root and the API /health both answer 200, so the apex is never
+      # pointed at an origin that is not serving. Exported through GITHUB_ENV: every later step
+      # (probe, wrangler deploy, reconcile, final verify) sees the same pair.
+      - name: Resolve Mumchimp origins (repo variable, else the live Modal app)
+        id: origins
+        env:
+          MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
+          MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
+          MODAL_TOKEN_ID: ${{ secrets.SEED_MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.SEED_MODAL_TOKEN_SECRET }}
+        run: |
+          set -euo pipefail
+          shop="${MUMCHIMP_SHOP_ORIGIN:-}"; api="${MUMCHIMP_API_ORIGIN:-}"; src="repo variable"
+          if [ -z "$shop" ] || [ -z "$api" ]; then
+            src="Modal app mumchimp-store"
+            if [ -z "${MODAL_TOKEN_ID:-}" ] || [ -z "${MODAL_TOKEN_SECRET:-}" ]; then
+              echo "BLIND   origins  no repo variable and no Modal root; the mumchimp apex is left as it is"
+              exit 0
+            fi
+            python -m pip install --quiet 'modal==1.5.5'
+            out=$(python3 - <<'PY'
+          import urllib.request
+          import modal
+          urls = {}
+          for key, fn, path in (("shop", "store_web", "/"), ("api", "store_api", "/health")):
+              try:
+                  url = (modal.Function.from_name("mumchimp-store", fn).get_web_url() or "").rstrip("/")
+              except Exception as exc:  # not deployed yet: leave the apex alone
+                  print(f"note=mumchimp-store/{fn} is not deployed on Modal ({type(exc).__name__})")
+                  raise SystemExit(0)
+              if not url.startswith("https://"):
+                  print(f"note=mumchimp-store/{fn} has no https web URL ({url!r})")
+                  raise SystemExit(0)
+              try:
+                  with urllib.request.urlopen(url + path, timeout=60) as r:
+                      status = r.status
+              except Exception as exc:
+                  print(f"note={url}{path} did not answer ({type(exc).__name__})")
+                  raise SystemExit(0)
+              if status != 200:
+                  print(f"note={url}{path} answered HTTP {status}")
+                  raise SystemExit(0)
+              urls[key] = url
+          print(f"shop={urls['shop']}")
+          print(f"api={urls['api']}")
+          PY
+            )
+            note=$(printf '%s\n' "$out" | sed -n 's/^note=//p')
+            shop=$(printf '%s\n' "$out" | sed -n 's/^shop=//p')
+            api=$(printf '%s\n' "$out" | sed -n 's/^api=//p')
+            if [ -z "$shop" ] || [ -z "$api" ]; then
+              echo "BLIND   origins  ${note:-Modal gave no origin pair}; the mumchimp apex is left as it is"
+              exit 0
+            fi
+          fi
+          { echo "MUMCHIMP_SHOP_ORIGIN=$shop"; echo "MUMCHIMP_API_ORIGIN=$api"; } >> "$GITHUB_ENV"
+          echo "resolved=yes" >> "$GITHUB_OUTPUT"
+          echo "ok      origins  shop=$shop api=$api (from the $src)"
+
       - name: Initial public website truth probe (HTTP 200 + identity + no holding/525/530)
         id: probe1
         env:
           ESTATE_ZONE: ${{ steps.cfg.outputs.estate_zone }}
           BRAND_ZONE: mumchimp.com
+          WR_NAME: ${{ github.event.workflow_run.name }}
+          WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          ORIGINS: ${{ steps.origins.outputs.resolved }}
         run: |
           set +e
           node platform/public-sites-edge/scripts/watch-and-heal.mjs --check --json-out /tmp/probe1.json
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          if [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_run" ]; then
+          # A green mumchimp-deploy is a new origin pair to roll out, even when every probe passes
+          # on the old one (the placeholder answers 200 too).
+          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$WR_NAME" = "mumchimp-deploy" ] \
+            && [ "$WR_CONCLUSION" = "success" ] && [ "$ORIGINS" = "yes" ]; then
+            echo "need_heal=yes" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_run" ]; then
             echo "need_heal=no" >> "$GITHUB_OUTPUT"
           elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_reconcile }}" != "true" ]; then
             echo "need_heal=no" >> "$GITHUB_OUTPUT"
@@ -149,8 +217,6 @@ jobs:
           ESTATE_ZONE: ${{ steps.cfg.outputs.estate_zone }}
           BRAND_ZONE: mumchimp.com
           LIVE_STATE_INGEST_TOKEN: ${{ steps.cfg.outputs.ingest_token }}
-          MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
-          MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
         run: |
           set -euo pipefail
           deploy_vars=(
