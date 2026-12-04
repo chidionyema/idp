@@ -32,6 +32,10 @@ export const GENESIS_HASH = "0".repeat(64);
 export const MAX_GRANT_DAYS = 30;
 export const INFLIGHT_STALE_MS = 5 * 60 * 1000;
 export const TIER = Object.freeze({ READ: 0, MUTATE: 1, HIGH: 2 });
+export const ENROLL_TTL_MS = 15 * 60 * 1000;
+export const ENROLL_MAX_PENDING = 20;
+export const ENROLL_MAX_AGENTS = 20;
+const ORIGIN = "https://live.meridianlabs.cloud";
 
 const enc = new TextEncoder();
 const GITHUB_API = "https://api.github.com";
@@ -520,6 +524,8 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
     });
   }
 
+  if (pathname.startsWith("/v1/mcp/enroll")) return handleEnroll(request, env, identify, pathname, nowMs);
+
   if (pathname === "/v1/mcp/grants" && request.method === "POST") {
     const founder = await identify(request, env);
     const allowed = (founder.ok && founder.identity === "founder:passkey") || (await authorizeIngest(request)).ok;
@@ -677,6 +683,43 @@ export class ToolGatewayDO {
       return reply({ gaps: [...all.values()].sort((a, b) => b.requests - a.requests) });
     }
 
+    if (url.pathname === "/enroll/create") {
+      const all = await s.list({ prefix: "e:" });
+      const pending = [...all.values()].filter((e) => e.status === "PENDING" && e.expires_at > body.at).length;
+      if (pending >= ENROLL_MAX_PENDING) return reply({ error: `ENROLL_FULL: ${pending} requests already wait for the founder` }, 429);
+      const rec = { ...body.request, status: "PENDING", created_at: body.at, expires_at: body.at + ENROLL_TTL_MS, decided_by: null, decided_at: null };
+      await s.put(`e:${rec.id}`, rec);
+      await s.put(`d:${body.device_hash}`, rec.id);
+      return reply({ request: rec });
+    }
+
+    if (url.pathname === "/enroll/get") {
+      const id = url.searchParams.get("id") ?? "";
+      const rec = /^[0-9a-f-]{36}$/.test(id) ? await s.get(`e:${id}`) : null;
+      return reply({ request: rec ? withExpiry(rec, Number(url.searchParams.get("at"))) : null });
+    }
+
+    if (url.pathname === "/enroll/decide") {
+      const rec = await s.get(`e:${body.id}`);
+      if (!rec) return reply({ error: "no such request" }, 404);
+      const cur = withExpiry(rec, body.at);
+      if (cur.status !== "PENDING") return reply({ error: `request is ${cur.status}` }, 409);
+      const next = { ...rec, status: body.approve ? "APPROVED" : "DENIED", decided_by: body.by, decided_at: body.at };
+      await s.put(`e:${rec.id}`, next);
+      return reply({ request: next });
+    }
+
+    if (url.pathname === "/enroll/consume") {
+      const id = await s.get(`d:${body.device_hash}`);
+      const rec = id ? await s.get(`e:${id}`) : null;
+      if (!rec) return reply({ status: "UNKNOWN" }, 404);
+      const cur = withExpiry(rec, body.at);
+      if (cur.status !== "APPROVED") return reply({ status: cur.status, request: cur });
+      const done = { ...rec, status: "CONSUMED", consumed_at: body.at };
+      await s.put(`e:${rec.id}`, done);
+      return reply({ status: "APPROVED", request: done });
+    }
+
     if (url.pathname === "/stats") {
       const st = (await s.get("stats")) ?? {};
       const head = (await s.get("head")) ?? { seq: 0, hash: GENESIS_HASH };
@@ -691,4 +734,133 @@ export class ToolGatewayDO {
     for (const [k, v] of Object.entries(delta)) st[k] = (st[k] ?? 0) + v;
     await this.state.storage.put("stats", st);
   }
+}
+
+function withExpiry(rec, at) {
+  return rec.status === "PENDING" && Number.isFinite(at) && at > rec.expires_at ? { ...rec, status: "EXPIRED" } : rec;
+}
+
+const ENROLL_ID = /^\/v1\/mcp\/enroll\/([0-9a-f-]{36})(\/decision)?$/;
+
+function scopeFromBody(body) {
+  const tools = Array.isArray(body?.tools) && body.tools.length ? body.tools.map(String) : ["*"];
+  const unknown = tools.filter((t) => t !== "*" && !TOOL_BY_NAME.has(t));
+  if (unknown.length) return { error: `unknown tools: ${unknown.join(", ")}` };
+  const scope = { sub: String(body?.principal ?? ""), tools, prefix: typeof body?.prefix === "string" ? body.prefix : DEFAULT_PREFIX, tier: body?.tier ?? TIER.READ, ttl_days: Math.min(Math.max(Number(body?.ttl_days) || 30, 1), MAX_GRANT_DAYS) };
+  const bad = grantClaimsError({ ...scope, exp: 1e10 }, 1e10 - 86400);
+  return bad ? { error: bad } : { scope };
+}
+
+function userCode() {
+  const alphabet = "BCDFGHJKLMNPQRSTVWXZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  const c = [...bytes].map((b) => alphabet[b % alphabet.length]).join("");
+  return `${c.slice(0, 4)}-${c.slice(4)}`;
+}
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+
+function enrollPage(rec, signedIn) {
+  const pending = rec.status === "PENDING";
+  const label = rec.agents.length === 1 ? "Approve" : `Approve all ${rec.agents.length}`;
+  const buttons = !pending
+    ? `<p class="state">${esc(rec.status)}${rec.decided_by ? ` by ${esc(rec.decided_by)}` : ""}</p>`
+    : signedIn
+      ? `<button id="yes">${label}</button><button id="no" class="no">Deny</button><p id="out"></p>`
+      : `<p><a href="/login">Sign in with Face ID</a>, then reopen this link.</p>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tool access request</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#0b0d10;color:#e8eaed}main{max-width:460px;margin:auto}h1{font-size:20px;margin:0 0 16px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 20px}dt{color:#9aa0a6}dd{margin:0;word-break:break-word}.code{font:600 22px ui-monospace,monospace;letter-spacing:2px}
+button{width:100%;padding:16px;border:0;border-radius:12px;font:600 18px system-ui;margin:6px 0;background:#2e7d32;color:#fff}button.no{background:#3c4043}.state{font-weight:600}</style></head>
+<body><main><h1>${rec.agents.length === 1 ? "An agent asks" : `${rec.agents.length} agents ask`} for tool access</h1>
+${rec.agents.map((a) => `<dl><dt>Agent</dt><dd><b>${esc(a.sub)}</b></dd><dt>Tools</dt><dd>${esc(a.tools.join(", "))}</dd><dt>Power</dt><dd>${a.tier === 1 ? "read and idempotent changes" : "read only"}</dd><dt>Repos</dt><dd>${esc(a.prefix || "all")}*</dd><dt>Lasts</dt><dd>${esc(a.ttl_days)} days</dd></dl>`).join("")}
+<dl><dt>Code</dt><dd class="code">${esc(rec.user_code)}</dd></dl>${buttons}</main>
+${pending && signedIn ? `<script>const go=async(a)=>{document.querySelectorAll("button").forEach(b=>b.disabled=true);const r=await fetch(location.pathname+"/decision",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({approve:a})});const j=await r.json();document.getElementById("out").textContent=r.ok?(a?"Approved. The agents collect their grants now.":"Denied."):("Not done: "+(j.error||r.status));};document.getElementById("yes").onclick=()=>go(true);document.getElementById("no").onclick=()=>go(false);</script>` : ""}
+</body></html>`;
+}
+
+/**
+ * Enrollment (device-flow): an agent asks, the founder taps Approve on his phone, the agent
+ * collects its grant once. No grant is ever pasted or relayed by a person.
+ *   POST /v1/mcp/enroll            {principal, tools, tier, prefix, ttl_days} -> {approve_url, user_code, device_code}
+ *   GET  /v1/mcp/enroll/<id>       the founder's approval page (Face ID session to act)
+ *   POST /v1/mcp/enroll/<id>/decision {approve}   founder session, same origin only
+ *   POST /v1/mcp/enroll/poll       {device_code} -> PENDING | the grant, exactly once | DENIED | EXPIRED
+ */
+async function handleEnroll(request, env, identify, pathname, nowMs) {
+  const journal = journalClient(env);
+  if (pathname === "/v1/mcp/enroll" && request.method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ ok: false, error: "body must be JSON" }, 400);
+    }
+    const asked = Array.isArray(body?.agents) ? body.agents : [body];
+    if (asked.length === 0 || asked.length > ENROLL_MAX_AGENTS) return json({ ok: false, error: `one request enrolls 1 to ${ENROLL_MAX_AGENTS} agents` }, 422);
+    const agents = [];
+    for (const a of asked) {
+      const { scope, error } = scopeFromBody(a);
+      if (error) return json({ ok: false, error: `${String(a?.principal ?? "?")}: ${error}` }, 422);
+      if (agents.some((x) => x.sub === scope.sub)) return json({ ok: false, error: `${scope.sub} appears twice` }, 422);
+      agents.push(scope);
+    }
+    const id = crypto.randomUUID();
+    const deviceCode = b64u(crypto.getRandomValues(new Uint8Array(32)));
+    const rec = { id, agents, user_code: userCode(), note: String(body?.note ?? "").slice(0, 200) };
+    const r = await journal("POST", "/enroll/create", { request: rec, device_hash: await sha256Hex(deviceCode), at: nowMs });
+    if (!r.request) return json({ ok: false, error: r.error ?? "could not record the request" }, 429);
+    return json({ ok: true, request_id: id, user_code: rec.user_code, approve_url: `${ORIGIN}/v1/mcp/enroll/${id}`, device_code: deviceCode, poll_url: `${ORIGIN}/v1/mcp/enroll/poll`, expires_in: ENROLL_TTL_MS / 1000, interval: 5 }, 201);
+  }
+
+  if (pathname === "/v1/mcp/enroll/poll" && request.method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ ok: false, error: "body must be JSON" }, 400);
+    }
+    const code = String(body?.device_code ?? "");
+    if (code.length < 20) return json({ ok: false, status: "UNKNOWN" }, 404);
+    const r = await journal("POST", "/enroll/consume", { device_hash: await sha256Hex(code), at: nowMs });
+    if (r.status === "APPROVED") {
+      const grants = {};
+      for (const q of r.request.agents) {
+        const m = await mintGrant(env, { sub: q.sub, tools: q.tools, prefix: q.prefix, tier: q.tier, ttlDays: q.ttl_days }, nowMs);
+        if (!m.ok) return json({ ok: false, status: "MINT_FAILED", error: m.error }, m.status);
+        grants[q.sub] = { grant: m.grant, claims: m.claims };
+      }
+      return json({ ok: true, status: "APPROVED", grants, endpoint: `${ORIGIN}/v1/mcp` });
+    }
+    if (r.status === "PENDING") return json({ ok: true, status: "PENDING", user_code: r.request.user_code }, 202);
+    return json({ ok: false, status: r.status ?? "UNKNOWN" }, r.status === "UNKNOWN" ? 404 : 410);
+  }
+
+  const m = pathname.match(ENROLL_ID);
+  if (!m) return json({ ok: false, error: "not found" }, 404);
+  const id = m[1];
+  const who = await identify(request, env);
+  const founder = who.ok && who.identity === "founder:passkey";
+
+  if (!m[2] && request.method === "GET") {
+    const r = await journal("GET", `/enroll/get?id=${id}&at=${nowMs}`);
+    if (!r.request) return json({ ok: false, error: "no such request" }, 404);
+    return new Response(enrollPage(r.request, founder), {
+      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'" },
+    });
+  }
+
+  if (m[2] && request.method === "POST") {
+    if (!founder) return json({ ok: false, error: "only the founder's Face ID session can decide" }, 401);
+    if (request.headers.get("origin") !== ORIGIN) return json({ ok: false, error: "decisions are taken on the approval page only" }, 403);
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ ok: false, error: "body must be JSON" }, 400);
+    }
+    const r = await journal("POST", "/enroll/decide", { id, approve: body?.approve === true, by: "founder:passkey", at: nowMs });
+    return r.request ? json({ ok: true, status: r.request.status }) : json({ ok: false, error: r.error }, 409);
+  }
+  return json({ ok: false, error: "method not allowed" }, 405);
 }

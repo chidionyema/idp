@@ -284,3 +284,60 @@ test("AC-G9 health is public and honest; wrangler binds TOOL_GATEWAY with a v5 m
   assert.match(toml, /name = "TOOL_GATEWAY"\s*\nclass_name = "ToolGatewayDO"/);
   assert.match(toml, /tag = "v5"\s*\nnew_sqlite_classes = \["ToolGatewayDO"\]/);
 });
+
+test("AC-G10 enrollment: an agent asks, only the founder's session approves, the grant is collected once", async () => {
+  const rig = await makeRig();
+  const ask = await rig.http("/v1/mcp/enroll", { body: { principal: "pi-coder-1", tools: ["github.repo.read", "github.issue.comment"], tier: 1 } });
+  assert.equal(ask.status, 201);
+  const req = await ask.json();
+  assert.match(req.user_code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.equal(req.approve_url, `https://live.meridianlabs.cloud/v1/mcp/enroll/${req.request_id}`);
+  const poll = () => rig.http("/v1/mcp/enroll/poll", { body: { device_code: req.device_code } });
+  assert.equal((await poll()).status, 202, "pending until the founder decides");
+
+  const page = await rig.http(`/v1/mcp/enroll/${req.request_id}`, { method: "GET" });
+  const html = await page.text();
+  assert.match(html, /pi-coder-1/);
+  assert.match(html, /Sign in with Face ID/, "without his session the page offers sign-in, not buttons");
+  const signed = await (await rig.http(`/v1/mcp/enroll/${req.request_id}`, { method: "GET", cookie: await founderCookie() })).text();
+  assert.match(signed, /Approve/);
+
+  const decide = (auth, origin = "https://live.meridianlabs.cloud") => rig.http(`/v1/mcp/enroll/${req.request_id}/decision`, { body: { approve: true }, headers: { origin }, ...auth });
+  assert.equal((await decide({ bearer: rig.oidc })).status, 401, "a workflow cannot approve an agent's access");
+  assert.equal((await decide({ cookie: await founderCookie() }, "https://evil.example")).status, 403, "a cross-site form cannot approve");
+  assert.equal((await decide({ cookie: await founderCookie() })).status, 200);
+
+  const got = await poll();
+  assert.equal(got.status, 200);
+  const { grants } = await got.json();
+  const { grant, claims } = grants["pi-coder-1"];
+  assert.equal(claims.sub, "pi-coder-1");
+  assert.equal(claims.tier, 1);
+  assert.equal((await poll()).status, 410, "the grant is handed over exactly once");
+  const tools = (await rig.rpc("tools/list", {}, { bearer: grant })).body.result.tools.map((t) => t.name);
+  assert.deepEqual(tools.sort(), ["github.issue.comment", "github.repo.read"]);
+
+  const bad = await rig.http("/v1/mcp/enroll", { body: { principal: "x", tools: ["*"], tier: 2 } });
+  assert.equal(bad.status, 422, "tier 2 cannot even be requested");
+  const denied = await (await rig.http("/v1/mcp/enroll", { body: { principal: "ghost-agent", tools: ["github.repo.read"] } })).json();
+  await rig.http(`/v1/mcp/enroll/${denied.request_id}/decision`, { body: { approve: false }, headers: { origin: "https://live.meridianlabs.cloud" }, cookie: await founderCookie() });
+  assert.equal((await rig.http("/v1/mcp/enroll/poll", { body: { device_code: denied.device_code } })).status, 410);
+});
+
+test("AC-G11 one tap enrolls the whole fleet: one request, one page, one Approve, every agent's grant", async () => {
+  const rig = await makeRig();
+  const fleet = ["pi-coder-1", "cline-metrics", "agy-builder", "opencode-ops"].map((p) => ({ principal: p, tools: ["*"], tier: 1 }));
+  const req = await (await rig.http("/v1/mcp/enroll", { body: { agents: fleet, note: "fleet enrollment" } })).json();
+  const html = await (await rig.http(`/v1/mcp/enroll/${req.request_id}`, { method: "GET", cookie: await founderCookie() })).text();
+  assert.match(html, /4 agents ask/);
+  assert.match(html, /Approve all 4/);
+  assert.equal((await rig.http(`/v1/mcp/enroll/${req.request_id}/decision`, { body: { approve: true }, headers: { origin: "https://live.meridianlabs.cloud" }, cookie: await founderCookie() })).status, 200);
+  const { grants } = await (await rig.http("/v1/mcp/enroll/poll", { body: { device_code: req.device_code } })).json();
+  assert.deepEqual(Object.keys(grants).sort(), fleet.map((a) => a.principal).sort());
+  for (const [p, g] of Object.entries(grants)) {
+    const init = (await rig.rpc("initialize", {}, { bearer: g.grant })).body.result;
+    assert.match(init.instructions, new RegExp(`grant:${p}`));
+  }
+  const dup = await rig.http("/v1/mcp/enroll", { body: { agents: [fleet[0], fleet[0]] } });
+  assert.equal(dup.status, 422);
+});
