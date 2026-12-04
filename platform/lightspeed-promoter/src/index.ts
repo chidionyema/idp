@@ -15,6 +15,7 @@ import { Engine, type State, type Store } from "./engine.ts";
 import { handleEdgeDoor } from "./edge-doors.ts";
 import { githubAppClient, githubClient } from "./github.ts";
 import { handleSovereign, LightspeedBranchDO, type SovereignEnv } from "./sovereign.ts";
+import { settle } from "./settle.ts";
 
 export { LightspeedBranchDO };
 import {
@@ -79,6 +80,31 @@ export default {
         commit_sha: env.COMMIT_SHA,
         github_auth: githubAuthMode(env),
       });
+    }
+    // #9284: is this delivery settled? Read-only; the verdict comes from production-proof marks that a
+    // job other than LightSpeed wrote, so LightSpeed never certifies its own work.
+    const delivery = /^\/delivery\/([0-9a-f]{40})$/.exec(url.pathname);
+    if (req.method === "GET" && delivery) {
+      if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY) {
+        return json(503, { sha: delivery[1], verdict: "BLIND", settled: false, why: "no GitHub App identity to read commit statuses" });
+      }
+      try {
+        // The client's own door (Gh.request and the permissions scope, #9277/#9286): one GitHub
+        // client in LightSpeed, a token scoped to statuses:read, promotion's token untouched.
+        const gh = githubAppClient({
+          repo: env.REPO,
+          appId: env.GITHUB_APP_ID,
+          privateKeyPem: env.GITHUB_APP_PRIVATE_KEY,
+          permissions: { statuses: "read" },
+        } as Parameters<typeof githubAppClient>[0]) as { request?: (path: string) => Promise<Response> };
+        if (!gh.request) throw new Error("this LightSpeed build has no Gh.request door yet (#9286)");
+        const r = await gh.request(`/commits/${delivery[1]}/status?per_page=100`);
+        if (!r.ok) throw new Error(`commit status: HTTP ${r.status}`);
+        const j = (await r.json()) as { statuses?: { context: string; state: string; description?: string }[] };
+        return json(200, settle(delivery[1], j.statuses ?? []));
+      } catch (e) {
+        return json(502, { sha: delivery[1], verdict: "BLIND", settled: false, why: String((e as Error).message ?? e) });
+      }
     }
     if (req.method === "GET" && url.pathname === "/wake/metrics") {
       if (!bearerOk(req, env.PROMOTE_TOKEN)) return json(401, { error: "unauthorized" });
