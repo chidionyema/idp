@@ -48,10 +48,10 @@ jobs:
           set -euo pipefail
           [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
           derive() { printf '%s' "lightspeed-promoter:$1:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1; }
-          for n in verifier webhook admit promote; do
+          for n in verifier webhook admit promote ingress bus; do
             v=$(derive "$n"); echo "::add-mask::$v"; echo "$n=$v" >> "$GITHUB_OUTPUT"
           done
-          echo "ok      secrets  derived verifier, webhook, admit and promote secrets (values not printed)"
+          echo "ok      secrets  derived verifier, webhook, admit, promote, ingress and bus secrets (values not printed)"
       - name: Mint the ephemeral Workers token (R52 - one root, code mints the rest)
         id: mint
         env:
@@ -98,6 +98,11 @@ jobs:
           WEBHOOK_T: ${{ steps.tokens.outputs.webhook }}
           ADMIT_T: ${{ steps.tokens.outputs.admit }}
           PROMOTE_T: ${{ steps.tokens.outputs.promote }}
+          INGRESS_T: ${{ steps.tokens.outputs.ingress }}
+          BUS_T: ${{ steps.tokens.outputs.bus }}
+          SEED_CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          TG_BOT: ${{ secrets.NOTIFY_TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.NOTIFY_TELEGRAM_CHAT_ID }}
         run: |
           set -euo pipefail
           npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
@@ -107,6 +112,16 @@ jobs:
           printf '%s' "$WEBHOOK_T" | ./node_modules/.bin/wrangler secret put WEBHOOK_SECRET
           printf '%s' "$ADMIT_T" | ./node_modules/.bin/wrangler secret put ADMIT_TOKEN
           printf '%s' "$PROMOTE_T" | ./node_modules/.bin/wrangler secret put PROMOTE_TOKEN
+          # The /v1 doors (I-9230): bearer tokens derived from the same root, the ES256 receipt key
+          # derived and self-verified by scripts/derive-receipt-jwk.mjs, and the founder's Telegram
+          # (without it every mutating door answers 503 by design).
+          [ -n "$TG_BOT" ] && [ -n "$TG_CHAT" ] || { echo "BLIND   telegram  NOTIFY_TELEGRAM_BOT_TOKEN/CHAT_ID not set"; exit 2; }
+          printf '%s' "$INGRESS_T" | ./node_modules/.bin/wrangler secret put LIGHTSPEED_SUBMIT_INGRESS_TOKEN
+          printf '%s' "$BUS_T" | ./node_modules/.bin/wrangler secret put LIGHTSPEED_GENESIS_BUS_TOKEN
+          node scripts/derive-receipt-jwk.mjs | ./node_modules/.bin/wrangler secret put LIGHTSPEED_RECEIPT_ES256_PRIV_JWK
+          printf '%s' "$TG_BOT" | ./node_modules/.bin/wrangler secret put TELEGRAM_BOT_TOKEN
+          printf '%s' "$TG_CHAT" | ./node_modules/.bin/wrangler secret put TELEGRAM_FOUNDER_CHAT_ID
+          echo "ok      receipts  public key $(node scripts/derive-receipt-jwk.mjs --public)"
       - name: Proof - read the deployed worker back
         working-directory: platform/lightspeed-promoter
         env:
