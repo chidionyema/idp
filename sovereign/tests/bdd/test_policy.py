@@ -44,7 +44,7 @@ def test_a_stale_value_in_agents_md_is_refused(
     assert stale != real, "the fixture did not find the line it meant to change"
     copy = tmp_path / "AGENTS.md"
     copy.write_text(stale)
-    monkeypatch.setenv(policy.AGENTS_MD_ENV, str(copy))
+    monkeypatch.setattr(policy, "agents_md_path", lambda: copy)
     hits = policy.drift(_defaults())
     assert len(hits) == 1 and hits[0].startswith("consensus.timeout_s:"), hits
 
@@ -70,12 +70,12 @@ def test_config_keys_come_from_the_policy_block(
     assert edited != real
     copy = tmp_path / "AGENTS.md"
     copy.write_text(edited)
-    monkeypatch.setenv(policy.AGENTS_MD_ENV, str(copy))
+    monkeypatch.setattr(policy, "agents_md_path", lambda: copy)
     try:
         reloaded = importlib.reload(config)
         assert reloaded.KEYS["budget.usd_per_day.vision"].default == 0.75
     finally:
-        monkeypatch.delenv(policy.AGENTS_MD_ENV)
+        monkeypatch.undo()
         importlib.reload(config)
     assert config.KEYS["budget.usd_per_day.vision"].default == 0.5
 
@@ -122,3 +122,14 @@ def test_every_routing_alias_exists_in_the_litellm_config() -> None:
             assert name in declared, (
                 f"routing.{purpose} names {name!r}; the config and the console declare {sorted(declared)}"
             )
+
+
+def test_the_environment_cannot_redirect_the_governing_policy(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Founder audit 2026-12-04: SB_POLICY_AGENTS_MD used to replace docs/agents/living-policy.md
+    with any file the caller named. The governing document is fixed by the checkout."""
+    rogue = tmp_path / "rogue.md"
+    rogue.write_text("```toml\n[consensus]\ntimeout_s = 1\n```\n")
+    monkeypatch.setenv(policy.REMOVED_AGENTS_MD_ENV, str(rogue))
+    assert policy.agents_md_path() == policy.checkout_root() / policy.POLICY_DOC

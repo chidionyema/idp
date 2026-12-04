@@ -508,8 +508,9 @@ def main(argv: list[str]) -> int:
                     }
                 )
             )
-            if a.enforce:
-                rc = 2
+            # Fail closed (founder audit 2026-12-04): without the issuer key nothing can be verified,
+            # so this is BLIND (exit 2) in every mode, never a report that exits 0.
+            rc = 2
             continue
         verdict = verify_commit(sha, issuer, historical=a.historical)
         print(json.dumps(verdict))
