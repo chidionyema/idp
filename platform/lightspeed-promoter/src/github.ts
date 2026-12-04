@@ -7,7 +7,16 @@
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
+export interface PullObservation {
+  head: string;
+  baseRef: string;
+  state: "open" | "closed";
+  merged: boolean;
+  mergeSha: string | null;
+}
+
 export interface Gh {
+  getPull?(pr: number): Promise<PullObservation>;
   getRef(branch: string): Promise<string>;
   getCommit(sha: string): Promise<{ tree: string; parents: string[] }>;
   advance(branch: string, sha: string): Promise<{ ok: true } | { ok: false; status: number; body: string }>;
@@ -129,11 +138,27 @@ function clientWithTokenProvider(opts: {
       if (!j.tree?.sha) throw new Error(`getCommit ${sha}: no tree`);
       return { tree: j.tree.sha, parents: (j.parents ?? []).map((p) => p.sha) };
     },
+    async getPull(pr) {
+      const r = await f(`${base}/pulls/${pr}`, { headers: await authHeaders() });
+      if (!r.ok) throw new Error(`getPull ${pr}: HTTP ${r.status}`);
+      const j = (await r.json()) as {
+        number?: number; state?: string; merged?: boolean; merge_commit_sha?: string | null;
+        head?: { sha?: string }; base?: { ref?: string; repo?: { full_name?: string } };
+      };
+      if (j.number !== pr || (j.state !== "open" && j.state !== "closed") ||
+          typeof j.merged !== "boolean" || !j.head?.sha || !/^[0-9a-f]{40}$/.test(j.head.sha) ||
+          !j.base?.ref || j.base.repo?.full_name?.toLowerCase() !== opts.repo.toLowerCase()) {
+        throw new Error("BLIND: incomplete or mismatched PR identity");
+      }
+      const mergeSha = j.merge_commit_sha ?? null;
+      if (mergeSha !== null && !/^[0-9a-f]{40}$/.test(mergeSha)) throw new Error("BLIND: invalid PR merge SHA");
+      return { head: j.head.sha, baseRef: j.base.ref, state: j.state, merged: j.merged, mergeSha };
+    },
     async contains(baseSha, headSha) {
       const r = await f(`${base}/compare/${baseSha}...${headSha}`, { headers: await authHeaders() });
       if (!r.ok) throw new Error(`compare ${baseSha.slice(0, 12)}...${headSha.slice(0, 12)}: HTTP ${r.status}`);
       const j = (await r.json()) as { status?: string; behind_by?: number };
-      return (j.status === "ahead" || j.status === "identical") && (j.behind_by ?? 0) === 0;
+      return (j.status === "ahead" || j.status === "identical") && j.behind_by === 0;
     },
     async mergePull(pr, head) {
       const r = await f(`${base}/pulls/${pr}/merge`, {

@@ -42,6 +42,7 @@ export class Engine {
   private readonly cfg: EngineConfig;
   private readonly store: Store;
   private readonly gh: Gh | null;
+  private writing = false;
 
   constructor(cfg: EngineConfig, store: Store, gh: Gh | null) {
     this.cfg = cfg;
@@ -91,9 +92,7 @@ export class Engine {
     if (row.state === "PROMOTED") {
       return { ok: true, state: "PROMOTED", detail: row.detail, guarded: false };
     }
-    if (row.state === "PROMOTION_UNKNOWN") {
-      return { ok: false, code: "FC_PROMOTION_RECONCILIATION_REQUIRED", route: "Independently reconcile the previous write; do not retry it", status: 409 };
-    }
+    if (row.state === "PROMOTION_UNKNOWN") return this.reconcilePromotion(candidateId);
     const c = row.candidate;
 
     let liveMain: string | null;
@@ -177,12 +176,16 @@ export class Engine {
     if (!Number.isInteger(c.pr) || (c.pr as number) <= 0 || c.candidate_id !== `pr-${c.pr}-${c.commit_sha}`) {
       return refuse("FC_PR_NOT_BOUND", "candidate_id must be pr-<pr>-<commit_sha>, so the certificate binds both");
     }
-    if (!this.gh || !this.gh.contains || !this.gh.mergePull) {
+    if (!this.gh || !this.gh.contains || !this.gh.mergePull || !this.gh.getPull) {
       return { ok: false, code: "FC_BLIND_GITHUB", route: "The promoter has no GitHub client that can merge", status: 503 };
     }
     let commit: { tree: string; parents: string[] };
     let current: boolean;
     try {
+      const pr = await this.gh.getPull(c.pr as number);
+      if (pr.head !== c.commit_sha || pr.baseRef !== this.cfg.targetBranch || pr.state !== "open" || pr.merged) {
+        return refuse("FC_PR_IDENTITY_CHANGED", "Read the exact open PR against the certified target");
+      }
       commit = await this.gh.getCommit(c.commit_sha);
       current = await this.gh.contains(liveMain, c.commit_sha);
     } catch (e) {
@@ -224,9 +227,10 @@ export class Engine {
     // Persist uncertainty BEFORE the remote mutation. A lost response or process crash
     // must never be treated as permission to repeat a potentially completed write.
     this.store.setState(candidateId, "PROMOTION_UNKNOWN", "write attempted; independent readback required");
-    if (guarded && seal) this.store.burnNonce(seal.nonce, candidateId);
     const unknown = (route: string): Result => ({ ok: false, code: "FC_PROMOTION_RECONCILIATION_REQUIRED", route, status: 503 });
+    this.writing = true;
     try {
+      if (guarded && seal) this.store.burnNonce(seal.nonce, candidateId);
       const res = await this.gh.mergePull(c.pr as number, c.commit_sha);
       if (!res.ok) {
         if (![401, 403, 404, 405, 409, 422].includes(res.status)) {
@@ -249,6 +253,51 @@ export class Engine {
       return { ok: true, state: "PROMOTED", detail: res.sha, guarded };
     } catch {
       return unknown("Remote write or readback uncertain; reconcile before any retry");
+    } finally {
+      this.writing = false;
+    }
+  }
+
+  /** Read-only positive reconciliation. Absence of a merge receipt is not proof that
+   *  a previous request did not take effect: never release or repeat on that basis. */
+  async reconcilePromotion(candidateId: string): Promise<Result> {
+    const unknown = (route: string): Result => ({ ok: false, code: "FC_PROMOTION_RECONCILIATION_REQUIRED", route, status: 409 });
+    const row = this.store.getCandidate(candidateId);
+    if (this.writing || !row || row.state !== "PROMOTION_UNKNOWN" ||
+        !this.store.getKv || !this.store.setKv ||
+        this.store.getKv("promotion_writer") !== candidateId ||
+        !this.gh?.getPull || !this.gh.contains) {
+      return unknown("No exclusive recoverable write reservation");
+    }
+    const c = row.candidate;
+    if (!Number.isInteger(c.pr) || (c.pr as number) <= 0 || c.candidate_id !== `pr-${c.pr}-${c.commit_sha}`) {
+      return unknown("Unbound candidate identity");
+    }
+    try {
+      const pr = await this.gh.getPull(c.pr as number);
+      if (!pr.merged || pr.state !== "closed" || !pr.mergeSha || !SHA.test(pr.mergeSha) ||
+          pr.head !== c.commit_sha || pr.baseRef !== this.cfg.targetBranch) {
+        return unknown("No conclusive matching merged PR receipt");
+      }
+      const landed = await this.gh.getCommit(pr.mergeSha);
+      if (landed.tree !== c.tree_sha || landed.parents.length !== 1 ||
+          landed.parents[0] !== c.base_main_sha) return unknown("Remote effect differs from certified tree or base");
+      const current = await this.gh.getRef(this.cfg.targetBranch);
+      if (current !== pr.mergeSha && !await this.gh.contains(pr.mergeSha, current)) {
+        return unknown("Merge is not reachable from the authoritative branch");
+      }
+      // Recheck ownership after awaits: a concurrent reconciliation may already have
+      // settled this reservation. Never clear another candidate's reservation.
+      if (this.store.getKv("promotion_writer") !== candidateId ||
+          this.store.getCandidate(candidateId)?.state !== "PROMOTION_UNKNOWN") {
+        return unknown("Reservation changed during reconciliation; read current state");
+      }
+      this.store.setMain(current);
+      this.store.setState(candidateId, "PROMOTED", pr.mergeSha);
+      this.store.setKv("promotion_writer", "");
+      return { ok: true, state: "PROMOTED", detail: pr.mergeSha, guarded: false };
+    } catch {
+      return unknown("Remote reconciliation unavailable");
     }
   }
 
