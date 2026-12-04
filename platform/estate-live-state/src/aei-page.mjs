@@ -316,6 +316,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="lens-btn" data-lens="delivery"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-hermes"/></svg>Delivery</button>
       <button class="lens-btn" data-lens="commerce"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-optimus"/></svg>Commerce</button>
       <button class="lens-btn" data-lens="systems"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-genesis"/></svg>Systems</button>
+      <button class="lens-btn" data-lens="heartbeats"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-tempo"/></svg>Heartbeats</button>
       <button class="lens-btn" data-lens="subjects"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-io"/></svg>Subjects</button>
     </nav>
 
@@ -491,6 +492,29 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
     <section class="sheet-pane" id="view-systems">
       <div class="banner" id="systemsBanner">Sovereign 9-Subsystem Cloud Fold (Chronos, Beast, Otto, DOF, FLOW, Penny, Legion/Battalion, Intercloud, Optimus) &#x2014; unbridged producers stay honestly BLIND.</div>
       <div class="s-grid" id="systemsGrid"></div>
+    </section>
+
+    <section class="sheet-pane" id="view-heartbeats">
+      <div class="banner" id="hbBanner">Universal Estate Heartbeats &#x00b7; Tempo Liveness &amp; Authority (U0/U1/U2) &#x00b7; Kimi SET-01 Receipt Illumination &#x00b7; AEI-2300 7-Axis Atomic Depth</div>
+      <div class="controls-row">
+        <span class="pill good mono" id="hbIllumPill">0 ILLUMINATED</span>
+        <span class="pill need mono" id="hbProvPill">0 PROVISIONAL</span>
+        <span class="pill stale mono" id="hbStalePill">0 STALE</span>
+        <span class="pill red mono" id="hbAnomPill">0 ANOMALY</span>
+        <span class="pill blind mono" id="hbBlindPill">0 BLIND</span>
+        <span class="pill good mono" id="hbChainPill">chain: checking</span>
+        <button class="dock-btn" id="hbRefreshBtn" type="button">Refresh Beats</button>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Pulse</th><th>Entity</th><th>Tempo Liveness</th><th>Lightbulb (SET-01)</th><th>Auth</th><th>Age / TTL</th><th>Atoms</th><th>Source</th></tr></thead>
+          <tbody id="hbBody"></tbody>
+        </table>
+      </div>
+      <div class="s-card" id="hbAtomCard">
+        <div class="s-k">Atomic Inspector (7 AEI-2300 Axes + Tempo SHA-256 Hash Chain) <span class="pill blind mono" id="hbAtomPill">select an entity</span></div>
+        <pre class="raw" id="hbAtomPre">Click any estate entity above to inspect its full molecular heartbeat chain, Tempo hash parity, Kimi SET-01 receipt, causality, authority fold, and cost.</pre>
+      </div>
     </section>
 
     <section class="sheet-pane" id="view-subjects">
@@ -924,6 +948,7 @@ function setLens(lens) {
   else if (lens === 'delivery') { openPane('view-delivery', 'Universal Fleet Delivery Artery (6-Stage Lifecycle & 7-Test Certification)', seqSub); loadDeliverySummary(); }
   else if (lens === 'commerce') openPane('view-commerce', 'Commerce & Concierge (concierge:eval / money / agent)', seqSub);
   else if (lens === 'systems') openPane('view-systems', 'Sovereign Subsystems (9) & Optimus Metrics', seqSub);
+  else if (lens === 'heartbeats') { openPane('view-heartbeats', 'Estate Heartbeats (Tempo + Kimi SET-01 Atomic Depth)', seqSub); loadHeartbeats(); }
   else if (lens === 'subjects') openPane('view-subjects', 'Molecular Event Store (EstateLiveStateDO)', seqSub);
 }
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
@@ -1283,6 +1308,7 @@ function execCmd(raw) {
   if (t.includes('session') || t.includes('legion')) { setLens('sessions'); speak('Opening live agent sessions and Legion readiness.'); return; }
   if (t.includes('delivery') || t.includes('synapse') || t.includes('artery') || t.includes('certif')) { setLens('delivery'); speak('Opening universal fleet delivery artery and 7-test certification.'); return; }
   if (t.includes('commerce') || t.includes('concierge')) { setLens('commerce'); speak('Opening commerce and concierge telemetry.'); return; }
+  if (t.includes('heartbeat') || t.includes('tempo') || t.includes('lightbulb') || t.includes('illum')) { setLens('heartbeats'); speak('Opening universal estate heartbeats and Tempo atomic detail.'); return; }
   if (t.includes('system') || t.includes('optimus') || t.includes('chronos') || t.includes('beast') || t.includes('dof') || t.includes('penny')) { setLens('systems'); speak('Opening sovereign nine-subsystem cloud fold.'); return; }
   if (t.includes('blind')) { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); speak('Showing blind and stale subjects.'); return; }
   if (t.includes('theme')) { $('themeBtn').click(); speak('Theme toggled.'); return; }
@@ -1352,8 +1378,72 @@ async function fetchSnapshot() {
   if (!res.ok) { showAuthGate('Snapshot refused: HTTP ' + res.status); return false; }
   showWorkspace();
   await applySnapshot(await res.json());
+  loadHeartbeats();
   return true;
 }
+
+async function loadHeartbeats() {
+  try {
+    const r = await fetch('/api/heartbeats', { cache: 'no-store', credentials: 'same-origin' });
+    if (!r.ok) return;
+    const hb = await r.json();
+    S.heartbeats = hb;
+    renderHeartbeats(hb);
+  } catch (_) {}
+}
+
+function renderHeartbeats(hb) {
+  if (!hb || !$('hbBody')) return;
+  const il = hb.illumination || {};
+  $('hbIllumPill').textContent = (il.ILLUMINATED || 0) + ' ILLUMINATED';
+  $('hbProvPill').textContent = (il.PROVISIONAL || 0) + ' PROVISIONAL';
+  $('hbStalePill').textContent = (il.STALE || 0) + ' STALE';
+  $('hbAnomPill').textContent = (il.ANOMALY || 0) + ' ANOMALY';
+  $('hbBlindPill').textContent = (il.BLIND || 0) + ' BLIND';
+  $('hbChainPill').textContent = hb.chains_valid ? 'Tempo Chain OK' : 'CHAIN TAMPERED';
+  $('hbChainPill').className = 'pill mono ' + (hb.chains_valid ? 'good' : 'red');
+  const illumClass = { ILLUMINATED: 'good', PROVISIONAL: 'need', STALE: 'stale', ANOMALY: 'red', BLIND: 'blind', PLANNED_SILENCE: 'stale' };
+  $('hbBody').innerHTML = (hb.entities || []).map((e) => {
+    const cls = illumClass[e.illumination] || 'blind';
+    const dot = e.pulsing ? '<span class="pill good">LIVE</span>' : '<span class="pill ' + cls + '">STILL</span>';
+    const ageTxt = e.age_ms === null ? 'NEVER' : (Math.round(e.age_ms / 1000) + 's / ' + Math.round(e.ttl_ms / 1000) + 's');
+    const srcLink = e.source_url && e.source_url.startsWith('http')
+      ? ('<a href="' + esc(e.source_url) + '" target="_blank" rel="noopener noreferrer">src</a>')
+      : esc(e.source_url || 'ABSENT');
+    return '<tr class="hb-row" data-eid="' + esc(e.entity_id) + '">' +
+      '<td>' + dot + '</td>' +
+      '<td class="mono"><strong>' + esc(e.entity_id) + '</strong><br><span class="s-sub">' + esc(e.kind) + '</span></td>' +
+      '<td class="mono">' + esc(e.liveness) + (e.low_time_confidence ? ' [LOW-TIME]' : '') + '</td>' +
+      '<td><span class="pill ' + cls + '">' + esc(e.illumination) + '</span></td>' +
+      '<td class="mono">' + esc(e.authority_effective) + '/' + esc(e.authority_granted) + '</td>' +
+      '<td class="mono">' + esc(ageTxt) + '</td>' +
+      '<td class="mono">' + esc(e.atom_count) + (e.chain_valid ? '' : ' !') + '</td>' +
+      '<td>' + srcLink + '</td></tr>';
+  }).join('');
+  document.querySelectorAll('.hb-row').forEach((tr) => {
+    tr.style.cursor = 'pointer';
+    tr.addEventListener('click', (ev) => {
+      if (ev.target && ev.target.tagName === 'A') return;
+      inspectHeartbeatEntity(tr.dataset.eid);
+    });
+  });
+}
+
+async function inspectHeartbeatEntity(entityId) {
+  if (!entityId) return;
+  $('hbAtomPill').textContent = 'loading ' + entityId;
+  try {
+    const r = await fetch('/api/heartbeats/' + encodeURIComponent(entityId) + '/atoms', { cache: 'no-store', credentials: 'same-origin' });
+    if (!r.ok) { $('hbAtomPre').textContent = 'HTTP ' + r.status; return; }
+    const data = await r.json();
+    $('hbAtomPill').textContent = entityId + ' | atoms=' + data.atom_count + ' | chain=' + (data.chain_valid ? 'OK' : 'BROKEN');
+    $('hbAtomPill').className = 'pill mono ' + (data.chain_valid ? 'good' : 'red');
+    $('hbAtomPre').textContent = JSON.stringify(data, null, 2);
+  } catch (err) {
+    $('hbAtomPre').textContent = String(err);
+  }
+}
+if ($('hbRefreshBtn')) $('hbRefreshBtn').addEventListener('click', loadHeartbeats);
 let ws = null, wsRetry = null;
 function connectWS() {
   if (wsRetry) { clearTimeout(wsRetry); wsRetry = null; }
