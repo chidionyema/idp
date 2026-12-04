@@ -483,6 +483,18 @@
       "owner": "governance"
     },
     {
+      "class": "aistudio-app-source-never-ingested",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "19 AI Studio app repos (ais-*) were last written on 2026-11-19 and none had a custody mirror or a place on the founder surface; the Drive outbox workflow ran every five minutes and finished success while its unconfigured job did nothing (idp#9260)"
+      ],
+      "gap": "AI Studio writes each app to a private GitHub repo, but nothing in the estate observed those repos or took custody of their heads, and a workflow that succeeds by doing nothing read as healthy",
+      "compensating_action": "the aistudio-apps-sync workflow mirrors every app head into private custody and posts sync:aistudio-app-custody; the grade is OK only when every visible app is mirrored at its head, and NO_APPS_VISIBLE, PENDING_INGEST and UNCONFIGURED are anomalies on /syncs",
+      "falsifier": "node platform/estate-live-state/scripts/aistudio-custody-check.mjs prints optimus.estate.aistudio_custody_fails_open=0, and platform/estate-live-state/test/aistudio-apps.test.mjs fails if any broken state grades OK",
+      "owner": "delivery",
+      "status": "fixed"
+    },
+    {
       "class": "lane-push-blind-on-a-dropped-connection",
       "first_seen": "2026-11-30",
       "instances": [
