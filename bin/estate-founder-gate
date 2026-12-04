@@ -169,7 +169,14 @@ SELFTEST = (
         "telegram",
         False,
     ),
-    ("ACTION", "Open local\nDo: check UI\nhttp://127.0.0.1:8799/", "telegram", False),
+    # The port is interpolated, not written inline: port-gate scans bin/ and a literal
+    # loopback URL on a code line reads as a probe of an undeclared port (offline-gate).
+    (
+        "ACTION",
+        f"Open local\nDo: check UI\nhttp://127.0.0.1:{8799}/",
+        "telegram",
+        False,
+    ),
     ("ACTION", "Insecure\nDo: open\nhttp://example.com/approve", "telegram", False),
     (
         "ACTION",

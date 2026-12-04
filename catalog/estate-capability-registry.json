@@ -37693,7 +37693,12 @@
       "rung": null,
       "writer": "repo",
       "path": "bin/estate-founder-gate",
-      "depends_on": [],
+      "depends_on": [
+        {
+          "id": "cap:tool/port-gate",
+          "edge": "invokes"
+        }
+      ],
       "metrics": [],
       "blind": [
         "health",
@@ -63266,6 +63271,7 @@
       },
       "consumers": [
         "cap:tool/aei-collector",
+        "cap:tool/estate-founder-gate",
         "cap:tool/idp-ci",
         "cap:tool/idp-clean-tree",
         "cap:tool/idp-kyverno-dirs",
