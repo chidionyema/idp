@@ -23,6 +23,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -88,6 +89,12 @@ def test_a_paced_wait_is_accepted_and_still_recorded(ledger):
     door were invisible. A reward signal cannot rank a delay nobody recorded.
     """
     door = _door()
+    # Admission is what this test grades, not the daemon behind it: a runner with no executor
+    # daemon (CI) would answer `no_daemon` and the accepted pace would never be reached. The
+    # registry here is this test's own fresh copy, so replacing its submit touches nothing else.
+    door._REGISTRY.submit = lambda command, **kw: types.SimpleNamespace(
+        job_id="exec-test"
+    )
     answer = door.execute_command(
         "nohup true > /tmp/x.log 2>&1 & sleep 30; tail -n 3 /tmp/x.log"
     )

@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import pathlib
+import re
 import socket
 import sys
 import tempfile
@@ -319,24 +320,31 @@ def test_report_failure_sends_a_real_xadd_over_the_wire_on_a_real_failure():
                 if not chunk:
                     break
                 buf += chunk
-                if b"XADD" in chunk:
-                    conn.sendall(b"$15\r\n1700000000-0\r\n")
+                # A client may pipeline several commands in one packet (redis-py 7 sends HELLO and
+                # its CLIENT setup together): answer each one, in order, or it waits for replies
+                # that never come and never reaches the command this test cares about.
+                hello = (
+                    # A real (if minimal) RESP3 HELLO reply, so the handshake succeeds.
+                    b"%7\r\n"
+                    b"$6\r\nserver\r\n$5\r\nredis\r\n"
+                    b"$7\r\nversion\r\n$5\r\n7.4.0\r\n"
+                    b"$5\r\nproto\r\n:3\r\n"
+                    b"$2\r\nid\r\n:1\r\n"
+                    b"$4\r\nmode\r\n$10\r\nstandalone\r\n"
+                    b"$4\r\nrole\r\n$6\r\nmaster\r\n"
+                    b"$7\r\nmodules\r\n*0\r\n"
+                )
+                done = False
+                for name in re.findall(rb"\*\d+\r\n\$\d+\r\n(\w+)\r\n", chunk):
+                    if name.upper() == b"XADD":
+                        conn.sendall(b"$15\r\n1700000000-0\r\n")
+                        done = True
+                    elif name.upper() == b"HELLO":
+                        conn.sendall(hello)
+                    else:
+                        conn.sendall(b"+OK\r\n")
+                if done:
                     break
-                if b"HELLO" in chunk:
-                    # A real (if minimal) RESP3 HELLO reply, so redis-py's handshake succeeds and
-                    # it goes on to send the command this test actually cares about.
-                    conn.sendall(
-                        b"%7\r\n"
-                        b"$6\r\nserver\r\n$5\r\nredis\r\n"
-                        b"$7\r\nversion\r\n$5\r\n7.4.0\r\n"
-                        b"$5\r\nproto\r\n:3\r\n"
-                        b"$2\r\nid\r\n:1\r\n"
-                        b"$4\r\nmode\r\n$10\r\nstandalone\r\n"
-                        b"$4\r\nrole\r\n$6\r\nmaster\r\n"
-                        b"$7\r\nmodules\r\n*0\r\n"
-                    )
-                else:
-                    conn.sendall(b"+OK\r\n")
             captured["raw"] = buf
         except OSError:
             pass
