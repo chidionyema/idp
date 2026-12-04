@@ -10,7 +10,12 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read # freeze-check: which pull request a push to main came from
 
+# idp#9221: a pull request's newer head cancels its older run; a push is judged per commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   control-primitive-freeze:
     name: deterministic-gate / control-primitive-freeze
@@ -30,24 +35,33 @@ jobs:
               exit 1
             fi
           fi
-          BASE_REF="${{ github.event.pull_request.base.sha || github.event.before }}"
-          # The commit the author wrote: on a pull request HEAD is GitHub's test-merge commit,
-          # whose message ("Merge X into Y") can never carry the seal, so a sealed change was
-          # refused exactly like an unsealed one (idp#9048). guarded-paths.yml grades the PR
-          # head for the same reason. The protected list and the seal rule are unchanged.
-          AUTHORED="${{ github.event.pull_request.head.sha || github.sha }}"
-          if [ -n "$BASE_REF" ] && [ "$BASE_REF" != "0000000000000000000000000000000000000000" ]; then
-            CHANGED=$(git diff --name-only "$BASE_REF"..."$AUTHORED")
-            for protected in "dof-registry" ".github/workflows/" "catalog/genesis-protocols.json" ".github/CODEOWNERS"; do
-              if echo "$CHANGED" | grep -q "^${protected}"; then
-                COMMIT_MSG=$(git log -1 --format=%B "$AUTHORED")
-                if ! echo "$COMMIT_MSG" | grep -q "^X-Founder-Passkey-Seal: "; then
-                  echo "FATAL: Protected control primitive (${protected}) modified without Founder Passkey seal."
-                  exit 1
-                fi
-              fi
-            done
-          fi
+
+      - name: Derive the live-state read token from the one root (R52)
+        id: tokens
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ROOT" ]; then echo "read="; exit 0; fi
+          read_t=$(printf '%s' "estate-live-state:read:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$read_t"
+          echo "read=$read_t" >> "$GITHUB_OUTPUT"
+
+      # idp#9221: a control primitive changes only with the founder's Face ID approval of the exact
+      # pull request head (a grant minted by verifyFounderSeal, looked up by {pr, head}). The old
+      # rule passed any commit whose message carried the line "X-Founder-Passkey-Seal: " -- text an
+      # agent can type. On a push to main the merged PR's approved head is judged.
+      - name: Control primitives change only with the founder's Face ID approval
+        id: freeze
+        env:
+          MERGE_GROUP_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
+        run: node platform/founder-passkey/freeze-check.mjs
 
   rust-and-bdd-verify:
     name: deterministic-gate / rust-and-bdd-verify

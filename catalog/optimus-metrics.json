@@ -530,6 +530,18 @@
       "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
     },
     {
+      "name": "ci.pull_request_workflows_that_queue_superseded_runs",
+      "measure": [
+        "python3",
+        "tests/test_pull_request_workflows_cancel_superseded_runs.py",
+        "--optimus"
+      ],
+      "unit": "workflows",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Pull-request workflows (7 named serial state writers excepted) whose newer head does not cancel the older run. 13 on main 7ee1b4c7d (2026-12-04), 0 after idp#9221. Target 0."
+    },
+    {
       "name": "bootstrap.r2_scoped_measure_reads",
       "measure": [
         "python3",
@@ -586,6 +598,17 @@
       "description": "Conservative count of reachable main agent-sandbox (auto) landings joined by Greenlane-Head to a genuine Run receipt in the exact source commit (Git object or authenticated GitHub API); never a live inference or external effect claim (idp#8283/#8405)"
     },
     {
+      "name": "public_sites_edge.upstream_origin_escapes",
+      "measure": [
+        "node",
+        "platform/public-sites-edge/scripts/origin-escape-probe.mjs"
+      ],
+      "unit": "requests",
+      "better": "lower",
+      "owner": "claude-release-assurance",
+      "description": "Outbound requests from the public-sites edge (meridianlabs.cloud, concierge.mumchimp.com) whose origin is not a configured upstream, over 13 adversarial request paths x 2 public hosts driven through the real handleRequest. 16 against main f41403b0 (and deployed 1f749ac); 0 with idp#9048."
+    },
+    {
       "name": "friction.call_failure_rate_6h",
       "measure": [
         "python3",
@@ -608,7 +631,7 @@
       "unit": "count",
       "better": "higher",
       "owner": "estate",
-      "description": "How many of the 12 AC-X falsifiers of the verified fleet exchange pass (platform/estate-live-state/test/fleet-exchange.test.mjs, idp#7481): durable-before-ack, OIDC signature/issuer/audience/expiry/repository/main-branch, three distinct identities, no body-named identity, a wrong answer never verified, redelivery by the edge clock with one logical result, EXPIRED after 5 attempts, the App dispatcher, the exact audience, the founder Home. 12 means every rule bites; less means one was weakened."
+      "description": "How many of the 13 AC-X falsifiers of the verified fleet exchange pass (platform/estate-live-state/test/fleet-exchange.test.mjs, idp#7481): durable-before-ack, OIDC signature/issuer/audience/expiry/repository/main-branch, three distinct identities, no body-named identity, a wrong answer never verified, redelivery by the edge clock with one logical result, EXPIRED after 5 attempts, the App dispatcher, the exact audience, the founder Home, the delivery window outlasting the release proof wait (AC-X13). 13 means every rule bites; less means one was weakened."
     },
     {
       "name": "context.turn1_rule_tokens",
@@ -754,6 +777,17 @@
       "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
     },
     {
+      "name": "estate.aistudio_custody_fails_open",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/aistudio-custody-check.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "how many broken AI Studio custody states (no app visible, nothing mirrored, one app missing, one app at a stale head) the custody grade wrongly reads green. 0 when every broken state is an anomaly; BLIND when the healthy case does not grade OK. The live per-app count is optimus.estate.aistudio_apps_behind, printed by the aistudio-apps-sync workflow."
+    },
+    {
       "name": "lane_where.false_gone_cases",
       "measure": [
         "python3",
@@ -827,6 +861,29 @@
       "better": "lower",
       "owner": "governance",
       "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
+    },
+    {
+      "name": "estate.syncs_uncovered",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/sync-coverage.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "how many sync-shaped mechanisms (bin scripts, workflows, CronJob manifests whose name says sync, mirror, backup, replic, relay, ingest or outbox) no registered sync entity or reviewed exclusion accounts for, so are invisible on the founder surface's /syncs page. 0 when every data sync is registered; BLIND when the scan cannot find the Bitwarden sync it must find. 17 before idp#8165, 0 after."
+    },
+    {
+      "name": "estate.deploy_surfaces_unrehearsed",
+      "measure": [
+        "bin/idp-deploy-rehearsal",
+        "coverage",
+        "--optimus"
+      ],
+      "unit": "workflows",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Workflows that deploy with no rehearsal before admission (catalog/deploy-rehearsals.json `uncovered`). 2 at idp#9256 (mumchimp-store and three Cloudflare Workers rehearsed, two dead OKE diagnostics withdrawn); target 0."
     },
     {
       "name": "founder_gate.falsifiers_declared",
@@ -1004,6 +1061,18 @@
       "better": "lower",
       "owner": "delivery",
       "description": "of 5 landing verdicts the 2026-12-04 livelock turned on (a mergeable green branch a few behind, a green branch GitHub calls BEHIND, a far-behind green branch, a second red refresh in one tick, a seal-red branch), how many bin/idp-pr-landable gets wrong. 3 on the pre-#9129 verdict, 0 after (DBG-061)."
+    },
+    {
+      "name": "founder_gate.senders_outside_the_door",
+      "measure": [
+        "python3",
+        "tests/test_founder_telegram_ratchet.py",
+        "--optimus"
+      ],
+      "unit": "files",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Tracked files that name the Telegram Bot API outside catalog/founder-telegram-senders.json. 9 on main d4a747301 (2026-12-04), 0 after idp#9228 routed them through one door per runtime. Target 0, decided by GOV-016 in law-gate."
     },
     {
       "name": "images.hindsight_api_critical_pkgs_unfloored",

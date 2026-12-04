@@ -8,6 +8,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
 import worker, { handleTelegram } from "../src/index.js";
+import { TELEGRAM_HOST } from "../src/telegram.js";
 import {
   HOMES, LANES, chooseOrder, exhaust, headroom, keyMatches, resetLanes, spend, think, tryLane,
 } from "../src/homes.js";
@@ -124,7 +125,7 @@ test("with both other homes gone the edge answers on its own first lane and repl
   const { calls, fetchImpl } = recorder({
     "otto.origin": dead(),
     "api.groq.com": ok("I can't see the estate right now."),
-    "api.telegram.org": { ok: true, status: 200 },
+    [TELEGRAM_HOST]: { ok: true, status: 200 },
   });
   const res = await handleTelegram(
     tgRequest(),
@@ -136,7 +137,7 @@ test("with both other homes gone the edge answers on its own first lane and repl
   assert.equal(res.status, 200);
   assert.equal(body.home, HOMES[1]);
   assert.equal(body.lane, "groq");
-  const sent = calls.find((c) => c.url.includes("api.telegram.org"));
+  const sent = calls.find((c) => c.url.includes(TELEGRAM_HOST));
   assert.ok(sent, "the founder was actually spoken to");
   assert.equal(JSON.parse(sent.init.body).chat_id, 42);
 });
@@ -146,7 +147,7 @@ test("a spent first vendor is stepped over silently and the next one takes the t
     "otto.origin": dead(),
     "api.groq.com": dead(429), // free tier exhausted, the founder's exact worry
     "generativelanguage.googleapis.com": ok(),
-    "api.telegram.org": { ok: true, status: 200 },
+    [TELEGRAM_HOST]: { ok: true, status: 200 },
   });
   const res = await handleTelegram(
     tgRequest(),
@@ -161,7 +162,7 @@ test("a lane whose key was never set is skipped rather than failing the ladder",
   const { calls, fetchImpl } = recorder({
     "otto.origin": dead(),
     "generativelanguage.googleapis.com": ok(),
-    "api.telegram.org": { ok: true, status: 200 },
+    [TELEGRAM_HOST]: { ok: true, status: 200 },
   });
   const res = await handleTelegram(
     tgRequest(),
@@ -179,7 +180,7 @@ test("Workers AI is used with no key and no fetch when the vendors ahead of it a
     "otto.origin": dead(),
     "api.groq.com": dead(),
     "generativelanguage.googleapis.com": dead(),
-    "api.telegram.org": { ok: true, status: 200 },
+    [TELEGRAM_HOST]: { ok: true, status: 200 },
   });
   const res = await handleTelegram(
     tgRequest(),
@@ -202,7 +203,7 @@ test("every home and every lane silent still returns 200, because a non-2xx make
     "api.groq.com": dead(),
     "generativelanguage.googleapis.com": dead(),
     "openrouter.ai": dead(),
-    "api.telegram.org": { ok: true, status: 200 },
+    [TELEGRAM_HOST]: { ok: true, status: 200 },
   });
   const res = await handleTelegram(
     tgRequest(),

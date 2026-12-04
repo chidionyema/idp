@@ -208,6 +208,26 @@
       "removed_in": "2026-09-24|feat(estate): consolidate to one execution model -- 24 intents, 1 MCP (#3956)",
       "recorded": "2026-12-03",
       "instruction": "idp#9153"
+    },
+    {
+      "id": "cap:workflow/gha-webhook-diagnose",
+      "kind": "workflow",
+      "status": "retired",
+      "reason": "read-only diagnostic of the external-secrets stall on the OKE cluster, which is retired (AGENTS.md infrastructure strategy); dispatch-only, last run 2026-09-17; withdrawn with its Backstage template, history stays in git",
+      "removed_by": "acfbbd3a",
+      "removed_in": "2026-12-04|chore(oke): withdraw the webhook-diagnose workflows and their portal templates, dead diagnostics of the retired OKE cluster (#9256)",
+      "recorded": "2026-12-04",
+      "instruction": "idp#9256"
+    },
+    {
+      "id": "cap:workflow/gha-webhook-diagnose-v2",
+      "kind": "workflow",
+      "status": "retired",
+      "reason": "read-only diagnostic of the external-secrets stall on the OKE cluster, which is retired (AGENTS.md infrastructure strategy); dispatch-only, last run 2026-10-28; withdrawn with its Backstage template, history stays in git",
+      "removed_by": "acfbbd3a",
+      "removed_in": "2026-12-04|chore(oke): withdraw the webhook-diagnose workflows and their portal templates, dead diagnostics of the retired OKE cluster (#9256)",
+      "recorded": "2026-12-04",
+      "instruction": "idp#9256"
     }
   ]
 }

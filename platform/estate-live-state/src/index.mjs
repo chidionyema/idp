@@ -4,6 +4,7 @@ import { AgentSessionDO } from "./agent-session-do.mjs";
 import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
+import { SYNCS_PAGE } from "./syncs-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
 import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
@@ -839,6 +840,16 @@ export default {
     }
 
     // --- Universal Founder Instruction Custody & Executable Given/When/Then (#8415, AEI) ---
+    if (pathname === "/syncs" && request.method === "GET") {
+      return new Response(SYNCS_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+        },
+      });
+    }
     if (pathname === "/instructions" && request.method === "GET") {
       return new Response(INSTRUCTIONS_PAGE, {
         headers: {

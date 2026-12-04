@@ -154,6 +154,16 @@
       "law": "AGENTS.md section 8 (the machine is not a database -- never leave an uncommitted change sitting in a working tree across a branch switch) and section 3 (a file you cannot point to in a ref is not backed up)"
     },
     {
+      "id": "DBG-065",
+      "title": "A sync fails or is never observed and the founder has nowhere to see it",
+      "symptom": "a scheduled sync (Phoenix, the AI Studio mirror, the Bitwarden sync) has been red or silent for days and only a manual audit shows it; the founder surface has no view of syncs.",
+      "cause": "a sync reported only inside its own job, and no registry obliged a new sync to appear anywhere, so absence of a signal looked like health.",
+      "falsifier": "platform/estate-live-state/test/sync-visibility.test.mjs",
+      "remedy": "register the sync as an entity in platform/estate-live-state/src/sync-entities.mjs (or, if it moves no data, name it in NOT_A_SYNC with the reason); the sweep observes what it can and an unobserved sync stays BLIND on /syncs, never green.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-021",
       "title": "a git hook refuses a file as unparseable because the hook's PATH cannot see the interpreter",
       "symptom": "pre-push REFUSED: platform/lifeboat/src/brain.js is JavaScript and node is not installed, so it cannot be parsed",
@@ -168,7 +178,7 @@
       "title": "A fleet exchange never reaches Answer verified",
       "symptom": "the founder screen says 'Waiting for the agent', 'Agent answered, being checked', 'Answer did not check out' or 'No agent answered'; or the release proof prints 'FAIL fleet-exchange'",
       "cause": "the first missing receipt in GET /exchange names the stage: DELIVERY_FAILED = the edge could not dispatch (FLEET_GH_APP_* not put, or dispatch HTTP != 204); DELIVERED with no CLAIMED = the worker workflow is not on main or its OIDC token was refused (401 OIDC_*); RESULT_RECORDED with no INDEPENDENT_EFFECT_VERIFIED = the observer was not woken or was refused; VERIFY_FAILED = worker and observer read different bytes at the same commit",
-      "falsifier": "platform/estate-live-state/test/fleet-exchange.test.mjs AC-X1..AC-X12 (node --test); optimus.fleet_exchange.falsifiers_passing=12",
+      "falsifier": "platform/estate-live-state/test/fleet-exchange.test.mjs AC-X1..AC-X13 and test/fleet-exchange-acceptance-7481.test.mjs N1..N7 (node --test); optimus.fleet_exchange.falsifiers_passing=13",
       "remedy": "read the first missing receipt and repair that stage only; never re-ask by hand, the edge clock redelivers every minute and the first result wins",
       "status": "fixed",
       "law": "an answer counts only when a separately authenticated agent gave it and a third identity checked it (idp#7481, founder 2026-12-03)"
@@ -505,6 +515,16 @@
       "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
     },
     {
+      "id": "DBG-063",
+      "title": "The Actions queue holds hundreds of runs for heads that no longer exist",
+      "symptom": "100+ queued runs, nine concurrent, checks for a pull request pending for an hour; older runs for superseded heads still queued or in progress",
+      "cause": "a pull-request workflow without concurrency cancel-in-progress queues one run per push; build-multiarch grouped main by sha so every main push built for 90 minutes",
+      "falsifier": "python3 tests/test_pull_request_workflows_cancel_superseded_runs.py --allow-none exits 1",
+      "remedy": "give the workflow a concurrency group keyed by pull request number (or ref) with cancel-in-progress true for pull_request; a state writer that must finish joins SERIAL_WRITERS with its reason. Never cancel runs by hand (the API refuses it from an agent); the group does it on the next push",
+      "status": "fixed",
+      "law": "every failure is classed and its root cause corrected (founder 2026-12-04, idp#9221)"
+    },
+    {
       "id": "DBG-059",
       "title": "A change adds a host-side Mac agent path",
       "symptom": "tests/test_the_mac_is_a_thin_client.py fails naming a file that references /Library/Estate, LaunchAgents or launchctl",
@@ -523,6 +543,16 @@
       "remedy": "bin/idp-edge-cutover's vault_get() calls env.setdefault(\"OCI_CLI_PROFILE\", \"DEFAULT\") before subprocess.run, and bounds it with timeout=60. tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile holds it; never remove the pin to \"inherit the shell\".",
       "status": "diagnosed",
       "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)"
+    },
+    {
+      "id": "DBG-086",
+      "title": "AI Studio apps hold the work but the estate never took custody of it",
+      "symptom": "the founder says AI Studio has work that must be ingested; the app repos sit untouched since the last manual sweep and no surface shows which are ingested.",
+      "cause": "AI Studio writes each app to a private ais-* GitHub repo; no job enumerated those repos, mirrored their heads into private custody, or reported the gap, and a no-op workflow run counted as success.",
+      "falsifier": "platform/estate-live-state/test/aistudio-apps.test.mjs",
+      "remedy": "the aistudio-apps-sync workflow runs platform/estate-live-state/scripts/aistudio-apps.mjs with the estate App token: it mirrors each app head to refs/heads/aistudio/<id> of the private custody repo and posts sync:aistudio-app-custody; read the verdict on /syncs: OK, PENDING_INGEST, NO_APPS_VISIBLE or UNCONFIGURED.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
     },
     {
       "id": "DBG-034",
@@ -583,6 +613,16 @@
       "remedy": "Delete ~/.estate/memory/focus-register.json and let focus re-derive from the GitHub claim; never edit the regex first.",
       "status": "fixed",
       "law": "AGENTS.md section 9 R1 (a gate answering from a stale cache fails open or shut for the wrong reason)"
+    },
+    {
+      "id": "DBG-064",
+      "title": "The public edge forwards to a host that is not its configured upstream",
+      "symptom": "A request such as https://meridianlabs.cloud//other.host/x is answered with other.host's content under the estate's domain and TLS; the edge is an open proxy.",
+      "cause": "The upstream URL was built by resolving request text against the origin (new URL(pathname, origin)). WHATWG normalisation turns /\\\\host, /..//host and ///host into //host, which resolves as a network-path reference to another authority.",
+      "falsifier": "platform/public-sites-edge/test/public-sites-edge.test.mjs::falsifier #9048: adversarial request paths never leave the configured upstream origin",
+      "remedy": "Build the outbound URL from the configured origin and assign pathname and search to it; refuse (upstream_origin_escape) if the result's origin differs; admit configured origins only as bare https origins. Measure: node platform/public-sites-edge/scripts/origin-escape-probe.mjs prints optimus.public_sites_edge.upstream_origin_escapes, must be 0.",
+      "status": "fixed",
+      "law": "AGENTS.md section 3 (proof, not assertion); idp#9048 release assurance"
     }
   ]
 }
