@@ -48,8 +48,13 @@ jobs:
             echo "ok breaker no claim/owner trailers; nothing to count"
             exit 0
           fi
+          # A strike is a recorded failure stamp `submit-gate-breaker fp=<hash> owner=<agent>`; the
+          # strike count is the size of the largest group of IDENTICAL fingerprints. The breaker's
+          # own refusal comment (`submit-gate-breaker-reassign`) is not a stamp, and a failure whose
+          # cause is main moving underneath the head is never stamped (tell-the-owner below), so a
+          # refusal cannot ratchet itself and a moved main cannot trip a lane (idp#9221).
           count=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${claim}/comments" --paginate \
-            --jq "[.[] | select(.body | contains(\"submit-gate-breaker\")) | select(.body | contains(\"owner=${agent}\"))] | length" 2>/dev/null || echo 0)
+            --jq "[.[] | select(.body | test(\"submit-gate-breaker fp=[0-9a-f]+ owner=${agent}( |$)\")) | (.body | capture(\"submit-gate-breaker fp=(?<fp>[0-9a-f]+)\") | .fp)] | group_by(.) | map(length) | max // 0" 2>/dev/null || echo 0)
           echo "breaker ${agent} on claim #${claim} carries ${count} prior recorded failure(s)"
           if [ "$count" -ge 2 ]; then
             gh api "repos/${GITHUB_REPOSITORY}/issues/${claim}/comments" -X POST -f body="<!-- submit-gate-breaker-reassign head=${SHA} -->
@@ -290,6 +295,13 @@ jobs:
           PY
           )
           fingerprint=$(printf '%s' "$evidence" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest()[:16])')
+          # Main moving under the head (a conflict, a head behind main, a stale expected head) is
+          # normal concurrency, not a defect of the lane: it is reported but never a strike.
+          if printf '%s' "$evidence" | grep -qiE 'CONFLICT|merge conflict|behind main|not up to date|expectedHeadOid'; then
+            stamp="<!-- submit-gate-base-moved fp=${fingerprint} owner=${agent:-unknown} -->"
+          else
+            stamp="<!-- submit-gate-breaker fp=${fingerprint} owner=${agent:-unknown} -->"
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/issues/${claim}/comments" -X POST -f body="$(cat <<EOF
           <!-- submit-gate head=${SHA} -->
           **submit door: \`${REF}\` failed the fast gate** -- owner \`${agent:-unknown}\`.
@@ -302,7 +314,7 @@ jobs:
           \`\`\`
 
           - next: fix on \`${REF}\` and push again; only a green commit is promoted to \`lane/${REF#submit/}\`.
-          <!-- submit-gate-breaker fp=${fingerprint} owner=${agent:-unknown} -->
+          ${stamp}
           EOF
           )" >/dev/null
           echo "told claim #${claim} (${agent:-unknown}) with inline evidence; breaker fp=${fingerprint}"
