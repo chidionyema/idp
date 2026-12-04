@@ -215,30 +215,17 @@ def test_events_put_every_unrehearsed_deploy_and_every_result_on_the_founder_fee
     )
 
 
-def carry_args(text: str) -> list[str]:
-    block = text.split("bin/idp-vault-to-modal prospector-store-api-env", 1)[1]
-    out = []
-    for ln in block.splitlines()[1:]:
-        ln = ln.strip()
-        if not ln.startswith("--"):
-            break
-        out += re.findall(r'--(?:require|const|stripe-key) (?:"[^"]+"|\S+)', ln)
-    return out
-
-
-def test_rehearsal_carries_the_same_secret_contract_as_the_live_deploy():
-    wf = (ROOT / ".github" / "workflows" / "mumchimp-deploy.yml").read_text(
+def test_rehearsal_never_writes_a_secret_and_never_names_the_live_app_or_volume():
+    rh = (ROOT / "bin" / "idp-rehearse-mumchimp").read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in rh.splitlines() if not ln.lstrip().startswith("#"))
+    assert "idp-vault-to-modal" not in code and "modal secret" not in code
+    assert "unset MUMCHIMP_MODAL_SECRET" in code
+    assert "MUMCHIMP_MODAL_APP=$APP" in code and "APP=mumchimp-store-rehearsal" in code
+    assert "MUMCHIMP_MODAL_VOLUME=mumchimp-store-rehearsal-data" in code
+    wf = (ROOT / ".github" / "workflows" / "deploy-rehearsal.yml").read_text(
         encoding="utf-8"
     )
-    rh = (ROOT / "bin" / "idp-rehearse-mumchimp").read_text(encoding="utf-8")
-    assert carry_args(wf) and carry_args(wf) == carry_args(rh)
-
-
-def test_rehearsal_never_names_the_live_app_volume_or_secret():
-    rh = (ROOT / "bin" / "idp-rehearse-mumchimp").read_text(encoding="utf-8")
-    assert "MUMCHIMP_MODAL_APP=$APP" in rh and "APP=mumchimp-store-rehearsal" in rh
-    assert "MUMCHIMP_MODAL_VOLUME=mumchimp-store-rehearsal-data" in rh
-    assert "MUMCHIMP_MODAL_SECRET=mumchimp-store-api-env-rehearsal" in rh
+    assert "oci-token-exchange" not in wf and "id-token: write" not in wf
 
 
 def test_admission_waits_for_the_rehearsal():
