@@ -70,7 +70,7 @@
     {
       "class": "portal-phone-login-redirect",
       "pattern": "a phone is served /(fleet|face), not a login redirect",
-      "root_cause": "the portal preview has no credentials on this run (dependabot runs get no Actions secrets), so /face and /fleet redirect to login"
+      "root_cause": "a backstage dependency bump breaks the app's /face and /fleet routes, which then redirect to login (measured 2026-12-04: portal-phone fails on every backstage dependency branch and passes on main)"
     },
     {
       "class": "rust-workspace-test-red",
