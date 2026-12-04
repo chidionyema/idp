@@ -57,6 +57,26 @@ a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 .hidden{display:none !important}
 button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .dock-btn:hover{text-decoration:none}
+/* ---- Founder Home (idp#7481 E5): four questions, plain words, freshness before reassurance ---- */
+.home{position:fixed;top:136px;left:20px;right:20px;bottom:104px;z-index:30;pointer-events:auto;overflow-y:auto;border-radius:var(--r-lg);padding:22px 24px;display:flex;flex-direction:column;gap:18px}
+.home-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.home-hello{font-size:var(--xl);font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.home-fresh{font-size:var(--sm);color:var(--tx2);margin-top:4px}
+.home-ask{min-height:var(--tap-min);padding:0 20px;border-radius:var(--r-pill);border:0;background:var(--ac);color:var(--on-ac);font:600 var(--md) var(--sans);cursor:pointer}
+.home-ask[disabled]{opacity:0.6;cursor:progress}
+.home-ask-note{font-size:var(--xs);color:var(--tx2);margin-top:6px;text-align:right;min-height:1.2em}
+.home-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.home-card{background:color-mix(in srgb,var(--s2) 82%,transparent);border:1px solid color-mix(in srgb,var(--tx) 9%,var(--bd));border-radius:var(--r-md);padding:16px 18px;min-width:0}
+.home-card h2{margin:0 0 10px;font-size:var(--md);font-weight:700;display:flex;align-items:center;gap:8px}
+.home-count{font:600 var(--xs) var(--mono);padding:2px 8px;border-radius:var(--r-pill);background:var(--s3);color:var(--tx2)}
+.home-card ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.home-card li{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:var(--r-sm);background:color-mix(in srgb,var(--tx) 3%,transparent);border-left:3px solid var(--bd3)}
+.home-card li.good{border-left-color:var(--good-ink)} .home-card li.need{border-left-color:var(--need-ink)} .home-card li.red{border-left-color:var(--red-ink)} .home-card li.run{border-left-color:var(--run-ink)} .home-card li.quiet{border-left-color:var(--stale-ink)}
+.home-line{font-size:var(--sm);font-weight:600;color:var(--tx)}
+.home-meta{font-size:var(--xs);color:var(--tx2)}
+.home-empty{font-size:var(--sm);color:var(--tx2);padding:6px 2px}
+.home-foot{font-size:var(--xs);color:var(--txm)}
+@media (max-width:760px){.home{top:162px;left:10px;right:10px;bottom:86px;padding:16px}.home-grid{grid-template-columns:1fr}.home-hello{font-size:var(--lg)}.home-ask-note{text-align:left}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none !important;animation:none !important}}
 #appWorkspace{width:100vw;height:100vh;pointer-events:none}
 
@@ -287,7 +307,8 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
     </div>
 
     <nav class="lens-bar glass" aria-label="Cloud spatial lenses">
-      <button class="lens-btn active" data-lens="universe"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-meridian"/></svg>Universe</button>
+      <button class="lens-btn active" data-lens="home"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-meridian"/></svg>Home</button>
+      <button class="lens-btn" data-lens="universe"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-meridian"/></svg>Universe</button>
       <button class="lens-btn" data-lens="flow5d"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-tempo"/></svg>5D Flow</button>
       <button class="lens-btn" data-lens="capabilities"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-conscience"/></svg>Capabilities</button>
       <button class="lens-btn" data-lens="work5d"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-legion"/></svg>5D Work</button>
@@ -306,6 +327,21 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="chip glass" id="logoutBtn">Sign out</button>
     </div>
   </header>
+
+
+  <section class="home glass hidden" id="homeView" aria-label="Founder home" aria-live="polite">
+    <div class="home-top">
+      <div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
+      <div><button class="home-ask" id="homeAsk" type="button">Ask the fleet a question</button><div class="home-ask-note" id="homeAskNote">An agent answers, a second agent checks it.</div></div>
+    </div>
+    <div class="home-grid">
+      <article class="home-card"><h2>Needs you <span class="home-count" id="homeNeedsN">&#x2014;</span></h2><ul id="homeNeeds"></ul></article>
+      <article class="home-card"><h2>Landed today <span class="home-count" id="homeLandedN">&#x2014;</span></h2><ul id="homeLanded"></ul></article>
+      <article class="home-card"><h2>Broken <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
+      <article class="home-card"><h2>Fleet now <span class="home-count" id="homeFleetN">&#x2014;</span></h2><ul id="homeFleet"></ul></article>
+    </div>
+    <div class="home-foot">Every line comes from a signed receipt or a live feed. The other tabs are the engineering views.</div>
+  </section>
 
   <section class="kpi-halo" aria-label="Live Cloud Telemetry">
     <div class="halo-card glass" id="haloParity">
@@ -876,6 +912,9 @@ $('sheetClose').addEventListener('click', closeSheet);
 
 function setLens(lens) {
   document.querySelectorAll('.lens-btn').forEach(b => b.classList.toggle('active', b.dataset.lens === lens));
+  S.lens = lens;
+  $('homeView').classList.toggle('hidden', lens !== 'home');
+  if (lens === 'home') { closeSheet(); renderHome(); return; }
   if (lens === 'universe' || lens === 'flow5d' || lens === 'capabilities') {
     S.mode = lens; closeSheet(); cam.tTx = 0; cam.tTy = 0; cam.tZoom = 1.0; return;
   }
@@ -888,6 +927,110 @@ function setLens(lens) {
   else if (lens === 'subjects') openPane('view-subjects', 'Molecular Event Store (EstateLiveStateDO)', seqSub);
 }
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
+
+/* ---- FOUNDER HOME (idp#7481 E5) ----
+   Needs you: decisions only the founder can make. Landed today: outcomes a second identity verified.
+   Broken: the first missing receipt, its age and who owns it. Fleet now: who is working and when they
+   were last heard. "Nothing needs you" is only said when every feed is fresh. */
+S.home = { ex: [], exLoaded: false, exErr: '', exSig: '' };
+const HOME_DAY_MS = 24 * 3600 * 1000;
+function agoText(ms) {
+  if (ms == null || !isFinite(ms)) return 'never';
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return s + 's ago';
+  const m = Math.round(s / 60); if (m < 60) return m + ' min ago';
+  const h = Math.round(m / 60); if (h < 48) return h + ' h ago';
+  return Math.round(h / 24) + ' days ago';
+}
+function durText(ms) { if (ms == null) return ''; return ms < 1000 ? ms + ' ms' : (ms < 120000 ? Math.round(ms / 1000) + ' s' : Math.round(ms / 60000) + ' min'); }
+function whoText(id) {
+  const v = String(id || '');
+  if (v === 'founder:passkey') return 'you';
+  const m = v.match(/workflows\\/([^/]+)\\.ya?ml$/);
+  return m ? m[1].replace(/^fleet-exchange-/, '') + ' agent' : v;
+}
+const FIRST_MISSING = {
+  PERSISTED: ['Not sent to an agent yet', 'edge'], WAITING: ['No agent reachable yet; the edge retries every minute', 'edge'],
+  DELIVERED: ['Sent, no agent has picked it up', 'worker agent'], CLAIMED: ['Agent picked it up, no answer yet', 'worker agent'],
+  RESULT_RECORDED: ['Answered, the check has not come back', 'observer agent'], VERIFY_FAILED: ['The check found a different answer', 'worker agent'],
+  EXPIRED: ['No agent answered after 5 attempts', 'edge'],
+};
+function homeFeeds(snap, now) {
+  const by = {};
+  const subj = (snap && snap.subjects) || {};
+  for (const k of Object.keys(subj)) {
+    const r = subj[k]; const src = r.source || 'unknown';
+    const t = r.last_seen_ts || r.ts || 0; const iv = (r.interval_s || 900) * 1000;
+    const f = by[src] || (by[src] = { source: src, last: 0, interval: iv, blind: 0, total: 0 });
+    f.total++; if (r.status === 'BLIND') f.blind++;
+    if (t > f.last) { f.last = t; f.interval = iv; }
+  }
+  return Object.values(by).map((f) => ({ ...f, age: now - f.last, quiet: now - f.last > 2 * f.interval })).sort((a, b) => b.age - a.age);
+}
+function homeItem(cls, line, meta) { return '<li class="' + cls + '"><span class="home-line">' + esc(line) + '</span>' + (meta ? '<span class="home-meta">' + esc(meta) + '</span>' : '') + '</li>'; }
+function homeList(id, nId, rows, empty) { $(id).innerHTML = rows.length ? rows.join('') : '<li class="home-empty" style="border:0;background:none">' + esc(empty) + '</li>'; $(nId).textContent = String(rows.length); }
+function renderHome() {
+  if (S.lens !== 'home') return;
+  const now = Date.now();
+  const feeds = homeFeeds(S.snap, now);
+  const quiet = feeds.filter((f) => f.quiet);
+  const ex = S.home.ex || [];
+  const freshAll = S.snap && S.wsAlive !== false && quiet.length === 0 && S.home.exLoaded && !S.home.exErr;
+  const newest = feeds.reduce((m, f) => Math.max(m, f.last), 0);
+  $('homeFresh').textContent = !S.snap ? 'Not connected to the live state yet.'
+    : (feeds.length + ' feeds \\u00b7 newest ' + agoText(newest ? now - newest : null) + (quiet.length ? ' \\u00b7 ' + quiet.length + ' quiet' : ' \\u00b7 all fresh') + (S.wsAlive ? ' \\u00b7 live' : ' \\u00b7 reconnecting'));
+  const needs = [];
+  ex.filter((x) => x.state === 'VERIFY_FAILED').forEach((x) => needs.push(homeItem('need', 'An answer did not check out: ' + x.question, 'Asked ' + agoText(x.age_ms) + ' \\u00b7 answered by ' + whoText(x.answered_by) + ', checked by ' + whoText(x.checked_by))));
+  homeList('homeNeeds', 'homeNeedsN', needs, freshAll ? 'Nothing needs you.' : 'Can\\u2019t confirm yet: ' + (quiet.length ? quiet.length + ' feed(s) quiet, oldest last heard ' + agoText(quiet[0].age) : 'the fleet feed has not loaded') + '.');
+  $('homeHello').textContent = needs.length ? (needs.length === 1 ? 'One thing needs you' : needs.length + ' things need you') : (freshAll ? 'Nothing needs you' : 'Checking what needs you');
+  const landed = ex.filter((x) => x.state === 'VERIFIED' && x.age_ms != null && x.age_ms < HOME_DAY_MS).map((x) =>
+    homeItem('good', x.headline + ': ' + x.question, 'Answered by ' + whoText(x.answered_by) + ', checked by ' + whoText(x.checked_by) + ' \\u00b7 ' + durText(x.elapsed_ms && x.elapsed_ms.verified) + (x.redeliveries ? ' \\u00b7 recovered after ' + durText(x.outage_ms) + ' outage' : '') + ' \\u00b7 ' + agoText(x.age_ms)));
+  homeList('homeLanded', 'homeLandedN', landed, S.home.exLoaded ? 'No verified answers in the last 24 hours.' : 'Loading\\u2026');
+  const broken = [];
+  ex.filter((x) => x.state !== 'VERIFIED' && (x.state === 'EXPIRED' || x.state === 'VERIFY_FAILED' || (x.age_ms || 0) > 5 * 60 * 1000)).forEach((x) => {
+    const fm = FIRST_MISSING[x.state] || [x.headline, 'edge'];
+    broken.push(homeItem('red', fm[0], x.question + ' \\u00b7 since ' + agoText(x.age_ms) + ' \\u00b7 owner: ' + fm[1]));
+  });
+  if (S.home.exErr) broken.push(homeItem('red', 'The fleet exchange feed is not answering', S.home.exErr + ' \\u00b7 owner: edge'));
+  quiet.slice(0, 6).forEach((f) => broken.push(homeItem('quiet', 'Feed gone quiet: ' + f.source, 'Last heard ' + agoText(f.age) + ' \\u00b7 ' + f.total + ' readings' + (f.blind ? ', ' + f.blind + ' blind' : ''))));
+  homeList('homeBroken', 'homeBrokenN', broken, freshAll ? 'Nothing broken.' : 'Nothing broken that the live feeds can see.');
+  const fleet = [];
+  const subj = (S.snap && S.snap.subjects) || {};
+  Object.keys(subj).filter((k) => k.indexOf('agent-session:') === 0).map((k) => [k, subj[k]]).sort((a, b) => (b[1].last_seen_ts || b[1].ts || 0) - (a[1].last_seen_ts || a[1].ts || 0)).slice(0, 8).forEach(([k, r]) => {
+    const v = r.value || {};
+    fleet.push(homeItem(v.status === 'RUNNING' ? 'run' : 'quiet', (v.agent || k.slice(14)) + (v.model ? ' (' + v.model + ')' : '') + ': ' + (v.mission || 'no mission recorded'), (v.status || r.status) + ' \\u00b7 last heard ' + agoText(now - (r.last_seen_ts || r.ts || now))));
+  });
+  ex.filter((x) => ['DELIVERED', 'CLAIMED', 'RESULT_RECORDED', 'WAITING'].includes(x.state)).forEach((x) =>
+    fleet.push(homeItem('run', x.headline + ': ' + x.question, 'Asked by ' + whoText(x.asked_by) + ' \\u00b7 ' + agoText(x.age_ms))));
+  homeList('homeFleet', 'homeFleetN', fleet, 'No agent is working on anything right now.');
+}
+async function loadExchanges() {
+  try {
+    const r = await fetch('/exchange', { cache: 'no-store', credentials: 'same-origin' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    S.home.ex = Array.isArray(j.items) ? j.items : []; S.home.exErr = '';
+  } catch (e) { S.home.exErr = 'GET /exchange failed (' + (e && e.message ? e.message : e) + ')'; }
+  S.home.exLoaded = true; renderHome();
+}
+function homeOnSnapshot(snap) {
+  const subj = (snap && snap.subjects) || {};
+  const sig = Object.keys(subj).filter((k) => k.indexOf('fleet-exchange:') === 0).map((k) => k + '@' + subj[k].seq).sort().join('|');
+  if (sig !== S.home.exSig) { S.home.exSig = sig; loadExchanges(); } else renderHome();
+}
+$('homeAsk').addEventListener('click', async () => {
+  const b = $('homeAsk'), note = $('homeAskNote');
+  b.disabled = true; b.textContent = 'Asking\\u2026'; note.textContent = 'Recording your question before anything is sent.';
+  try {
+    const r = await fetch('/exchange/ask', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question: { kind: 'workflow-at-main', path: '.github/workflows/ci.yml' } }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status !== 201) throw new Error(j.error || ('HTTP ' + r.status));
+    note.textContent = j.state === 'DELIVERED' ? 'Question recorded and sent. You can put the phone down.' : 'Question recorded. No agent reachable yet; the edge retries every minute.';
+    await loadExchanges();
+  } catch (e) { note.textContent = 'Not asked: ' + (e && e.message ? e.message : e) + '. Nothing was recorded.'; }
+  b.disabled = false; b.textContent = 'Ask the fleet a question';
+});
+(function homeTick() { if (S.lens === 'home') renderHome(); setTimeout(homeTick, 1000); })();
 
 /* ---- RENDER ALL PANES FROM LIVE SNAPSHOT ---- */
 function renderAll() {
@@ -1162,6 +1305,7 @@ function startVoice() {
 async function applySnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
   S.snap = snap;
+  homeOnSnapshot(snap);
   S.computedHash = await computeHash(snap);
   S.verified = Boolean(snap.hash && snap.hash === S.computedHash);
   S.f5d = project5D(snap, Date.now());
@@ -1335,6 +1479,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && document.activeElement !== $('cmdInput') && document.activeElement?.tagName !== 'INPUT' && !e.repeat) { e.preventDefault(); startVoice(); }
 });
 
+setLens('home');
 fetchSnapshot().then((ok) => { if (ok) connectWS(); });
 requestAnimationFrame(renderUniverse);
 </script>
