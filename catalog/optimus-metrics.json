@@ -944,6 +944,18 @@
       "description": "1 when an R2 mint failure gates only R2: DNS and Workers always mint, verify and vault (I-8455 Stage 1, idp#8519); baseline 0, target 1"
     },
     {
+      "name": "mumchimp.storefront_live",
+      "measure": [
+        "python3",
+        "-c",
+        "import urllib.request as u\ntry:\n r=u.urlopen(u.Request('https://mumchimp.com/',headers={'User-Agent':'optimus'}),timeout=15);b=r.read(200000).decode('utf-8','replace');ok=r.status==200 and 'moving the store to new infrastructure' not in b\nexcept Exception:\n ok=False\nprint('optimus.mumchimp.storefront_live=%d' % (1 if ok else 0))"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "commerce",
+      "description": "1 when https://mumchimp.com/ answers 200 with the real storefront, 0 when it serves the 'moving the store to new infrastructure' placeholder or does not answer. 0 on 2026-12-04: every mumchimp-deploy run since 2026-12-03 20:43 failed at hydrate (the workflow passed the parsed receipt dict where hydrate_store_db reads a receipt path)."
+    },
+    {
       "name": "hooks.enforce_shared_name_unresolved_when_relocated",
       "measure": [
         "python3",
