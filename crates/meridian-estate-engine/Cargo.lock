@@ -92,6 +92,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-chronos"
+version = "1.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "meridian-dof"
 version = "1.0.0"
 dependencies = [

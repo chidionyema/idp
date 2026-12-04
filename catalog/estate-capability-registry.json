@@ -2,13 +2,6 @@
   "schema_version": 1,
   "generator": "bin/capability-index emit",
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
-  "counts": {
-    "intent": 121,
-    "layer": 356,
-    "service": 123,
-    "tool": 558,
-    "workflow": 120
-  },
   "records": [
     {
       "id": "cap:intent/agent-invoke",
@@ -10569,7 +10562,9 @@
       "summary": "Render the one estate workflow (AGENTS.md) into what each harness loads, and check for drift.",
       "contract": {
         "inputs": [
+          "--apply",
           "--home",
+          "--json",
           "--source"
         ],
         "outputs": [
@@ -10581,7 +10576,12 @@
         ],
         "cost_class": "cheap",
         "latency_class": "interactive",
-        "depends_on": []
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
       },
       "owner": "@chidionyema",
       "plane": "idp",
@@ -20873,6 +20873,7 @@
         "cap:layer/platform-estate-governance-review_gate",
         "cap:layer/platform-estate-governance-self_audit",
         "cap:layer/platform-estate-governance-state_page",
+        "cap:layer/platform-estate-harness-render",
         "cap:layer/platform-estate-karma-observer",
         "cap:layer/platform-estate-libexec-ci-status",
         "cap:layer/platform-estate-libexec-claimed-worktrees",
@@ -35453,6 +35454,10 @@
       "path": "bin/dof-gate",
       "depends_on": [
         {
+          "id": "cap:tool/idp-bootstrap-cloudflare",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/start",
           "edge": "invokes"
         }
@@ -37653,9 +37658,10 @@
       "id": "cap:tool/estate-founder-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "estate-founder-gate: the admission gate for every message bound for the founder's Telegram.",
+      "summary": "estate-founder-gate: the deterministic 1-tap Telegram admission gate for every founder request.",
       "contract": {
         "inputs": [
+          "--channel",
           "--key",
           "--kind",
           "--selftest",
@@ -43619,6 +43625,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/dof-gate",
         "cap:tool/idp-bootstrap-estate",
         "cap:tool/idp-estate-seed",
         "cap:tool/idp-oci-session",

@@ -22,23 +22,54 @@ echo "cache-trim: ${BEFORE} MB free, target ${TARGET_MB} MB"
 # A path that does not exist is not an error.
 trim() { [ -e "$1" ] && find "$1" -mindepth 1 -maxdepth "${2:-1}" -mtime +0 -exec rm -rf {} + 2>/dev/null || true; }
 
-# 1. Claude / tmp session caches -- the biggest single consumer measured.
-trim /private/tmp/claude-501 2
-trim /private/tmp/claude-* 1
-trim /tmp/claude-* 1
-# 2. Package manager & regenerable runtime caches: pure downloads, re-fetched on demand.
-# Measured 2026-12-03: ~/.cache/codex-runtimes (1304 MB) + ~/.cache/uv (141 MB) + cargo unpacked src
-# (138 MB) pinned /System/Volumes/Data at 287 MB free (<1024 MiB Solomon S4 floor) while this script
-# freed 0 MB. lsof guards codex-runtimes so a live runtime directory is never removed mid-flight.
+# TMPROOT is where macOS keeps /tmp (a symlink to private/tmp). Overridable so the sweep
+# can be tested against a sandbox; the default is the real one.
+TMPROOT="${ESTATE_TRIM_TMPROOT:-/private/tmp}"
+
+# 1. Claude session scratch -- the biggest single consumer measured. A session directory is
+#    LIVE state (scratchpad, task output, tool results). It is removed only when nothing
+#    inside it has been modified for 3 days. claude-host-* and the browser bridge are never
+#    touched: they are not caches. (The old sweep ran rm -rf over /tmp/claude-*, which on this
+#    machine matched claude-501, claude-host-501 and claude-mcp-browser-bridge-*.)
+for d in "${TMPROOT}"/claude-501/*/*; do
+  [ -d "$d" ] || continue
+  [ -z "$(find "$d" -mtime -3 -print -quit 2>/dev/null)" ] || continue
+  rm -rf "$d" 2>/dev/null || true
+done
+# 2. Package manager & compiler caches: pure downloads/builds, re-fetched/rebuilt on demand.
 rm -rf "${HOME}/.npm/_cacache" 2>/dev/null || true
 rm -rf "${HOME}/Library/Caches/pip" 2>/dev/null || true
 rm -rf "${HOME}/.cache/pip" 2>/dev/null || true
+rm -rf "${HOME}/Library/Caches/go-build" 2>/dev/null || true
+rm -rf "${HOME}/Library/Caches/node-gyp" 2>/dev/null || true
+# 2b. Idle Cargo target/ build caches inside antigravity-cli brain scratch directories
+#     (measured 2026-12-03: 1,095 MB across 4 target/ dirs triggered ENOSPC -> SIGABRT).
+#     Triple-guarded: requires Cargo CACHEDIR.TAG signature, idle >60m, and zero open fds.
+if [ -d "${HOME}/.gemini/antigravity-cli/brain" ]; then
+  find "${HOME}/.gemini/antigravity-cli/brain" -maxdepth 6 -type f -name 'CACHEDIR.TAG' 2>/dev/null | while IFS= read -r tag; do
+    t=$(dirname "$tag")
+    case "$t" in
+      */scratch/*/target|*/scratch/target) ;;
+      *) continue ;;
+    esac
+    grep -q '^Signature: 8a477f597d28d172789f06886806bc55' "$tag" 2>/dev/null || continue
+    [ -z "$(find "$t" -mmin -60 -print -quit 2>/dev/null)" ] || continue
+    [ -z "$(lsof +D "$t" 2>/dev/null | head -n 2)" ] || continue
+    rm -rf "$t" 2>/dev/null || true
+    echo "cache-trim: removed idle cargo target ${t}"
+  done
+fi
+# 2c. Regenerable runtime caches (Solomon S4, idp#7787). Measured 2026-12-03: ~/.cache/codex-runtimes
+#     (1304 MB) + ~/.cache/uv (141 MB) + cargo unpacked registry src (138 MB) held /System/Volumes/Data
+#     at 287 MB free, under the 1024 MiB S4 floor, while this script freed 0 MB. All are re-fetched on
+#     demand; a codex runtime directory with any open file is live and is never removed.
 rm -rf "${HOME}/.cache/uv" 2>/dev/null || true
 rm -rf "${HOME}/.cargo/registry/src" 2>/dev/null || true
 if [ -d "${HOME}/.cache/codex-runtimes" ]; then
   for _cr in "${HOME}/.cache/codex-runtimes"/*; do
     [ -e "$_cr" ] || continue
-    lsof +D "$_cr" >/dev/null 2>&1 || rm -rf "$_cr" 2>/dev/null || true
+    [ -z "$(lsof +D "$_cr" 2>/dev/null | head -n 2)" ] || continue
+    rm -rf "$_cr" 2>/dev/null || true
   done
 fi
 # 3. Stale lane push logs: the door writes one per push and nothing reads old ones.
@@ -49,11 +80,15 @@ trim "${HOME}/.cache/estate-tools/tmp" 2
 # 5. Orphaned /tmp checkouts: the measured top consumer (2395 MB across seven
 #    directories). A git worktree that is still registered is live work and is
 #    never touched; only a directory git no longer knows about is removed.
-for d in /tmp/ext-wt /tmp/main-wt-full /tmp/prepre /tmp/pre2 /tmp/postpre /tmp/post2 \
-         /tmp/idp-tracker-deploy /tmp/lane-src /tmp/lane-push /tmp/hook-push \
-         /tmp/idp-canary /tmp/claude-*; do
+for n in ext-wt main-wt-full prepre pre2 postpre post2 \
+         idp-tracker-deploy lane-src lane-push hook-push idp-canary; do
+  d="${TMPROOT}/${n}"
   [ -d "$d" ] || continue
-  git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || true
+  # git still knows this directory (a registered worktree or a live repo): live work, skip.
+  if git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "cache-trim: keep ${d} (git knows it)"
+    continue
+  fi
   rm -rf "$d" 2>/dev/null || true
 done
 
