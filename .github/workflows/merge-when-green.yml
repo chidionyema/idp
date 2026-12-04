@@ -100,8 +100,19 @@ jobs:
           MAX_PER_RUN: '6'
         run: |
           set -euo pipefail
-          gh pr list --base main --state open --limit 50 \
-            --json number,headRefName,isDraft,mergeStateStatus,labels,statusCheckRollup,baseRefName > open.json
+          # GitHub answers 502/503 on GraphQL a few times a day (runs 47350806438 and the 15:18 `land`
+          # on main, 2026-12-04): one bad gateway killed the tick and turned main red. A 5xx is the
+          # upstream's, not a verdict on any pull request, so the read is retried, bounded; a fourth
+          # failure is still red and names the cause.
+          for attempt in 1 2 3 4; do
+            if gh pr list --base main --state open --limit 50 \
+                --json number,headRefName,isDraft,mergeStateStatus,labels,statusCheckRollup,baseRefName > open.json; then
+              break
+            fi
+            [ "$attempt" -lt 4 ] || { echo "FAIL    merge-when-green  GitHub refused the open-PR read 4 times"; exit 1; }
+            echo "ok      merge-when-green  open-PR read failed (attempt $attempt); retrying in $((attempt * 10))s"
+            sleep $((attempt * 10))
+          done
 
           # behind_by, one compare call per pull request. `gh pr list` does not carry it, and it
           # is the only honest signal that a branch is behind main: GitHub reports UNSTABLE or
