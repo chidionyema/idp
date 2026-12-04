@@ -579,6 +579,18 @@
       "description": "Committed generated pages that differ from what their generator writes. 1 on main (docs/scheduling/CLOCKS.md, 2026-12-04, lane-tests red for every lane), 0 once the page is regenerated. Target 0; a change that leaves one stale is refused by GOV-017 in law-gate, and bin/idp-ci --fix writes the page first (idp#9221)."
     },
     {
+      "name": "legion.lane_census_matches_writer",
+      "measure": [
+        "python3",
+        "tests/test_lane_fitness_census.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when the lane-fitness auth census, run as the workflow runs it with the provider call stubbed, passes with an unset optional key and fails on a refused key; 0 when it fails on the unset key (6 of 6 scheduled runs, 29 Nov to 3 Dec, #8283); BLIND when the workflow script cannot be read. 0 before this change, 1 after."
+    },
+    {
       "name": "bootstrap.r2_scoped_measure_reads",
       "measure": [
         "python3",

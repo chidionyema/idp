@@ -54,7 +54,12 @@ jobs:
           import urllib.error
           import urllib.request
 
-          bad = []
+          # The same rule the writer (crates/meridian-fitness) and admission apply: an UNSET
+          # optional key is a notice, a REFUSED key (401/403) is the founder-secret boundary, and
+          # a census with no healthy lane at all certifies nothing. Before this, any unset key
+          # failed the run, so the census was red on every schedule from 29 Nov to 3 Dec (6 of 6)
+          # on a deepseek key admission had always treated as optional (idp#8283).
+          refused, unconfigured, healthy = [], [], []
           report = {
               "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "lanes": {},
@@ -64,7 +69,7 @@ jobs:
               key = os.environ.get(spec["auth"]["key_env"], "").strip()
               if not key:
                   report["lanes"][name] = "UNCONFIGURED"
-                  bad.append(name)
+                  unconfigured.append(name)
                   continue
               req = urllib.request.Request(
                   spec["base_url"].rstrip("/") + "/models",
@@ -79,9 +84,21 @@ jobs:
                   code = type(exc).__name__
               report["lanes"][name] = code
               if code in (401, 403):
-                  bad.append(name)
+                  refused.append(name)
+              elif code == 200:
+                  healthy.append(name)
+          report["healthy"] = healthy
           print(json.dumps(report, sort_keys=True))
-          if bad:
-              print("ESCALATE/1 founder secret boundary: " + ",".join(bad) + " unconfigured or refused")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as fh:
+                  fh.write("lane auth census: " + json.dumps(report["lanes"], sort_keys=True) + "\n")
+          if unconfigured:
+              print("notice: optional lane keys unset: " + ",".join(unconfigured))
+          if refused:
+              print("ESCALATE/1 founder secret boundary: " + ",".join(refused) + " refused")
+              sys.exit(1)
+          if not healthy:
+              print("ESCALATE/1 no lane answered 200: nothing is certified")
               sys.exit(1)
           PY
