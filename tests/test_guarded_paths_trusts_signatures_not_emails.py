@@ -146,13 +146,14 @@ def _commit_as(
     ).stdout.strip()
 
 
-def _checker_verdict(repo: Path) -> tuple[int, str]:
+def _checker_verdict(repo: Path, env: dict | None = None) -> tuple[int, str]:
     """Run the REAL checker in `repo`; return (exit code, output)."""
     done = subprocess.run(  # noqa: S603
         ["bash", str(CHECKER), "HEAD~1"],  # noqa: S607
         cwd=repo,
         capture_output=True,
         text=True,
+        env=env,
     )
     return done.returncode, done.stdout + done.stderr
 
@@ -217,18 +218,29 @@ def test_the_real_second_address_is_refused_when_unsigned(tmp_path: Path) -> Non
     )
 
 
-def test_a_github_server_commit_is_still_exempt(tmp_path: Path) -> None:
-    """The one exemption that must survive: GitHub wrote the commit, so no hook could run.
+def test_an_unsigned_commit_claiming_githubs_committer_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Founder audit 2026-12-04: the committer address is client-settable (GIT_COMMITTER_EMAIL).
 
-    The committer is set to GitHub's own address, which `--author=` cannot forge.
+    This test used to assert the opposite -- that `noreply@github.com` in the committer field
+    exempted a commit -- which was the forgeable behaviour itself. Only GitHub's signature counts.
     """
     repo = _fresh_repo(tmp_path)
     _commit_as(repo, author="bot@example.com", committer="noreply@github.com")
-    rc, out = _checker_verdict(repo)
-    assert rc == 0, (
-        "a commit written by GitHub itself was refused; no hook can run on GitHub's servers, so "
-        f"this exemption must hold. checker said:\n{out}"
+    rc, out = _checker_verdict(repo, _no_network_env(tmp_path))
+    assert rc != 0, (
+        f"an unsigned commit wearing GitHub's committer address was exempted:\n{out}"
     )
+
+
+def test_a_commit_github_really_signed_is_exempt(tmp_path: Path) -> None:
+    """The exemption that must survive: GitHub wrote AND signed the commit (web-flow key)."""
+    repo = _fresh_repo(tmp_path)
+    gnupg, pub = _gpg_key(tmp_path)
+    _commit_signed(repo, gnupg, committer="noreply@github.com")
+    rc, out = _checker_verdict(repo, _web_flow_env(tmp_path, pub))
+    assert rc == 0, f"a commit signed by the served web-flow key was refused:\n{out}"
     assert "GitHub" in out, f"expected the server-commit exemption message; got:\n{out}"
 
 
@@ -240,13 +252,11 @@ def test_setting_the_committer_email_does_not_help_an_attacker(tmp_path: Path) -
     assert rc != 0, f"an arbitrary committer was exempted; checker said:\n{out}"
 
 
-def test_the_flux_bot_committer_is_exempt(tmp_path: Path) -> None:
-    """THE REGRESSION (2026-10-04): image-automation-controller's committer must be exempt.
+def test_an_unsigned_bot_committer_is_refused(tmp_path: Path) -> None:
+    """An App pushing with git is not signed by GitHub, so the `[bot]` address alone is not proof.
 
-    Flux pushes with the estate-agents App installation token, so the committer is
-    `estate-agents[bot]@users.noreply.github.com`, never `noreply@github.com`. The guard exempted
-    only the latter, so every image-update PR failed and main stopped taking new image tags --
-    the face avatar was merged and never deployed.
+    (2026-10-04 regression context: Flux image-update commits used this address. Since the
+    founder audit of 2026-12-04 such a commit must carry the hook stamp or GitHub's signature.)
     """
     repo = _fresh_repo(tmp_path)
     _commit_as(
@@ -254,12 +264,29 @@ def test_the_flux_bot_committer_is_exempt(tmp_path: Path) -> None:
         author="estate-agents[bot]@users.noreply.github.com",
         committer="estate-agents[bot]@users.noreply.github.com",
     )
-    rc, out = _checker_verdict(repo)
-    assert rc == 0, (
-        "a commit written by the estate's GitHub App (Flux image-update) was refused; no local "
-        f"hook runs for the controller, so this exemption must hold. checker said:\n{out}"
+    rc, out = _checker_verdict(repo, _no_network_env(tmp_path))
+    assert rc != 0, f"an unsigned bot-addressed commit was exempted:\n{out}"
+
+
+def test_a_github_signed_bot_commit_is_exempt(tmp_path: Path) -> None:
+    """An App writing through the API: GitHub signs it, so the exemption holds."""
+    repo = _fresh_repo(tmp_path)
+    gnupg, pub = _gpg_key(tmp_path)
+    _commit_signed(repo, gnupg, committer="estate-agents[bot]@users.noreply.github.com")
+    rc, out = _checker_verdict(repo, _web_flow_env(tmp_path, pub))
+    assert rc == 0, f"a GitHub-signed bot commit was refused:\n{out}"
+
+
+def test_a_signature_by_any_other_key_is_refused(tmp_path: Path) -> None:
+    """Signed, GitHub's address, but not by the key github.com serves: refused."""
+    repo = _fresh_repo(tmp_path)
+    gnupg, _ = _gpg_key(tmp_path, "signer")
+    _, other_pub = _gpg_key(tmp_path, "served")
+    _commit_signed(repo, gnupg, committer="noreply@github.com")
+    rc, out = _checker_verdict(repo, _web_flow_env(tmp_path, other_pub))
+    assert rc != 0, (
+        f"a commit signed by a key GitHub did not serve was exempted:\n{out}"
     )
-    assert "GitHub" in out, f"expected the server-commit exemption message; got:\n{out}"
 
 
 def test_a_lookalike_bot_committer_is_still_refused(tmp_path: Path) -> None:
@@ -309,3 +336,110 @@ def test_the_real_address_is_the_one_the_package_declares() -> None:
         f"the checker's executable lines carry email literals beyond GitHub's own committer "
         f"addresses: {sorted(emails - allowed)}"
     )
+
+
+# ---- helpers for the web-flow signature tests (founder audit 2026-12-04) ----
+def _shim_dir(tmp_path: Path, name: str, curl_body: str) -> Path:
+    d = tmp_path / name
+    d.mkdir(exist_ok=True)
+    (d / "curl").write_text(curl_body)
+    (d / "curl").chmod(0o755)
+    return d
+
+
+def _no_network_env(tmp_path: Path) -> dict:
+    """A curl that cannot reach github.com: the checker must not exempt anything."""
+    shim = _shim_dir(tmp_path, "nonet", "#!/usr/bin/env bash\nexit 6\n")
+    return dict(
+        __import__("os").environ,
+        PATH=f"{shim}:{__import__('os').environ.get('PATH', '')}",
+    )
+
+
+def _web_flow_env(tmp_path: Path, pub: Path) -> dict:
+    """A curl that serves `pub` as https://github.com/web-flow.gpg (writes it to the -o path)."""
+    body = (
+        "#!/usr/bin/env bash\n"
+        'out=""; url=""\n'
+        'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; --max-time) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done\n'
+        '[ "$url" = https://github.com/web-flow.gpg ] || exit 22\n'
+        f'cp "{pub}" "$out"\n'
+    )
+    shim = _shim_dir(tmp_path, "webflow-" + pub.stem, body)
+    return dict(
+        __import__("os").environ,
+        PATH=f"{shim}:{__import__('os').environ.get('PATH', '')}",
+    )
+
+
+def _gpg_key(tmp_path: Path, name: str = "github") -> tuple[Path, Path]:
+    """A throwaway signing key standing in for GitHub's web-flow key. Returns (GNUPGHOME, public key)."""
+    home = tmp_path / f"gnupg-{name}"
+    home.mkdir(mode=0o700)
+    env = dict(__import__("os").environ, GNUPGHOME=str(home))
+    subprocess.run(  # noqa: S603
+        [
+            "gpg",
+            "--batch",
+            "--passphrase",
+            "",
+            "--quick-gen-key",
+            f"{name} <{name}@example.test>",
+            "ed25519",
+            "sign",
+            "1d",
+        ],  # noqa: S607
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+    pub = tmp_path / f"{name}.gpg"
+    pub.write_bytes(
+        subprocess.run(
+            ["gpg", "--batch", "--armor", "--export"],
+            check=True,
+            capture_output=True,
+            env=env,
+        ).stdout
+    )  # noqa: S603,S607
+    return home, pub
+
+
+def _commit_signed(repo: Path, gnupg: Path, *, committer: str) -> str:
+    (repo / "f.txt").write_text(str(len(list(repo.iterdir()))) + "\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)  # noqa: S603,S607
+    env = dict(
+        __import__("os").environ,
+        GNUPGHOME=str(gnupg),
+        GIT_COMMITTER_NAME="GitHub",
+        GIT_COMMITTER_EMAIL=committer,
+    )
+    subprocess.run(  # noqa: S603
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=bot@example.com",
+            "-c",
+            "gpg.format=openpgp",
+            "-c",
+            f"user.signingkey={gnupg.name.removeprefix('gnupg-')}@example.test",
+            "commit",
+            "-q",
+            "-S",
+            "-m",
+            "signed by the stand-in web-flow key",
+        ],  # noqa: S607
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()  # noqa: S603,S607
