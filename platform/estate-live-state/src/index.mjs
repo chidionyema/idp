@@ -6,6 +6,7 @@ import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
 import { SYNCS_PAGE } from "./syncs-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
+import { handleVoice } from "./kokoro-voice.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
 import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
 import {
@@ -804,6 +805,12 @@ export default {
         return json({ error: `unknown control mode: ${mode}` }, 422);
       }
       return json({ mode, result }, 200, { "cache-control": "no-store" });
+    }
+
+    // --- Kokoro voice for the founder surface (kokoro-voice.mjs): passkey session only ---
+    if (pathname === "/voice/say" || pathname === "/voice/health") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      return handleVoice(request, env, { authorized: auth.ok });
     }
 
     // --- Universal Fleet Delivery Artery & 7-Test Certification (#7481, #8133, #9038) ---
