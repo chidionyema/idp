@@ -35,6 +35,7 @@ function sync({ id, interval_s, from, to, data, mechanism, trigger, home_status,
   };
 }
 
+const edge = (label, path, require) => ({ kind: "edge_health", label, path, require });
 const workflow = (repo, file, max_age_s) => ({ kind: "github_workflow", repo, workflow: file, max_age_s });
 const none = (reason) => ({ kind: "none", reason });
 
@@ -76,6 +77,19 @@ export const SYNC_ENTITIES = Object.freeze(
       probe: workflow("chidionyema/gemini-sync", "recover-aistudio-bundle.yml", null),
       sources: [],
       source_url: "https://github.com/chidionyema/gemini-sync/blob/main/.github/workflows/recover-aistudio-bundle.yml",
+    }),
+    sync({
+      id: "aistudio-edge-intake",
+      interval_s: 3600,
+      from: "Google AI Studio (browser stream tee, Drive push)",
+      to: "the trusted submit lane, through the Cloudflare edge intake",
+      data: "AI Studio turns and Drive revisions",
+      mechanism: "estate-lifeboat /api/ingest/stream and /api/ingest/drive-webhook (ADR 2026-11-16)",
+      trigger: "event driven; this probe grades whether the door is open and armed, not when a turn last arrived",
+      home_status: "edge",
+      probe: edge("lifeboat-llm", "/health", { status: "afloat", ingest: true }),
+      sources: ["platform/lifeboat/src/aistudio.js"],
+      source_url: REPO + "platform/lifeboat/src/aistudio.js",
     }),
     sync({
       id: "geaistudio-3day-verify",

@@ -55,7 +55,7 @@ if (code !== 0) process.exit(code);
 // Every sync the estate runs is a heartbeat entity (idp#8165). Observe the ones that can be observed
 // from here and post a beat for each; the rest are printed with the reason and stay BLIND on the
 // founder surface, never green. A failed post is a failure of the sweep, like the metrics above.
-const syncProbe = await probeSyncs({ entities: SYNC_ENTITIES, token: process.env.GITHUB_TOKEN ?? "" });
+const syncProbe = await probeSyncs({ entities: SYNC_ENTITIES, token: process.env.GITHUB_TOKEN ?? "", base });
 for (const r of syncProbe.report) console.log(`${r.id}  ${r.status}  (${r.detail})`);
 if (syncProbe.beats.length > 0) {
   try {

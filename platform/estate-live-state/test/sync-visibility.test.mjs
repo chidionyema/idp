@@ -6,7 +6,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { SYNC_ENTITIES, SYNC_ENTITY_IDS, NOT_A_SYNC, HOME_STATUSES } from "../src/sync-entities.mjs";
 import { ESTATE_HEARTBEAT_ENTITIES, evaluateHeartbeats, normalizeHeartbeatInput, chainHeartbeatAtom, GENESIS_HASH } from "../src/heartbeat-engine.mjs";
-import { gradeWorkflowRuns, probeSyncs, beatFor } from "../scripts/sync-probe-lib.mjs";
+import { gradeWorkflowRuns, probeSyncs, beatFor, edgeUrl, gradeEdgeHealth } from "../scripts/sync-probe-lib.mjs";
 import { SYNCS_PAGE } from "../src/syncs-page.mjs";
 import { findSyncMechanisms, uncovered } from "../scripts/sync-coverage.mjs";
 import worker from "../src/index.mjs";
@@ -25,7 +25,7 @@ test("every sync is a unique, well-formed canonical heartbeat entity", () => {
     for (const f of ["from", "to", "data", "mechanism", "trigger"]) assert.ok(e.sync[f], `${e.entity_id} lacks ${f}`);
     assert.ok(HOME_STATUSES.includes(e.sync.home_status), `${e.entity_id} home_status ${e.sync.home_status}`);
     assert.ok(e.interval_s > 0 && e.interval_s <= 86_400, `${e.entity_id} interval`);
-    assert.ok(["github_workflow", "none"].includes(e.sync.probe.kind));
+    assert.ok(["github_workflow", "edge_health", "none"].includes(e.sync.probe.kind));
     if (e.sync.probe.kind === "none") assert.ok(e.sync.probe.reason.length > 20, `${e.entity_id} must say why it is unobserved`);
   }
 });
@@ -155,6 +155,45 @@ test("the token is sent only when provided and never appears in the report", asy
   assert.ok(!JSON.stringify(withTok).includes("SECRET-VALUE"));
   await probeSyncs({ entities: [entity], fetchFn, now: NOW });
   assert.equal(seen.authorization, undefined);
+});
+
+// ---- the AI Studio edge intake: the door being open and armed is what is graded -------------------
+const edgeEnt = SYNC_ENTITIES.find((e) => e.entity_id === "sync:aistudio-edge-intake");
+const EDGE_BASE = "https://live.example.test";
+const edgeProbe = (fetchFn, base = EDGE_BASE) => probeSyncs({ entities: [edgeEnt], fetchFn, now: NOW, base });
+test("the AI Studio edge intake is an entity on the edge, probed by health", () => {
+  assert.ok(edgeEnt, "sync:aistudio-edge-intake exists");
+  assert.equal(edgeEnt.sync.home_status, "edge");
+  assert.equal(edgeEnt.sync.probe.kind, "edge_health");
+});
+test("the edge host is the live-state host with its first label swapped, no zone typed", () => {
+  assert.equal(edgeUrl("https://live.example.test", "lifeboat-llm", "/health"), "https://lifeboat-llm.example.test/health");
+  assert.equal(edgeUrl("not a url", "x", "/h"), null);
+  assert.equal(edgeUrl("http://localhost:8787", "x", "/h"), null);
+});
+test("an armed edge answer is one OK beat naming the host it asked", async () => {
+  let asked;
+  const r = await edgeProbe(async (u) => { asked = u; return reply(200, { status: "afloat", ingest: true, door: true })(); });
+  assert.equal(asked, "https://lifeboat-llm.example.test/health");
+  assert.equal(r.beats.length, 1); assert.equal(r.beats[0].verdict, "OK"); assert.equal(r.beats[0].tempo_kind, "heartbeat");
+});
+for (const [name, status, body] of [
+  ["answers but the intake secret is absent", 200, { status: "afloat", ingest: false }],
+  ["answers with a status that is not afloat", 200, { status: "sinking", ingest: true }],
+  ["answers HTTP 503", 503, { status: "afloat", ingest: true }],
+  ["answers HTTP 200 with a body that is not the contract", 200, { hello: "world" }],
+]) {
+  test(`the edge ${name}: FAIL as an anomaly, never green`, async () => {
+    const r = await edgeProbe(reply(status, body));
+    assert.equal(r.beats.length, 1); assert.equal(r.beats[0].verdict, "FAIL"); assert.equal(r.beats[0].tempo_kind, "anomaly");
+    assert.equal(gradeEdgeHealth({ httpStatus: status, body, require: edgeEnt.sync.probe.require }).exit_code, 1);
+  });
+}
+test("an edge that cannot be reached, or has no origin to derive from, is BLIND with the reason", async () => {
+  const down = await edgeProbe(async () => { throw new Error("ECONNRESET"); });
+  assert.equal(down.beats.length, 0); assert.equal(down.report[0].status, "BLIND"); assert.match(down.report[0].detail, /unreachable/);
+  const noBase = await edgeProbe(reply(200, { status: "afloat", ingest: true }), "");
+  assert.equal(noBase.beats.length, 0); assert.match(noBase.report[0].detail, /no live-state origin/);
 });
 
 // ---- the beat is accepted by the real engine and the verdict survives ----------------------------

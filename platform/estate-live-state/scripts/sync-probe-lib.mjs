@@ -82,14 +82,65 @@ async function readRuns({ probe, fetchFn, token }) {
   return { ok: true, runs: body.workflow_runs };
 }
 
+/** The edge host is the live-state host with its first label swapped, so no DNS zone is typed here. */
+export function edgeUrl(base, label, path) {
+  try {
+    const u = new URL(base);
+    const parts = u.hostname.split(".");
+    if (parts.length < 3) return null;
+    parts[0] = label;
+    return `${u.protocol}//${parts.join(".")}${path}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Grade an edge health answer against what the door must say. A door that answers but is not armed is a FAIL. */
+export function gradeEdgeHealth({ httpStatus, body, require }) {
+  const metrics = { http_status: httpStatus, ...Object.fromEntries(Object.keys(require).map((k) => [k, body?.[k] ?? null])) };
+  const armed = httpStatus === 200 && body && Object.entries(require).every(([k, v]) => body[k] === v);
+  return armed
+    ? { observable: true, tempo_kind: "heartbeat", verdict: "OK", exit_code: 0, metrics }
+    : { observable: true, tempo_kind: "anomaly", verdict: "FAIL", exit_code: 1, metrics };
+}
+
+async function readEdge({ probe, base, fetchFn }) {
+  const url = edgeUrl(base, probe.label, probe.path);
+  if (!url) return { ok: false, reason: "no live-state origin to derive the edge host from" };
+  let res;
+  try {
+    res = await fetchFn(url, { headers: { "user-agent": "estate-sync-probe" }, signal: AbortSignal.timeout(15_000) });
+  } catch (e) {
+    return { ok: false, reason: `edge unreachable from the probe: ${e.message}` };
+  }
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  return { ok: true, httpStatus: res.status, body };
+}
+
 /** Never throws: a sync that cannot be observed is reported, not raised. */
-export async function probeSyncs({ entities, fetchFn = fetch, now = Date.now(), token = "" }) {
+export async function probeSyncs({ entities, fetchFn = fetch, now = Date.now(), token = "", base = "" }) {
   const beats = [];
   const report = [];
   for (const entity of entities) {
     const probe = entity.sync?.probe;
     if (!probe || probe.kind === "none") {
       report.push({ id: entity.entity_id, status: "BLIND", detail: probe?.reason ?? "no probe declared" });
+      continue;
+    }
+    if (probe.kind === "edge_health") {
+      const edgeRead = await readEdge({ probe, base, fetchFn });
+      if (!edgeRead.ok) {
+        report.push({ id: entity.entity_id, status: "BLIND", detail: edgeRead.reason });
+        continue;
+      }
+      const edgeGrade = gradeEdgeHealth({ httpStatus: edgeRead.httpStatus, body: edgeRead.body, require: probe.require });
+      beats.push(beatFor(entity, edgeGrade, now));
+      report.push({ id: entity.entity_id, status: edgeGrade.verdict, detail: `edge answered HTTP ${edgeRead.httpStatus}` });
       continue;
     }
     if (probe.kind !== "github_workflow") {
