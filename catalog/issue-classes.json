@@ -14,6 +14,19 @@
       "owner": "claude-forge"
     },
     {
+      "class": "modal-image-requirements-float",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "kokoro-voice: fastapi[standard]>=0.115,<1 resolved to a release whose native ASGI telemetry calls _logs.get_logger() with four arguments; every request raised TypeError (submit-gate run 47437447784); fixed by WEB_STACK exact pins",
+        "forge/modal_app.py: unsloth, pyyaml and datasets install unpinned (open)"
+      ],
+      "gap": "a Modal image is rebuilt from pip requirements at deploy time, and ranged or bare requirements make the same commit a different service on a different day; no test tied an image's requirements to exact versions",
+      "compensating_action": "tests/test_kokoro_voice_core.py::test_web_stack_is_pinned_exactly refuses any Kokoro web-stack requirement that is not ==; the selftest runs the real service in the built image before every deploy",
+      "falsifier": "tests/test_kokoro_voice_core.py::test_web_stack_is_pinned_exactly fails on a ranged or bare web-stack requirement",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "breaker-strike-without-identical-evidence",
       "first_seen": "2026-12-04",
       "instances": [
