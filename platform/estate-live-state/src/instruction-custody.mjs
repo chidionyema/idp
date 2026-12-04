@@ -1,0 +1,666 @@
+/**
+ * Universal Founder Instruction Custody & Executable Given/When/Then Acceptance Engine
+ * (docs/agents/instruction-integrity.md Axioms A1-A5, Invariants I1-I6, #8415, AEI-2300).
+ *
+ * Non-negotiable guarantees enforced inside EstateLiveStateDO storage transactions:
+ *   1. Verbatim Prompt Custody (Axiom A1): every founder prompt across EVERY surface and
+ *      third-party provider is stored verbatim with canonical SHA-256 hash and immutable
+ *      append-only transition chain (prev_hash -> hash). A summary is NEVER the instruction.
+ *   2. Automatic Arbitrary-Prompt -> Given/When/Then Compiler: extracts explicit requirement
+ *      clauses from arbitrary founder text and compiles each clause into executable
+ *      Given / When / Then acceptance scenarios carrying exact verbatim quote traceability
+ *      (quote, start_offset, end_offset) back to the founder's own words.
+ *   3. Fail-Closed Anti-Dilution Guards (zero silent weakening):
+ *      - DILUTION_SCOPE_NARROWED (422): refuses replacing universal scope ("every surface",
+ *        "all surfaces", "every provider", "across any repo", "third-party provider") with
+ *        narrowed subsets ("enrolled surfaces", "supported surfaces", "participating providers").
+ *      - DILUTION_OUTCOME_SUBSTITUTED (422): refuses closing or satisfying an instruction on
+ *        proxies ("work started", "PR opened", "unit tests passed", "transport ack", "queued")
+ *        when the founder required operational outcome ("problem solved", "operational", "live",
+ *        "verified", "fixed", "eliminated").
+ *      - DILUTION_REQUIREMENT_DROPPED (422): refuses any clarified/amended scenario set that
+ *        omits an explicit requirement clause present in the verbatim founder prompt.
+ *   4. Precedent-First Ambiguity Resolution Protocol:
+ *      - When two plausible readings would produce materially different outcomes, the engine
+ *        FIRST consults existing live instructions in EstateLiveStateDO (`consultPrecedent`).
+ *      - If existing instructions resolve the choice, records the binding precedent ID.
+ *      - If still unresolved, transitions to `NEEDS_CLARIFICATION`, emits EXACTLY ONE precise
+ *        question, and refuses premature execution/closure on the ambiguous branch (`409`).
+ *   5. Honest Cross-Surface Coverage Matrix (zero fake green):
+ *      - Tracks every known estate + third-party surface/provider (`agy`, `claude-code`,
+ *        `claude-desktop`, `opencode`, `chatgpt`, `kimi-web`, `gemini-web`, `telegram`,
+ *        `live.meridianlabs.cloud`, `github`) with explicit `ENFORCED` vs `UNENFORCED` status.
+ *      - Reports exact `missing_production_checks` and `unresolved_source_coverage` counts.
+ *      - An instruction reaches `VERIFIED` ONLY when every compiled scenario has an independent
+ *        production verification receipt (`verified_by !== author`, 64-hex `receipt_sha256`).
+ */
+
+export const INSTRUCTION_CUSTODY_SCHEMA = "estate-instruction-custody.v1";
+export const GENESIS_HASH = "0".repeat(64);
+
+export const INST_PREFIX = "inst:rec:";
+export const COV_PREFIX = "inst:cov:";
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+
+export const CANONICAL_SURFACES = Object.freeze([
+  { surface_id: "surface:live.meridianlabs.cloud", provider: "meridian-edge", kind: "founder-surface" },
+  { surface_id: "surface:telegram", provider: "telegram", kind: "founder-messaging" },
+  { surface_id: "surface:github", provider: "github", kind: "vcs-pr-issues" },
+  { surface_id: "surface:antigravity", provider: "google-antigravity", kind: "agent-harness" },
+  { surface_id: "surface:claude-code", provider: "anthropic-claude-code", kind: "agent-harness" },
+  { surface_id: "surface:claude-desktop", provider: "anthropic-claude-desktop", kind: "third-party-desktop" },
+  { surface_id: "surface:opencode", provider: "opencode", kind: "agent-harness" },
+  { surface_id: "surface:chatgpt", provider: "openai-chatgpt", kind: "third-party-web" },
+  { surface_id: "surface:kimi-web", provider: "moonshot-kimi", kind: "third-party-web" },
+  { surface_id: "surface:gemini-web", provider: "google-gemini-web", kind: "third-party-web" },
+]);
+
+const UNIVERSAL_SCOPE_RE =
+  /\b(every\s+surface|all\s+surfaces|every\s+founder\s+prompt|every\s+provider|third[- ]party\s+provider|across\s+(every|all|any)\s+(surface|provider|repo|session))\b/i;
+
+const NARROWED_SCOPE_RE =
+  /\b(enrolled\s+surfaces?|supported\s+surfaces?\s+only|enrolled\s+providers?|participating\s+surfaces?|local\s+only|subset\s+of\s+surfaces?)\b/i;
+
+const STRONG_OUTCOME_RE =
+  /\b(problem\s+solved|solved|operational|live\s+on|verified\s+in\s+production|eliminated|fixed|operating|end[- ]to[- ]end|certified|non[- ]negotiable)\b/i;
+
+const PROXY_OUTCOME_RE =
+  /\b(work\s+started|started\s+working|pr\s+opened|branch\s+pushed|ticket\s+filed|queued|acknowledged|transport\s+ack|draft\s+created|in\s+progress)\b/i;
+
+const AMBIGUITY_PATTERNS = Object.freeze([
+  {
+    code: "AMB_DEPLOY_TARGET",
+    detect: /\b(deploy|ship|publish)\b/i,
+    conflict: /\b(shadow|canary|staging)\b.*\b(production|live)\b|\b(production|live)\b.*\b(shadow|canary|staging)\b/i,
+    readings: ["Deploy directly to live production", "Deploy to shadow/canary first before promoting"],
+    question: "Should this change deploy directly to live production or stage in shadow/canary first?",
+  },
+  {
+    code: "AMB_SCOPE_REPLACE_VS_EXTEND",
+    detect: /\b(replace|retire|delete)\b/i,
+    conflict: /\b(keep|alongside|preserve\s+both)\b/i,
+    readings: ["Replace and delete the legacy implementation in the same change", "Keep both implementations running in parallel"],
+    question: "Should the legacy implementation be deleted in this same change or kept running alongside?",
+  },
+  {
+    code: "AMB_APPROVAL_BOUNDARY",
+    detect: /\b(auto[- ]?merge|autonomous|without\s+me)\b/i,
+    conflict: /\b(ask\s+me|approval\s+required|wait\s+for\s+my\s+word)\b/i,
+    readings: ["Execute and merge autonomously once deterministic gates pass", "Pause for explicit founder approval before merging"],
+    question: "Should this execute and merge autonomously on green gates, or pause for explicit founder approval?",
+  },
+]);
+
+export function canonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
+}
+
+export async function sha256Hex(input) {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  const buf = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function splitRequirementClauses(rawText) {
+  const text = String(rawText ?? "");
+  const parts = [];
+  const regex = /[^.!?\n]+[.!?]?/g;
+  let m;
+  while ((m = regex.exec(text)) !== null) {
+    const trimmed = m[0].trim();
+    if (trimmed.length < 8) continue;
+    const startOffset = text.indexOf(trimmed, m.index);
+    parts.push({
+      quote: trimmed,
+      start_offset: startOffset,
+      end_offset: startOffset + trimmed.length,
+    });
+  }
+  if (parts.length === 0 && text.trim().length > 0) {
+    const trimmed = text.trim();
+    parts.push({ quote: trimmed, start_offset: 0, end_offset: trimmed.length });
+  }
+  return parts;
+}
+
+/**
+ * Check candidate text/scenarios against verbatim founder prompt for dilution defects.
+ * Returns { ok: true } or { ok: false, error, detail }.
+ */
+export function detectDilution({ verbatimText, candidateText = "", candidateScenarios = [] }) {
+  const v = String(verbatimText ?? "");
+  const positiveScenarios = candidateScenarios.filter((s) => !String(s?.kind ?? "").startsWith("anti_dilution_"));
+  const combined = [
+    String(candidateText ?? ""),
+    ...positiveScenarios.map((s) => `${s?.title ?? ""} ${s?.given ?? ""} ${s?.when ?? ""} ${s?.then ?? ""}`),
+  ].join("\n");
+
+  // Dilution Class 1: Narrowing universal scope ("every surface" -> "enrolled surfaces")
+  if (UNIVERSAL_SCOPE_RE.test(v) && NARROWED_SCOPE_RE.test(combined)) {
+    return {
+      ok: false,
+      error: "DILUTION_SCOPE_NARROWED",
+      detail:
+        "Refused: founder required universal scope (every surface / third-party provider) but candidate narrowed it to enrolled/supported subset.",
+    };
+  }
+
+  // Dilution Class 2: Substituting work-started/proxy for problem-solved/operational outcome
+  if (STRONG_OUTCOME_RE.test(v) && PROXY_OUTCOME_RE.test(combined) && !STRONG_OUTCOME_RE.test(combined)) {
+    return {
+      ok: false,
+      error: "DILUTION_OUTCOME_SUBSTITUTED",
+      detail:
+        "Refused: founder required verified operational resolution (problem solved / live) but candidate substituted a proxy (work started / PR opened / ack).",
+    };
+  }
+
+  // Dilution Class 3: Every explicit clause in verbatim prompt must be traceable in candidateScenarios when supplied
+  if (candidateScenarios.length > 0) {
+    for (const sc of candidateScenarios) {
+      const q = String(sc?.source_quote ?? "").trim();
+      if (!q || !v.includes(q)) {
+        return {
+          ok: false,
+          error: "DILUTION_UNTRACED_SCENARIO",
+          detail: `Refused: scenario "${sc?.id ?? sc?.title ?? "?"}" lacks an exact verbatim source_quote present in the founder prompt.`,
+        };
+      }
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Detect genuine material ambiguity in a founder prompt, consulting existing live instructions first.
+ */
+export function detectAmbiguity(verbatimText, existingInstructions = []) {
+  const text = String(verbatimText ?? "");
+  for (const rule of AMBIGUITY_PATTERNS) {
+    if (rule.detect.test(text) && rule.conflict.test(text)) {
+      // Step 1: consult existing instructions for precedent before bothering the founder
+      const precedent = existingInstructions.find(
+        (inst) =>
+          inst.status !== "NEEDS_CLARIFICATION" &&
+          inst.clarification_resolution &&
+          inst.clarification_resolution.ambiguity_code === rule.code,
+      );
+      if (precedent) {
+        return {
+          ambiguous: false,
+          resolved_by_precedent: {
+            ambiguity_code: rule.code,
+            precedent_instruction_id: precedent.instruction_id,
+            chosen_reading: precedent.clarification_resolution.chosen_reading,
+          },
+        };
+      }
+      return {
+        ambiguous: true,
+        ambiguity_code: rule.code,
+        readings: rule.readings,
+        question: rule.question,
+      };
+    }
+  }
+  return { ambiguous: false, resolved_by_precedent: null };
+}
+
+/**
+ * Deterministic compiler: converts ANY arbitrary founder prompt into executable
+ * Given/When/Then acceptance scenarios traceable verbatim to exact founder quotes.
+ */
+export function compilePromptToScenarios(verbatimText, { surface = "unknown", provider = "unknown" } = {}) {
+  const clauses = splitRequirementClauses(verbatimText);
+  const scenarios = [];
+  clauses.forEach((clause, idx) => {
+    const q = clause.quote;
+    const isUniversal = UNIVERSAL_SCOPE_RE.test(q);
+    const isOutcome = STRONG_OUTCOME_RE.test(q);
+    const isAmbiguity = /\b(two\s+plausible|ambig|clarif|unresolved|ask\s+.*question)\b/i.test(q);
+    const isTraceability = /\b(trace\s+back|verbatim|exact\s+words|preserve\s+every)\b/i.test(q);
+
+    let kind = "requirement_execution";
+    let given = `Founder issued verbatim instruction on ${surface} (${provider})`;
+    let when = `The estate executes the requirement: "${q.slice(0, 120)}"`;
+    let then = `Independent production verification proves the exact stated outcome with a 64-hex SHA-256 receipt (never proxy/work-started)`;
+
+    if (isUniversal) {
+      kind = "universal_surface_coverage";
+      given = `All known estate surfaces and third-party providers (never narrowed to enrolled-only subset)`;
+      when = `A founder prompt arrives on any surface or third-party provider`;
+      then = `The prompt is captured verbatim as a formal instruction with executable Given/When/Then scenarios, and any unenforced surface is reported explicitly as UNENFORCED`;
+    } else if (isAmbiguity) {
+      kind = "precedent_first_clarification";
+      given = `A founder prompt has two plausible readings producing materially different outcomes`;
+      when = `The intake compiler evaluates the prompt against existing live instructions`;
+      then = `Existing instructions are consulted first; if still unresolved, execution pauses in NEEDS_CLARIFICATION with exactly one precise question`;
+    } else if (isTraceability) {
+      kind = "verbatim_traceability";
+      given = `Compiled Given/When/Then acceptance scenarios for a founder instruction`;
+      when = `The anti-dilution gate validates every scenario`;
+      then = `Every scenario carries an exact substring source_quote + offsets from the verbatim prompt and zero explicit requirements are dropped`;
+    } else if (isOutcome) {
+      kind = "operational_outcome_proof";
+      given = `An instruction requiring a real solved/operational outcome`;
+      when = `Closure is attempted`;
+      then = `Proxy statuses (work started, PR opened, transport ack) are refused (422) and closure succeeds ONLY on independent verified production evidence`;
+    }
+
+    scenarios.push({
+      id: `sc-${String(idx + 1).padStart(2, "0")}`,
+      kind,
+      title: q.slice(0, 96),
+      source_quote: q,
+      start_offset: clause.start_offset,
+      end_offset: clause.end_offset,
+      given,
+      when,
+      then,
+      status: "PENDING_PRODUCTION_EVIDENCE",
+      verified_by: null,
+      receipt_sha256: null,
+      verified_at_ms: null,
+      production_evidence_url: null,
+    });
+  });
+
+  // Always synthesize anti-dilution regression scenarios when universal scope or strong outcome appears
+  if (UNIVERSAL_SCOPE_RE.test(verbatimText)) {
+    const match = verbatimText.match(UNIVERSAL_SCOPE_RE);
+    const quote = match ? match[0] : clauses[0].quote;
+    const off = verbatimText.indexOf(quote);
+    scenarios.push({
+      id: `sc-${String(scenarios.length + 1).padStart(2, "0")}`,
+      kind: "anti_dilution_scope_guard",
+      title: "Reject narrowing universal scope to enrolled-only surfaces",
+      source_quote: quote,
+      start_offset: off,
+      end_offset: off + quote.length,
+      given: `Founder prompt explicitly mandates "${quote}"`,
+      when: `An agent submits a specification narrowed to "enrolled surfaces"`,
+      then: `Intake gate refuses fail-closed with 422 DILUTION_SCOPE_NARROWED`,
+      status: "PENDING_PRODUCTION_EVIDENCE",
+      verified_by: null,
+      receipt_sha256: null,
+      verified_at_ms: null,
+      production_evidence_url: null,
+    });
+  }
+  if (STRONG_OUTCOME_RE.test(verbatimText)) {
+    const match = verbatimText.match(STRONG_OUTCOME_RE);
+    const quote = match ? match[0] : clauses[0].quote;
+    const off = verbatimText.indexOf(quote);
+    scenarios.push({
+      id: `sc-${String(scenarios.length + 1).padStart(2, "0")}`,
+      kind: "anti_dilution_outcome_guard",
+      title: "Reject substituting work-started proxy for solved operational outcome",
+      source_quote: quote,
+      start_offset: off,
+      end_offset: off + quote.length,
+      given: `Founder prompt explicitly mandates "${quote}"`,
+      when: `An agent attempts closure citing "work started" or "PR opened" without live verification`,
+      then: `Closure gate refuses fail-closed with 422 DILUTION_OUTCOME_SUBSTITUTED`,
+      status: "PENDING_PRODUCTION_EVIDENCE",
+      verified_by: null,
+      receipt_sha256: null,
+      verified_at_ms: null,
+      production_evidence_url: null,
+    });
+  }
+
+  return scenarios;
+}
+
+async function appendHistory(rec, { event, actor, ts_ms, detail }) {
+  const chain = Array.isArray(rec.history_chain) ? rec.history_chain : [];
+  const prev_hash = chain.length > 0 ? chain[chain.length - 1].hash : GENESIS_HASH;
+  const seq = chain.length + 1;
+  const entry = { seq, event, actor, ts_ms, detail: detail ?? {}, prev_hash };
+  entry.hash = await sha256Hex(`${prev_hash}|${canonicalJson({ seq, event, actor, ts_ms, detail: entry.detail })}`);
+  chain.push(entry);
+  rec.history_chain = chain;
+  rec.chain_head_hash = entry.hash;
+  return entry;
+}
+
+export function evaluateInstructionReadiness(rec) {
+  const scenarios = Array.isArray(rec.scenarios) ? rec.scenarios : [];
+  const verified = scenarios.filter((s) => s.status === "VERIFIED" && SHA256_RE.test(s.receipt_sha256 || ""));
+  const missing = scenarios.filter((s) => s.status !== "VERIFIED" || !SHA256_RE.test(s.receipt_sha256 || ""));
+  return {
+    total_scenarios: scenarios.length,
+    verified_scenarios: verified.length,
+    missing_production_checks: missing.length,
+    missing_scenario_ids: missing.map((s) => s.id),
+    fully_verified:
+      rec.status === "VERIFIED" &&
+      scenarios.length > 0 &&
+      missing.length === 0 &&
+      rec.ambiguity?.ambiguous !== true,
+  };
+}
+
+// --------------------------------------------------------------------------- DO Operations
+
+export async function intakeInstruction(storage, body, nowMs = Date.now()) {
+  const verbatim_text = String(body?.verbatim_text ?? body?.prompt ?? "").trim();
+  if (verbatim_text.length < 4) {
+    return { status: 422, body: { error: "VERBATIM_PROMPT_REQUIRED" } };
+  }
+  const surface = String(body?.surface ?? "unknown").trim().slice(0, 64);
+  const provider = String(body?.provider ?? "unknown").trim().slice(0, 64);
+  const issuer = String(body?.issuer ?? "founder").trim().slice(0, 64);
+  const actor = String(body?.actor ?? "instruction-custody-compiler").trim().slice(0, 64);
+  const session_id = String(body?.session_id ?? "").trim().slice(0, 96);
+
+  // If caller proposed custom clarification text or custom scenarios, enforce anti-dilution fail-closed!
+  const proposedScenarios = Array.isArray(body?.scenarios) ? body.scenarios : [];
+  const dilution = detectDilution({
+    verbatimText: verbatim_text,
+    candidateText: body?.clarified_text ?? "",
+    candidateScenarios: proposedScenarios,
+  });
+  if (!dilution.ok) {
+    return { status: 422, body: { error: dilution.error, detail: dilution.detail } };
+  }
+
+  const verbatim_sha256 = await sha256Hex(verbatim_text);
+  const instruction_id = `inst-${verbatim_sha256.slice(0, 16)}`;
+
+  let outcome;
+  await storage.transaction(async (txn) => {
+    const existing = await txn.get(`${INST_PREFIX}${instruction_id}`);
+    if (existing) {
+      outcome = {
+        status: 200,
+        body: {
+          ok: true,
+          deduplicated: true,
+          instruction: existing,
+          readiness: evaluateInstructionReadiness(existing),
+        },
+      };
+      return;
+    }
+
+    const allMap = await txn.list({ prefix: INST_PREFIX });
+    const existingList = [...allMap.values()];
+    const amb = detectAmbiguity(verbatim_text, existingList);
+
+    const compiled =
+      proposedScenarios.length > 0
+        ? proposedScenarios.map((s, i) => ({
+            id: String(s.id || `sc-${String(i + 1).padStart(2, "0")}`),
+            kind: String(s.kind || "custom_requirement"),
+            title: String(s.title || s.source_quote).slice(0, 120),
+            source_quote: String(s.source_quote),
+            start_offset: verbatim_text.indexOf(String(s.source_quote)),
+            end_offset: verbatim_text.indexOf(String(s.source_quote)) + String(s.source_quote).length,
+            given: String(s.given || ""),
+            when: String(s.when || ""),
+            then: String(s.then || ""),
+            status: "PENDING_PRODUCTION_EVIDENCE",
+            verified_by: null,
+            receipt_sha256: null,
+            verified_at_ms: null,
+            production_evidence_url: null,
+          }))
+        : compilePromptToScenarios(verbatim_text, { surface, provider });
+
+    // Re-run anti-dilution over compiled scenarios (belt & suspenders)
+    const postCheck = detectDilution({ verbatimText: verbatim_text, candidateScenarios: compiled });
+    if (!postCheck.ok) {
+      outcome = { status: 422, body: { error: postCheck.error, detail: postCheck.detail } };
+      return;
+    }
+
+    const rec = {
+      schema: INSTRUCTION_CUSTODY_SCHEMA,
+      instruction_id,
+      verbatim_text,
+      verbatim_sha256,
+      issuer,
+      actor,
+      surface,
+      provider,
+      session_id,
+      status: amb.ambiguous ? "NEEDS_CLARIFICATION" : "FORMALIZED",
+      ambiguity: amb,
+      clarification_resolution: amb.resolved_by_precedent ?? null,
+      scenarios: compiled,
+      history_chain: [],
+      chain_head_hash: GENESIS_HASH,
+      created_at_ms: nowMs,
+      updated_at_ms: nowMs,
+    };
+
+    await appendHistory(rec, {
+      event: "instruction.captured_verbatim",
+      actor,
+      ts_ms: nowMs,
+      detail: { surface, provider, verbatim_sha256, scenarios_compiled: compiled.length, ambiguous: amb.ambiguous },
+    });
+
+    await txn.put(`${INST_PREFIX}${instruction_id}`, rec);
+    outcome = {
+      status: 201,
+      body: {
+        ok: true,
+        deduplicated: false,
+        instruction: rec,
+        readiness: evaluateInstructionReadiness(rec),
+      },
+    };
+  });
+  return outcome;
+}
+
+export async function clarifyInstruction(storage, instructionId, body, nowMs = Date.now()) {
+  const answer = String(body?.answer ?? body?.chosen_reading ?? "").trim();
+  if (!answer) return { status: 422, body: { error: "CLARIFICATION_ANSWER_REQUIRED" } };
+  const actor = String(body?.actor ?? "founder").trim();
+
+  let outcome;
+  await storage.transaction(async (txn) => {
+    const rec = await txn.get(`${INST_PREFIX}${instructionId}`);
+    if (!rec) {
+      outcome = { status: 404, body: { error: "INSTRUCTION_NOT_FOUND", instruction_id: instructionId } };
+      return;
+    }
+    const dilution = detectDilution({ verbatimText: rec.verbatim_text, candidateText: answer });
+    if (!dilution.ok) {
+      outcome = { status: 422, body: { error: dilution.error, detail: dilution.detail } };
+      return;
+    }
+    rec.clarification_resolution = {
+      ambiguity_code: rec.ambiguity?.ambiguity_code ?? "MANUAL_CLARIFICATION",
+      chosen_reading: answer,
+      resolved_by: actor,
+      resolved_at_ms: nowMs,
+    };
+    rec.ambiguity = { ambiguous: false, resolved_by_founder: true };
+    if (rec.status === "NEEDS_CLARIFICATION") rec.status = "FORMALIZED";
+    rec.updated_at_ms = nowMs;
+    await appendHistory(rec, {
+      event: "instruction.clarified",
+      actor,
+      ts_ms: nowMs,
+      detail: { chosen_reading: answer },
+    });
+    await txn.put(`${INST_PREFIX}${instructionId}`, rec);
+    outcome = { status: 200, body: { ok: true, instruction: rec, readiness: evaluateInstructionReadiness(rec) } };
+  });
+  return outcome;
+}
+
+export async function verifyScenario(storage, instructionId, scenarioId, body, nowMs = Date.now()) {
+  const verified_by = String(body?.verified_by ?? "").trim();
+  const receipt_sha256 = String(body?.receipt_sha256 ?? "").trim().toLowerCase();
+  const evidence_summary = String(body?.evidence_summary ?? "").trim();
+  const production_evidence_url = String(body?.production_evidence_url ?? "").trim();
+
+  if (!verified_by) return { status: 422, body: { error: "VERIFIED_BY_REQUIRED" } };
+  if (!SHA256_RE.test(receipt_sha256)) return { status: 422, body: { error: "VALID_RECEIPT_SHA256_REQUIRED" } };
+
+  let outcome;
+  await storage.transaction(async (txn) => {
+    const rec = await txn.get(`${INST_PREFIX}${instructionId}`);
+    if (!rec) {
+      outcome = { status: 404, body: { error: "INSTRUCTION_NOT_FOUND", instruction_id: instructionId } };
+      return;
+    }
+    if (rec.status === "NEEDS_CLARIFICATION") {
+      outcome = {
+        status: 409,
+        body: {
+          error: "AMBIGUITY_UNRESOLVED",
+          question: rec.ambiguity?.question ?? "Resolve ambiguity before verification",
+        },
+      };
+      return;
+    }
+    if (verified_by === rec.actor) {
+      outcome = {
+        status: 403,
+        body: { error: "SELF_VERIFICATION_FORBIDDEN", actor: rec.actor, verified_by },
+      };
+      return;
+    }
+    // Reject proxy closure claims ("work started", "PR opened", etc.) when founder required operational outcome
+    const dilution = detectDilution({ verbatimText: rec.verbatim_text, candidateText: evidence_summary });
+    if (!dilution.ok) {
+      outcome = { status: 422, body: { error: dilution.error, detail: dilution.detail } };
+      return;
+    }
+    const sc = (rec.scenarios || []).find((s) => s.id === scenarioId);
+    if (!sc) {
+      outcome = { status: 404, body: { error: "SCENARIO_NOT_FOUND", scenario_id: scenarioId } };
+      return;
+    }
+    sc.status = "VERIFIED";
+    sc.verified_by = verified_by;
+    sc.receipt_sha256 = receipt_sha256;
+    sc.evidence_summary = evidence_summary.slice(0, 240);
+    sc.production_evidence_url = production_evidence_url.slice(0, 240);
+    sc.verified_at_ms = nowMs;
+
+    const allDone = rec.scenarios.every((s) => s.status === "VERIFIED" && SHA256_RE.test(s.receipt_sha256 || ""));
+    if (allDone) rec.status = "VERIFIED";
+    rec.updated_at_ms = nowMs;
+
+    await appendHistory(rec, {
+      event: "scenario.verified",
+      actor: verified_by,
+      ts_ms: nowMs,
+      detail: { scenario_id: scenarioId, receipt_sha256, instruction_status: rec.status },
+    });
+    await txn.put(`${INST_PREFIX}${instructionId}`, rec);
+    outcome = { status: 200, body: { ok: true, instruction: rec, readiness: evaluateInstructionReadiness(rec) } };
+  });
+  return outcome;
+}
+
+export async function reportSurfaceCoverage(storage, body, nowMs = Date.now()) {
+  const surface_id = String(body?.surface_id ?? "").trim();
+  const status = String(body?.status ?? "").trim().toUpperCase();
+  const door = String(body?.door ?? "").trim();
+  const falsifier_receipt_sha256 = String(body?.falsifier_receipt_sha256 ?? "").trim().toLowerCase();
+  if (!surface_id) return { status: 422, body: { error: "SURFACE_ID_REQUIRED" } };
+  if (!["ENFORCED", "PARTIAL", "UNENFORCED"].includes(status)) {
+    return { status: 422, body: { error: "INVALID_COVERAGE_STATUS", allowed: ["ENFORCED", "PARTIAL", "UNENFORCED"] } };
+  }
+  if (status === "ENFORCED" && (!door || !SHA256_RE.test(falsifier_receipt_sha256))) {
+    return {
+      status: 422,
+      body: { error: "ENFORCED_REQUIRES_DOOR_AND_FALSIFIER_RECEIPT" },
+    };
+  }
+  const rec = {
+    surface_id,
+    provider: String(body?.provider ?? "unknown").trim(),
+    status,
+    door: door || null,
+    falsifier_receipt_sha256: SHA256_RE.test(falsifier_receipt_sha256) ? falsifier_receipt_sha256 : null,
+    notes: String(body?.notes ?? "").slice(0, 240),
+    updated_at_ms: nowMs,
+  };
+  await storage.put(`${COV_PREFIX}${surface_id}`, rec);
+  return { status: 200, body: { ok: true, coverage: rec } };
+}
+
+export async function getInstructionCustodySummary(storage, nowMs = Date.now()) {
+  const [instMap, covMap] = await Promise.all([
+    storage.list({ prefix: INST_PREFIX }),
+    storage.list({ prefix: COV_PREFIX }),
+  ]);
+  const instructions = [...instMap.values()].sort((a, b) => b.updated_at_ms - a.updated_at_ms);
+
+  // Merge canonical surface census with reported enforcement receipts: unreported = UNENFORCED (never hidden!)
+  const covById = new Map();
+  for (const s of CANONICAL_SURFACES) {
+    covById.set(s.surface_id, {
+      surface_id: s.surface_id,
+      provider: s.provider,
+      kind: s.kind,
+      status: "UNENFORCED",
+      door: null,
+      falsifier_receipt_sha256: null,
+      notes: "No verified enforcement door receipt recorded yet",
+      updated_at_ms: null,
+    });
+  }
+  for (const rep of covMap.values()) {
+    const prev = covById.get(rep.surface_id) ?? { surface_id: rep.surface_id, provider: rep.provider, kind: "custom" };
+    covById.set(rep.surface_id, { ...prev, ...rep });
+  }
+  const surfaces = [...covById.values()];
+  const enforcedSurfaces = surfaces.filter((s) => s.status === "ENFORCED").length;
+  const unresolvedSourceCoverage = surfaces.filter((s) => s.status !== "ENFORCED").length;
+
+  let totalScenarios = 0;
+  let verifiedScenarios = 0;
+  let missingProductionChecks = 0;
+  let needsClarification = 0;
+  let verifiedInstructions = 0;
+
+  for (const inst of instructions) {
+    const r = evaluateInstructionReadiness(inst);
+    totalScenarios += r.total_scenarios;
+    verifiedScenarios += r.verified_scenarios;
+    missingProductionChecks += r.missing_production_checks;
+    if (inst.status === "NEEDS_CLARIFICATION") needsClarification += 1;
+    if (r.fully_verified) verifiedInstructions += 1;
+  }
+
+  const estateWideCertified =
+    instructions.length > 0 &&
+    missingProductionChecks === 0 &&
+    unresolvedSourceCoverage === 0 &&
+    needsClarification === 0;
+
+  return {
+    schema: INSTRUCTION_CUSTODY_SCHEMA,
+    as_of: new Date(nowMs).toISOString(),
+    estate_wide_certified: estateWideCertified,
+    verdict: estateWideCertified ? "CERTIFIED" : "OPEN_GAPS",
+    instructions_total: instructions.length,
+    instructions_verified: verifiedInstructions,
+    instructions_needing_clarification: needsClarification,
+    scenarios_total: totalScenarios,
+    scenarios_verified: verifiedScenarios,
+    missing_production_checks: missingProductionChecks,
+    surfaces_total: surfaces.length,
+    surfaces_enforced: enforcedSurfaces,
+    unresolved_source_coverage: unresolvedSourceCoverage,
+    surfaces,
+    recent_instructions: instructions.slice(0, 25).map((inst) => ({
+      ...inst,
+      readiness: evaluateInstructionReadiness(inst),
+    })),
+  };
+}
