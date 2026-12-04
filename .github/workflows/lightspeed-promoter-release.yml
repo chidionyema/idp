@@ -98,6 +98,11 @@ jobs:
           WEBHOOK_T: ${{ steps.tokens.outputs.webhook }}
           ADMIT_T: ${{ steps.tokens.outputs.admit }}
           PROMOTE_T: ${{ steps.tokens.outputs.promote }}
+          # idp#9210: production mode needs a GitHub client; without these the health page read
+          # github_auth=none and every /promote was BLIND. The seed App merges pull requests today
+          # (merge-when-green), so the promoter lands with the identity that already lands.
+          GH_APP_ID: ${{ secrets.SEED_GITHUB_APP_ID }}
+          GH_APP_PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
         run: |
           set -euo pipefail
           npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
@@ -107,6 +112,9 @@ jobs:
           printf '%s' "$WEBHOOK_T" | ./node_modules/.bin/wrangler secret put WEBHOOK_SECRET
           printf '%s' "$ADMIT_T" | ./node_modules/.bin/wrangler secret put ADMIT_TOKEN
           printf '%s' "$PROMOTE_T" | ./node_modules/.bin/wrangler secret put PROMOTE_TOKEN
+          [ -n "$GH_APP_ID" ] && [ -n "$GH_APP_PEM_B64" ] || { echo "BLIND   lightspeed  SEED_GITHUB_APP_ID / SEED_GITHUB_APP_PEM_B64 not set"; exit 2; }
+          printf '%s' "$GH_APP_ID" | ./node_modules/.bin/wrangler secret put GITHUB_APP_ID
+          printf '%s' "$GH_APP_PEM_B64" | base64 -d | ./node_modules/.bin/wrangler secret put GITHUB_APP_PRIVATE_KEY
       - name: Proof - read the deployed worker back
         working-directory: platform/lightspeed-promoter
         env:
