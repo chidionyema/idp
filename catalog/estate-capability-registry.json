@@ -36464,6 +36464,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/idp-ci",
         "cap:tool/idp-estate-clocks"
       ],
       "cost": {
@@ -45017,6 +45018,10 @@
         },
         {
           "id": "cap:tool/estate-claim-check",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-clocks",
           "edge": "invokes"
         },
         {
