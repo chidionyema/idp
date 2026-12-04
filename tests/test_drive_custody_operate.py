@@ -207,6 +207,34 @@ def test_documents_are_preserved_and_hashed_not_applied(repo, tmp_path):
     assert all(len(r["sha256"]) == 64 for r in out["receipts"])
 
 
+def test_the_sync_ledger_is_read_as_the_syncs_own_state_not_judged_as_an_artifact(repo, tmp_path):
+    folder = _custody(tmp_path)
+    (folder / "SPEC.md").write_text("# spec\n")
+    (folder / "_sync-state.json").write_text(
+        '{"cursor_after": "2026-11-20T00:00:00.000Z", "window_hours": 24, "committed": 3, '
+        '"window_drained": true, "at_head": false, "run_at": "2026-12-04T21:30:00.000Z", "schema": "v2", "evil": "x"}'
+    )
+    out = dco.operate(str(folder), str(repo))
+    assert out["artifacts"] == 1, "the ledger is not an artifact"
+    st = out["sync_state"]
+    assert st["committed"] == 3 and st["window_drained"] is True and st["at_head"] is False
+    assert "evil" not in st, "only the known fields are carried"
+
+
+@pytest.mark.parametrize("body", ["not json", "[1, 2]", "{}", '{"committed": "3", "window_drained": 1}'])
+def test_a_malformed_sync_ledger_is_none_or_drops_the_badly_typed_fields(repo, tmp_path, body):
+    folder = _custody(tmp_path)
+    (folder / "_sync-state.json").write_text(body)
+    st = dco.operate(str(folder), str(repo))["sync_state"]
+    assert st is None or ("committed" not in st and "window_drained" not in st)
+
+
+def test_a_custody_with_no_ledger_has_no_sync_state(repo, tmp_path):
+    folder = _custody(tmp_path)
+    (folder / "SPEC.md").write_text("# spec\n")
+    assert dco.operate(str(folder), str(repo))["sync_state"] is None
+
+
 def test_the_cli_prints_one_line_each_and_a_summary_and_writes_receipts(repo, tmp_path):
     folder = _custody(tmp_path)
     _zip(folder / "ok.zip", {"tests/test_pkg.py": GREEN})
