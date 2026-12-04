@@ -1,0 +1,51 @@
+# ARGUS v2.0 closed loop (#7799, #7771, #7481). Founder, 2026-12-04: "Get this done also Argus lane".
+# Read-only evidence: builds crates/argus-controller, probes the public estate surfaces, uploads
+# the ledger as a run artifact. No secrets, no pushes, no merge: the verdict is a run fact, and the
+# controller refuses main, lane/** and mumchimp.com itself. Unmeasured inputs stay unset, so the
+# verdict stays DEGRADED_ACTION_REQUIRED until peers, shards and a receipt are real.
+name: argus-closed-loop
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: argus-closed-loop
+  cancel-in-progress: false
+jobs:
+  argus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: crates/argus-controller
+          sparse-checkout-cone-mode: false
+      - name: Probe live estate surfaces
+        id: probe
+        run: |
+          n=0
+          for u in https://live.meridianlabs.cloud/health https://llm.meridianlabs.cloud/health; do
+            code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$u" || true)
+            echo "$u -> $code"
+            if [ "$code" = "200" ]; then n=$((n + 1)); fi
+          done
+          echo "endpoints=$n" >> "$GITHUB_OUTPUT"
+      - name: Test and run the controller
+        working-directory: crates/argus-controller
+        env:
+          OBS_BRANCH: propose/argus-v2
+          OBS_DOMAIN: meridianlabs.cloud
+          OBS_ENDPOINTS: ${{ steps.probe.outputs.endpoints }}
+        run: |
+          cargo test --locked
+          mkdir -p "$RUNNER_TEMP/argus"
+          cargo run --locked --quiet -- "$RUNNER_TEMP/argus/latest_ledger.json" --strict | tee -a "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/argus/latest_ledger.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v5.0.1
+        with:
+          name: argus-ledger
+          path: ${{ runner.temp }}/argus/latest_ledger.json
+          retention-days: 30
