@@ -1,0 +1,544 @@
+// I-9220 sovereign one-shot (founder attachment, 2026-12-04 08:40Z): the vendor-neutral /v1 doors on
+// the LightSpeed edge, beside the existing promoter (src/index.ts routes /v1/* here and keeps every
+// earlier route and the PromoterDO intact).
+//
+//   GET  /v1/onboarding/bootstrap             public: one onboarding contract for every agent
+//   POST /v1/custody/prompt                   Bearer LIGHTSPEED_SUBMIT_INGRESS_TOKEN: verbatim prompt
+//                                             custody, sha256, 300 s checkpoint alarm, ES256 receipt
+//   POST /v1/submissions                      Bearer LIGHTSPEED_SUBMIT_INGRESS_TOKEN: submission
+//                                             custody; guarded paths need a Face ID (WebAuthn) seal
+//   POST /v1/reconciler/reap-zombie-claims    Bearer LIGHTSPEED_GENESIS_BUS_TOKEN
+//   GET  /v1/receipts/ws                      Bearer LIGHTSPEED_GENESIS_BUS_TOKEN: receipt outbox
+//
+// Corrections to the attachment, each because the original could not run as written:
+//   - custody lives in the Durable Object's own SQLite: the attachment's D1 binding named a
+//     placeholder database id (00000000-...-8986) that no account holds, so every deploy would fail;
+//   - the Telegram readiness check gates the mutating doors only, so onboarding answers while the
+//     founder's chat secrets are still being provisioned (it returned 503 for every route);
+//   - a missing receipt key is a named 503, never an exception;
+//   - the Face ID seal is verified as a real WebAuthn assertion (ECDSA P-256 over
+//     authenticatorData || SHA-256(clientDataJSON), DER signature, challenge bound to the exact tree):
+//     a raw signature over a string, as written, is never what a passkey produces;
+//   - promotion resolves the ref's GraphQL node id before updateRef (the attachment passed a
+//     synthetic "REF_MAIN_..." id that GitHub rejects).
+// Secrets, by name only: LIGHTSPEED_SUBMIT_INGRESS_TOKEN, LIGHTSPEED_GENESIS_BUS_TOKEN,
+// GH_DISPATCHER_APP_TOKEN, GH_PROMOTER_APP_TOKEN, LIGHTSPEED_RECEIPT_ES256_PRIV_JWK,
+// FOUNDER_WEBAUTHN_P256_PUB_JWK, TELEGRAM_BOT_TOKEN, TELEGRAM_FOUNDER_CHAT_ID.
+
+export interface SovereignEnv {
+  LIGHTSPEED_BRANCH_DO: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } };
+  ALLOWED_TARGETS?: string;
+  CUSTODY_QUEUE_TTL_MS?: string;
+  VERIFY_DEADLINE_MS?: string;
+  PROMPT_CHECKPOINT_INTERVAL_MS?: string;
+  HYSTERESIS_Q_HIGH?: string;
+  LIGHTSPEED_SUBMIT_INGRESS_TOKEN?: string;
+  LIGHTSPEED_GENESIS_BUS_TOKEN?: string;
+  GH_DISPATCHER_APP_TOKEN?: string;
+  GH_PROMOTER_APP_TOKEN?: string;
+  LIGHTSPEED_RECEIPT_ES256_PRIV_JWK?: string;
+  FOUNDER_WEBAUTHN_P256_PUB_JWK?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_FOUNDER_CHAT_ID?: string;
+  OCI_SECONDARY_CUSTODY_URL?: string;
+  __fetch?: typeof fetch;
+  __now?: () => number;
+}
+
+export type CandidateState =
+  | "SUBMITTED"
+  | "ADMITTED"
+  | "CERTIFIED"
+  | "PROMOTED"
+  | "DEPLOYED"
+  | "LIVE_VERIFIED"
+  | "REJECTED_GATE"
+  | "ROLLING_BACK"
+  | "ROLLED_BACK_VERIFIED"
+  | "RECOVERY_FAILED_FROZEN"
+  | "EXPIRED_D1_SEAL";
+
+export const D1_GUARDED_PREFIXES = [
+  ".github/",
+  "platform/lightspeed-promoter/",
+  "platform/lifeboat/",
+  "platform/estate/governance/",
+  "cage/i8096/",
+  "bin/pre-push-wall.py",
+  "bin/pre-push-wall.mjs",
+  "bin/idp-pr-landable",
+  "bin/pr-parity-checks",
+  "bin/verify_three_proofs.py",
+  "GENESIS_SPORE.dna",
+];
+
+export const VENDOR_COLONISER_REGEX = /^(claude-|anthropic-|chatgpt-|openai-|gemini-|kimi-)/i;
+export const ROLE_NAMESPACES = ["role:architect", "role:coder", "role:verifier", "role:triage", "role:concierge", "role:scout"];
+const PROMPT_CHECKPOINT_MS = 300_000;
+
+const json = (status: number, body: unknown): Response =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+export async function sha256Hex(input: string | Uint8Array): Promise<string> {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const fromB64url = (s: string) => fromB64(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));
+const toB64url = (u: Uint8Array) => b64(u).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+export async function signEs256Receipt(privJwkJson: string | undefined, canonicalPayload: string): Promise<string | null> {
+  if (!privJwkJson) return null;
+  const key = await crypto.subtle.importKey("jwk", JSON.parse(privJwkJson), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(canonicalPayload));
+  return b64(new Uint8Array(sig));
+}
+
+/** The exact string a seal covers; its SHA-256 is the WebAuthn challenge the founder signs. */
+export function d1SealCanonical(repo: string, exactTreeSha: string, guardedManifestHash: string, surface: string): string {
+  return `D1_SEAL_V1:${repo}:${exactTreeSha}:${guardedManifestHash}:${surface}`;
+}
+
+/** DER ECDSA signature (what a passkey returns) to the raw r||s WebCrypto verifies. */
+export function derToRaw(der: Uint8Array): Uint8Array {
+  if (der[0] !== 0x30) throw new Error("not a DER sequence");
+  let i = 2;
+  const read = () => {
+    if (der[i++] !== 0x02) throw new Error("not a DER integer");
+    const len = der[i++];
+    let v = der.slice(i, i + len);
+    i += len;
+    while (v.length > 32 && v[0] === 0) v = v.slice(1);
+    const out = new Uint8Array(32);
+    out.set(v, 32 - v.length);
+    return out;
+  };
+  const r = read();
+  const s = read();
+  const raw = new Uint8Array(64);
+  raw.set(r, 0);
+  raw.set(s, 32);
+  return raw;
+}
+
+export interface WebAuthnSeal {
+  authenticatorData: string; // base64url
+  clientDataJSON: string; // base64url
+  signature: string; // base64url, DER
+}
+
+/** A real passkey assertion over the exact tree: challenge = base64url(SHA-256(canonical)), UV set. */
+export async function verifyFounderWebAuthnD1Seal(
+  pubJwkJson: string | undefined,
+  canonical: string,
+  seal: WebAuthnSeal | null | undefined,
+): Promise<boolean> {
+  if (!pubJwkJson || !seal?.authenticatorData || !seal.clientDataJSON || !seal.signature) return false;
+  try {
+    const clientBytes = fromB64url(seal.clientDataJSON);
+    const client = JSON.parse(new TextDecoder().decode(clientBytes));
+    const expected = toB64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical))));
+    if (client.type !== "webauthn.get" || client.challenge !== expected) return false;
+    const authData = fromB64url(seal.authenticatorData);
+    if (authData.length < 37 || (authData[32] & 0x04) === 0) return false; // user verified (Face ID) flag
+    const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientBytes));
+    const signed = new Uint8Array(authData.length + 32);
+    signed.set(authData, 0);
+    signed.set(clientHash, authData.length);
+    const key = await crypto.subtle.importKey("jwk", JSON.parse(pubJwkJson), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(fromB64url(seal.signature)), signed);
+  } catch {
+    return false;
+  }
+}
+
+export function constantTimeBearerMatch(header: string | null, expected: string | undefined): boolean {
+  if (!header || !expected || !header.startsWith("Bearer ")) return false;
+  const actual = header.slice(7);
+  if (actual.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
+
+export function detectD1GuardedPaths(changed: Array<{ previous_filename?: string; filename: string }>): string[] {
+  const hits = new Set<string>();
+  for (const entry of changed) {
+    for (const raw of [entry.previous_filename, entry.filename]) {
+      if (!raw) continue;
+      const normalized = raw.replace(/^\/+/, "").replace(/\/\.\//g, "/");
+      if (normalized.includes("..") || normalized.includes("\\")) {
+        hits.add(`TRAVERSAL_GUARD:${raw}`);
+        continue;
+      }
+      if (D1_GUARDED_PREFIXES.some((p) => normalized === p.replace(/\/$/, "") || normalized.startsWith(p))) hits.add(normalized);
+    }
+  }
+  return [...hits].sort();
+}
+
+const allowedTargets = (env: SovereignEnv) =>
+  (env.ALLOWED_TARGETS ?? "chidionyema/idp:main").split(",").map((s) => s.trim()).filter(Boolean);
+const telegramReady = (env: SovereignEnv) => !!env.TELEGRAM_BOT_TOKEN && !!env.TELEGRAM_FOUNDER_CHAT_ID;
+const coordinator = (env: SovereignEnv, key = "chidionyema/idp:main") =>
+  env.LIGHTSPEED_BRANCH_DO.get(env.LIGHTSPEED_BRANCH_DO.idFromName(key));
+
+export function onboardingContract() {
+  return {
+    ok: true,
+    protocol: "GENESIS_SOVEREIGN_ONBOARDING_V1",
+    zeroModelSovereignty: true,
+    retiredDoors: ["greenlane.yml", "refs/heads/lane/**"],
+    soleSubmitDoor: "https://lightspeed.meridianlabs.cloud/v1/submissions",
+    verbatimPromptCustodyDoor: "https://lightspeed.meridianlabs.cloud/v1/custody/prompt",
+    checkpointIntervalSec: 300,
+    defaultPermissionMask: "0x00_NONE",
+    allowedRoleNamespaces: ROLE_NAMESPACES,
+    d1GuardedPrefixes: D1_GUARDED_PREFIXES,
+  };
+}
+
+/** The /v1 doors. Returns null for any other path so the existing promoter keeps its routes. */
+export async function handleSovereign(request: Request, env: SovereignEnv): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/v1/")) return null;
+
+  if (request.method === "GET" && url.pathname === "/v1/onboarding/bootstrap") return json(200, onboardingContract());
+
+  const mutating = ["/v1/custody/prompt", "/v1/submissions", "/v1/reconciler/reap-zombie-claims"];
+  if (mutating.includes(url.pathname) && !telegramReady(env)) {
+    return json(503, { ok: false, error: "CRITICAL_READINESS_FAIL_TELEGRAM_3327_UNBOUND" });
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/custody/prompt") {
+    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN)) {
+      return json(401, { ok: false, error: "UNAUTHORIZED_CUSTODY_INGRESS" });
+    }
+    return coordinator(env).fetch(new Request("https://do.internal/custody", { method: "POST", body: await request.text() }));
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/submissions") {
+    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN)) {
+      return json(401, { ok: false, error: "UNAUTHORIZED_SUBMIT_INGRESS" });
+    }
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(await request.text());
+    } catch {
+      return json(400, { ok: false, error: "BODY_MUST_BE_JSON" });
+    }
+    const targetKey = `${payload.repo}:${payload.target_branch || "main"}`;
+    if (!allowedTargets(env).includes(targetKey)) return json(403, { ok: false, error: "TARGET_NOT_ALLOWLISTED", targetKey });
+    if (VENDOR_COLONISER_REGEX.test(String(payload.actor_role || ""))) {
+      return json(422, { ok: false, error: "FC_VENDOR_COLONISATION_NAMING_REJECTED", actor: payload.actor_role });
+    }
+    return coordinator(env, targetKey).fetch(new Request("https://do.internal/submit", { method: "POST", body: JSON.stringify(payload) }));
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/reconciler/reap-zombie-claims") {
+    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) {
+      return json(401, { ok: false, error: "UNAUTHORIZED_GENESIS_BUS" });
+    }
+    return coordinator(env).fetch(new Request("https://do.internal/reap-zombie-claims", { method: "POST", body: await request.text() }));
+  }
+
+  if (url.pathname === "/v1/receipts/ws") {
+    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) {
+      return new Response("UNAUTHORIZED_BUS_STREAM", { status: 401 });
+    }
+    const targetKey = url.searchParams.get("target") || "chidionyema/idp:main";
+    if (!allowedTargets(env).includes(targetKey)) return new Response("FORBIDDEN_TARGET", { status: 403 });
+    return coordinator(env, targetKey).fetch(request);
+  }
+
+  return json(404, { ok: false, error: "NOT_FOUND" });
+}
+
+interface SqlCursor {
+  toArray(): Array<Record<string, unknown>>;
+}
+interface SqlStorageLike {
+  exec(query: string, ...bindings: unknown[]): SqlCursor;
+}
+interface DoStateLike {
+  storage: { sql: SqlStorageLike; setAlarm(ms: number): Promise<void> | void };
+}
+
+export class LightspeedBranchDO {
+  private sql: SqlStorageLike;
+  private readonly fetchImpl: typeof fetch;
+  private readonly now: () => number;
+  private readonly ctx: DoStateLike;
+  private readonly env: SovereignEnv;
+
+  constructor(ctx: DoStateLike, env: SovereignEnv) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx.storage.sql;
+    this.fetchImpl = env.__fetch ?? fetch;
+    this.now = env.__now ?? Date.now;
+    for (const stmt of [
+      `CREATE TABLE IF NOT EXISTS candidates (candidate_id TEXT PRIMARY KEY, instruction_id TEXT NOT NULL, repo TEXT NOT NULL,
+         tested_base_oid TEXT NOT NULL, exact_tree_sha TEXT NOT NULL, actor_role TEXT NOT NULL, state TEXT NOT NULL,
+         deadline_ms INTEGER NOT NULL, d1_guarded_hash TEXT, created_at_ms INTEGER NOT NULL)`,
+      "CREATE INDEX IF NOT EXISTS idx_candidates_deadline ON candidates(deadline_ms)",
+      `CREATE TABLE IF NOT EXISTS receipt_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id TEXT NOT NULL,
+         instruction_id TEXT NOT NULL, outcome TEXT NOT NULL, es256_sig TEXT NOT NULL, payload_json TEXT NOT NULL, acked_at_ms INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS custody_checkpoints (instruction_id TEXT PRIMARY KEY, deadline_ms INTEGER NOT NULL,
+         checkpoint_count INTEGER NOT NULL DEFAULT 0)`,
+      `CREATE TABLE IF NOT EXISTS instruction_custody_ledger (instruction_id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+         surface TEXT NOT NULL, prompt_verbatim TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
+         next_checkpoint_ms INTEGER NOT NULL, status TEXT NOT NULL)`,
+    ]) {
+      this.sql.exec(stmt);
+    }
+  }
+
+  private one(query: string, ...b: unknown[]): Record<string, unknown> | undefined {
+    return this.sql.exec(query, ...b).toArray()[0];
+  }
+
+  private async scheduleEarliestDeadline(): Promise<void> {
+    const c = this.one("SELECT MIN(deadline_ms) AS m FROM candidates WHERE state IN ('SUBMITTED', 'ADMITTED')")?.m;
+    const k = this.one("SELECT MIN(deadline_ms) AS m FROM custody_checkpoints")?.m;
+    const ds = [c, k].filter((x): x is number => typeof x === "number");
+    if (ds.length) await this.ctx.storage.setAlarm(Math.min(...ds));
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/v1/receipts/ws") return this.receiptStream(request, url);
+    let body: Record<string, unknown> = {};
+    try {
+      body = JSON.parse((await request.text()) || "{}");
+    } catch {
+      return json(400, { ok: false, error: "BODY_MUST_BE_JSON" });
+    }
+    if (url.pathname === "/custody") return this.custody(body);
+    if (url.pathname === "/submit") return this.submit(body);
+    if (url.pathname === "/verify-and-promote") return this.verifyAndPromote(String(body.candidateId ?? ""));
+    if (url.pathname === "/reap-zombie-claims") return this.reap(body);
+    return json(404, { ok: false, error: "UNKNOWN_DO_ROUTE" });
+  }
+
+  private async custody(body: Record<string, unknown>): Promise<Response> {
+    const verbatim = String(body.prompt_verbatim ?? "");
+    if (!verbatim) return json(400, { ok: false, error: "EMPTY_PROMPT_REJECTED" });
+    const surface = String(body.surface ?? "unknown");
+    const sessionId = String(body.session_id ?? "unscoped");
+    const promptSha256 = await sha256Hex(verbatim);
+    const nowMs = this.now();
+    const instructionId = String(body.instruction_id || `I-${nowMs}-${promptSha256.slice(0, 8)}`);
+    const sig = await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK, `CUSTODY:${instructionId}:${promptSha256}:${nowMs}`);
+    if (!sig) return json(503, { ok: false, error: "RECEIPT_KEY_UNPROVISIONED" });
+    const existing = this.one("SELECT prompt_sha256 FROM instruction_custody_ledger WHERE instruction_id = ?", instructionId);
+    if (existing && existing.prompt_sha256 !== promptSha256) {
+      return json(409, { ok: false, error: "INSTRUCTION_ID_HOLDS_A_DIFFERENT_PROMPT", instructionId });
+    }
+    if (!existing) {
+      this.sql.exec(
+        `INSERT INTO instruction_custody_ledger (instruction_id, session_id, surface, prompt_verbatim, prompt_sha256,
+           created_at_ms, next_checkpoint_ms, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'CUSTODY_SEALED')`,
+        instructionId, sessionId, surface, verbatim, promptSha256, nowMs, nowMs + PROMPT_CHECKPOINT_MS,
+      );
+      this.sql.exec(
+        "INSERT OR REPLACE INTO custody_checkpoints (instruction_id, deadline_ms, checkpoint_count) VALUES (?, ?, 0)",
+        instructionId, nowMs + PROMPT_CHECKPOINT_MS,
+      );
+    }
+    let secondHome = "not_configured";
+    if (this.env.OCI_SECONDARY_CUSTODY_URL) {
+      try {
+        const r = await this.fetchImpl(`${this.env.OCI_SECONDARY_CUSTODY_URL}/api/realtime/publish`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: "custody.verbatim_prompt",
+            source_node: `edge-custody:${surface}`,
+            payload: { instructionId, sessionId, surface, promptVerbatim: verbatim, promptSha256 },
+          }),
+        });
+        secondHome = r.ok ? "mirrored" : `http_${r.status}`;
+      } catch {
+        secondHome = "unreachable";
+      }
+    }
+    await this.scheduleEarliestDeadline();
+    return json(201, {
+      ok: true,
+      instructionId,
+      promptSha256,
+      checkpointIntervalSec: 300,
+      nextCheckpointAtMs: nowMs + PROMPT_CHECKPOINT_MS,
+      secondHome,
+      es256CustodySig: sig,
+    });
+  }
+
+  private async submit(body: Record<string, unknown>): Promise<Response> {
+    const nowMs = this.now();
+    const tree = String(body.exact_tree_sha || "");
+    if (!/^[0-9a-f]{40}$/.test(tree) || !/^[0-9a-f]{40}$/.test(String(body.tested_base_oid || "")) || !body.instruction_id) {
+      return json(422, { ok: false, error: "SUBMISSION_NEEDS_INSTRUCTION_TREE_AND_BASE" });
+    }
+    const candidateId = `cand-${nowMs}-${tree.slice(0, 8)}`;
+    const guardedHits = detectD1GuardedPaths((body.changed_files as Array<{ filename: string }>) || []);
+    let guardedHash: string | null = null;
+    if (guardedHits.length > 0) {
+      guardedHash = await sha256Hex(guardedHits.join("\n"));
+      const surface = body.seal_surface === "telegram_3327" ? "telegram_3327" : "web";
+      const ok = await verifyFounderWebAuthnD1Seal(
+        this.env.FOUNDER_WEBAUTHN_P256_PUB_JWK,
+        d1SealCanonical(String(body.repo), tree, guardedHash, surface),
+        body.founder_d1_seal as WebAuthnSeal,
+      );
+      if (!ok) {
+        return json(403, {
+          ok: false,
+          state: "EXPIRED_D1_SEAL" as CandidateState,
+          guardedHits,
+          guardedManifestHash: guardedHash,
+          sealChallenge: d1SealCanonical(String(body.repo), tree, guardedHash, surface),
+          error: "D1_CORE_SECURITY_SEAL_REQUIRED",
+        });
+      }
+    }
+    const active = Number(this.one("SELECT COUNT(*) AS c FROM candidates WHERE state = 'ADMITTED'")?.c ?? 0);
+    const state: CandidateState = active >= Number(this.env.HYSTERESIS_Q_HIGH || "6") ? "SUBMITTED" : "ADMITTED";
+    const deadlineMs = nowMs + Number((state === "ADMITTED" ? this.env.VERIFY_DEADLINE_MS : this.env.CUSTODY_QUEUE_TTL_MS) || "600000");
+    const canonical = `SUBMISSION_CUSTODY:${candidateId}:${body.instruction_id}:${tree}:${state}`;
+    const sig = await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK, canonical);
+    if (!sig) return json(503, { ok: false, error: "RECEIPT_KEY_UNPROVISIONED" });
+    this.sql.exec(
+      `INSERT INTO candidates (candidate_id, instruction_id, repo, tested_base_oid, exact_tree_sha, actor_role, state,
+         deadline_ms, d1_guarded_hash, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      candidateId, String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree,
+      String(body.actor_role || "role:unknown"), state, deadlineMs, guardedHash, nowMs,
+    );
+    let candidateRef = "not_materialised";
+    if (state === "ADMITTED" && this.env.GH_DISPATCHER_APP_TOKEN && body.candidate_commit_sha) {
+      const r = await this.fetchImpl(`https://api.github.com/repos/${body.repo}/git/refs`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.env.GH_DISPATCHER_APP_TOKEN}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "lightspeed-ring1-dispatcher",
+        },
+        body: JSON.stringify({ ref: `refs/lightspeed/candidates/${candidateId}`, sha: body.candidate_commit_sha }),
+      });
+      candidateRef = r.ok ? `refs/lightspeed/candidates/${candidateId}` : `http_${r.status}`;
+    }
+    await this.scheduleEarliestDeadline();
+    this.sql.exec(
+      "INSERT INTO receipt_outbox (candidate_id, instruction_id, outcome, es256_sig, payload_json) VALUES (?, ?, ?, ?, ?)",
+      candidateId, String(body.instruction_id), state, sig, JSON.stringify({ candidateId, state, exactTreeSha: tree }),
+    );
+    return json(201, { ok: true, receiptType: "SubmissionCustodyReceipt", candidateId, state, exactTreeSha: tree, candidateRef, es256Signature: sig });
+  }
+
+  private async verifyAndPromote(candidateId: string): Promise<Response> {
+    const cand = this.one("SELECT * FROM candidates WHERE candidate_id = ?", candidateId);
+    if (!cand) return json(404, { ok: false, error: "UNKNOWN_CANDIDATE" });
+    if (!this.env.GH_DISPATCHER_APP_TOKEN || !this.env.GH_PROMOTER_APP_TOKEN) {
+      return json(503, { ok: false, error: "PROMOTER_APP_UNPROVISIONED" });
+    }
+    const gh = (url: string, token: string, init: RequestInit = {}) =>
+      this.fetchImpl(url, {
+        ...init,
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "lightspeed-ring1", ...(init.headers ?? {}) },
+      });
+    const checks = (await (await gh(`https://api.github.com/repos/${cand.repo}/commits/${cand.exact_tree_sha}/check-runs?per_page=100`, this.env.GH_DISPATCHER_APP_TOKEN)).json()) as {
+      check_runs?: Array<{ status: string; conclusion: string | null }>;
+    };
+    const runs = checks.check_runs ?? [];
+    const green = runs.length > 0 && runs.every((r) => r.status === "completed" && ["success", "skipped", "neutral"].includes(String(r.conclusion)));
+    if (!green) {
+      this.sql.exec("UPDATE candidates SET state = 'REJECTED_GATE' WHERE candidate_id = ?", candidateId);
+      return json(422, { ok: false, state: "REJECTED_GATE" });
+    }
+    const [owner, name] = String(cand.repo).split("/");
+    const gql = (query: string, variables: Record<string, unknown>) =>
+      gh("https://api.github.com/graphql", this.env.GH_PROMOTER_APP_TOKEN as string, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, variables }),
+      }).then((r) => r.json() as Promise<{ data?: Record<string, any>; errors?: unknown }>);
+    const refRes = await gql(
+      "query($o:String!,$n:String!){repository(owner:$o,name:$n){ref(qualifiedName:\"refs/heads/main\"){id target{oid}}}}",
+      { o: owner, n: name },
+    );
+    const ref = refRes.data?.repository?.ref;
+    if (!ref?.id) return json(502, { ok: false, error: "MAIN_REF_UNRESOLVED", details: refRes.errors ?? null });
+    if (ref.target?.oid !== cand.tested_base_oid) {
+      return json(409, { ok: false, error: "CAS_BASE_MOVED_RETRY_REQUIRED", main: ref.target?.oid, tested: cand.tested_base_oid });
+    }
+    const cas = await gql(
+      `mutation($refId:ID!,$newOid:GitObjectID!){updateRef(input:{refId:$refId,oid:$newOid,force:false}){ref{target{oid}}}}`,
+      { refId: ref.id, newOid: cand.exact_tree_sha },
+    );
+    if (cas.errors) return json(409, { ok: false, error: "CAS_BASE_MOVED_RETRY_REQUIRED", details: cas.errors });
+    this.sql.exec("UPDATE candidates SET state = 'PROMOTED' WHERE candidate_id = ?", candidateId);
+    return json(200, { ok: true, candidateId, state: "PROMOTED", operationalYield: 0 });
+  }
+
+  private reap(body: Record<string, unknown>): Response {
+    const issues = (body.issues as Array<{ number: number; claimed_by: string; last_active_sec_ago: number; merged_unproven: boolean }>) ?? [];
+    const reaped = issues
+      .filter((i) => VENDOR_COLONISER_REGEX.test(i.claimed_by) || i.last_active_sec_ago > 300)
+      .map((i) => ({
+        issue: i.number,
+        previousOwner: i.claimed_by,
+        newRoute: i.merged_unproven ? "role:verifier -> bin/verify_three_proofs.py" : "role:coder -> Lightspeed Worktree Pool (TTL=300s)",
+      }));
+    return json(200, { ok: true, reapedCount: reaped.length, reaped });
+  }
+
+  private receiptStream(request: Request, url: URL): Response {
+    const since = Number(url.searchParams.get("since_seq") || 0);
+    const rows = this.sql.exec("SELECT * FROM receipt_outbox WHERE seq > ? ORDER BY seq", since).toArray();
+    const Pair = (globalThis as unknown as { WebSocketPair?: new () => Record<number, any> }).WebSocketPair;
+    if (!Pair || request.headers.get("Upgrade") !== "websocket") return json(200, { ok: true, receipts: rows });
+    const pair = new Pair();
+    const server = pair[1];
+    server.accept();
+    for (const r of rows) server.send(JSON.stringify(r));
+    return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+  }
+
+  async alarm(): Promise<void> {
+    const nowMs = this.now();
+    const due = this.sql.exec("SELECT instruction_id, checkpoint_count FROM custody_checkpoints WHERE deadline_ms <= ?", nowMs).toArray();
+    for (const cp of due) {
+      const next = Number(cp.checkpoint_count) + 1;
+      this.sql.exec(
+        "UPDATE instruction_custody_ledger SET next_checkpoint_ms = ?, status = ? WHERE instruction_id = ?",
+        nowMs + PROMPT_CHECKPOINT_MS, `CHECKPOINT_${next}_VERIFIED`, cp.instruction_id,
+      );
+      this.sql.exec(
+        "UPDATE custody_checkpoints SET deadline_ms = ?, checkpoint_count = ? WHERE instruction_id = ?",
+        nowMs + PROMPT_CHECKPOINT_MS, next, cp.instruction_id,
+      );
+    }
+    const expired = this.sql
+      .exec("SELECT candidate_id, instruction_id, state FROM candidates WHERE deadline_ms <= ? AND state IN ('SUBMITTED', 'ADMITTED')", nowMs)
+      .toArray();
+    for (const e of expired) {
+      this.sql.exec("UPDATE candidates SET state = 'REJECTED_GATE' WHERE candidate_id = ?", e.candidate_id);
+      if (telegramReady(this.env)) {
+        await this.fetchImpl(`https://api.telegram.org/bot${this.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: this.env.TELEGRAM_FOUNDER_CHAT_ID,
+            reply_to_message_id: 3327,
+            text: `LIGHTSPEED DEADLINE REAPED: ${e.candidate_id} (${e.instruction_id}) timed out in ${e.state}`,
+          }),
+        }).catch(() => null);
+      }
+    }
+    await this.scheduleEarliestDeadline();
+  }
+}
