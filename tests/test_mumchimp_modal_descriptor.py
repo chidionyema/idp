@@ -190,3 +190,11 @@ def test_container_mount_is_deep_enough_for_prospectors_parents_2(tmp_path):
     mount = text.split('HELPERS_IN_CONTAINER = "', 1)[1].split('"', 1)[0]
     assert Path(mount).parents[2].as_posix() not in ("/", ".")
     assert mount.endswith("/store_platform/deploy/modal/modal_app.py")
+
+
+def test_deploy_verify_probes_a_route_store_api_serves_and_waits_for_cold_start():
+    # Store.Api maps /catalog, /catalog/{id}, /healthz/money-rail; never /health.
+    for wf in WORKFLOWS:
+        text = wf.read_text(encoding="utf-8")
+        assert '/catalog")' in text and '/health")' not in text, wf
+        assert "time.monotonic() + 300" in text, wf
