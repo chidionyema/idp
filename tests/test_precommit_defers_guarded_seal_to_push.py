@@ -17,7 +17,9 @@ sys.path.insert(0, str(REPO / "bin"))
 from verify_three_proofs import verify_proof_2_boundary_and_gate  # noqa: E402
 
 HEAD = "0" * 40  # pre-commit: the commit does not exist yet
-GUARDED = [".github/workflows/sovereign-reconciler.yml"]
+GUARDED = [
+    ".github/workflows/deterministic-zero-agent-cicd.yml"
+]  # sealed under founder decision D1
 
 
 def test_precommit_defers_unsigned_guarded_path_to_the_ci_check():
