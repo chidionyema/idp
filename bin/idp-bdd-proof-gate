@@ -576,6 +576,78 @@ def resolve(env: dict) -> tuple[str, dict | None, str]:
     return "none", None, "no pull request is under test"
 
 
+TREE_LINE = re.compile(r"^\s*tree\s*[:=]\s*([0-9a-f]{7,40})\s*$", re.I | re.M)
+
+
+def head_commit(head: str) -> tuple[str, str] | None:
+    """(message, tree) of the head commit: from git when it is on disk, else the REST API."""
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", head or ""):
+        return None
+    if _git_knows(head):
+        run = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+            ["git", "log", "-1", "--format=%T%n%B", head],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        if run.returncode == 0 and "\n" in run.stdout:
+            tree, message = run.stdout.split("\n", 1)
+            return message, tree.strip()
+    rc, out, _err = gh_json(
+        [
+            "api",
+            f"repos/{{owner}}/{{repo}}/commits/{head}",
+            "--jq",
+            "{message: .commit.message, tree: .commit.tree.sha}",
+        ]
+    )
+    if rc != 0:
+        return None
+    try:
+        data = json.loads(out or "{}")
+    except Exception:  # noqa: BLE001 -- unreadable answer: no commit proof
+        return None
+    if not isinstance(data, dict) or not data.get("tree"):
+        return None
+    return str(data.get("message") or ""), str(data["tree"])
+
+
+def grade_commit_message(
+    message: str, tree: str, head: str, label: str
+) -> tuple[int, str]:
+    """The proof that travels WITH the commit (idp#9197, class bdd-proof-not-published).
+
+    The submit door opens a lane's pull request from the commit alone, before any agent can
+    paste a block into it, so every door PR's first fast-gate refused on `carries no BDD-PROOF`:
+    128 failed jobs 2026-12-02..04. A commit cannot name its own sha, so a block in the head
+    commit's message names the TREE it ran on -- the exact bytes under test, stricter than a
+    head line, which also accepts an ancestor. Same runner-output predicate as a body block.
+    """
+    block = extract_block(message or "")
+    if block is None:
+        return EXIT_REFUSED, f"{label}: the head commit carries no {BEGIN} block either"
+    if not looks_like_a_pass(block):
+        return (
+            EXIT_REFUSED,
+            f"{label}: the head commit's proof block carries no passing BDD run",
+        )
+    m = TREE_LINE.search(block)
+    if m is None:
+        return EXIT_REFUSED, f"{label}: the head commit's proof block names no tree"
+    named = m.group(1).lower()
+    if not tree or not tree.lower().startswith(named):
+        return (
+            EXIT_REFUSED,
+            f"{label}: the head commit's proof names tree {named}, but the head's tree is "
+            f"{(tree or '?')[:12]}",
+        )
+    return (
+        EXIT_PROVED,
+        f"{label}: bdd proof carried by head {head[:12]} on its own tree {named[:12]}",
+    )
+
+
 def live_grade(env: dict) -> tuple[int, str]:
     """Grade the pull request under test. Returns (exit code, the sentence that says why)."""
     kind, target, detail = resolve(env)
@@ -598,6 +670,17 @@ def live_grade(env: dict) -> tuple[int, str]:
         target.get("headRefOid") or "",
         f"pull request #{target.get('number')}",
     )
+    if original[0] == EXIT_REFUSED and extract_block(target.get("body") or "") is None:
+        carried = head_commit(target.get("headRefOid") or "")
+        if carried is not None:
+            via_commit = grade_commit_message(
+                carried[0],
+                carried[1],
+                target.get("headRefOid") or "",
+                f"pull request #{target.get('number')}",
+            )
+            if via_commit[0] == EXIT_PROVED:
+                return via_commit
     # Pull-request events snapshot the body at event creation. The PR head can
     # remain unchanged while the author corrects its proof block; rerunning the
     # failed CI job replays the stale event payload, so the same obsolete body

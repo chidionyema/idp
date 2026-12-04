@@ -852,3 +852,85 @@ def test_admission_refuses_founder_handback_or_laptop_breach() -> None:
         assert rc != 0 and "FOUNDER_HANDBACK_OR_LAPTOP_BREACH" in err, (
             f"phrase {bad_phrase!r} not refused: rc={rc} err={err}"
         )
+
+
+# -- the proof that travels with the commit (idp#9197, class bdd-proof-not-published) -------
+
+
+def _repo_with_head(tmp_path: Path, proof: str) -> tuple[Path, str, str]:
+    """A git repository whose head commit message carries `proof` (TREE = its own tree)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)  # noqa: S603
+    (repo / "f.txt").write_text("x\n")
+    subprocess.run([*git, "add", "f.txt"], check=True)  # noqa: S603
+    tree = subprocess.run(  # noqa: S603
+        [*git, "write-tree"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    message = "feat: a lane\n\n" + proof.replace("TREE", tree)
+    head = subprocess.run(  # noqa: S603
+        [*git, "commit-tree", tree, "-m", message],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return repo, head, tree
+
+
+def _live_in(repo: Path, tmp_path: Path, head: str) -> tuple[int, str, str]:
+    ev = event_file(
+        tmp_path,
+        {
+            "pull_request": {
+                "number": 4243,
+                "body": "Opened by submit-gate",
+                "head": {"sha": head},
+            }
+        },
+    )
+    p = subprocess.run(  # noqa: S603 -- fixed argv
+        [sys.executable, str(GATE), "--live"],
+        env=clean_env(GITHUB_EVENT_PATH=str(ev)),
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    return p.returncode, p.stdout, p.stderr
+
+
+def test_a_door_opened_pull_request_is_proved_by_its_head_commit(
+    tmp_path: Path,
+) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path, "BDD-PROOF\ntree: TREE\n17 passed in 2.30s\nEND-BDD-PROOF\n"
+    )
+    rc, out, err = _live_in(repo, tmp_path, head)
+    assert rc == 0, f"rc={rc} out={out} err={err}"
+    assert said(out, "carried by head")
+
+
+def test_a_commit_proof_on_another_tree_is_refused(tmp_path: Path) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path,
+        "BDD-PROOF\ntree: " + "b" * 40 + "\n17 passed in 2.30s\nEND-BDD-PROOF\n",
+    )
+    rc, _out, err = _live_in(repo, tmp_path, head)
+    assert rc == 1, err
+
+
+def test_a_commit_proof_in_prose_is_refused(tmp_path: Path) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path, "BDD-PROOF\ntree: TREE\nall green\nEND-BDD-PROOF\n"
+    )
+    rc, _out, err = _live_in(repo, tmp_path, head)
+    assert rc == 1, err
+
+
+def test_a_commit_proof_naming_no_tree_is_refused(tmp_path: Path) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path, "BDD-PROOF\n17 passed in 2.30s\nEND-BDD-PROOF\n"
+    )
+    rc, _out, err = _live_in(repo, tmp_path, head)
+    assert rc == 1, err
