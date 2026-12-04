@@ -166,9 +166,10 @@ test("AC-X3 founder -> worker -> observer: three identities, VERIFIED, mirrored 
   rig.advance(9_000);
   const claimed = await rig.call("/exchange/claim", { body: { id: asked.id }, bearer: w });
   assert.equal(claimed.status, 200);
-  assert.deepEqual((await claimed.json()).question, QUESTION);
+  const claimedBody = await claimed.json();
+  assert.deepEqual(claimedBody.question, QUESTION);
   rig.advance(12_000);
-  assert.equal((await rig.call("/exchange/result", { body: { id: asked.id, answer: answer() }, bearer: w })).status, 200);
+  assert.equal((await rig.call("/exchange/result", { body: { id: asked.id, fence: claimedBody.fence, answer: answer() }, bearer: w })).status, 200);
   assert.equal(rig.sent[1].eventType, "fleet-exchange-verify");
   assert.equal(rig.sent[1].payload.commit, COMMIT, "the observer is told which commit to read, not what to find");
   assert.equal(rig.sent[1].payload.sha256, undefined);
@@ -207,8 +208,10 @@ test("AC-X4 roles cannot be swapped and a body cannot name its own identity", as
   assert.equal((await rig.call("/exchange/claim", { body: { id }, bearer: o })).status, 403, "the observer cannot claim");
   const spoof = await rig.call("/exchange/claim", { body: { id, identity: `gha:${REPO}/.github/workflows/fleet-exchange-worker.yml` }, cookie: await founderCookie() });
   assert.equal(spoof.status, 403, "a founder session naming the worker in the body is still the founder");
-  assert.equal((await rig.call("/exchange/claim", { body: { id }, bearer: w })).status, 200);
-  assert.equal((await rig.call("/exchange/result", { body: { id, answer: answer() }, bearer: w })).status, 200);
+  const c4 = await rig.call("/exchange/claim", { body: { id }, bearer: w });
+  assert.equal(c4.status, 200);
+  const { fence } = await c4.json();
+  assert.equal((await rig.call("/exchange/result", { body: { id, fence, answer: answer() }, bearer: w })).status, 200);
   assert.equal((await rig.call("/exchange/verify", { body: { id, observed: { commit: COMMIT, path: QUESTION.path, sha256: SHA } }, bearer: w })).status, 403, "the worker cannot verify itself");
   assert.equal((await rig.call("/exchange/result", { body: { id, answer: answer({ commit: "zz" }) }, bearer: w })).status, 409);
 });
@@ -219,9 +222,9 @@ test("AC-X5 an answer the observer cannot reproduce is VERIFY_FAILED", async () 
   const w = await k.token({ job_workflow_ref: WORKER });
   const o = await k.token({ job_workflow_ref: OBSERVER });
   const { id } = await (await rig.call("/exchange/ask", { body: { question: QUESTION }, cookie: await founderCookie() })).json();
-  await rig.call("/exchange/claim", { body: { id }, bearer: w });
-  assert.equal((await rig.call("/exchange/result", { body: { id, answer: answer({ sha256: "nothex" }) }, bearer: w })).status, 422);
-  await rig.call("/exchange/result", { body: { id, answer: answer() }, bearer: w });
+  const { fence } = await (await rig.call("/exchange/claim", { body: { id }, bearer: w })).json();
+  assert.equal((await rig.call("/exchange/result", { body: { id, fence, answer: answer({ sha256: "nothex" }) }, bearer: w })).status, 422);
+  await rig.call("/exchange/result", { body: { id, fence, answer: answer() }, bearer: w });
   const res = await rig.call("/exchange/verify", { body: { id, observed: { commit: COMMIT, path: QUESTION.path, sha256: "c".repeat(64) } }, bearer: o });
   assert.equal(res.status, 200);
   assert.equal((await res.json()).state, "VERIFY_FAILED");
@@ -244,10 +247,12 @@ test("AC-X6 worker offline, edge clock redelivers, one logical result, duplicate
   const x = rig.env.FLEET_EXCHANGE.get("fleet-exchange");
   await (await x.fetch(new Request("https://fleet-exchange/tick", { method: "POST" }))).json();
   rig.advance(30_000);
-  assert.equal((await rig.call("/exchange/claim", { body: { id }, bearer: w })).status, 200);
+  const c6 = await rig.call("/exchange/claim", { body: { id }, bearer: w });
+  assert.equal(c6.status, 200);
+  const { fence } = await c6.json();
   assert.equal((await rig.call("/exchange/claim", { body: { id }, bearer: w })).status, 409, "a second claim inside the lease is refused");
-  assert.equal((await rig.call("/exchange/result", { body: { id, answer: answer() }, bearer: w })).status, 200);
-  assert.equal((await rig.call("/exchange/result", { body: { id, answer: answer() }, bearer: w })).status, 409, "the duplicate answer is not applied");
+  assert.equal((await rig.call("/exchange/result", { body: { id, fence, answer: answer() }, bearer: w })).status, 200);
+  assert.equal((await rig.call("/exchange/result", { body: { id, fence, answer: answer() }, bearer: w })).status, 409, "the duplicate answer is not applied");
   assert.equal((await rig.call("/exchange/verify", { body: { id, observed: { commit: COMMIT, path: QUESTION.path, sha256: SHA } }, bearer: o })).status, 200);
   assert.equal((await rig.call("/exchange/verify", { body: { id, observed: { commit: COMMIT, path: QUESTION.path, sha256: SHA } }, bearer: o })).status, 409);
   const item = (await (await rig.call("/exchange", { method: "GET", cookie: await founderCookie() })).json()).items[0];
@@ -353,4 +358,19 @@ test("AC-X12 Home is the default lens: four founder questions, an Ask action wit
   const close = AEI_PAGE.lastIndexOf("</script>");
   assert.ok(open >= 0 && close > open, "the page carries its inline script");
   assert.doesNotThrow(() => new Function(AEI_PAGE.slice(open + "<script>".length, close)), "the page script parses");
+});
+
+// Release run 47273746497: the proof gave up at 480s while the worker run was still queued on the
+// hosted runners, and a 5-minute redeliver had stacked a duplicate worker run behind it. The DO
+// must keep an exchange alive longer than the release proof waits, or a slow queue reads as EXPIRED.
+test("AC-X13 the delivery window outlasts the release proof wait, and the wait fits the release job", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const agent = await readFile(new URL("../scripts/fleet-exchange-agent.mjs", import.meta.url), "utf8");
+  const wf = await readFile(new URL("../../../.github/workflows/estate-live-state-release.yml", import.meta.url), "utf8");
+  const waitS = Number(/FLEET_EXCHANGE_WAIT_S \|\| (\d+)\)/.exec(agent)?.[1]);
+  const jobMin = Number(/timeout-minutes:\s*(\d+)/.exec(wf)?.[1]);
+  assert.ok(waitS > 480, `proof wait ${waitS}s`);
+  assert.ok(DELIVER_TIMEOUT_MS * MAX_ATTEMPTS > waitS * 1000, "the exchange expires before the proof stops waiting");
+  assert.ok(waitS + 6 * 60 <= jobMin * 60, `wait ${waitS}s plus deploy does not fit the ${jobMin}-minute release job`);
+  assert.ok(DELIVER_TIMEOUT_MS >= 8 * 60 * 1000, "a redeliver faster than the runner queue only stacks duplicate runs");
 });

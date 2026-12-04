@@ -1,0 +1,11 @@
+{
+  "name": "concierge-edge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Mum's Concierge edge survival responder and 100-eval certification (I-9220)",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "certify": "node -e \"import('./src/mum_gateway_and_100_evals.ts').then(async m=>{const r=await m.execute100MumCertificationSuite();console.log(JSON.stringify(r,null,1));process.exit(r.ok?0:1)})\""
+  }
+}
