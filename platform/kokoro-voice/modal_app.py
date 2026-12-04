@@ -7,9 +7,12 @@ GET  /health                    -> {ok, engine, voices}   (public: it names no s
 Names come from the environment so bin/idp-rehearse-kokoro can deploy this exact commit under its
 own app with NO secret mounted (idp#9198: a rehearsal never writes or mounts a secret it does not
 own). With no token every /say answers 401, fail closed; /health still proves the model loaded.
-"""
 
-from __future__ import annotations
+No `from __future__ import annotations` here: FastAPI resolves an endpoint's annotations against
+module globals, and Request is imported inside the container only, so a postponed annotation made
+every route fail to register and the service answer HTTP 500 (submit-gate run 47435531587, where
+selftest had already loaded the model and spoken).
+"""
 
 import os
 
@@ -40,54 +43,13 @@ image = (
 app = modal.App(APP_NAME)
 
 
-@app.function(image=image, cpu=2.0, memory=2048, timeout=300)
-def selftest() -> dict:
-    """Load the model and speak one clause, exactly as web() will, with no HTTP in between.
-
-    bin/idp-rehearse-kokoro runs this before every deploy, so a container that cannot start
-    fails the gate with its own traceback in the log instead of an HTTP 500 with no reason
-    (submit-gate run 47431272148).
-    """
-    from kokoro_onnx import Kokoro
-
-    import voice_core
-
-    tts = Kokoro("/models/kokoro.onnx", "/models/voices.bin")
-    c = voice_core.clause({"text": "Ready."})
-    samples, rate = tts.create(
-        c["text"], voice=c["voice"], speed=c["speed"], lang=c["lang"]
-    )
-    out = {
-        "voice": c["voice"],
-        "sample_rate": rate,
-        "samples": len(samples),
-        "wav_bytes": len(voice_core.wav_bytes(samples, rate)),
-    }
-    print(f"ok      kokoro-selftest  {out}")
-    return out
-
-
-@app.function(
-    image=image,
-    secrets=[modal.Secret.from_name(SECRET_NAME)] if SECRET_NAME else [],
-    cpu=2.0,
-    memory=2048,
-    min_containers=0,
-    max_containers=2,
-    scaledown_window=600,
-    timeout=60,
-)
-@modal.concurrent(max_inputs=4)
-@modal.asgi_app(label=APP_NAME)
-def web():
+def build_api(tts, expected: str):
+    """The service itself, built the same way for web() and for selftest()."""
     from fastapi import FastAPI, Request, Response
     from fastapi.responses import JSONResponse
-    from kokoro_onnx import Kokoro
 
     import voice_core
 
-    tts = Kokoro("/models/kokoro.onnx", "/models/voices.bin")
-    expected = os.environ.get("KOKORO_VOICE_TOKEN", "")
     api = FastAPI()
 
     @api.get("/health")
@@ -115,3 +77,66 @@ def web():
         )
 
     return api
+
+
+def load_model():
+    from kokoro_onnx import Kokoro
+
+    return Kokoro("/models/kokoro.onnx", "/models/voices.bin")
+
+
+@app.function(image=image, cpu=2.0, memory=2048, timeout=300)
+def selftest() -> dict:
+    """Stand the service up in-process and call it, exactly as a request to web() would.
+
+    bin/idp-rehearse-kokoro runs this before every deploy, so a service that cannot start fails
+    the gate with its own traceback in the log instead of an HTTP 500 with no reason: /health 200,
+    /say without the token 401, and /say with a token returns a real WAV.
+    """
+    import secrets
+
+    from fastapi.testclient import TestClient
+
+    def need(ok: bool, what: str, r) -> None:
+        if not ok:
+            raise RuntimeError(
+                f"kokoro-selftest {what}: HTTP {r.status_code} {r.text[:300]}"
+            )
+
+    token = secrets.token_urlsafe(24)
+    client = TestClient(build_api(load_model(), token))
+    h = client.get("/health")
+    need(h.status_code == 200, "/health", h)
+    refused = client.post("/say", json={"text": "Ready."})
+    need(refused.status_code == 401, "/say without the token", refused)
+    spoken = client.post(
+        "/say", json={"text": "Ready."}, headers={"authorization": f"Bearer {token}"}
+    )
+    need(
+        spoken.status_code == 200 and spoken.content[:4] == b"RIFF",
+        "/say with the token",
+        spoken,
+    )
+    out = {
+        "health": h.json(),
+        "unauthorized": refused.status_code,
+        "wav_bytes": len(spoken.content),
+    }
+    print(f"ok      kokoro-selftest  {out}")
+    return out
+
+
+@app.function(
+    image=image,
+    secrets=[modal.Secret.from_name(SECRET_NAME)] if SECRET_NAME else [],
+    cpu=2.0,
+    memory=2048,
+    min_containers=0,
+    max_containers=2,
+    scaledown_window=600,
+    timeout=60,
+)
+@modal.concurrent(max_inputs=4)
+@modal.asgi_app(label=APP_NAME)
+def web():
+    return build_api(load_model(), os.environ.get("KOKORO_VOICE_TOKEN", ""))
