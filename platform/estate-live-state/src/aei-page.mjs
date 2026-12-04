@@ -1457,6 +1457,27 @@ async function speak(text) {
   }
 }
 function stopSpeaking() { KOKORO.gen++; if (KOKORO.ctx) { KOKORO.ctx.close().catch(() => {}); KOKORO.ctx = null; } S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); }
+/* Presence core (src/presence.mjs via /v1/mcp, founder session): every spoken turn enters Otto's memory with the founder's authority, an answer comes from grounded memory, and speaking over a reply fences it. */
+const PRESENCE = { sid: 'face-' + crypto.randomUUID().slice(0, 8), token: null, n: 0 };
+async function presenceCall(name, args) {
+  const r = await fetch('/v1/mcp', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++PRESENCE.n, method: 'tools/call', params: { name: name, arguments: args } }) });
+  const j = await r.json();
+  if (!r.ok || j.error) throw new Error((j.error && j.error.message) || ('presence ' + r.status));
+  const sc = j.result.structuredContent;
+  return sc.receipt ? sc.receipt.output : sc;
+}
+async function presenceTurn(text) {
+  try {
+    const out = await presenceCall('voice.turn', { inhabitant_id: 'otto', session_id: PRESENCE.sid, surface: 'WEB_PWA', modality: 'VOICE', utterance: text, idempotency_key: PRESENCE.sid + '-t' + (++PRESENCE.n) });
+    PRESENCE.token = out.speech_token;
+    return out;
+  } catch (_) { return null; }
+}
+function presenceBargeIn() {
+  if (!PRESENCE.token) return;
+  PRESENCE.token = null;
+  presenceCall('voice.barge_in', { inhabitant_id: 'otto', session_id: PRESENCE.sid, idempotency_key: PRESENCE.sid + '-b' + (++PRESENCE.n) }).catch(() => {});
+}
 function warmVoice() {
   voiceStatus('waking', 'Kokoro waking\\u2026');
   fetch('/voice/health', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).then((j) => {
@@ -1468,8 +1489,9 @@ function briefText() {
   const f = S.f5d, total = Object.keys(S.snap.subjects || {}).length, blind = (S.snap.blind || []).length;
   return 'Meridian cloud edge sequence ' + S.snap.seq + ', ' + (S.verified ? 'hash verified' : 'hash mismatch') + '. ' + total + ' subjects, ' + blind + ' blind. ' + f.committed.length + ' committed obligations, ' + f.knowledge.length + ' zero-authority knowledge items, ' + f.opY + ' of ' + f.capItems.length + ' capabilities operational or yielding, concierge ' + f.commerceLive + ' of 3 live.';
 }
-function execCmd(raw) {
+async function execCmd(raw) {
   const t = String(raw || '').toLowerCase().trim(); if (!t) return;
+  const turn = presenceTurn(String(raw).trim());
   if (t.includes('brief') || t.includes('status')) { speak(briefText()); return; }
   if (t.includes('5d flow') || t.includes('flow')) { setLens('flow5d'); speak('Showing 5D spatial flow.'); return; }
   if (t.includes('work') || t.includes('attention')) { setLens('work5d'); speak('Opening 5D work and cross-surface attention.'); return; }
@@ -1482,11 +1504,15 @@ function execCmd(raw) {
   if (t.includes('blind')) { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); speak('Showing blind and stale subjects.'); return; }
   if (t.includes('theme')) { $('themeBtn').click(); speak('Theme toggled.'); return; }
   if (t.includes('universe') || t.includes('reset')) { setLens('universe'); speak('Reset to full cloud constellation.'); return; }
+  const out = await turn;
+  const hit = out && Array.isArray(out.recalled) ? out.recalled.find((i) => i.layer === 'L3_CANONICAL_WIKI') : null;
+  if (hit) { speak(hit.title + '. ' + hit.summary); return; }
   speak(briefText());
 }
 function startVoice() {
   if (!VoiceCtor) { showHalo('Voice recognition unavailable in this browser; type a command below.'); $('cmdInput').focus(); return; }
   if (S.voiceState === 'listening' && voiceRec) { voiceRec.stop(); return; }
+  if (S.voiceState === 'speaking') presenceBargeIn();
   stopSpeaking();
   voiceRec = new VoiceCtor(); voiceRec.lang = 'en-GB'; voiceRec.interimResults = true; voiceRec.continuous = false;
   S.voiceState = 'listening'; $('voiceBtn').setAttribute('aria-pressed', 'true'); $('voiceDock').classList.add('listening');
