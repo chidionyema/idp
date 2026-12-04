@@ -22,7 +22,10 @@ SCRIPT = APP / "lago-api-gem-patch.rb"
 DOCKERFILE = APP / "lago-api.Dockerfile"
 
 # gem -> the first version that fixes a CRITICAL the base image's lock carries, on its line.
-ADVISORIES = {"activestorage": "8.0.5.2"}  # CVE-2026-122006 / GHSA-f3w6-w445-fwh9
+ADVISORIES = {
+    "activestorage": "8.0.5.2",  # CVE-2026-122006 / GHSA-f3w6-w445-fwh9
+    "websocket-driver": "0.9.0",  # CVE-2026-140016 (idp#9199)
+}
 
 LOCK = """GEM
   remote: https://rubygems.org/
@@ -192,10 +195,14 @@ def test_falsifier_a_check_that_requires_one_framework_alone_is_refused():
 
 
 def test_falsifier_the_metric_counts_a_dockerfile_without_the_patch():
-    assert unpatched("FROM docker.io/getlago/api:v1.52.1\n") == ["activestorage"]
+    assert unpatched("FROM docker.io/getlago/api:v1.52.1\n") == [
+        "activestorage",
+        "websocket-driver",
+    ]
     assert unpatched(
-        'RUN for g in activestorage rails; do \\\n gem fetch "$g" --version 8.0.5.1'
-    ) == ["activestorage"]
+        'RUN for g in activestorage rails; do \\\n gem fetch "$g" --version 8.0.5.1\n'
+        "    && gem fetch websocket-driver --version 0.8.2 --platform ruby"
+    ) == ["activestorage", "websocket-driver"]
 
 
 if __name__ == "__main__" and "--optimus" in sys.argv:
