@@ -70,7 +70,6 @@ def test_candidate_carries_a_witness_matching_the_tree(repo):
 
 
 def test_two_lanes_that_each_touched_the_witness_do_not_conflict(repo):
-    base = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "-b", "lane/a")
     (repo / "a.py").write_text("a\n")
     (repo / WITNESS).write_text("a.py\none.py\n")
