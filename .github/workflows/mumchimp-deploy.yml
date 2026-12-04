@@ -146,6 +146,8 @@ jobs:
         if: ${{ inputs.dry_run != true }}
         env:
           MUMCHIMP_STORE_PLATFORM: prospector/store_platform
+          # #9284: the identity endpoint carries the commit this deploy ships; production-proof reads it.
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           modal deploy platform/prospector/modal/mumchimp_store.py
