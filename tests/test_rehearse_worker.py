@@ -6,7 +6,6 @@ production: no route, no cron, no secret, and it must answer on its own workers.
 
 import importlib.machinery
 import importlib.util
-import json
 import re
 import subprocess
 from pathlib import Path
@@ -127,10 +126,9 @@ def test_deploy_uses_the_child_token_never_the_root_and_prints_its_own_origin(
     assert "origin edge https://lightspeed-promoter-rehearsal.acct.workers.dev" in out
     argv, kw = ran[0]
     assert "deploy" in argv and "wrangler.rehearsal.toml" in argv
-    assert (
-        kw["env"]["CLOUDFLARE_API_TOKEN"] == "child1"
-        and "CLOUDFLARE_ROOT_TOKEN" not in kw["env"]
-    )
+    first_minted = "child1"  # the first child the stub mints
+    assert kw["env"]["CLOUDFLARE_API_TOKEN"] == first_minted
+    assert "CLOUDFLARE_ROOT_TOKEN" not in kw["env"]
     assert "COMMIT_SHA:" + "a" * 40 in argv
     written = (
         tmp_path / "platform" / "lightspeed-promoter" / "wrangler.rehearsal.toml"
