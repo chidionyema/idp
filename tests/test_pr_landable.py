@@ -188,13 +188,16 @@ class TestItStillRefusesUnsafeWork:
             "again make the fix on main unreachable"
         )
 
-    def test_a_behind_branch_with_every_check_finished_green_is_refreshed(
-        self, landable
-    ):
-        """Behind, all green, nothing running: refreshing loses no evidence and lets it merge."""
-        assert (
-            landable.verdict(pr("CLEAN", GREEN, behind_by=4), REQUIRED)[0] == "UPDATE"
-        )
+    def test_a_behind_branch_with_every_check_finished_green_is_merged(self, landable):
+        """Behind by a few, all green, nothing running: merged, not refreshed (2026-12-04).
+
+        A refresh restarts a 30-60 min suite that main outruns while agents land, so a green
+        branch refreshed on every move never landed (#9191: green 4 times, refreshed 4 times)."""
+        assert landable.verdict(pr("CLEAN", GREEN, behind_by=4), REQUIRED)[0] == "MERGE"
+
+    def test_a_green_branch_far_behind_is_still_refreshed(self, landable):
+        v = landable.verdict(pr("CLEAN", GREEN, behind_by=11), REQUIRED)
+        assert v[0] == "UPDATE", v
 
     def test_a_green_clean_pull_request_still_merges(self, landable):
         assert landable.verdict(pr("CLEAN", GREEN), REQUIRED)[0] == "MERGE"
@@ -277,9 +280,24 @@ class TestALaneIsLeftToTheGreenlane:
         v = landable.verdict(pr("CLEAN", GREEN, headRefName="lane/x"), REQUIRED)
         assert v[0] == "MERGE", v
 
-    def test_a_behind_lane_is_refreshed_after_greenlane_v1_retirement(self, landable):
+    def test_a_green_behind_lane_github_reports_mergeable_merges(self, landable):
+        v = landable.verdict(
+            pr("CLEAN", GREEN, behind_by=3, headRefName="lane/x"), REQUIRED
+        )
+        assert v[0] == "MERGE", v
+
+    def test_a_green_lane_github_reports_behind_is_refreshed_not_merged(self, landable):
+        """BEHIND is GitHub saying the merging identity may NOT merge it yet: a MERGE verdict
+        would fail every tick with no refresh to rescue it."""
         v = landable.verdict(
             pr("BEHIND", GREEN, behind_by=3, headRefName="lane/x"), REQUIRED
+        )
+        assert v[0] == "UPDATE", v
+
+    def test_a_red_behind_lane_is_refreshed(self, landable):
+        red = [("ci", "FAILURE"), ("bdd", "SUCCESS")]
+        v = landable.verdict(
+            pr("BEHIND", red, behind_by=3, headRefName="lane/x"), REQUIRED
         )
         assert v[0] == "UPDATE", v
 
@@ -327,3 +345,113 @@ def test_cancelled_non_required_check_does_not_brick_green_pr(landable):
         landable.verdict(pr("CLEAN", GREEN + [("lane-tests", "FAILURE")]), REQUIRED)[0]
         == "SKIP"
     )
+
+
+class TestARedRefreshIsBudgeted:
+    """A refresh is a full CI fan-out. Measured 2026-12-04: one tick refreshed 9 PRs, four of them
+    red on checks no refresh can fix, against a runner pool 120-185 runs deep. Green-behind still
+    refreshes every time; red-behind is budgeted per tick (one module import is one tick)."""
+
+    RED = [("ci", "FAILURE"), ("bdd", "SUCCESS")]
+
+    def test_only_the_budgeted_red_refresh_happens_in_one_tick(self, landable):
+        first = landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
+        second = landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
+        assert first[0] == "UPDATE", first
+        assert second[0] == "SKIP" and "next tick" in second[1], second
+
+    def test_a_green_far_behind_branch_refreshes_even_when_the_red_budget_is_spent(
+        self, landable
+    ):
+        landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
+        v = landable.verdict(pr("BEHIND", GREEN, behind_by=30), REQUIRED)
+        assert v[0] == "UPDATE", v
+
+    def test_a_branch_missing_a_required_check_is_not_merged_behind(self, landable):
+        v = landable.verdict(pr("BEHIND", [("ci", "SUCCESS")], behind_by=2), REQUIRED)
+        assert v[0] != "MERGE", v
+
+    def test_red_on_the_seal_freeze_is_never_refreshed(self, landable):
+        stuck = "deterministic-gate / control-primitive-freeze"
+        v = landable.verdict(
+            pr("BLOCKED", [*GREEN, (stuck, "FAILURE")], behind_by=5), REQUIRED
+        )
+        assert v[0] == "SKIP" and stuck in v[1], v
+
+    def test_red_on_a_lapsed_claim_is_still_refreshed(self, landable):
+        """claim-gate reads the claims when it runs: a refresh re-runs it against a renewed claim."""
+        v = landable.verdict(
+            pr("BLOCKED", [*GREEN, ("claim-gate", "FAILURE")], behind_by=5), REQUIRED
+        )
+        assert v[0] == "UPDATE", v
+
+    @pytest.mark.parametrize("bad_value", ["abc", "", "1.5"])
+    def test_a_malformed_knob_falls_back_instead_of_stopping_every_landing(
+        self, monkeypatch, bad_value
+    ):
+        monkeypatch.setenv("LANDABLE_RED_REFRESH_BUDGET", bad_value)
+        monkeypatch.setenv("LANDABLE_MERGE_BEHIND_MAX", bad_value)
+        tool = ROOT / "bin" / "idp-pr-landable"
+        loader = importlib.machinery.SourceFileLoader("landable_c", str(tool))
+        spec = importlib.util.spec_from_file_location(
+            "landable_c", str(tool), loader=loader
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        assert (mod.RED_REFRESH_BUDGET, mod.MERGE_BEHIND_MAX) == (1, 10)
+
+    def test_the_budget_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("LANDABLE_RED_REFRESH_BUDGET", "2")
+        tool = ROOT / "bin" / "idp-pr-landable"
+        loader = importlib.machinery.SourceFileLoader("landable_b", str(tool))
+        spec = importlib.util.spec_from_file_location(
+            "landable_b", str(tool), loader=loader
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        verdicts = [
+            mod.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)[0]
+            for _ in range(3)
+        ]
+        assert verdicts == ["UPDATE", "UPDATE", "SKIP"], verdicts
+
+
+# Optimus measure (catalog/optimus-metrics.json: delivery.landable_livelock_scenarios). Runs the
+# verdicts the 2026-12-04 livelock turned on and prints how many are wrong. 0 is the target; main
+# before #9129 reads 3 (a mergeable green branch refreshed; a second red refresh in one tick; a
+# seal-red branch refreshed).
+_RED = [("ci", "FAILURE"), ("bdd", "SUCCESS")]
+_SEAL_RED = [*GREEN, ("deterministic-gate / control-primitive-freeze", "FAILURE")]
+SCENARIOS = (
+    ("mergeable green branch 4 behind merges", ("CLEAN", GREEN, 4), "MERGE"),
+    ("green branch GitHub calls BEHIND is refreshed", ("BEHIND", GREEN, 3), "UPDATE"),
+    ("green branch 30 behind is refreshed", ("CLEAN", GREEN, 30), "UPDATE"),
+    ("second red refresh in one tick waits", ("UNSTABLE", _RED, 3), "SKIP"),
+    ("seal-red branch is not refreshed", ("BLOCKED", _SEAL_RED, 5), "SKIP"),
+)
+
+
+def _optimus() -> int:
+    tool = ROOT / "bin" / "idp-pr-landable"
+    loader = importlib.machinery.SourceFileLoader("landable_o", str(tool))
+    spec = importlib.util.spec_from_file_location(
+        "landable_o", str(tool), loader=loader
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.verdict(
+        pr("UNSTABLE", _RED, behind_by=3), REQUIRED
+    )  # spends this tick's red budget
+    wrong = sum(
+        mod.verdict(pr(state, checks, behind_by=behind), REQUIRED)[0] != want
+        for _, (state, checks, behind), want in SCENARIOS
+    )
+    print(f"optimus.delivery.landable_livelock_scenarios={wrong}")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    if "--optimus" in sys.argv:
+        raise SystemExit(_optimus())

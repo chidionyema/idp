@@ -435,6 +435,16 @@
       "law": "AGENTS.md section 3 (proof not assertion) / R11"
     },
     {
+      "id": "DBG-061",
+      "title": "a green pull request refreshed onto main every tick never lands",
+      "symptom": "merge-when-green: 'refreshed #N onto main; it lands next tick' for the same green PR tick after tick; queued Actions runs climb past 100 while 6-9 run",
+      "cause": "bin/idp-pr-landable answered UPDATE for every behind PR, green or red. With a 30-60 min suite on a starved runner pool and several agents landing, main moved during every re-run, so a green branch came back behind and was refreshed again (2026-12-04: #9191 green 4 times, refreshed 4 times; 8 ticks, 21 refreshes, 1 landing; one tick refreshed 9 PRs, 4 red on checks no refresh fixes).",
+      "falsifier": "tests/test_pr_landable.py (TestARedRefreshIsBudgeted; --optimus prints delivery.landable_livelock_scenarios, 3 on the old verdict, 0 now)",
+      "remedy": "A green branch GitHub reports CLEAN/UNSTABLE while at most LANDABLE_MERGE_BEHIND_MAX (10) behind is merged; a red one is refreshed at most LANDABLE_RED_REFRESH_BUDGET (1) per tick; one red on the control-primitive seal is never refreshed. Read the merge-when-green todo lines before touching the workflow.",
+      "status": "fixed",
+      "law": "AGENTS.md law 9 (a refusal names its cause; a loop that refreshes forever is a refusal nobody reads)"
+    },
+    {
       "id": "DBG-010",
       "title": "spawnSync python3 ETIMEDOUT -- a subprocess that outlives the door's ceiling",
       "symptom": "Error: spawnSync python3 ETIMEDOUT",
