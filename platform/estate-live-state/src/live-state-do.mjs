@@ -1,5 +1,5 @@
 import { fold, snapshotHash, eventProblem, keyOf } from "./fold.mjs";
-import { CHALLENGE_TTL_MS, MAX_PASSKEYS, mintChallenge } from "./passkey-auth.mjs";
+import { CHALLENGE_TTL_MS, INVITE_TTL_MS, MAX_PASSKEYS, mintChallenge } from "./passkey-auth.mjs";
 import {
   admitProvider,
   revokeProvider,
@@ -18,6 +18,7 @@ const HEAD = "head";
 const PREFIX = "k:";
 const PASSKEYS_KEY = "passkeys:v1";
 const CHALLENGE_PREFIX = "pk_ch:";
+const INVITE_PREFIX = "pk_inv:";
 const MAX_BATCH = 100;
 const TICK_MS = 30_000; // a hibernating object still tells its readers when a producer has gone silent
 
@@ -45,6 +46,9 @@ export class EstateLiveStateDO {
     if (pathname === "/passkey/credentials" && request.method === "GET") return this.passkeyList();
     if (pathname === "/passkey/credentials" && request.method === "POST") return this.passkeyEnroll(request);
     if (pathname === "/passkey/sign-count" && request.method === "POST") return this.passkeySignCount(request);
+    if (pathname === "/passkey/invite" && request.method === "POST") return this.passkeyInviteCreate(request);
+    if (pathname === "/passkey/invite/check" && request.method === "POST") return this.passkeyInviteCheck(request);
+    if (pathname === "/passkey/invite/consume" && request.method === "POST") return this.passkeyInviteConsume(request);
     if (pathname.startsWith("/delivery/")) return this.handleDelivery(request);
     return json({ error: "not found" }, 404);
   }
@@ -254,6 +258,53 @@ export class EstateLiveStateDO {
       outcome = { status: 201, body: { ok: true, credentialId, count: list.length } };
     });
     return json(outcome.body, outcome.status);
+  }
+
+  async passkeyInviteCreate(request) {
+    let body = {};
+    try { body = await request.json(); } catch { /* optional */ }
+    const invite = mintChallenge();
+    const now = Date.now();
+    const expiresAt = now + INVITE_TTL_MS;
+    await this.state.storage.put(`${INVITE_PREFIX}${invite}`, {
+      invite,
+      label: String(body?.label ?? "Founder Apple Passkey").slice(0, 80),
+      created_at: now,
+      expires_at: expiresAt,
+      consumed: false,
+    });
+    return json({ invite, expires_at: expiresAt }, 201);
+  }
+
+  async passkeyInviteCheck(request) {
+    let body;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "body is not JSON" }, 400); }
+    const invite = typeof body?.invite === "string" ? body.invite.trim() : "";
+    if (!invite) return json({ ok: false, error: "invite required" }, 400);
+    const rec = await this.state.storage.get(`${INVITE_PREFIX}${invite}`);
+    const now = Date.now();
+    if (!rec || rec.consumed || typeof rec.expires_at !== "number" || rec.expires_at < now) {
+      return json({ ok: false, error: "invite invalid or expired" }, 401);
+    }
+    return json({ ok: true, label: rec.label, expires_at: rec.expires_at }, 200);
+  }
+
+  async passkeyInviteConsume(request) {
+    let body;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "body is not JSON" }, 400); }
+    const invite = typeof body?.invite === "string" ? body.invite.trim() : "";
+    if (!invite) return json({ ok: false, error: "invite required" }, 400);
+    const key = `${INVITE_PREFIX}${invite}`;
+    const now = Date.now();
+    let result = { ok: false, error: "invite invalid or expired" };
+    await this.state.storage.transaction(async (txn) => {
+      const rec = await txn.get(key);
+      if (!rec || rec.consumed || typeof rec.expires_at !== "number" || rec.expires_at < now) return;
+      if (typeof txn.delete === "function") await txn.delete(key);
+      else await txn.put(key, { ...rec, consumed: true });
+      result = { ok: true, label: rec.label };
+    });
+    return json(result, result.ok ? 200 : 401);
   }
 
   async passkeySignCount(request) {

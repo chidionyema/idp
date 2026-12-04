@@ -169,6 +169,9 @@ rc=0
 # TESTS_FOR_WORKERS (default 4) workers. Overrides pyproject because the last -n wins.
 workers=""
 if [ -z "${CI:-}" ]; then workers="-n ${TESTS_FOR_WORKERS:-4}"; fi
+# -n needs pytest-xdist; without it pytest refuses the whole run as a usage error (rc 4), which a
+# gate would read as a failing test that never ran. Serial is slower and still a verdict.
+if [ -n "$workers" ] && ! "$py" -c 'import xdist' >/dev/null 2>&1; then workers=""; fi
 if [ -n "$root_sel" ]; then (cd "$IDP" && "$py" -m pytest -q $workers $root_sel) || rc=$?; fi
 # shellcheck disable=SC2086
 if [ -n "$sov_sel" ]; then (cd "$IDP/sovereign" && "$py" -m pytest -q $workers $sov_sel) || rc=$?; fi

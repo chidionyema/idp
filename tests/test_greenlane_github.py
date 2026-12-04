@@ -646,12 +646,13 @@ def test_a_refused_status_is_said_not_swallowed(monkeypatch, capsys):
 
 
 def test_the_tick_hands_report_the_runners_token():
-    """The wiring: greenlane.yml passes github.token as GREENLANE_STATUS_TOKEN, and the tick's
-    backend reads it. Either half missing puts the statuses back on the App token."""
+    """The backend half still holds: bin/idp-greenlane reads GREENLANE_STATUS_TOKEN. The workflow
+    half was retired with Greenlane v1 (#9012): greenlane.yml now writes no status at all, so it
+    must hold no write permission and no token -- asserted instead of the removed wiring."""
     wf = yaml.safe_load((ROOT / ".github/workflows/greenlane.yml").read_text())
+    assert wf["permissions"] == {"contents": "read"}
     envs = [s.get("env", {}) for j in wf["jobs"].values() for s in j.get("steps", [])]
-    assert any(e.get("GREENLANE_STATUS_TOKEN") == "${{ github.token }}" for e in envs)
-    assert wf["permissions"]["statuses"] == "write"
+    assert not any("GREENLANE_STATUS_TOKEN" in e for e in envs)
     assert (
         'os.environ.get("GREENLANE_STATUS_TOKEN"'
         in (ROOT / "bin/idp-greenlane").read_text()
