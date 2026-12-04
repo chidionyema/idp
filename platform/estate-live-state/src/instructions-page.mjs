@@ -1,0 +1,125 @@
+// Pure 7-bit ASCII VIP Founder Surface for Universal Instruction Custody & Given/When/Then Acceptance
+// Served at GET /instructions on https://live.meridianlabs.cloud (zero polling, zero loopback).
+
+export const INSTRUCTIONS_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meridian - Instruction Custody &amp; Given/When/Then Acceptance</title>
+<style>
+  :root{--bg:#0b0f17;--card:#121926;--bd:#1f2a3d;--tx:#e8eef9;--mut:#8fa0bd;--good:#22c55e;--warn:#f59e0b;--bad:#ef4444;--ac:#38bdf8}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif}
+  header{display:flex;align-items:center;justify-content:space-between;padding:16px 24px;border-bottom:1px solid var(--bd);background:var(--card)}
+  .title{font-size:18px;font-weight:700;letter-spacing:.02em}
+  .nav a,.nav button{color:var(--tx);text-decoration:none;background:#192335;border:1px solid var(--bd);border-radius:8px;padding:6px 12px;margin-left:8px;cursor:pointer;font-size:12px}
+  main{max-width:1280px;margin:0 auto;padding:24px;display:grid;gap:20px}
+  .banner{padding:14px 18px;border-radius:10px;border:1px solid var(--bd);background:var(--card);font-weight:600}
+  .banner.ok{border-color:var(--good);color:var(--good)}
+  .banner.gap{border-color:var(--warn);color:var(--warn)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px}
+  .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+  .v{font-size:26px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 10px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
+  th{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
+  .pill.good{background:rgba(34,197,94,.16);color:var(--good)}
+  .pill.warn{background:rgba(245,158,11,.16);color:var(--warn)}
+  .pill.bad{background:rgba(239,68,68,.16);color:var(--bad)}
+  details summary{cursor:pointer;color:var(--ac)}
+  .gwt{margin:8px 0 0;padding:10px;background:#0d1420;border:1px solid var(--bd);border-radius:8px}
+</style>
+</head>
+<body>
+<header>
+  <div class="title">Meridian &middot; Universal Instruction Custody (Given/When/Then)</div>
+  <div class="nav">
+    <a href="/">AEI Founder Surface</a>
+    <a href="/registry">Capability Registry</a>
+    <button id="refreshBtn" type="button">Refresh</button>
+  </div>
+</header>
+<main>
+  <div class="banner gap" id="verdictBanner">Loading live Instruction Custody state from EstateLiveStateDO...</div>
+  <section class="kpis">
+    <div class="card"><div class="k">Instructions Captured</div><div class="v" id="kInst">0</div></div>
+    <div class="card"><div class="k">Scenarios Verified</div><div class="v" id="kScen">0 / 0</div></div>
+    <div class="card"><div class="k">Missing Prod Checks</div><div class="v" id="kMiss">0</div></div>
+    <div class="card"><div class="k">Surface Enforcement</div><div class="v" id="kSurf">0 / 10</div></div>
+  </section>
+  <section class="card">
+    <div class="k">Cross-Surface &amp; Third-Party Provider Enforcement Coverage (Unenforced Surfaces Never Hidden)</div>
+    <table>
+      <thead><tr><th>Surface</th><th>Provider</th><th>Kind</th><th>Status</th><th>Door / Falsifier</th></tr></thead>
+      <tbody id="surfBody"></tbody>
+    </table>
+  </section>
+  <section class="card">
+    <div class="k">Formalized Founder Instructions &amp; Executable Given/When/Then Scenarios</div>
+    <table>
+      <thead><tr><th>Instruction</th><th>Surface / Provider</th><th>Status</th><th>Scenarios</th><th>Verbatim Prompt &amp; Given/When/Then</th></tr></thead>
+      <tbody id="instBody"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function loadCustody() {
+  try {
+    const res = await fetch('/api/instructions/summary', { credentials: 'same-origin' });
+    if (!res.ok) {
+      $('verdictBanner').className = 'banner gap';
+      $('verdictBanner').textContent = 'Sign in at / with Face ID or Bearer token to view live Instruction Custody (HTTP ' + res.status + ').';
+      return;
+    }
+    const d = await res.json();
+    const ok = Boolean(d.estate_wide_certified);
+    $('verdictBanner').className = 'banner ' + (ok ? 'ok' : 'gap');
+    $('verdictBanner').textContent = ok
+      ? 'ESTATE-WIDE CERTIFIED: all instructions verified with independent production receipts and every surface enforced.'
+      : 'OPEN GAPS: ' + d.missing_production_checks + ' missing production checks, ' + d.unresolved_source_coverage + ' unresolved surface-coverage checks, ' + d.instructions_needing_clarification + ' awaiting clarification.';
+    $('kInst').textContent = String(d.instructions_total || 0);
+    $('kScen').textContent = (d.scenarios_verified || 0) + ' / ' + (d.scenarios_total || 0);
+    $('kMiss').textContent = String(d.missing_production_checks || 0);
+    $('kSurf').textContent = (d.surfaces_enforced || 0) + ' / ' + (d.surfaces_total || 0);
+
+    $('surfBody').innerHTML = (d.surfaces || []).map((s) =>
+      '<tr><td class="mono">' + esc(s.surface_id) + '</td><td>' + esc(s.provider) + '</td><td>' + esc(s.kind) + '</td>' +
+      '<td><span class="pill ' + (s.status === 'ENFORCED' ? 'good' : (s.status === 'PARTIAL' ? 'warn' : 'bad')) + '">' + esc(s.status) + '</span></td>' +
+      '<td class="mono">' + esc(s.door || s.notes || '-') + '</td></tr>'
+    ).join('');
+
+    const list = d.recent_instructions || [];
+    $('instBody').innerHTML = list.length ? list.map((inst) => {
+      const r = inst.readiness || {};
+      const scHtml = (inst.scenarios || []).map((sc) =>
+        '<div class="gwt"><div class="mono"><strong>' + esc(sc.id) + '</strong> [' + esc(sc.status) + '] ' + esc(sc.kind) + '</div>' +
+        '<div><em>Quote:</em> "' + esc(sc.source_quote) + '"</div>' +
+        '<div><strong>Given:</strong> ' + esc(sc.given) + '</div>' +
+        '<div><strong>When:</strong> ' + esc(sc.when) + '</div>' +
+        '<div><strong>Then:</strong> ' + esc(sc.then) + '</div></div>'
+      ).join('');
+      const ambHtml = inst.ambiguity && inst.ambiguity.ambiguous
+        ? '<div class="pill warn">Question: ' + esc(inst.ambiguity.question) + '</div>'
+        : '';
+      return '<tr><td class="mono">' + esc(inst.instruction_id) + '<br>' + esc(String(inst.verbatim_sha256 || '').slice(0, 12)) + '</td>' +
+        '<td class="mono">' + esc(inst.surface) + '<br>' + esc(inst.provider) + '</td>' +
+        '<td><span class="pill ' + (inst.status === 'VERIFIED' ? 'good' : (inst.status === 'NEEDS_CLARIFICATION' ? 'warn' : 'bad')) + '">' + esc(inst.status) + '</span></td>' +
+        '<td class="mono">' + (r.verified_scenarios || 0) + ' / ' + (r.total_scenarios || 0) + '</td>' +
+        '<td><div>' + esc(inst.verbatim_text) + '</div>' + ambHtml + '<details><summary>View ' + (inst.scenarios || []).length + ' executable Given/When/Then scenarios</summary>' + scHtml + '</details></td></tr>';
+    }).join('') : '<tr><td colspan="5" class="mono">No founder instructions recorded yet.</td></tr>';
+  } catch (err) {
+    $('verdictBanner').textContent = 'Error loading Instruction Custody: ' + String(err);
+  }
+}
+$('refreshBtn').addEventListener('click', loadCustody);
+loadCustody();
+</script>
+</body>
+</html>`;
