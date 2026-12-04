@@ -999,10 +999,11 @@
       "class": "retired-component-tests-left-wired",
       "first_seen": "2026-12-03",
       "instances": [
-        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red"
+        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red",
+        "idp#9231: portal-phone drove https://catalogue.<zone>, whose origin (the OKE cluster) was retired with no replacement; every pull request touching backstage/ went red on 8 x Cloudflare 525 (runs 47289452037, 47292937921, 47295879540), and the class was recorded twice with the wrong root cause"
       ],
       "gap": "retiring a component did not retire or convert the tests that read its wiring",
-      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential)",
+      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential); a suite that drives a deployed surface reads the resource ledger; while that surface is RETIRED it runs a check that proves the host has no origin instead (backstage/playwright.mobile.config.ts, e2e-tests/retired-portal.check.ts), and a host that answers again fails it until the ledger is corrected",
       "falsifier": "optimus.tests.greenlane_retirement_failures target 0",
       "owner": "claude-forge"
     },

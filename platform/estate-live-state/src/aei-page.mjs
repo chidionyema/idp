@@ -6,6 +6,33 @@
 // - Tokens match packages/estate-ui-kit/tokens.json verbatim; pure 7-bit ASCII; zero setInterval
 //   polling; zero localhost/loopback; zero inline onclick or rgba(); fail-closed HttpOnly cookie auth.
 
+export function projectResearchDreams(snap, verified, wsAlive, now) {
+  const groups = { dreams: [], simulations: [], coaching: [], consultation: [], research: [], memory: [], cadence: [] };
+  if (!verified || !wsAlive || !snap || !snap.subjects || typeof snap.subjects !== "object" || !Number.isFinite(now)) return { connected:false, groups };
+  const clip = v => typeof v === "string" ? v.slice(0,240) : typeof v === "number" && Number.isFinite(v) ? String(v) : "";
+  for (const [key,r] of Object.entries(snap.subjects)) {
+    if (!r || typeof r !== "object") continue;
+    const kind = key.split(":")[0].toLowerCase(), v = r.value && typeof r.value === "object" ? r.value : {};
+    const group = /^(dream[.-](coach|founder_visible_ack|intervention)|coaching)([.-]|$)/.test(kind) ? "coaching"
+      : /^(dream|dro)([.-]|$)/.test(kind) ? "dreams"
+      : /^(simulation|echo|eidolon|triad)([.-]|$)/.test(kind) ? "simulations"
+      : /^(consult|consultation|consult-plane|telegram-vip)([.-]|$)/.test(kind) ? "consultation"
+      : /^(research|experiment|study|hypothesis)([.-]|$)/.test(kind) ? "research"
+      : /^(memory|memobs)([.-]|$)/.test(kind) ? "memory"
+      : /^(chronos)([.-]|$)/.test(kind) && /dream|research|science/i.test(key) ? "cadence" : null;
+    if (!group) continue;
+    const ts = Number(r.last_seen_ts || r.ts), interval = Number(r.interval_s);
+    const ttl = Math.min(7200000,Number.isFinite(interval)&&interval>0?interval*2000:900000);
+    const evidence = clip(r.evidence);
+    const mode = [r.status,v.mode,v.environment,v.epistemic_status,v.status,v.data_origin].map(clip).join(" ");
+    const status = /simulat|fixture|synthetic|replay|shadow|test/i.test(mode) ? "SIMULATED / NON-PRODUCTION" : !Number.isFinite(ts)||ts<=0||now-ts<0||now-ts>ttl||r.status==="BLIND"||r.status==="STALE" ? "BLIND / STALE" : evidence ? "OBSERVED RECORD" : "UNVERIFIED RECORD";
+    const detail = ["agent","squad","dream_id","frame_id","parent_id","depth","state","run_id","obligation_id","intent_id","claim","dataset","sample_size","mission_envelopes","skill_promotions","reflections","facts_current","effect_receipt"].map(k=>[k,clip(v[k])]).filter(([,value])=>value!=="");
+    groups[group].push({key:clip(key),status,ts:Number.isFinite(ts)?ts:0,evidence,source:clip(r.source),detail});
+  }
+  for (const rows of Object.values(groups)) rows.sort((x,y)=>y.ts-x.ts||x.key.localeCompare(y.key));
+  return {connected:true,groups};
+}
+
 export const AEI_PAGE = `<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -57,6 +84,7 @@ a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 .hidden{display:none !important}
 button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .dock-btn:hover{text-decoration:none}
+.research-records{padding-inline-start:20px;overflow-wrap:anywhere}.research-records li{margin-block:8px}.research-records p{margin-block:4px}
 /* ---- Founder Home (idp#7481 E5): four questions, plain words, freshness before reassurance ---- */
 .home{position:fixed;top:136px;left:20px;right:20px;bottom:104px;z-index:30;pointer-events:auto;overflow-y:auto;border-radius:var(--r-lg);padding:22px 24px;display:flex;flex-direction:column;gap:18px}
 .home-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
@@ -267,6 +295,43 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
   .s-grid,.s-grid-2{grid-template-columns:1fr}
   .in-sm,.in-md,.in-lg{width:100%}
 }
+/* ---- 2026-12-04 founder: "Ui looks terrible": phone first, one quiet status line, Kokoro state ---- */
+.chip{font-family:var(--sans);font-weight:600;letter-spacing:0}
+.hud-menu{position:relative}
+.hud-menu > summary{list-style:none;font-size:var(--md);padding:0 14px}
+.hud-menu > summary::-webkit-details-marker{display:none}
+.hud-menu-pop{position:absolute;right:0;top:calc(100% + 8px);min-width:180px;border-radius:var(--r-md);padding:6px;display:flex;flex-direction:column;z-index:70}
+.menu-item{display:flex;align-items:center;min-height:var(--tap-min);padding:0 14px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--tx);font:500 var(--sm) var(--sans);text-align:left;cursor:pointer}
+.menu-item:hover{background:color-mix(in srgb,var(--tx) 7%,transparent);text-decoration:none}
+.voice-mid{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+.voice-mid .voice-input{min-height:28px}
+.voice-state{align-self:flex-start;border:0;background:transparent;padding:0 4px;font:600 0.6875rem var(--sans);letter-spacing:0.02em;color:var(--txm);cursor:pointer;min-height:18px}
+.voice-state::before{content:"";display:inline-block;width:6px;height:6px;border-radius:var(--r-pill);margin-right:6px;vertical-align:middle;background:var(--txm)}
+.voice-state.ready{color:var(--good-ink)} .voice-state.ready::before{background:var(--good-ink)}
+.voice-state.waking{color:var(--need-ink)} .voice-state.waking::before{background:var(--need-ink);animation:vs-pulse 1.2s var(--ease) infinite}
+.voice-state.off{color:var(--red-ink)} .voice-state.off::before{background:var(--red-ink)}
+@keyframes vs-pulse{50%{opacity:0.3}}
+.home-card li{border-radius:var(--r-md)}
+@media (max-width:760px){
+  .brand-era,.status-whisper{display:none}
+  .hud-top{top:max(10px,env(safe-area-inset-top));row-gap:8px}
+  .brand-name{font-size:var(--md)}
+  .hud-right{flex:0 0 auto;order:1;overflow:visible;gap:6px;margin-left:auto}
+  .hud-top{flex-wrap:wrap}
+  .brand-cluster{flex:1 1 auto;min-width:0;gap:8px}
+  .hud-right .chip{min-height:36px;padding:0 10px;font-size:0.75rem}
+  .hud-right .chip,.hud-right .chip *{font-family:var(--sans) !important;text-transform:none}
+  #wsChip{padding:0 12px} #wsChipTxt{display:none}
+  .lens-bar{order:3;border-radius:var(--r-md);-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 16px,#000 calc(100% - 28px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 16px,#000 calc(100% - 28px),transparent 100%)}
+  .lens-btn{min-height:38px;font-size:0.8125rem;padding:0 12px}
+  .home{top:122px;left:0;right:0;bottom:92px;padding:6px 16px 20px;border:0;border-radius:0;background:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .home-top{flex-direction:column;align-items:stretch;gap:12px}
+  .home-ask{width:100%;min-height:52px;border-radius:var(--r-md)}
+  .home-card{padding:14px 14px}
+  .voice-stage{bottom:max(12px,env(safe-area-inset-bottom));width:calc(100vw - 20px)}
+  .voice-dock{border-radius:var(--r-lg);padding:6px 8px}
+  #refreshBtn{display:none}
+}
 </style>
 </head>
 <body>
@@ -315,6 +380,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="lens-btn" data-lens="sessions"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-otto"/></svg>Sessions</button>
       <button class="lens-btn" data-lens="delivery"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-hermes"/></svg>Delivery</button>
       <button class="lens-btn" data-lens="commerce"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-optimus"/></svg>Commerce</button>
+      <button class="lens-btn" data-lens="research"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-io"/></svg>Research &amp; Dreams</button>
       <button class="lens-btn" data-lens="systems"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-genesis"/></svg>Systems</button>
       <button class="lens-btn" data-lens="heartbeats"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-tempo"/></svg>Heartbeats</button>
       <button class="lens-btn" data-lens="subjects"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-io"/></svg>Subjects</button>
@@ -323,9 +389,14 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
     <div class="hud-right">
       <button class="chip glass" id="wsChip"><span class="chip-dot"></span><span id="wsChipTxt">WS</span></button>
       <button class="chip glass" id="blindChip"><span class="chip-dot"></span><span id="blindChipTxt">0 BLIND</span></button>
-      <a class="chip glass" href="/registry">Registry</a>
-      <button class="chip glass" id="themeBtn">Theme</button>
-      <button class="chip glass" id="logoutBtn">Sign out</button>
+      <details class="hud-menu">
+        <summary class="chip glass" aria-label="More">&#x22EF;</summary>
+        <div class="hud-menu-pop glass">
+          <a class="menu-item" href="/registry">Registry</a>
+          <button class="menu-item" id="themeBtn" type="button">Theme</button>
+          <button class="menu-item" id="logoutBtn" type="button">Sign out</button>
+        </div>
+      </details>
     </div>
   </header>
 
@@ -341,6 +412,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <article class="home-card"><h2>Broken <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
       <article class="home-card"><h2>Fleet now <span class="home-count" id="homeFleetN">&#x2014;</span></h2><ul id="homeFleet"></ul></article>
     </div>
+    <article class="home-card"><h2>Research &amp; Dreams</h2><p class="home-meta">Dreams, simulations and research evidence.</p><button class="home-ask" id="homeResearch" type="button">Open Research &amp; Dreams</button></article>
     <div class="home-foot">Every line comes from a signed receipt or a live feed. The other tabs are the engineering views.</div>
   </section>
 
@@ -376,7 +448,10 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="orb-btn" id="voiceBtn" aria-label="Voice Command Core" aria-pressed="false">
         <canvas id="voiceOrb" width="92" height="92"></canvas>
       </button>
-      <input class="voice-input" id="cmdInput" autocomplete="off" aria-label="Speak or type command" placeholder="Hold Space or speak&#x2026; Brief me, 5D Flow, Capabilities, Sessions, Commerce, Systems">
+      <div class="voice-mid">
+        <input class="voice-input" id="cmdInput" autocomplete="off" enterkeyhint="go" aria-label="Speak or type command" placeholder="Ask, or say &#x201C;brief me&#x201D;">
+        <button class="voice-state unknown" id="voiceState" type="button" aria-label="Change voice">Kokoro</button>
+      </div>
       <button class="dock-btn primary" id="briefBtn" type="button">Brief</button>
       <button class="dock-btn" id="refreshBtn" type="button">Sync</button>
     </div>
@@ -400,6 +475,12 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
     <button class="dock-btn" id="sheetClose" type="button">Close (Esc)</button>
   </div>
   <div class="sheet-body">
+    <section class="sheet-pane" id="view-research" aria-label="Research and Dreams">
+      <div class="banner blind" id="researchBanner" role="status">BLIND: awaiting authenticated snapshot.</div>
+      <div class="s-card"><div class="s-k">Founder interventions</div><p class="s-sub">Coaching and consultant execution require certified scoped authority and agent-consumption receipts. No simulated acknowledgements.</p></div>
+      <div class="s-grid-2" id="researchGrid"></div>
+      <div class="s-card"><div class="s-k">Canonical research obligations</div><p class="s-sub">Source links only; not current completion statuses.</p><ul class="research-records"><li><a href="https://github.com/chidionyema/idp/issues/8777">Dream / VIP</a></li><li><a href="https://github.com/chidionyema/idp/issues/8844">Behavioural twins</a></li><li><a href="https://github.com/chidionyema/idp/issues/7908">Structural transfer</a></li><li><a href="https://github.com/chidionyema/idp/issues/8818">Collective learning</a></li><li><a href="https://github.com/chidionyema/idp/issues/7495">Consultant</a></li><li><a href="https://github.com/chidionyema/idp/issues/7471">Consultation</a></li><li><a href="https://github.com/chidionyema/estate-graph/issues/11">Memory Observatory</a></li><li><a href="https://github.com/chidionyema/idp/issues/8414">Adaptive cognition</a></li><li><a href="https://github.com/chidionyema/idp/issues/7799">Cadence</a></li><li><a href="https://github.com/chidionyema/idp/issues/8415">Intent conservation</a></li></ul></div>
+    </section>
     <section class="sheet-pane" id="view-work5d">
       <div class="banner" id="attCrossBanner">Cross-surface attention (&#x00B1;15m window): checking&#x2026;</div>
       <div class="s-grid-2">
@@ -943,6 +1024,7 @@ function setLens(lens) {
     S.mode = lens; closeSheet(); cam.tTx = 0; cam.tTy = 0; cam.tZoom = 1.0; return;
   }
   const seqSub = S.snap ? ('seq #' + S.snap.seq + ' \\u00b7 sha256:' + S.computedHash.slice(0, 14)) : 'awaiting snapshot';
+  if (lens === 'research') { openPane('view-research', 'Research & Dreams', seqSub); renderResearch(); return; }
   if (lens === 'work5d') openPane('view-work5d', '5D Work & Cross-Surface Attention (#8415)', seqSub);
   else if (lens === 'sessions') openPane('view-sessions', 'Live Cloud Agent Sessions (AgentSessionDO) & Legion', seqSub);
   else if (lens === 'delivery') { openPane('view-delivery', 'Universal Fleet Delivery Artery (6-Stage Lifecycle & 7-Test Certification)', seqSub); loadDeliverySummary(); }
@@ -952,6 +1034,36 @@ function setLens(lens) {
   else if (lens === 'subjects') openPane('view-subjects', 'Molecular Event Store (EstateLiveStateDO)', seqSub);
 }
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
+
+${projectResearchDreams.toString()}
+const RESEARCH_GROUPS = [['dreams','Dream topology'],['simulations','ECHO / EIDOLON / TRIAD'],['coaching','Founder coaching receipts'],['consultation','Consultant / VIP'],['research','Research experiments'],['memory','Memory & inherited learning'],['cadence','Chronos delivered cadence']];
+function renderResearch() {
+  if (S.lens !== 'research') return;
+  const result = projectResearchDreams(S.snap, Boolean(S.verified && S.snap && S.computedHash === S.snap.hash), S.wsAlive, Date.now());
+  const banner = $('researchBanner');
+  banner.className = 'banner ' + (result.connected ? 'need' : 'blind');
+  banner.textContent = result.connected ? 'Authenticated snapshot records. Observation is not independent effect certification.' : 'BLIND: no verified connected snapshot.';
+  const grid = $('researchGrid');
+  grid.replaceChildren();
+  for (const [group,label] of RESEARCH_GROUPS) {
+    const card = document.createElement('article'); card.className='s-card';
+    const title = document.createElement('h3'); title.className='s-k'; title.textContent=label; card.append(title);
+    const rows=result.groups[group];
+    const note=document.createElement('p'); note.className='s-sub'; note.textContent=rows.length ? rows.length+' record(s); showing up to 20. Not a capacity count.' : 'BLIND: no matching producer records observed.'; card.append(note);
+    if(rows.length) {
+      const ul=document.createElement('ul'); ul.className='research-records';
+      for(const row of rows.slice(0,20)) {
+        const li=document.createElement('li');
+        const title=document.createElement('strong'); title.textContent=row.key+' | '+row.status; li.append(title);
+        const meta=document.createElement('p'); meta.className='s-sub'; meta.textContent=[row.source,row.ts?fmtAge(row.ts):'time unknown',row.evidence||'no evidence reference'].filter(Boolean).join(' | '); li.append(meta);
+        const detail=document.createElement('p'); detail.className='s-sub'; detail.textContent=row.detail.map(([k,v])=>k+': '+v).join(' | '); li.append(detail); ul.append(li);
+      }
+      card.append(ul);
+    }
+    grid.append(card);
+  }
+}
+$('homeResearch').addEventListener('click', () => setLens('research'));
 
 /* ---- FOUNDER HOME (idp#7481 E5) ----
    Needs you: decisions only the founder can make. Landed today: outcomes a second identity verified.
@@ -1055,10 +1167,11 @@ $('homeAsk').addEventListener('click', async () => {
   } catch (e) { note.textContent = 'Not asked: ' + (e && e.message ? e.message : e) + '. Nothing was recorded.'; }
   b.disabled = false; b.textContent = 'Ask the fleet a question';
 });
-(function homeTick() { if (S.lens === 'home') renderHome(); setTimeout(homeTick, 1000); })();
+(function homeTick() { if (S.lens === 'home') renderHome(); if (S.lens === 'research') renderResearch(); setTimeout(homeTick, 1000); })();
 
 /* ---- RENDER ALL PANES FROM LIVE SNAPSHOT ---- */
 function renderAll() {
+  if (S.lens === 'research') renderResearch();
   const snap = S.snap, f = S.f5d; if (!snap || !f) return;
   const entries = Object.entries(snap.subjects || {});
   const blindKeys = snap.blind || [];
@@ -1289,10 +1402,66 @@ $('resumeBtn').addEventListener('click', () => { if (sessWs && sessWs.readyState
 const VoiceCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
 let voiceRec = null, haloTimer = null;
 function showHalo(text, ms = 5000) { const el = $('voiceHalo'); el.textContent = text; el.classList.add('show'); if (haloTimer) clearTimeout(haloTimer); if (ms > 0) haloTimer = setTimeout(() => el.classList.remove('show'), ms); }
-function speak(text) {
-  showHalo(text, 7000);
-  if (!window.speechSynthesis) return;
-  try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-GB'; u.onstart = () => { S.voiceState = 'speaking'; }; u.onend = () => { S.voiceState = 'idle'; }; window.speechSynthesis.speak(u); } catch (_) {}
+/* Kokoro voice (src/kokoro-voice.mjs): the edge speaks, the browser only plays. No robot voice. */
+const KOKORO = { ctx: null, gen: 0, state: 'unknown', voice: 'af_heart' };
+try { const v = localStorage.getItem('aei.voice'); if (v) KOKORO.voice = v; } catch (_) {}
+function voiceStatus(state, note) {
+  KOKORO.state = state;
+  const el = $('voiceState'); if (!el) return;
+  el.className = 'voice-state ' + state;
+  el.textContent = note;
+}
+function audioCtx() {
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!C) return null;
+  if (!KOKORO.ctx) KOKORO.ctx = new C();
+  if (KOKORO.ctx.state === 'suspended') KOKORO.ctx.resume().catch(() => {});
+  return KOKORO.ctx;
+}
+function sentences(text) {
+  const out = [];
+  for (const part of String(text || '').match(/[^.!?;]+[.!?;]*/g) || []) {
+    const t = part.trim(); if (!t) continue;
+    if (out.length && (out[out.length - 1].length < 40)) out[out.length - 1] += ' ' + t; else out.push(t);
+  }
+  return out.slice(0, 12);
+}
+async function sayClause(clause) {
+  const r = await fetch('/voice/say', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: clause, voice: KOKORO.voice }) });
+  if (!r.ok) throw new Error('voice ' + r.status);
+  return r.arrayBuffer();
+}
+async function speak(text) {
+  showHalo(text, 9000);
+  const ctx = audioCtx(); if (!ctx) { voiceStatus('off', 'No audio on this device'); return; }
+  const gen = ++KOKORO.gen;
+  const parts = sentences(text); if (!parts.length) return;
+  if (KOKORO.state !== 'ready') voiceStatus('waking', 'Kokoro waking\\u2026');
+  let next = sayClause(parts[0]);
+  let at = ctx.currentTime;
+  try {
+    for (let i = 0; i < parts.length; i++) {
+      const buf = await next;
+      if (gen !== KOKORO.gen) return;
+      if (i + 1 < parts.length) next = sayClause(parts[i + 1]);
+      const audio = await ctx.decodeAudioData(buf);
+      const src = ctx.createBufferSource(); src.buffer = audio; src.connect(ctx.destination);
+      at = Math.max(at, ctx.currentTime + 0.02);
+      src.start(at); at += audio.duration;
+      S.voiceState = 'speaking'; $('voiceDock').classList.add('speaking');
+      voiceStatus('ready', 'Kokoro \\u00B7 ' + KOKORO.voice.replace(/^[ab][fm]_/, ''));
+      src.onended = () => { if (gen === KOKORO.gen && ctx.currentTime >= at - 0.05) { S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); } };
+    }
+  } catch (_) {
+    if (gen === KOKORO.gen) { S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); voiceStatus('off', 'Kokoro offline \\u00B7 text only'); }
+  }
+}
+function stopSpeaking() { KOKORO.gen++; if (KOKORO.ctx) { KOKORO.ctx.close().catch(() => {}); KOKORO.ctx = null; } S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); }
+function warmVoice() {
+  voiceStatus('waking', 'Kokoro waking\\u2026');
+  fetch('/voice/health', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).then((j) => {
+    if (j && j.ok) voiceStatus('ready', 'Kokoro \\u00B7 ' + KOKORO.voice.replace(/^[ab][fm]_/, '')); else voiceStatus('off', 'Kokoro offline \\u00B7 text only');
+  }).catch(() => voiceStatus('off', 'Kokoro offline \\u00B7 text only'));
 }
 function briefText() {
   if (!S.snap || !S.f5d) return 'No verified snapshot loaded.';
@@ -1318,6 +1487,7 @@ function execCmd(raw) {
 function startVoice() {
   if (!VoiceCtor) { showHalo('Voice recognition unavailable in this browser; type a command below.'); $('cmdInput').focus(); return; }
   if (S.voiceState === 'listening' && voiceRec) { voiceRec.stop(); return; }
+  stopSpeaking();
   voiceRec = new VoiceCtor(); voiceRec.lang = 'en-GB'; voiceRec.interimResults = true; voiceRec.continuous = false;
   S.voiceState = 'listening'; $('voiceBtn').setAttribute('aria-pressed', 'true'); $('voiceDock').classList.add('listening');
   showHalo('Listening\\u2026', 0);
@@ -1371,7 +1541,7 @@ function showAuthGate(err = '') {
   $('authErr').textContent = err;
   prefetchPasskeyChallenge();
 }
-function showWorkspace() { $('authGate').classList.add('hidden'); $('appWorkspace').classList.remove('hidden'); }
+function showWorkspace() { $('authGate').classList.add('hidden'); $('appWorkspace').classList.remove('hidden'); if (KOKORO.state === 'unknown') warmVoice(); }
 async function fetchSnapshot() {
   const res = await fetch('/snapshot', { cache: 'no-store', credentials: 'same-origin' });
   if (res.status === 401) { showAuthGate(); return false; }
@@ -1523,6 +1693,14 @@ $('logoutBtn').addEventListener('click', async () => { await fetch('/auth/logout
 $('themeBtn').addEventListener('click', () => { const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', next); try { localStorage.setItem('aei_edge_theme', next); } catch (_) {} refreshTheme(); });
 $('refreshBtn').addEventListener('click', fetchSnapshot);
 $('voiceBtn').addEventListener('click', startVoice);
+const VOICE_CYCLE = ['af_heart', 'bf_emma', 'bm_george', 'am_michael'];
+$('voiceState').addEventListener('click', () => {
+  const i = VOICE_CYCLE.indexOf(KOKORO.voice);
+  KOKORO.voice = VOICE_CYCLE[(i + 1) % VOICE_CYCLE.length];
+  try { localStorage.setItem('aei.voice', KOKORO.voice); } catch (_) {}
+  speak('This is ' + KOKORO.voice.replace(/^[ab][fm]_/, '') + '.');
+});
+window.addEventListener('pointerdown', () => { audioCtx(); }, { once: true });
 $('briefBtn').addEventListener('click', () => speak(briefText()));
 $('cmdInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const v = $('cmdInput').value; $('cmdInput').value = ''; execCmd(v); } });
 $('blindChip').addEventListener('click', () => { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); });

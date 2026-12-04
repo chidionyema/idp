@@ -415,6 +415,16 @@
       "law": "AGENTS.md section 3b and section 9 R2 (a gate must be able to fail)"
     },
     {
+      "id": "DBG-062",
+      "title": "A browser suite fails on a deployed surface the estate has retired",
+      "symptom": "portal-phone red with 'Received: 525' (or another Cloudflare 52x) on /face and /fleet, only on pull requests that touch backstage/",
+      "cause": "the mobile suite drives PLAYWRIGHT_URL, the deployed portal, not the change; its origin was the retired OKE cluster, so Cloudflare reaches no origin",
+      "falsifier": "node --experimental-strip-types backstage/packages/app/e2e-tests/deployed-portal.check.mjs (6 cases); tests/estate/test_estate_resources_contract.py",
+      "remedy": "declare the surface in catalog/estate-resources.json with its real status; while it is RETIRED the phone run proves the host has no origin (retired-portal.check.ts) instead of driving it. Re-homing it (status OPERATIONAL, or PLAYWRIGHT_URL elsewhere) makes the suite run again with no code change",
+      "status": "fixed",
+      "law": "every failure is classed and its root cause corrected (founder 2026-12-04, idp#9231)"
+    },
+    {
       "id": "DBG-014",
       "title": "wrangler.toml must carry no placeholder binding and no literal zone",
       "symptom": "a committed wrangler.toml with database_id = \"REPLACE_ME\" or route/zone_name literals",
