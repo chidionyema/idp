@@ -551,6 +551,17 @@
       ]
     },
     {
+      "class": "failure-without-a-class",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9197: 1,710 failed runs on chidionyema/idp 2026-12-02..04, 45 classes failing more than once; the incident ledger held 50/50 open, none dispatched or verified, 21 one-shot runs that could never go green; every failure since 11-27 dropped"
+      ],
+      "gap": "the incident loop keyed failures by workflow name and branch, never by cause: nothing named a failure's class, a repeat was invisible, and incidents whose subject was gone could never close, so the cap filled and custody stopped",
+      "compensating_action": "platform/estate/libexec/incident-loop.py classifies every failed job by catalog/failure-signatures.json, keys one incident per class across branches, marks a second occurrence RECURRENT, opens UNCLASSIFIED incidents for unnamed failures, and supersedes incidents whose branch, workflow or one-shot run is gone",
+      "falsifier": "tests/test_every_failure_is_classed.py; optimus.incidents.failures_without_a_class target 0",
+      "owner": "claude-forge"
+    },
+    {
       "class": "portal-install-downloads-vanished-binary",
       "first_seen": "2026-11-27",
       "instances": [
