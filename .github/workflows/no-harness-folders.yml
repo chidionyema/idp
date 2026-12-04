@@ -5,6 +5,10 @@ name: no-harness-folders
 on:
   pull_request:
   push:
+# idp#9221: a pull request's newer head cancels its older run; a push is judged per commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   no-harness-folders:
     runs-on: ubuntu-24.04

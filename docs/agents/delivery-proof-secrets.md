@@ -8,24 +8,44 @@ polls → `image-automation` writes `flux/image-updates` → `deploy-when-green`
 `bin/build-image` enforces R24. Do not bypass it.
 
 **An agent never raises a pull request and never pushes main** (founder 2026-09-29: "a PR that
-can fail should never be allowed to be raised", "main must never go red, never"). Work reaches
-main through the Greenlane only: push the branch to `lane/<name>` (`estate-execute lane-submit`),
-then operationalise what can safely run from that exact pushed SHA. The lane
-(`greenlane/engine.py`, `.github/workflows/greenlane.yml`) proves it green on
-top of the current main, raises the pull request itself and fast-forwards main to the tested
-commit; a red or conflicting lane keeps its branch and carries the reason on its head's
-`greenlane` commit status. A hand-raised pull request is closed and relaned; a push to main is
-refused by the ruleset. Flux deploys what lands — a real production log line is the only "done."
-Runbook: `docs/runbooks/greenlane.md`. If the local `gh` CLI (HTTPS) stalls or the pre-push gate
-hangs, that is a flaky network path to report and a missing door to add — not a reason to drag the
-founder through manual re-runs. `git` over SSH and `curl` to the GitHub API keep working; use those,
-or add a governed capability, but never convert a pipeline the estate already runs into a
-founder-manned procedure.
+can fail should never be allowed to be raised", "main must never go red, never").
+
+**Greenlane is retired. Nobody uses it** (founder 2026-12-04: "we don't need to use greenlane
+anymore", "we have lightspeed", "need to stop anyone using greenlane"; idp#8986, #9012). Its
+workflows are disabled (`greenlane.yml`, `greenlane-efficiency-preflight.yml`,
+`greenlane-common-failure-reaction.yml`, and its submit queue `submitqueue-acceptance.yml`,
+`submitqueue-speculative-advisory.yml`: all `disabled_manually`). Do not push for it, wait on it,
+cite its status, read `docs/runbooks/greenlane.md` as current, or tell anyone it will land work.
+LightSpeed (`platform/lightspeed-promoter/`, https://lightspeed.meridianlabs.cloud) is the one
+convergence plane (decision 2026-12-03 anti-stasis, LAW A5).
+
+The one path to main:
+
+1. push `submit/<name>` with `Claim:` and `Agent:` lines (the pre-push hook runs the claim guard,
+   Layer 0 and the lane preflight, then offloads the toolchain gate to the cloud);
+2. `submit-gate.yml` runs the pinned `fast-gate.yml` on that exact SHA; green -> the estate App
+   pushes it to `lane/<name>` and opens the pull request; red -> the failing run is posted on the
+   claim issue;
+3. the pull request's required checks run; the merge plane (`merge-when-green.yml`) lands it on main once every required
+   check is green (`bin/idp-pr-landable`). No agent opens, approves or merges a pull request;
+4. the release workflow for the changed path deploys from main and its health route reports the
+   landed commit. A real production log line is the only "done."
+5. LightSpeed owns the change from main to production: the promoter Worker
+   (`platform/lightspeed-promoter/`, https://lightspeed.meridianlabs.cloud) admits a verified
+   candidate (`POST /admit`), promotes it (`POST /promote`) and reports its mode and commit on
+   `GET /health`. Nothing else promotes; no Greenlane run, queue ref or receipt is evidence.
+
+An agent that needs a tool (read a repository or file, comment, open an issue) calls the fleet tool
+gateway, never a provider API with its own key: `docs/agents/tool-gateway.md`.
+
+A hand-raised pull request is closed and resubmitted; a push to main is refused by the ruleset.
+If the local `gh` CLI (HTTPS) stalls or the pre-push gate hangs, that is a flaky network path to
+report and a missing door to add -- not a reason to drag the founder through manual re-runs.
 
 **Pushing without the git hook (any agent, any model).** A push made through the GitHub API (blobs,
 trees, commits, refs) runs no `.githooks/pre-push`, so none of the pre-CI rules would run on it
-(2026-11-28: 29 of 32 Greenlane verdicts were red, most on rules the pusher could have run in
-seconds). Use `bin/lane-push-api --lane lane/<name> --claim <owner/repo#N> --agent <name>
+(2026-11-28: 29 of 32 verdicts of the retired Greenlane were red, most on rules the pusher could
+have run in seconds). Use `bin/lane-push-api --lane lane/<name> --claim <owner/repo#N> --agent <name>
 --message-file MSG PATH...` instead of calling those endpoints by hand: it runs the pinned
 `ruff format`, `bin/language-gate` and the merge trial first, stamps your claim heartbeat just
 before it authors the commit, and pushes without force. A refusal names the file and the exact
@@ -36,13 +56,13 @@ the disk floor.
 ### 2a. Yield before ceremony
 
 Founder, 2026-11-10: once work is pushed, anything that can be operationalised immediately without
-waiting for the Greenlane MUST be. Greenlane is convergence, not a waiting room. A local runtime,
+waiting for main MUST be. Convergence is not a waiting room. A local runtime,
 preview, diagnostics path, registry refresh, or cloud-side capability that can safely run from the
 exact pushed SHA is activated in the same turn, with its receipt, rollback and owner recorded.
 
 This does not authorise direct pushes to `main`, skipping a gate, or deploying an unverified or
 unpushed tree. Where production promotion depends on `main`, ship the safe operational path now
-and let Greenlane perform the protected promotion. "Pushed" is the condition for immediate
+and let the merge plane perform the protected promotion. "Pushed" is the condition for immediate
 operationalisation; "merged" is not.
 
 ---

@@ -97,6 +97,18 @@
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
     },
     {
+      "name": "delivery.queue_reaper_wrong_verdicts",
+      "measure": [
+        "python3",
+        "tests/test_queue_reaper.py",
+        "--optimus"
+      ],
+      "unit": "scenarios",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "of 6 queued-run verdicts (older lane duplicate, superseded main gate, superseded main reactor, started run, run queued over a day, retired workflow), how many bin/idp-queue-reaper gets wrong; cancelling a main gate, a branch's newest run or a started run is wrong. 0 is the target (idp#9243, DBG-061)."
+    },
+    {
       "name": "bootstrap.r2_scoped_warn_markers",
       "measure": [
         "bash",
@@ -357,6 +369,19 @@
       "description": "Actual broker policy invocation with deterministic engine fixture; read committed index without GitHub claim lookup, reject traversal and unclaimed working-copy. Source-policy proof only, not a deployed endpoint measurement."
     },
     {
+      "name": "friction.ci_poll_calls_24h",
+      "measure": [
+        "python3",
+        "bin/estate-friction-measure",
+        "--metric",
+        "ci_poll_calls_24h"
+      ],
+      "unit": "calls",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Agent tool calls in the last 24 hours that waited on CI or PR state (a wait then a CI/PR read, a watch, a sleep loop), matched with the PreToolUse gate's own POLL_RE. Delivery custody belongs to the submit door and merge-when-green, so each is inference spent as a clerk (founder 2026-12-04, idp#9279). Target 0. BLIND under 20 calls, never 0."
+    },
+    {
       "name": "founder_action.falsifiers_declared",
       "measure": [
         "python3",
@@ -530,6 +555,42 @@
       "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
     },
     {
+      "name": "ci.pull_request_workflows_that_queue_superseded_runs",
+      "measure": [
+        "python3",
+        "tests/test_pull_request_workflows_cancel_superseded_runs.py",
+        "--optimus"
+      ],
+      "unit": "workflows",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Pull-request workflows (7 named serial state writers excepted) whose newer head does not cancel the older run. 13 on main 7ee1b4c7d (2026-12-04), 0 after idp#9221. Target 0."
+    },
+    {
+      "name": "generated_pages.stale",
+      "measure": [
+        "python3",
+        "tests/test_generated_pages_current.py",
+        "--optimus"
+      ],
+      "unit": "pages",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Committed generated pages that differ from what their generator writes. 1 on main (docs/scheduling/CLOCKS.md, 2026-12-04, lane-tests red for every lane), 0 once the page is regenerated. Target 0; a change that leaves one stale is refused by GOV-017 in law-gate, and bin/idp-ci --fix writes the page first (idp#9221)."
+    },
+    {
+      "name": "legion.lane_census_matches_writer",
+      "measure": [
+        "python3",
+        "tests/test_lane_fitness_census.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when the lane-fitness auth census, run as the workflow runs it with the provider call stubbed, passes with an unset optional key and fails on a refused key; 0 when it fails on the unset key (6 of 6 scheduled runs, 29 Nov to 3 Dec, #8283); BLIND when the workflow script cannot be read. 0 before this change, 1 after."
+    },
+    {
       "name": "bootstrap.r2_scoped_measure_reads",
       "measure": [
         "python3",
@@ -586,6 +647,17 @@
       "description": "Conservative count of reachable main agent-sandbox (auto) landings joined by Greenlane-Head to a genuine Run receipt in the exact source commit (Git object or authenticated GitHub API); never a live inference or external effect claim (idp#8283/#8405)"
     },
     {
+      "name": "public_sites_edge.upstream_origin_escapes",
+      "measure": [
+        "node",
+        "platform/public-sites-edge/scripts/origin-escape-probe.mjs"
+      ],
+      "unit": "requests",
+      "better": "lower",
+      "owner": "claude-release-assurance",
+      "description": "Outbound requests from the public-sites edge (meridianlabs.cloud, concierge.mumchimp.com) whose origin is not a configured upstream, over 13 adversarial request paths x 2 public hosts driven through the real handleRequest. 16 against main f41403b0 (and deployed 1f749ac); 0 with idp#9048."
+    },
+    {
       "name": "friction.call_failure_rate_6h",
       "measure": [
         "python3",
@@ -608,7 +680,7 @@
       "unit": "count",
       "better": "higher",
       "owner": "estate",
-      "description": "How many of the 12 AC-X falsifiers of the verified fleet exchange pass (platform/estate-live-state/test/fleet-exchange.test.mjs, idp#7481): durable-before-ack, OIDC signature/issuer/audience/expiry/repository/main-branch, three distinct identities, no body-named identity, a wrong answer never verified, redelivery by the edge clock with one logical result, EXPIRED after 5 attempts, the App dispatcher, the exact audience, the founder Home. 12 means every rule bites; less means one was weakened."
+      "description": "How many of the 13 AC-X falsifiers of the verified fleet exchange pass (platform/estate-live-state/test/fleet-exchange.test.mjs, idp#7481): durable-before-ack, OIDC signature/issuer/audience/expiry/repository/main-branch, three distinct identities, no body-named identity, a wrong answer never verified, redelivery by the edge clock with one logical result, EXPIRED after 5 attempts, the App dispatcher, the exact audience, the founder Home, the delivery window outlasting the release proof wait (AC-X13). 13 means every rule bites; less means one was weakened."
     },
     {
       "name": "context.turn1_rule_tokens",
@@ -754,6 +826,17 @@
       "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
     },
     {
+      "name": "estate.aistudio_custody_fails_open",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/aistudio-custody-check.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "how many broken AI Studio custody states (no app visible, nothing mirrored, one app missing, one app at a stale head) the custody grade wrongly reads green. 0 when every broken state is an anomaly; BLIND when the healthy case does not grade OK. The live per-app count is optimus.estate.aistudio_apps_behind, printed by the aistudio-apps-sync workflow."
+    },
+    {
       "name": "lane_where.false_gone_cases",
       "measure": [
         "python3",
@@ -790,6 +873,20 @@
       "description": "how many external tools the tests assert or look for that no install source of the lane-tests job names (sovereign/requirements-dev.txt, lane-tests.yml, the estate-tools action, or the runner baseline). 12 when measured 2026-12-01 on origin/main, 11 once ruff is pinned; the 11 are skip-when-absent tools, coverage lost silently (idp#8934)."
     },
     {
+      "name": "portal.phone_runs_against_a_retired_origin",
+      "measure": [
+        "node",
+        "--experimental-strip-types",
+        "--no-warnings",
+        "backstage/packages/app/e2e-tests/deployed-portal.check.mjs",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "governance",
+      "description": "1 while the mobile phone suite would drive the deployed portal that catalog/estate-resources.json declares RETIRED (Cloudflare 525 on every backstage change), 0 once the run proves the ledger instead (retired-portal.check.ts asserts the host has no origin). 1 on main before idp#9231."
+    },
+    {
       "name": "friction.first_call_refused_rate_24h",
       "measure": [
         "python3",
@@ -815,6 +912,29 @@
       "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
     },
     {
+      "name": "estate.syncs_uncovered",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/sync-coverage.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "how many sync-shaped mechanisms (bin scripts, workflows, CronJob manifests whose name says sync, mirror, backup, replic, relay, ingest or outbox) no registered sync entity or reviewed exclusion accounts for, so are invisible on the founder surface's /syncs page. 0 when every data sync is registered; BLIND when the scan cannot find the Bitwarden sync it must find. 17 before idp#8165, 0 after."
+    },
+    {
+      "name": "estate.deploy_surfaces_unrehearsed",
+      "measure": [
+        "bin/idp-deploy-rehearsal",
+        "coverage",
+        "--optimus"
+      ],
+      "unit": "workflows",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Workflows that deploy with no rehearsal before admission (catalog/deploy-rehearsals.json `uncovered`). 2 at idp#9256 (mumchimp-store and three Cloudflare Workers rehearsed, two dead OKE diagnostics withdrawn); target 0."
+    },
+    {
       "name": "founder_gate.falsifiers_declared",
       "measure": [
         "python3",
@@ -824,6 +944,19 @@
       "better": "higher",
       "owner": "delivery",
       "description": "Number of falsifier tests declared for the founder admission gate (tests/test_estate_founder_gate.py): a FAILED or ACTION message to the founder with no Exhausted receipt, an unresolved receipt, or a receipt replayed for another instruction is refused, and DONE is admitted without one. Counts declared tests, it does not run them; that they pass is proved by the Greenlane running tests/. 0 on main while the suite is absent."
+    },
+    {
+      "name": "aistudio.programme_parts_without_a_source",
+      "measure": [
+        "node",
+        "--input-type=module",
+        "-e",
+        "import('./platform/estate-live-state/src/aistudio-page.mjs').then((m)=>console.log('optimus.aistudio.programme_parts_without_a_source '+m.UNSOURCED.length))"
+      ],
+      "unit": "parts",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Parts of the AI Studio programme (identity and mandate, candidate submission and feedback, Legion allocation, mission #7838) that no source in the estate reports, so /aistudio shows them BLIND. 4 on 2026-12-04 (idp#9302); each moves to 0 only when a live source for it exists."
     },
     {
       "name": "gemini_outbox.verifier_falsifiers_declared",
@@ -978,6 +1111,30 @@
       "better": "lower",
       "owner": "governance",
       "description": "1 when estate-memory-enforce, copied alone into a bin/ without claim-open (the deployed layout), refuses a live claim's holder under ESTATE_AGENT=estate-agent. 1 on main 43af9f558; 0 with idp#8660."
+    },
+    {
+      "name": "delivery.landable_livelock_scenarios",
+      "measure": [
+        "python3",
+        "tests/test_pr_landable.py",
+        "--optimus"
+      ],
+      "unit": "scenarios",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "of 5 landing verdicts the 2026-12-04 livelock turned on (a mergeable green branch a few behind, a green branch GitHub calls BEHIND, a far-behind green branch, a second red refresh in one tick, a seal-red branch), how many bin/idp-pr-landable gets wrong. 3 on the pre-#9129 verdict, 0 after (DBG-061)."
+    },
+    {
+      "name": "founder_gate.senders_outside_the_door",
+      "measure": [
+        "python3",
+        "tests/test_founder_telegram_ratchet.py",
+        "--optimus"
+      ],
+      "unit": "files",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Tracked files that name the Telegram Bot API outside catalog/founder-telegram-senders.json. 9 on main d4a747301 (2026-12-04), 0 after idp#9228 routed them through one door per runtime. Target 0, decided by GOV-016 in law-gate."
     },
     {
       "name": "images.hindsight_api_critical_pkgs_unfloored",

@@ -3,6 +3,16 @@
   "version": 1,
   "packs": [
     {
+      "id": "DBG-087",
+      "title": "lane-fitness is red on every schedule because an optional lane key is unset",
+      "symptom": "lane-fitness ends `ESCALATE/1 founder secret boundary: deepseek unconfigured or refused` on every scheduled run, so no fresh fitness certification exists.",
+      "cause": "the lane auth census treated an UNSET key as fatal, while the writer and admission treat an unset optional key as a notice when at least one route is FIT.",
+      "falsifier": "tests/test_lane_fitness_census.py::test_census",
+      "remedy": "the census fails only on a refused key (401/403) or when no lane answers 200; an unset key is named as a notice and the per-lane result is written to the job summary.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-029",
       "title": "A claim opens before the plan maps edge cases and second-order effects",
       "symptom": "Implementation starts from a goal and a list of subgoals, but no BDD scenario, edge case or knock-on effect was recorded. Failures are discovered after code exists and the work returns for another round.",
@@ -154,6 +164,16 @@
       "law": "AGENTS.md section 8 (the machine is not a database -- never leave an uncommitted change sitting in a working tree across a branch switch) and section 3 (a file you cannot point to in a ref is not backed up)"
     },
     {
+      "id": "DBG-065",
+      "title": "A sync fails or is never observed and the founder has nowhere to see it",
+      "symptom": "a scheduled sync (Phoenix, the AI Studio mirror, the Bitwarden sync) has been red or silent for days and only a manual audit shows it; the founder surface has no view of syncs.",
+      "cause": "a sync reported only inside its own job, and no registry obliged a new sync to appear anywhere, so absence of a signal looked like health.",
+      "falsifier": "platform/estate-live-state/test/sync-visibility.test.mjs",
+      "remedy": "register the sync as an entity in platform/estate-live-state/src/sync-entities.mjs (or, if it moves no data, name it in NOT_A_SYNC with the reason); the sweep observes what it can and an unobserved sync stays BLIND on /syncs, never green.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-021",
       "title": "a git hook refuses a file as unparseable because the hook's PATH cannot see the interpreter",
       "symptom": "pre-push REFUSED: platform/lifeboat/src/brain.js is JavaScript and node is not installed, so it cannot be parsed",
@@ -168,7 +188,7 @@
       "title": "A fleet exchange never reaches Answer verified",
       "symptom": "the founder screen says 'Waiting for the agent', 'Agent answered, being checked', 'Answer did not check out' or 'No agent answered'; or the release proof prints 'FAIL fleet-exchange'",
       "cause": "the first missing receipt in GET /exchange names the stage: DELIVERY_FAILED = the edge could not dispatch (FLEET_GH_APP_* not put, or dispatch HTTP != 204); DELIVERED with no CLAIMED = the worker workflow is not on main or its OIDC token was refused (401 OIDC_*); RESULT_RECORDED with no INDEPENDENT_EFFECT_VERIFIED = the observer was not woken or was refused; VERIFY_FAILED = worker and observer read different bytes at the same commit",
-      "falsifier": "platform/estate-live-state/test/fleet-exchange.test.mjs AC-X1..AC-X12 (node --test); optimus.fleet_exchange.falsifiers_passing=12",
+      "falsifier": "platform/estate-live-state/test/fleet-exchange.test.mjs AC-X1..AC-X13 and test/fleet-exchange-acceptance-7481.test.mjs N1..N7 (node --test); optimus.fleet_exchange.falsifiers_passing=13",
       "remedy": "read the first missing receipt and repair that stage only; never re-ask by hand, the edge clock redelivers every minute and the first result wins",
       "status": "fixed",
       "law": "an answer counts only when a separately authenticated agent gave it and a third identity checked it (idp#7481, founder 2026-12-03)"
@@ -415,6 +435,16 @@
       "law": "AGENTS.md section 3b and section 9 R2 (a gate must be able to fail)"
     },
     {
+      "id": "DBG-062",
+      "title": "A browser suite fails on a deployed surface the estate has retired",
+      "symptom": "portal-phone red with 'Received: 525' (or another Cloudflare 52x) on /face and /fleet, only on pull requests that touch backstage/",
+      "cause": "the mobile suite drives PLAYWRIGHT_URL, the deployed portal, not the change; its origin was the retired OKE cluster, so Cloudflare reaches no origin",
+      "falsifier": "node --experimental-strip-types backstage/packages/app/e2e-tests/deployed-portal.check.mjs (6 cases); tests/estate/test_estate_resources_contract.py",
+      "remedy": "declare the surface in catalog/estate-resources.json with its real status; while it is RETIRED the phone run proves the host has no origin (retired-portal.check.ts) instead of driving it. Re-homing it (status OPERATIONAL, or PLAYWRIGHT_URL elsewhere) makes the suite run again with no code change",
+      "status": "fixed",
+      "law": "every failure is classed and its root cause corrected (founder 2026-12-04, idp#9231)"
+    },
+    {
       "id": "DBG-014",
       "title": "wrangler.toml must carry no placeholder binding and no literal zone",
       "symptom": "a committed wrangler.toml with database_id = \"REPLACE_ME\" or route/zone_name literals",
@@ -433,6 +463,16 @@
       "remedy": "Return the banner-stripped raw stdout when no field is asked for or the entry is not JSON (matching bin/idp-otto-homes:vault_get).",
       "status": "diagnosed",
       "law": "AGENTS.md section 3 (proof not assertion) / R11"
+    },
+    {
+      "id": "DBG-061",
+      "title": "a green pull request refreshed onto main every tick never lands",
+      "symptom": "merge-when-green: 'refreshed #N onto main; it lands next tick' for the same green PR tick after tick; queued Actions runs climb past 100 while 6-9 run",
+      "cause": "bin/idp-pr-landable answered UPDATE for every behind PR, green or red. With a 30-60 min suite on a starved runner pool and several agents landing, main moved during every re-run, so a green branch came back behind and was refreshed again (2026-12-04: #9191 green 4 times, refreshed 4 times; 8 ticks, 21 refreshes, 1 landing; one tick refreshed 9 PRs, 4 red on checks no refresh fixes).",
+      "falsifier": "tests/test_pr_landable.py (TestARedRefreshIsBudgeted; --optimus prints delivery.landable_livelock_scenarios, 3 on the old verdict, 0 now)",
+      "remedy": "A green branch GitHub reports CLEAN/UNSTABLE while at most LANDABLE_MERGE_BEHIND_MAX (10) behind is merged; a red one is refreshed at most LANDABLE_RED_REFRESH_BUDGET (1) per tick; one red on the control-primitive seal is never refreshed. Read the merge-when-green todo lines before touching the workflow.",
+      "status": "fixed",
+      "law": "AGENTS.md law 9 (a refusal names its cause; a loop that refreshes forever is a refusal nobody reads)"
     },
     {
       "id": "DBG-010",
@@ -485,6 +525,16 @@
       "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
     },
     {
+      "id": "DBG-063",
+      "title": "The Actions queue holds hundreds of runs for heads that no longer exist",
+      "symptom": "100+ queued runs, nine concurrent, checks for a pull request pending for an hour; older runs for superseded heads still queued or in progress",
+      "cause": "a pull-request workflow without concurrency cancel-in-progress queues one run per push; build-multiarch grouped main by sha so every main push built for 90 minutes",
+      "falsifier": "python3 tests/test_pull_request_workflows_cancel_superseded_runs.py --allow-none exits 1",
+      "remedy": "give the workflow a concurrency group keyed by pull request number (or ref) with cancel-in-progress true for pull_request; a state writer that must finish joins SERIAL_WRITERS with its reason. Never cancel runs by hand (the API refuses it from an agent); the group does it on the next push",
+      "status": "fixed",
+      "law": "every failure is classed and its root cause corrected (founder 2026-12-04, idp#9221)"
+    },
+    {
       "id": "DBG-059",
       "title": "A change adds a host-side Mac agent path",
       "symptom": "tests/test_the_mac_is_a_thin_client.py fails naming a file that references /Library/Estate, LaunchAgents or launchctl",
@@ -503,6 +553,16 @@
       "remedy": "bin/idp-edge-cutover's vault_get() calls env.setdefault(\"OCI_CLI_PROFILE\", \"DEFAULT\") before subprocess.run, and bounds it with timeout=60. tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile holds it; never remove the pin to \"inherit the shell\".",
       "status": "diagnosed",
       "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)"
+    },
+    {
+      "id": "DBG-086",
+      "title": "AI Studio apps hold the work but the estate never took custody of it",
+      "symptom": "the founder says AI Studio has work that must be ingested; the app repos sit untouched since the last manual sweep and no surface shows which are ingested.",
+      "cause": "AI Studio writes each app to a private ais-* GitHub repo; no job enumerated those repos, mirrored their heads into private custody, or reported the gap, and a no-op workflow run counted as success.",
+      "falsifier": "platform/estate-live-state/test/aistudio-apps.test.mjs",
+      "remedy": "the aistudio-apps-sync workflow runs platform/estate-live-state/scripts/aistudio-apps.mjs with the estate App token: it mirrors each app head to refs/heads/aistudio/<id> of the private custody repo and posts sync:aistudio-app-custody; read the verdict on /syncs: OK, PENDING_INGEST, NO_APPS_VISIBLE or UNCONFIGURED.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
     },
     {
       "id": "DBG-034",
@@ -563,6 +623,16 @@
       "remedy": "Delete ~/.estate/memory/focus-register.json and let focus re-derive from the GitHub claim; never edit the regex first.",
       "status": "fixed",
       "law": "AGENTS.md section 9 R1 (a gate answering from a stale cache fails open or shut for the wrong reason)"
+    },
+    {
+      "id": "DBG-064",
+      "title": "The public edge forwards to a host that is not its configured upstream",
+      "symptom": "A request such as https://meridianlabs.cloud//other.host/x is answered with other.host's content under the estate's domain and TLS; the edge is an open proxy.",
+      "cause": "The upstream URL was built by resolving request text against the origin (new URL(pathname, origin)). WHATWG normalisation turns /\\\\host, /..//host and ///host into //host, which resolves as a network-path reference to another authority.",
+      "falsifier": "platform/public-sites-edge/test/public-sites-edge.test.mjs::falsifier #9048: adversarial request paths never leave the configured upstream origin",
+      "remedy": "Build the outbound URL from the configured origin and assign pathname and search to it; refuse (upstream_origin_escape) if the result's origin differs; admit configured origins only as bare https origins. Measure: node platform/public-sites-edge/scripts/origin-escape-probe.mjs prints optimus.public_sites_edge.upstream_origin_escapes, must be 0.",
+      "status": "fixed",
+      "law": "AGENTS.md section 3 (proof, not assertion); idp#9048 release assurance"
     }
   ]
 }

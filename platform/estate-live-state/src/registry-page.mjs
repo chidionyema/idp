@@ -32,6 +32,7 @@ td.sum{color:var(--mute);min-width:280px}tr.blind td{color:var(--bad)}
 <h1>Atlas &#x2014; Estate Capability Registry</h1>
 <div class="nav">
 <a class="btn" href="/">AEI-2300 Shell</a>
+<a class="btn" href="/syncs">Syncs</a>
 <a class="btn" href="https://llm.meridianlabs.cloud/health" rel="noopener noreferrer" target="_blank">Cloud Router Health</a>
 <button class="btn" id="refreshBtn" type="button">Refresh Snapshot</button>
 </div>

@@ -109,7 +109,7 @@ instruction, reward, recovery, model evaluation or monitoring change.
 
 This doctrine is shared by the whole fleet; the authority to execute remains in
 the existing executor, QUAD, OPA/OPAL (only when genuinely deployed), existing
-CI/Greenlane, policy owner and independent verifier. No self-awarded currency,
+CI/LightSpeed, policy owner and independent verifier. No self-awarded currency,
 new blanket gate, model-provider spending or unchecked production change.
 The first executable canary intentionally reports `UNLINKED_TO_INSTRUCTION` for
 GitHub runs lacking FLOW/QUAD linkage, rather than fabricating a debtor.

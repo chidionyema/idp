@@ -14,6 +14,39 @@
       "owner": "claude-forge"
     },
     {
+      "class": "breaker-strike-without-identical-evidence",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260/#9221: tell-the-owner read the run-level failed log of its own unfinished run, got nothing, and stamped every failure fp=29b80ccd18c9503e (sha256 of \"log unavailable\"); handover lost claim #9260 and estate-forge was locked on #9221 for unrelated failures (a claim accept line, a ruff format drift), and the breaker's own refusal was stamped as a further strike"
+      ],
+      "gap": "the 2-strike breaker is defined on identical failures, but the fingerprint was a constant and the breaker's refusal was itself recorded as a failure, so any two failures of any kind tripped it",
+      "compensating_action": "greenlane.submit_gate_upgrade.failed_run_evidence reads failed jobs and steps from the jobs API and each finished job's own log up to its ##[error], fingerprints only verdict lines (run ids and timestamps normalised); an unreadable failure stamps submit-gate-unclassified and the breaker's own refusal stamps submit-gate-breaker-held, neither a strike",
+      "falsifier": "tests/test_submit_gate_breaker_counts_only_defects.py::test_two_different_failures_get_two_different_fingerprints, ::test_the_same_failure_on_another_run_is_identical, ::test_the_breakers_own_refusal_is_never_stamped_as_a_strike",
+      "owner": "governance"
+    },
+    {
+      "class": "deploy-defect-found-in-production",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9198: mumchimp-deploy failed in production three times in one morning, each on a defect a rehearsal of the same commit shows before admission: Modal secret never created (run 47271413022), images without the Python Modal starts them with (run 47283207541), a verify probe on /health, a route Store.Api never mapped"
+      ],
+      "gap": "a deploy surface was admitted and landed on unit tests and assertion; the first real deploy of the change was the production one",
+      "compensating_action": "bin/idp-deploy-rehearsal + .github/workflows/deploy-rehearsal.yml: submit-gate promotion and ci-success wait for the touched surfaces to be deployed at the exact head under rehearsal names and answer the tool's own probes; catalog/deploy-rehearsals.json partitions every deploying workflow into rehearsed or listed-unrehearsed, exactly",
+      "falsifier": "tests/test_deploy_rehearsal.py; optimus.estate.deploy_surfaces_unrehearsed target 0",
+      "owner": "claude-continuity"
+    },
+    {
+      "class": "gate-refusal-names-the-rule-not-the-repair",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260: claim-gate refused the SHIP-CONTRACT accept line [CBF_PROXY_RAW_MISSING_NEEDLE] twice for agent handover, the submit-gate 2-strike breaker reassigned the claim, and estate-forge's takeover hit the same refusal on its first submit; the gate's own template showed no `contains` clause"
+      ],
+      "gap": "the gate knew exactly which line would pass (the changed file and the contains clause) and printed only the rule it broke, so every agent guessed and each wrong guess was a breaker strike",
+      "compensating_action": "bin/claim-gate appends a ready-to-paste `repair: accept: GET https://raw.githubusercontent.com/<repo>/main/<changed file> expect 200 contains \"...\" within 60m` to every accept refusal, and the contract template shows the contains clause",
+      "falsifier": "tests/test_claim_gate.py::test_a_refused_accept_line_prints_the_repair_built_from_the_change fails when the repair line is dropped or does not match ACCEPT",
+      "owner": "governance"
+    },
+    {
       "class": "capability-lost-in-an-unrelated-change",
       "first_seen": "2026-12-03",
       "instances": [
@@ -254,6 +287,17 @@
       ]
     },
     {
+      "class": "green-pr-refreshed-forever",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "merge-when-green 2026-12-04 05:00-06:20Z: 8 ticks, 21 refreshes, 1 landing; #9191 fully green 4 times and refreshed 4 times; runner pool 120-185 queued vs 6-9 running (idp#9129)"
+      ],
+      "gap": "the landing verdict refreshed every behind PR, so under a slow suite and concurrent landings a green PR was re-tested whenever main moved and never merged, and each refresh of a red PR spent a full CI fan-out it could not use",
+      "compensating_action": "bin/idp-pr-landable merges a green PR GitHub reports mergeable (CLEAN/UNSTABLE) while at most LANDABLE_MERGE_BEHIND_MAX behind, refreshes red PRs at most LANDABLE_RED_REFRESH_BUDGET per tick, never refreshes one red on the control-primitive seal, and falls back to defaults on a malformed knob",
+      "falsifier": "tests/test_pr_landable.py; python3 tests/test_pr_landable.py --optimus prints optimus.delivery.landable_livelock_scenarios (3 before, 0 after)",
+      "owner": "claude-handover"
+    },
+    {
       "class": "test-file-without-a-runner",
       "first_seen": "2026-12-03",
       "instances": [
@@ -418,6 +462,17 @@
       ]
     },
     {
+      "class": "edge-upstream-origin-escape",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9048: public-sites-edge built the upstream URL with new URL(path, origin); a request path of //host, /\\host or /..//host resolved as a network-path reference, so meridianlabs.cloud and concierge.mumchimp.com could forward to any host (deployed commit 1f749ac); 16 of 26 adversarial probes escaped"
+      ],
+      "gap": "the edge suite tested routing by Host header only, never the request path as untrusted input to URL resolution; configured origins were admitted by an https:// prefix test, not parsed",
+      "compensating_action": "platform/public-sites-edge/src/index.mjs: buildUpstreamUrl assigns path and query onto the configured origin and refuses any result whose origin differs; strictOrigin admits only bare https origins (no userinfo, path, query or fragment)",
+      "falsifier": "platform/public-sites-edge/test/public-sites-edge.test.mjs (falsifier #9048 x4); optimus.public_sites_edge.upstream_origin_escapes target 0",
+      "owner": "claude-release-assurance"
+    },
+    {
       "class": "shared-env-name-taken-for-identity",
       "first_seen": "2026-11-27",
       "instances": [
@@ -450,6 +505,30 @@
       "owner": "claude-forge"
     },
     {
+      "class": "main-red-from-an-unrequired-check",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9228: main d4a747301 failed tests/test_founder_telegram_ratchet.py (9 files named the Telegram API outside the allowlist, each merged 11-28..12-03 with lane-tests red) and tests/test_notify_done_never_loses_a_completion.py::test_the_edge_reads_the_ref_from_the_same_regex (#9077 changed the edge REF_RE, its notifier twin was never updated), tests/test_lifeboat_secrets_are_wired.py (#9150 reads AI_STUDIO_PUBLIC_RELEASE_MANIFEST_JSON, bin/idp-otto-homes never sets it) and tests/test_retired_guardian_cannot_still_guard.py (#8148 deleted the bin/idp-disk-watch tombstone the runtime sync overwrites a stale guardian with); every pull request's lane-tests went red on main's debt, tests/test_2026-10-29_discovery_timeouts_are_failures.py (run_steps grew interpolate_parts, the plan gate and fs_guard; the test namespace never followed) and tests/test_runtime_sync_never_sticks.py::test_go_is_found_off_launchds_path (assumed no /usr/bin/go; every CI runner has one)",
+        "idp#9221: main 9a21e4a5f ran rulesets-apply on its own push; create-github-app-token was refused `administration: write` (HTTP 422, the installation does not hold it), so main carried a red from a workflow no ruleset requires"
+      ],
+      "gap": "the invariant tests ran only in lane-tests, which no ruleset requires and ci-success does not need, so a pull request merged with them red and main carried the red into every later lane",
+      "compensating_action": "the senders build their URL from one door per runtime (bin/estate-fleet-telegram, platform/lifeboat/src/telegram.js); GOV-016 runs the ratchet in law-gate, which ci-success needs, so the merge refuses; the edge-regex twin follows the edge, the manifest is wired from the vault, and the tombstone is restored; rulesets-apply is dispatch-only (tests/test_pull_request_workflows_cancel_superseded_runs.py::test_the_ruleset_is_applied_from_the_sealed_file_not_by_an_agent), so no push to main can run a capability the installation lacks",
+      "falsifier": "python3 tests/test_founder_telegram_ratchet.py --allow-none exits 1 (GOV-016 falsifier); --optimus reads 9 on d4a747301 and 0 after idp#9228",
+      "owner": "governance"
+    },
+    {
+      "class": "aistudio-app-source-never-ingested",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "19 AI Studio app repos (ais-*) were last written on 2026-11-19 and none had a custody mirror or a place on the founder surface; the Drive outbox workflow ran every five minutes and finished success while its unconfigured job did nothing (idp#9260)"
+      ],
+      "gap": "AI Studio writes each app to a private GitHub repo, but nothing in the estate observed those repos or took custody of their heads, and a workflow that succeeds by doing nothing read as healthy",
+      "compensating_action": "the aistudio-apps-sync workflow mirrors every app head into private custody and posts sync:aistudio-app-custody; the grade is OK only when every visible app is mirrored at its head, and NO_APPS_VISIBLE, PENDING_INGEST and UNCONFIGURED are anomalies on /syncs",
+      "falsifier": "node platform/estate-live-state/scripts/aistudio-custody-check.mjs prints optimus.estate.aistudio_custody_fails_open=0, and platform/estate-live-state/test/aistudio-apps.test.mjs fails if any broken state grades OK",
+      "owner": "delivery",
+      "status": "fixed"
+    },
+    {
       "class": "lane-push-blind-on-a-dropped-connection",
       "first_seen": "2026-11-30",
       "instances": [
@@ -465,6 +544,17 @@
         "github-api"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "actions-queue-saturated-by-superseded-runs",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "2026-12-04: 118-171 workflow runs queued behind nine concurrent ones, 41 of them zombie runs from September; every push to a lane queued a full run for a head that no longer existed, and a multi-arch build per main push (05:25Z-07:05Z: one running, three waiting, all for superseded commits)"
+      ],
+      "gap": "13 pull-request workflows declared no cancel-in-progress, build-multiarch grouped main by sha, and lane branches could be moved by any credential, so superseded work was never cancelled and no one door owned a lane",
+      "compensating_action": "tests/test_pull_request_workflows_cancel_superseded_runs.py holds every pull-request workflow to cancel its older run (7 named serial state writers excepted), the ruleset lanes-only-through-the-door lets only the submit door and workflows move lane/**, rulesets-apply.yml applies it from the sealed file, and the door opens lane pull requests as drafts",
+      "falsifier": "python3 tests/test_pull_request_workflows_cancel_superseded_runs.py --allow-none exits 1 (7 refused); --optimus reads 13 on main 7ee1b4c7d and 0 after idp#9221",
+      "owner": "governance"
     },
     {
       "class": "gate-judges-the-wrong-commit",
@@ -574,6 +664,18 @@
       "status": "open"
     },
     {
+      "class": "optional-lane-key-fails-the-fitness-census",
+      "first_seen": "2026-11-29",
+      "instances": [
+        "lane-fitness scheduled runs 46238727130, 46307524010, 46382747940, 46560395432, 46866457448, 47134522547: census exited 1 on an unset SEED_DEEPSEEK_API_KEY, 6 of 6 red from 29 Nov to 3 Dec (#8283)"
+      ],
+      "gap": "the lane auth census failed on any unset key, while crates/meridian-fitness and admission treat an unset optional key as a notice, so the schedule that certifies lane fitness was never green and a refused key could not be told from an optional lane that was never configured",
+      "compensating_action": "the census fails on a refused key (401/403) or when no lane answers 200, reports an unset key as a notice and writes the per-lane result to the job summary",
+      "falsifier": "python3 tests/test_lane_fitness_census.py --optimus prints optimus.legion.lane_census_matches_writer=0 against the census before the change and 1 with it",
+      "owner": "greenlane",
+      "status": "fixed"
+    },
+    {
       "class": "dependency-pr-fan-out",
       "first_seen": "2026-12-03",
       "instances": [
@@ -596,6 +698,19 @@
       "owner": "claude-forge"
     },
     {
+      "class": "estate-sync-invisible-to-founder",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "Operation Phoenix failed 13 of 13 daily runs and fleet-3day-sync-verify failed on its only run, both unseen until a manual audit on 2026-12-04 (idp#7760, idp#8165)",
+        "the Bitwarden sync (bin/estate-bws-sync, a laptop daemon) and the in-cluster human-vault bridge had no surface at all: the founder could not tell whether secrets were syncing"
+      ],
+      "gap": "each sync reported (or failed) only inside its own job, so a sync could fail for weeks, or never be observed, with no place the founder looks showing it, and a new sync had no obligation to register anywhere",
+      "compensating_action": "every sync is a canonical heartbeat entity (platform/estate-live-state/src/sync-entities.mjs) shown on /syncs: BLIND until observed, an anomaly beat when its last run failed or is overdue; test/sync-visibility.test.mjs and optimus.estate.syncs_uncovered refuse a sync-shaped mechanism that no entity or reviewed exclusion covers",
+      "falsifier": "node platform/estate-live-state/scripts/sync-coverage.mjs prints optimus.estate.syncs_uncovered=17 before this change (every mechanism unregistered) and 0 with it; adding bin/zz-new-data-sync makes it 1",
+      "owner": "delivery",
+      "status": "fixed"
+    },
+    {
       "class": "empty-cli-stdout-misread-as-blind",
       "first_seen": "2026-11-27",
       "instances": [
@@ -606,6 +721,17 @@
       "falsifier": "tests/estate/test_run_command_empty_queue.py (the unguarded parse reverts to blind on '')",
       "owner": "recovery",
       "status": "open"
+    },
+    {
+      "class": "head-promoted-without-its-proof",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260: the submit door promoted #9287's heads db5e64131 (a fold) and its merge-with-main successor with no Proof-Command: trailer, ran no proof, and the PR was born red on fast-gate bddproof with handover's adcae50f9 proof; the unrun proof also hid a failing sync-visibility test (founder: \"ive seen that failure too many times\")"
+      ],
+      "gap": "the door read Proof-Command: from the head commit alone and promoted with no proof when it was absent, so every merge, refresh or fold head reached the pull request unproven and red",
+      "compensating_action": "bin/submit-proof-command resolves the head's trailer, else the newest Proof-Command: in the lane's range re-run on the exact head, else refuses promotion and prints the repair; the promote job reads the full range (fetch-depth 0)",
+      "falsifier": "tests/test_submit_gate_door.py::test_a_head_nothing_proves_is_not_promoted_and_the_repair_is_printed and ::test_a_head_with_no_trailer_inherits_the_lanes_newest_proof",
+      "owner": "governance"
     },
     {
       "class": "FC_PROOF_FORMAT_WITHOUT_FALSIFICATION",
@@ -655,7 +781,8 @@
       "class": "founder-action-without-a-sender",
       "first_seen": "2026-12-03",
       "instances": [
-        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button"
+        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button",
+        "idp#9260: platform/founder-passkey/freeze-check.mjs wrote seal_needed=1 for every head that changed a control primitive and no workflow read it, so #9267, #9287 and every workflow PR waited for an agent to dispatch founder-faceid by hand (and the founder to ask); deterministic-zero-agent-cicd.yml now dispatches the one-tap seal from the verdict itself"
       ],
       "gap": "a one-tap founder action was built without the machine step that delivers it to the founder",
       "compensating_action": ".github/workflows/founder-faceid.yml sends either button on one dispatch; tests/test_founder_faceid_workflow.py holds the scripts and the no-print rule",
@@ -909,6 +1036,17 @@
       ]
     },
     {
+      "class": "simulated-surface-presented-as-operational",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9302: an \"AEI-2300 Founder Surface\" console for AI Studio (#9260) rendered ES256 custody enforced, 4/4 stranded bundles recovered, Optimus 3/3 and production live from button clicks with no request to any source; its bundle hashes were sha256(\"\") and sha256(\"foo\"), and its custody repo, key id, error codes and seal message exist nowhere in the estate"
+      ],
+      "gap": "a founder surface was accepted as a page that looks operational, with no rule that each value comes from a live source, so a mock-up could report a broken artery as repaired",
+      "compensating_action": "live.meridianlabs.cloud/aistudio reads only /api/heartbeats and reloads on /ws; a part with no source is BLIND and names the source that would light it; its test drives the page script and refuses hard-coded verdicts",
+      "falsifier": "platform/estate-live-state/test/aistudio-page.test.mjs: 'no verdict is hard-coded' and 'a blind or failing sync is never counted healthy'",
+      "owner": "governance"
+    },
+    {
       "class": "ledger-forgery-by-the-judged",
       "first_seen": "2026-11-14",
       "instances": [
@@ -988,10 +1126,11 @@
       "class": "retired-component-tests-left-wired",
       "first_seen": "2026-12-03",
       "instances": [
-        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red"
+        "idp#9130: #9012 retired greenlane.yml's triggers, jobs and App token but left 7 tests asserting the removed wiring; every lane whose diff selected them went red",
+        "idp#9231: portal-phone drove https://catalogue.<zone>, whose origin (the OKE cluster) was retired with no replacement; every pull request touching backstage/ went red on 8 x Cloudflare 525 (runs 47289452037, 47292937921, 47295879540), and the class was recorded twice with the wrong root cause"
       ],
       "gap": "retiring a component did not retire or convert the tests that read its wiring",
-      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential)",
+      "compensating_action": "convert each wiring assertion into the retirement invariant (dispatch-only, contents: read, no credential); a suite that drives a deployed surface reads the resource ledger; while that surface is RETIRED it runs a check that proves the host has no origin instead (backstage/playwright.mobile.config.ts, e2e-tests/retired-portal.check.ts), and a host that answers again fails it until the ledger is corrected",
       "falsifier": "optimus.tests.greenlane_retirement_failures target 0",
       "owner": "claude-forge"
     },

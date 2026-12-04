@@ -727,6 +727,22 @@ def _load_cbf_barriers():
     return mod
 
 
+def accept_repair(where: str, files: list[str]) -> str:
+    """The accept line that would pass, built from the change itself, so a refusal is a repair.
+
+    idp#9260, 2026-12-04: the refusal named the rule and not the line, so agents guessed. One
+    agent guessed wrong twice, tripped the 2-strike breaker and lost the claim, and the agent that
+    took the work over hit the same refusal on its first try. A gate that knows the fix prints it.
+    """
+    repo = where.split("#", 1)[0] or "chidionyema/idp"
+    owned = [f for f in files if not SHARED_REGISTRY.match(f)] or list(files)
+    target = owned[0] if owned else "<a file this change adds or edits>"
+    return (
+        f"{where} repair: accept: GET https://raw.githubusercontent.com/{repo}/main/{target} "
+        'expect 200 contains "<a symbol this change adds to that file>" within 60m'
+    )
+
+
 def contract_problems(
     where: str,
     texts: list[str],
@@ -738,7 +754,8 @@ def contract_problems(
     c = ship_contract(texts, agent=agent)
     how = (
         "post on the claim issue:\nSHIP-CONTRACT\naccept: GET https://<host>/<path> expect 200 "
-        "within 30m\noptimus: <metric> baseline=<n|UNKNOWN> target=<n>[; ...]\n"
+        '[contains "<symbol>"] within 30m  (a raw.githubusercontent.com probe needs contains)\n'
+        "optimus: <metric> baseline=<n|UNKNOWN> target=<n>[; ...]\n"
         "failure-classes: <class>[, ...]  (catalog/issue-classes.json)\n"
         "debug-pack: DBG-<n>  (docs/debugging-packs.json)"
     )
@@ -765,6 +782,8 @@ def contract_problems(
                     out.append(
                         f"{where} SHIP-CONTRACT accept refused [{v.rule}]: {v.detail}"
                     )
+            if any("SHIP-CONTRACT accept refused" in p for p in out):
+                out.append(accept_repair(where, files))
     metrics = [m.strip() for m in c.get("optimus", "").split(";") if m.strip()]
     if not metrics or not all(OPTIMUS.match(m) for m in metrics):
         out.append(
