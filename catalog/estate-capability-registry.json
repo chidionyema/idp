@@ -37497,7 +37497,11 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/estate-founder-replies",
+        "cap:tool/estate-runtime-sync",
+        "cap:tool/idp-otto-homes"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -37810,7 +37814,15 @@
       "path": "bin/estate-founder-replies",
       "depends_on": [
         {
+          "id": "cap:tool/estate-fleet-telegram",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/estate-notify-done",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-runtime-sync",
           "edge": "invokes"
         },
         {
@@ -38296,6 +38308,10 @@
       "depends_on": [
         {
           "id": "cap:tool/estate-runtime-sync",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-disk-watch",
           "edge": "invokes"
         },
         {
@@ -39522,11 +39538,14 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/estate-founder-replies",
         "cap:tool/estate-incident-loop",
         "cap:tool/estate-local-maintenance",
         "cap:tool/fleetview-frontend-launchd",
+        "cap:tool/idp-disk-watch",
         "cap:tool/idp-estate-truth",
         "cap:tool/idp-install-launchd",
+        "cap:tool/idp-otto-homes",
         "cap:tool/load-gate-and-run",
         "cap:tool/voice-router-launchd"
       ],
@@ -39540,6 +39559,10 @@
       "depends_on": [
         {
           "id": "cap:tool/estate-executor-permission",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-fleet-telegram",
           "edge": "invokes"
         },
         {
@@ -39596,6 +39619,10 @@
         },
         {
           "id": "cap:tool/fleetview-launchd",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-disk-watch",
           "edge": "invokes"
         },
         {
@@ -46723,7 +46750,68 @@
       "rung": null,
       "writer": "repo",
       "path": "bin/idp-disk-guard",
-      "depends_on": [],
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-disk-watch",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:tool/idp-disk-watch",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/bin/sh",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/estate-local-maintenance",
+        "cap:tool/estate-runtime-sync",
+        "cap:tool/idp-disk-guard"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-disk-watch",
+      "depends_on": [
+        {
+          "id": "cap:tool/estate-runtime-sync",
+          "edge": "invokes"
+        }
+      ],
       "metrics": [],
       "blind": [
         "health",
@@ -54161,7 +54249,15 @@
       "path": "bin/idp-otto-homes",
       "depends_on": [
         {
+          "id": "cap:tool/estate-fleet-telegram",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/estate-notify-done",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-runtime-sync",
           "edge": "invokes"
         },
         {
