@@ -35,6 +35,9 @@ The one path to main:
    candidate (`POST /admit`), promotes it (`POST /promote`) and reports its mode and commit on
    `GET /health`. Nothing else promotes; no Greenlane run, queue ref or receipt is evidence.
 
+An agent that needs a tool (read a repository or file, comment, open an issue) calls the fleet tool
+gateway, never a provider API with its own key: `docs/agents/tool-gateway.md`.
+
 A hand-raised pull request is closed and resubmitted; a push to main is refused by the ruleset.
 If the local `gh` CLI (HTTPS) stalls or the pre-push gate hangs, that is a flaky network path to
 report and a missing door to add -- not a reason to drag the founder through manual re-runs.
