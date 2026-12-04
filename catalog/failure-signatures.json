@@ -70,7 +70,7 @@
     {
       "class": "portal-phone-login-redirect",
       "pattern": "a phone is served /(fleet|face), not a login redirect",
-      "root_cause": "the portal preview has no credentials on this run (dependabot runs get no Actions secrets), so /face and /fleet redirect to login"
+      "root_cause": "portal-phone drives the deployed portal (PLAYWRIGHT_URL https://catalogue.<zone>), not the pull request's build, and its origin was the retired OKE cluster with no replacement (catalog/estate-resources.json backstage-portal RETIRED), so Cloudflare answers 525 on /face and /fleet; the job runs only when backstage/ is touched, so main and other lanes skip it and look green. Neither missing secrets nor a dependency bump (both recorded earlier, both wrong). idp#9231"
     },
     {
       "class": "rust-workspace-test-red",
