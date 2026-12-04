@@ -97,7 +97,7 @@ async function main() {
       }
       const commit = git("rev-parse", "HEAD").toString().trim();
       const ans = answerFor(readFileSync(path), { commit, path });
-      const res = await call(edge, "/exchange/result", { token, body: { id, answer: ans } });
+      const res = await call(edge, "/exchange/result", { token, body: { id, fence: claim.data.fence, answer: ans } });
       console.log(`${res.status === 200 ? "ok     " : "FAIL   "} fleet-exchange  answered ${id} commit=${commit} sha256=${ans.sha256} name=${JSON.stringify(ans.name)} HTTP ${res.status}`);
       return res.status === 200 ? 0 : 1;
     }
