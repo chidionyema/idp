@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Bridge NATS JetStream messages (JSONL on stdin or --probe-nats host:port) into an
-// estate-live-state.v1 endpoint (default https://live.meridianlabs.cloud).
+// Bridge NATS JetStream messages into an estate-live-state.v1 endpoint (default https://live.meridianlabs.cloud).
 //
 // Usage:
 //   cat jetstream-events.jsonl | LIVE_STATE_INGEST_TOKEN=... node scripts/nats-bridge.mjs
 //   LIVE_STATE_INGEST_TOKEN=... node scripts/nats-bridge.mjs --probe-nats 127.0.0.1:4222
+//   LIVE_STATE_INGEST_TOKEN=... node scripts/nats-bridge.mjs --subscribe 127.0.0.1:4222 --subject estate.fleet.> [--stream ESTATE_FLEET --durable live-state-bridge]
 
 import net from "node:net";
-import { bridgeBatch } from "./nats-bridge-lib.mjs";
+import { bridgeBatch, runPersistentNatsBridge } from "./nats-bridge-lib.mjs";
 
 const base = (process.env.LIVE_STATE_URL || "https://live.meridianlabs.cloud").replace(/\/$/, "");
 const token = process.env.LIVE_STATE_INGEST_TOKEN || "";
@@ -51,13 +51,42 @@ async function readStdinLines() {
     });
 }
 
-const probeIdx = process.argv.indexOf("--probe-nats");
+function flagValue(name, fallback = "") {
+  const idx = process.argv.indexOf(name);
+  return idx !== -1 && process.argv[idx + 1] ? process.argv[idx + 1] : fallback;
+}
+
+const subscribeTarget = flagValue("--subscribe");
+const probeTarget = flagValue("--probe-nats");
+
+if (subscribeTarget) {
+  const subject = flagValue("--subject", "estate.fleet.>");
+  const queueGroup = flagValue("--queue", "");
+  const stream = flagValue("--stream", "");
+  const durable = flagValue("--durable", "");
+  const controller = new AbortController();
+  process.on("SIGINT", () => controller.abort());
+  process.on("SIGTERM", () => controller.abort());
+  const stats = await runPersistentNatsBridge({
+    hostPort: subscribeTarget,
+    subject,
+    queueGroup,
+    stream,
+    durable,
+    base,
+    token,
+    signal: controller.signal,
+    onEvent: (ev) => console.log(JSON.stringify(ev)),
+  });
+  console.log(JSON.stringify({ summary: stats }));
+  process.exit(stats.code);
+}
+
 let result;
-if (probeIdx !== -1 && process.argv[probeIdx + 1]) {
-  const target = process.argv[probeIdx + 1];
-  const err = await probeNats(target);
+if (probeTarget) {
+  const err = await probeNats(probeTarget);
   result = err
-    ? await bridgeBatch({ brokerError: `${target}: ${err}`, base, token })
+    ? await bridgeBatch({ brokerError: `${probeTarget}: ${err}`, base, token })
     : await bridgeBatch({
         messages: [
           {
@@ -67,7 +96,7 @@ if (probeIdx !== -1 && process.argv[probeIdx + 1]) {
               kind: "transport",
               subject: "nats-jetstream",
               status: "DIRECT",
-              value: { endpoint: target, state: "answering" },
+              value: { endpoint: probeTarget, state: "answering" },
             },
           },
         ],
