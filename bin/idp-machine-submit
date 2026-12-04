@@ -13,6 +13,7 @@ set -euo pipefail
 REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"
 DRY="${DRY:-0}"
+HEAL_OK=1
 say() { printf '%s\n' "$*"; }
 
 # ---- 0. Preconditions -------------------------------------------------------
@@ -30,7 +31,7 @@ if [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$BASE_SHA"
 fi
 
 # A range naming 2+ agents is refused HERE, deterministically, before any rewrite.
-AGENTS=$(git log --format='%(trailers:key=Agent,valueonly)' "$BASE_SHA"..HEAD 2>/dev/null \
+AGENTS=$(git log --format='%(trailers:key=Agent,valueonly)' "$BASE_SHA"..HEAD \
          | awk 'NF' | sort -u | tr '\n' ' ' | sed 's/ *$//')
 N_AGENTS=$(printf '%s' "$AGENTS" | wc -w | tr -d ' ')
 if [ "${N_AGENTS:-0}" -gt 1 ]; then
@@ -38,6 +39,36 @@ if [ "${N_AGENTS:-0}" -gt 1 ]; then
   say "         one claim covers one agent. Rebase onto origin/main so the range is yours;"
   say "         this door will not rewrite another agent's commits under your claim."
   exit 3
+fi
+
+# ---- 0a. Disk floor (AC-7) ----------------------------------------------------
+# Below the floor every door refuses, this one included -- after trimming what git can reclaim,
+# so the engine never waits on a gate that refuses for the same reason (the original self-DDoS).
+DISK_FLOOR_MB=2048
+free_mb() { df -Pm "$REPO_ROOT" | awk 'NR==2 {print $4}'; }
+if [ "$(free_mb)" -lt "$DISK_FLOOR_MB" ]; then
+  say "DISK     $(free_mb) MB free < DISK_FLOOR ${DISK_FLOOR_MB} MB: trimming (git worktree prune, git gc --auto)"
+  git worktree prune
+  git gc --auto --quiet
+  if [ "$(free_mb)" -lt "$DISK_FLOOR_MB" ]; then
+    say "REFUSED  $(free_mb) MB free after trimming, below DISK_FLOOR ${DISK_FLOOR_MB} MB: free space first"
+    exit 6
+  fi
+fi
+
+# ---- 0a2. Plan (AC-6) ------------------------------------------------------------
+# A non-trivial change needs a plan, named by a Plan: trailer in the range or a file at
+# ~/.estate/plans/<lane>.md. PLAN_REQUIRED_LINES is the size above which a change is non-trivial.
+PLAN_REQUIRED_LINES=200
+LANE_NAME=$(git rev-parse --abbrev-ref HEAD)
+CHANGED_LINES=$(git diff --numstat "$BASE_SHA" | awk '{a += ($1 == "-" ? 0 : $1) + ($2 == "-" ? 0 : $2)} END {print a + 0}')
+if [ "$CHANGED_LINES" -gt "$PLAN_REQUIRED_LINES" ]; then
+  PLAN_TRAILER=$(git log --format='%(trailers:key=Plan,valueonly)' "$BASE_SHA"..HEAD | awk 'NF' | head -1)
+  PLAN_FILE="$HOME/.estate/plans/${LANE_NAME//\//_}.md"
+  if [ -z "$PLAN_TRAILER" ] && [ ! -s "$PLAN_FILE" ]; then
+    say "REFUSED  ${CHANGED_LINES} changed lines > PLAN_REQUIRED ${PLAN_REQUIRED_LINES}: no Plan: trailer and no $PLAN_FILE"
+    exit 5
+  fi
 fi
 
 # ---- 0b. Local lease check (1.1ms, no network) ------------------------------
@@ -101,8 +132,9 @@ fi
 # Pin 4: the gate refuses a push for a missing Language-Exception, costing an
 # amend-and-push cycle. Git already knows which files are new, so the door says
 # so now, with the exact path the gate names, instead of after a refusal.
-NEW_PY=$(git diff --diff-filter=A --name-only "$BASE_SHA"...HEAD -- '*.py' 2>/dev/null \
-         | grep -v '^tests/' || true)
+# grep exits 1 when every new file is a test: that is "none", not an error; 2+ is an error.
+NEW_PY=$(git diff --diff-filter=A --name-only "$BASE_SHA"...HEAD -- '*.py' \
+         | { grep -v '^tests/' || [ "$?" -eq 1 ]; })
 if [ -n "$NEW_PY" ]; then
   say "TRAILER  this commit adds Python file(s); the gate will want one line each:"
   printf '%s\n' "$NEW_PY" | while IFS= read -r f; do
@@ -110,11 +142,9 @@ if [ -n "$NEW_PY" ]; then
     say "         Language-Exception: $f -- <the compelling reason>"
   done
 fi
-if ! git log -1 --format='%(trailers:key=Claim,valueonly)' "$BASE_SHA"..HEAD 2>/dev/null | grep -q .; then
-  CLAIM_ANY=$(git log --format='%(trailers:key=Claim,valueonly)' "$BASE_SHA"..HEAD 2>/dev/null | grep -m1 . || true)
-  if [ -z "$CLAIM_ANY" ]; then
-    say "TRAILER  no Claim: trailer in this range; the gate will refuse. Run bin/claim-open."
-  fi
+CLAIMS=$(git log --format='%(trailers:key=Claim,valueonly)' "$BASE_SHA"..HEAD | awk 'NF')
+if [ -z "$CLAIMS" ]; then
+  say "TRAILER  no Claim: trailer in this range; the gate will refuse. Run bin/claim-open."
 fi
 
 # ---- 1. ASCII normalizer (em-dash, smart quotes) ----------------------------
@@ -155,12 +185,49 @@ fi
 # ---- 2. Formatter before linter (this ordering is the noqa-stranding fix) ---
 PY_FILES=$(git diff --name-only "$BASE_SHA"...HEAD -- '*.py'; git ls-files --others --exclude-standard -- '*.py')
 if [ -n "${PY_FILES//[[:space:]]/}" ] && command -v ruff >/dev/null 2>&1; then
+  # A heal that fails is reported, never swallowed (AC-2): the gate will refuse the same thing.
   # shellcheck disable=SC2086
-  ruff format $PY_FILES >/dev/null 2>&1 || true
+  if ! ruff format $PY_FILES >/dev/null; then
+    say "LINT     ruff format could not format every file; the gate will refuse it"
+    HEAL_OK=0
+  fi
   # shellcheck disable=SC2086
-  ruff check --fix $PY_FILES >/dev/null 2>&1 || true
+  if ! ruff check --fix $PY_FILES >/dev/null; then
+    say "LINT     ruff check left findings it cannot fix; the gate will refuse them"
+    HEAL_OK=0
+  fi
 fi
 
 git add -A
-say "healed: ascii normalized, ruff format then check, staged"
+
+# ---- 3. Evidence (AC-3 / AC-9) ---------------------------------------------------
+# Every run leaves a machine-readable receipt (input, output, governor, hash) and appends one
+# line to the register, so class_repair_ratio is computable from what the engine produced.
+EVIDENCE_DIR="$HOME/.estate/evidence/machine-submit"
+mkdir -p "$EVIDENCE_DIR"
+python3 - "$EVIDENCE_DIR" "$BASE_SHA" "$LANE_NAME" "$HEAL_OK" <<'PY'
+import datetime, hashlib, json, pathlib, subprocess, sys
+out, base, lane, heal_ok = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+staged = subprocess.check_output(["git", "diff", "--cached", "--name-only"], text=True).split()
+diff = subprocess.check_output(["git", "diff", "--cached", base], text=True)
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+rec = {
+    "at": now,
+    "governor": "bin/idp-machine-submit",
+    "input": {"lane": lane, "base": base},
+    "output": {"staged": staged, "healed": heal_ok},
+    "hash": hashlib.sha256(diff.encode()).hexdigest(),
+}
+path = out / f"{now}-{lane.replace('/', '_')}.json"
+path.write_text(json.dumps(rec, indent=2) + "\n")
+with (out / "register.jsonl").open("a") as reg:
+    reg.write(json.dumps({"at": now, "lane": lane, "evidence": str(path), "healed": heal_ok}) + "\n")
+print(f"evidence: {path}")
+PY
+
+if [ "$HEAL_OK" = "1" ]; then
+  say "healed: ascii normalized, ruff format then check, staged"
+else
+  say "staged with findings the heal could not fix (above); the gate will refuse them"
+fi
 say "next:   git commit -m ...  &&  bin/lane-submit   (the gate still decides)"
