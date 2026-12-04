@@ -172,9 +172,13 @@ jobs:
           for d in ${{ needs.scope.outputs.dirs }}; do args="$args --path $d"; done
           # The run's verdict is data for `judge`, not this job's exit: a red head run with a
           # green base must still reach the comparison. The record says how the run ended.
+          # Actions runs this step under `bash -e`, so a red verify used to exit here BEFORE rc
+          # was recorded: every PR touching platform/prospector showed shadow-run (base) and (head)
+          # red even when judge found no regression (#9145, #9185). The rc is captured, then written.
+          rc=0
           bin/idp-shadow verify --head "${{ steps.tree.outputs.target }}" $args \
-            --record "$RUNNER_TEMP/record/${{ matrix.side }}.json"
-          echo "rc=$?" >> "$GITHUB_OUTPUT"
+            --record "$RUNNER_TEMP/record/${{ matrix.side }}.json" || rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
 
       - name: What the environment saw, when it refused
         if: always() && steps.verify.outputs.rc != '0'
