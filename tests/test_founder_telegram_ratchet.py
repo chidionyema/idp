@@ -57,15 +57,46 @@ def test_allowlist_is_sorted_unique_and_every_entry_exists():
     assert missing == [], f"allowlist names files that are gone, shrink it: {missing}"
 
 
-def test_no_file_outside_the_allowlist_names_the_telegram_api():
-    allowed = set(json.loads(ALLOW.read_text())["senders"])
+def tracked_offenders(allowed):
+    """Every tracked file that names the API outside `allowed`."""
     listing = subprocess.run(  # noqa: S603
         [shutil.which("git") or "git", "-C", str(ROOT), "ls-files"],
         capture_output=True,
         text=True,
         check=True,  # noqa: S607
     ).stdout.splitlines()
-    bad = offenders(listing, lambda n: (ROOT / n).read_text(encoding="utf-8"), allowed)
+    return offenders(listing, lambda n: (ROOT / n).read_text(encoding="utf-8"), allowed)
+
+
+def test_no_file_outside_the_allowlist_names_the_telegram_api():
+    bad = tracked_offenders(set(json.loads(ALLOW.read_text())["senders"]))
     assert bad == [], (
-        f"route founder messages through bin/estate-founder-gate, not the API: {bad}"
+        "build the URL from the door of your runtime (bin/estate-fleet-telegram api_url, "
+        f"platform/lifeboat/src/telegram.js telegramMethodUrl), not the API: {bad}"
     )
+
+
+def main(argv):
+    """GOV-016 runs this in law-gate. --optimus prints the offender count; --allow-none is the
+    falsifier (an empty allowlist must refuse, so the gate is proven able to fail)."""
+    allowed = (
+        set()
+        if "--allow-none" in argv
+        else set(json.loads(ALLOW.read_text())["senders"])
+    )
+    bad = tracked_offenders(allowed)
+    if "--optimus" in argv:
+        print(f"optimus.founder_gate.senders_outside_the_door {len(bad)}")
+        return 0
+    for name in bad:
+        print(f"REFUSE  {name} names the Telegram API outside the door of its runtime")
+    print(
+        f"{'ok' if not bad else 'FAIL'}    telegram-door  {len(bad)} sender(s) outside the door"
+    )
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main(sys.argv[1:]))

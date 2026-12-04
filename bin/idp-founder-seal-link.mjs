@@ -13,6 +13,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { telegramMethodUrl } from "../platform/lifeboat/src/telegram.js";
 
 const SEAL_URL = process.env.FOUNDER_SEAL_URL || "https://live.meridianlabs.cloud/seal";
 const REPO = process.env.GITHUB_REPOSITORY || "chidionyema/idp";
@@ -70,7 +71,7 @@ async function sendTelegram(text, url) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chat = process.env.TELEGRAM_CHAT;
   if (!token || !chat) return "not sent: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT not set here";
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+  const res = await fetch(telegramMethodUrl(token, "sendMessage"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
