@@ -201,11 +201,37 @@ function guessDeviceLabel() {
 let loginChallenge = null;
 let registerOptions = null;
 
+// A challenge lives 5 minutes on the server. Safari needs it in hand at the tap, so a page left
+// open must renew it before it lapses, or the tap sends a dead challenge (idp#9211: measured in a
+// real browser, a page open 6 minutes failed with "registration challenge invalid or expired").
+// One timer per challenge, re-armed by each renewal, plus a renewal when the page is shown again.
+let renewTimer = null;
+// The phone's clock is not the server's: the expiry is the server's time, so the wait is measured
+// from the server's own Date header (a phone 2 minutes fast would otherwise renew too late).
+function serverSkew(r) {
+  const at = Date.parse((r && r.headers && r.headers.get && r.headers.get("date")) || "");
+  return Number.isFinite(at) ? Date.now() - at : 0;
+}
+function armRenewal(expiresAt, renew, skew) {
+  if (renewTimer) clearTimeout(renewTimer);
+  const due = Number(expiresAt) + (skew || 0) - Date.now() - 30000;
+  if (!Number.isFinite(due)) return;
+  renewTimer = setTimeout(renew, Math.max(1000, due));
+}
+function renewChallenges() {
+  if (inviteNonce) return prefetchRegisterChallenge(inviteNonce);
+  if (loginChallenge !== null || !$("faceIdBtn").classList.contains("hidden")) return prefetchLoginChallenge();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") renewChallenges();
+});
+
 async function prefetchLoginChallenge() {
   try {
     const r = await fetch("/auth/passkey/challenge", { method: "POST", cache: "no-store", credentials: "same-origin" });
     if (!r.ok) { loginChallenge = null; return false; }
     loginChallenge = await r.json();
+    armRenewal(loginChallenge.expires_at, prefetchLoginChallenge, serverSkew(r));
     return true;
   } catch (_) {
     loginChallenge = null;
@@ -225,6 +251,7 @@ async function prefetchRegisterChallenge(invite) {
     const body = await r.json().catch(() => ({}));
     if (!r.ok) { registerOptions = null; return { ok: false, error: body.error || ("HTTP " + r.status) }; }
     registerOptions = body;
+    armRenewal(body.expires_at, () => prefetchRegisterChallenge(invite), serverSkew(r));
     return { ok: true };
   } catch (e) {
     registerOptions = null;
@@ -258,8 +285,15 @@ async function init() {
     }
     $("headline").textContent = "Invite link expired";
     $("intro").textContent = "This one-time Face ID setup link has expired or was already used.";
-    say(prep.error || "Request a fresh link from Telegram.", "bad");
+    // Never a raw server word ("unauthorized", idp#9211: the founder saw exactly that on an old
+    // link). The sentence says what happened and what to open.
+    say("Open the newest Face ID button in Telegram.", "bad");
     inviteNonce = "";
+    // Stay on this page's own truth: falling through used to retitle it "Set up Face ID" over the
+    // expiry sentence. Only an already-enrolled device goes on to sign-in.
+    const enrolled = await fetch("/auth/passkey/status", { cache: "no-store", credentials: "same-origin" })
+      .then((r) => r.json()).then((st) => Boolean(st.enrolled)).catch(() => false);
+    if (!enrolled) return;
   }
 
   // Fast VIP path 2: existing passkey -> one-tap Face ID sign-in
