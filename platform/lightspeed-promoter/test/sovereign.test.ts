@@ -1,0 +1,248 @@
+// I-9220 /v1 doors: falsifiers against a real SQLite (node:sqlite), real ECDSA P-256 keys and a
+// real WebAuthn-shaped assertion. Each test names the rule it would catch being broken.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import worker from "../src/index.ts";
+import {
+  LightspeedBranchDO,
+  d1SealCanonical,
+  detectD1GuardedPaths,
+  handleSovereign,
+  sha256Hex,
+  signEs256Receipt,
+  type SovereignEnv,
+} from "../src/sovereign.ts";
+
+const TREE = "a".repeat(40);
+const BASE = "b".repeat(40);
+const INGRESS = "ingress-token-0123456789";
+const BUS = "bus-token-0123456789";
+
+function sqlState() {
+  const db = new DatabaseSync(":memory:");
+  let alarm: number | null = null;
+  const sql = {
+    exec(query: string, ...b: unknown[]) {
+      const stmt = db.prepare(query);
+      const rows = /^\s*(select|with)/i.test(query) ? (stmt.all(...(b as never[])) as Array<Record<string, unknown>>) : (stmt.run(...(b as never[])), []);
+      return { toArray: () => rows };
+    },
+  };
+  return { state: { storage: { sql, setAlarm: (ms: number) => void (alarm = ms) } }, alarm: () => alarm, db };
+}
+
+async function keys() {
+  const receipt = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const founder = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  return {
+    receiptPriv: JSON.stringify(await crypto.subtle.exportKey("jwk", receipt.privateKey)),
+    founderPub: JSON.stringify(await crypto.subtle.exportKey("jwk", founder.publicKey)),
+    founder,
+  };
+}
+
+function rig(env: Partial<SovereignEnv>, now = () => 1_800_000_000_000) {
+  const dos = new Map<string, LightspeedBranchDO>();
+  const states = new Map<string, ReturnType<typeof sqlState>>();
+  const full: SovereignEnv = {
+    ALLOWED_TARGETS: "chidionyema/idp:main",
+    LIGHTSPEED_SUBMIT_INGRESS_TOKEN: INGRESS,
+    LIGHTSPEED_GENESIS_BUS_TOKEN: BUS,
+    TELEGRAM_BOT_TOKEN: "t",
+    TELEGRAM_FOUNDER_CHAT_ID: "c",
+    __now: now,
+    __fetch: (async () => new Response("{}", { status: 200 })) as typeof fetch,
+    ...env,
+    LIGHTSPEED_BRANCH_DO: {
+      idFromName: (n: string) => n,
+      get: (id: unknown) => ({
+        fetch: (r: Request) => {
+          const k = String(id);
+          if (!dos.has(k)) {
+            const s = sqlState();
+            states.set(k, s);
+            dos.set(k, new LightspeedBranchDO(s.state, full));
+          }
+          return dos.get(k)!.fetch(r);
+        },
+      }),
+    },
+  };
+  return { env: full, dos, states };
+}
+
+const call = (env: SovereignEnv, path: string, init: RequestInit = {}) =>
+  handleSovereign(new Request(`https://lightspeed.meridianlabs.cloud${path}`, init), env) as Promise<Response>;
+
+const b64url = (u: Uint8Array) => Buffer.from(u).toString("base64url");
+
+function rawToDer(raw: Uint8Array): Uint8Array {
+  const int = (x: Uint8Array) => {
+    let v = Array.from(x);
+    while (v.length > 1 && v[0] === 0) v.shift();
+    if (v[0] & 0x80) v = [0, ...v];
+    return [0x02, v.length, ...v];
+  };
+  const body = [...int(raw.slice(0, 32)), ...int(raw.slice(32))];
+  return new Uint8Array([0x30, body.length, ...body]);
+}
+
+async function passkeyAssertion(priv: CryptoKey, canonical: string, { uv = true } = {}) {
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical))));
+  const clientDataJSON = new TextEncoder().encode(JSON.stringify({ type: "webauthn.get", challenge, origin: "https://live.meridianlabs.cloud" }));
+  const authData = new Uint8Array(37);
+  authData[32] = uv ? 0x05 : 0x01;
+  const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientDataJSON));
+  const signed = new Uint8Array([...authData, ...clientHash]);
+  const raw = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, priv, signed));
+  return { authenticatorData: b64url(authData), clientDataJSON: b64url(clientDataJSON), signature: b64url(rawToDer(raw)) };
+}
+
+test("onboarding answers with no secrets at all, and names only role namespaces", async () => {
+  const { env } = rig({ TELEGRAM_BOT_TOKEN: undefined, LIGHTSPEED_RECEIPT_ES256_PRIV_JWK: undefined });
+  const res = await call(env, "/v1/onboarding/bootstrap");
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.soleSubmitDoor, "https://lightspeed.meridianlabs.cloud/v1/submissions");
+  assert.ok(body.allowedRoleNamespaces.every((r: string) => r.startsWith("role:")));
+});
+
+test("mutating doors fail closed while the founder's Telegram is unbound", async () => {
+  const { env } = rig({ TELEGRAM_BOT_TOKEN: undefined });
+  for (const p of ["/v1/custody/prompt", "/v1/submissions", "/v1/reconciler/reap-zombie-claims"]) {
+    assert.equal((await call(env, p, { method: "POST", body: "{}", headers: { Authorization: `Bearer ${INGRESS}` } })).status, 503, p);
+  }
+});
+
+test("custody: verbatim prompt, its sha256, a 300 s alarm, a signed receipt; same id with other words is refused", async () => {
+  const k = await keys();
+  const { env, states } = rig({ LIGHTSPEED_RECEIPT_ES256_PRIV_JWK: k.receiptPriv });
+  assert.equal((await call(env, "/v1/custody/prompt", { method: "POST", body: JSON.stringify({ prompt_verbatim: "x" }) })).status, 401);
+  const prompt = "ship it  \n exactly as typed";
+  const res = await call(env, "/v1/custody/prompt", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${INGRESS}` },
+    body: JSON.stringify({ prompt_verbatim: prompt, surface: "telegram", session_id: "s1", instruction_id: "I-1" }),
+  });
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.promptSha256, await sha256Hex(prompt));
+  assert.ok(body.es256CustodySig);
+  const st = states.get("chidionyema/idp:main")!;
+  const row = st.db.prepare("SELECT prompt_verbatim FROM instruction_custody_ledger WHERE instruction_id='I-1'").get() as { prompt_verbatim: string };
+  assert.equal(row.prompt_verbatim, prompt, "stored byte for byte");
+  assert.equal(st.alarm(), 1_800_000_000_000 + 300_000);
+  const clash = await call(env, "/v1/custody/prompt", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${INGRESS}` },
+    body: JSON.stringify({ prompt_verbatim: "different words", instruction_id: "I-1" }),
+  });
+  assert.equal(clash.status, 409);
+});
+
+test("custody without a receipt key is a named 503, never an exception", async () => {
+  const { env } = rig({});
+  const res = await call(env, "/v1/custody/prompt", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${INGRESS}` },
+    body: JSON.stringify({ prompt_verbatim: "p" }),
+  });
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, "RECEIPT_KEY_UNPROVISIONED");
+});
+
+test("submissions: allowlist, vendor-named actor refused, missing tree refused, plain path admitted", async () => {
+  const k = await keys();
+  const { env } = rig({ LIGHTSPEED_RECEIPT_ES256_PRIV_JWK: k.receiptPriv });
+  const sub = (b: Record<string, unknown>) =>
+    call(env, "/v1/submissions", { method: "POST", headers: { Authorization: `Bearer ${INGRESS}` }, body: JSON.stringify(b) });
+  const good = { repo: "chidionyema/idp", instruction_id: "I-2", exact_tree_sha: TREE, tested_base_oid: BASE, actor_role: "role:coder", changed_files: [{ filename: "docs/a.md" }] };
+  assert.equal((await sub({ ...good, repo: "evil/repo" })).status, 403);
+  assert.equal((await sub({ ...good, actor_role: "claude-forge" })).status, 422);
+  assert.equal((await sub({ ...good, exact_tree_sha: "zz" })).status, 422);
+  const ok = await sub(good);
+  assert.equal(ok.status, 201);
+  assert.equal((await ok.json()).state, "ADMITTED");
+});
+
+test("guarded paths need a real Face ID assertion over this exact tree (and renames count both names)", async () => {
+  const k = await keys();
+  const { env } = rig({ LIGHTSPEED_RECEIPT_ES256_PRIV_JWK: k.receiptPriv, FOUNDER_WEBAUTHN_P256_PUB_JWK: k.founderPub });
+  assert.deepEqual(detectD1GuardedPaths([{ previous_filename: ".github/workflows/x.yml", filename: "docs/x.yml" }]), [".github/workflows/x.yml"]);
+  assert.deepEqual(detectD1GuardedPaths([{ filename: "docs/../.github/x" }]), ["TRAVERSAL_GUARD:docs/../.github/x"]);
+  const changed = [{ filename: ".github/workflows/ci.yml" }];
+  const hash = await sha256Hex(".github/workflows/ci.yml");
+  const canonical = d1SealCanonical("chidionyema/idp", TREE, hash, "web");
+  const sub = (seal: unknown, tree = TREE) =>
+    call(env, "/v1/submissions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${INGRESS}` },
+      body: JSON.stringify({ repo: "chidionyema/idp", instruction_id: "I-3", exact_tree_sha: tree, tested_base_oid: BASE, actor_role: "role:coder", changed_files: changed, founder_d1_seal: seal }),
+    });
+  const none = await sub(undefined);
+  assert.equal(none.status, 403);
+  assert.equal((await none.json()).sealChallenge, canonical);
+  assert.equal((await sub(await passkeyAssertion(k.founder.privateKey, canonical, { uv: false }))).status, 403, "no Face ID flag");
+  assert.equal((await sub(await passkeyAssertion(k.founder.privateKey, canonical), "c".repeat(40))).status, 403, "seal for another tree");
+  assert.equal((await sub(await passkeyAssertion(k.founder.privateKey, canonical))).status, 201);
+});
+
+test("reaper routes vendor-named or idle claims to a role and leaves a live role claim alone", async () => {
+  const { env } = rig({});
+  const res = await call(env, "/v1/reconciler/reap-zombie-claims", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${BUS}` },
+    body: JSON.stringify({
+      issues: [
+        { number: 1, claimed_by: "claude-forge", last_active_sec_ago: 10, merged_unproven: true },
+        { number: 2, claimed_by: "role:coder", last_active_sec_ago: 10, merged_unproven: false },
+        { number: 3, claimed_by: "role:coder", last_active_sec_ago: 9000, merged_unproven: false },
+      ],
+    }),
+  });
+  const body = await res.json();
+  assert.deepEqual(body.reaped.map((r: { issue: number }) => r.issue), [1, 3]);
+  assert.equal(body.reaped[0].newRoute, "role:verifier -> bin/verify_three_proofs.py");
+});
+
+test("the alarm advances custody checkpoints and reaps expired candidates", async () => {
+  const k = await keys();
+  let t = 1_800_000_000_000;
+  const { env, states, dos } = rig({ LIGHTSPEED_RECEIPT_ES256_PRIV_JWK: k.receiptPriv }, () => t);
+  await call(env, "/v1/custody/prompt", { method: "POST", headers: { Authorization: `Bearer ${INGRESS}` }, body: JSON.stringify({ prompt_verbatim: "p", instruction_id: "I-4" }) });
+  await call(env, "/v1/submissions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${INGRESS}` },
+    body: JSON.stringify({ repo: "chidionyema/idp", instruction_id: "I-5", exact_tree_sha: TREE, tested_base_oid: BASE, actor_role: "role:coder", changed_files: [] }),
+  });
+  t += 900_001;
+  await dos.get("chidionyema/idp:main")!.alarm();
+  const st = states.get("chidionyema/idp:main")!;
+  assert.match((st.db.prepare("SELECT status FROM instruction_custody_ledger WHERE instruction_id='I-4'").get() as { status: string }).status, /^CHECKPOINT_1_VERIFIED$/);
+  assert.equal((st.db.prepare("SELECT state FROM candidates").get() as { state: string }).state, "REJECTED_GATE");
+});
+
+test("the worker routes /v1 to the new doors and keeps /health on the existing promoter", async () => {
+  const { env } = rig({});
+  const base = { MODE: "production", TARGET_BRANCH: "main", COMMIT_SHA: "x", REPO: "chidionyema/idp" };
+  const v1 = await worker.fetch(new Request("https://lightspeed.meridianlabs.cloud/v1/onboarding/bootstrap"), { ...base, ...env } as never);
+  assert.equal(v1.status, 200);
+  const health = await worker.fetch(new Request("https://lightspeed.meridianlabs.cloud/health"), { ...base, ...env } as never);
+  assert.equal((await health.json()).service, "lightspeed-promoter");
+});
+
+test("the release's derived receipt key signs a receipt the public half verifies; same root, same key", async () => {
+  const { deriveReceiptJwk } = await import("../scripts/derive-receipt-jwk.mjs");
+  const a = deriveReceiptJwk("root-under-test");
+  const b = deriveReceiptJwk("root-under-test");
+  assert.deepEqual(a.pubJwk, b.pubJwk);
+  assert.notDeepEqual(deriveReceiptJwk("another-root").pubJwk, a.pubJwk);
+  const msg = "CUSTODY:I-9230:abc:1";
+  const sigB64 = await signEs256Receipt(JSON.stringify(a.jwk), msg);
+  assert.ok(sigB64);
+  const pub = await crypto.subtle.importKey("jwk", a.pubJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const raw = Uint8Array.from(atob(sigB64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  assert.equal(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, raw, new TextEncoder().encode(msg)), true);
+  assert.throws(() => deriveReceiptJwk(""), /BLIND/);
+});
