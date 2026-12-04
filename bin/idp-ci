@@ -804,6 +804,19 @@ else
   fail=1
 fi
 
+# 1c.7 capcons: no capability leaves the estate without a ledger entry (idp#9140). #9265 withdrew two
+#      workflows, passed every rung here and failed lane-tests on the opened PR with
+#      test_no_capability_leaves_without_an_entry: the test only ran in CI. It is 0.13s and reads
+#      the push base (IDP_CI_BASE), so it runs on every push and refuses the same removal here.
+cap=$("$MPY" -m pytest -q -p no:cacheprovider "$IDP/tests/test_capabilities_are_conserved.py" 2>&1); cap_rc=$?
+if [ "$cap_rc" -eq 0 ]; then
+  say "ok    capcons  $(printf '%s' "$cap" | grep -oE '[0-9]+ passed' | head -1) -- no capability left without a ledger entry"
+else
+  say "FAIL  capcons  tests/test_capabilities_are_conserved.py (rc=$cap_rc): record each removed capability in catalog/capability-retirements.json"
+  printf '%s\n' "$cap" | tail -20 | sed 's/^/      /'
+  fail=1
+fi
+
 # 1c.4 legion: the Legion cloud workers' run-and-submit path (idp#8283). The agent-sandbox
 #      falsifiers lived in tests/ but no rung ran them, so they rotted red on main (6 failing on
 #      2026-11-19, among them the submit-lane commit refused by bin/language-gate) while every
