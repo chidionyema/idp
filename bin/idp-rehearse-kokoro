@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Rehearse the Kokoro voice service at this checkout, under rehearsal names (idp#9198, idp#8415).
+# Called by bin/idp-deploy-rehearsal, which owns the probes: this script only deploys and prints
+#   origin edge <url>
+# Same modal_app.py as kokoro-voice-release.yml under the rehearsal's own app and label, with NO
+# secret mounted: /say answers 401 (fail closed) and the public /health proves the model loaded.
+#   bin/idp-rehearse-kokoro            deploy and print the origin
+#   bin/idp-rehearse-kokoro teardown   stop the rehearsal app (always run by the caller)
+# Env: MODAL_TOKEN_ID/SECRET.
+set -euo pipefail
+APP=estate-kokoro-voice-rehearsal
+if [ "${1:-}" = teardown ]; then
+  # --yes: since modal 1.4.2 `app stop` asks for confirmation and a gate job has no terminal.
+  if out=$(modal app stop --yes "$APP" 2>&1); then
+    echo "ok      rehearse-kokoro  $APP stopped"; exit 0
+  fi
+  case "$out" in
+    *"not found"*|*"No app"*|*"no app"*) echo "ok      rehearse-kokoro  $APP was never deployed"; exit 0 ;;
+  esac
+  echo "FAIL    rehearse-kokoro  stopping $APP: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; exit 1
+fi
+export KOKORO_MODAL_APP=$APP KOKORO_MODAL_SECRET=
+(cd platform/kokoro-voice && modal deploy modal_app.py >&2)
+python3 - <<'PY'
+import modal
+url = (modal.Function.from_name("estate-kokoro-voice-rehearsal", "web").get_web_url() or "").rstrip("/")
+print(f"origin edge {url}")
+PY
