@@ -622,6 +622,23 @@
       ]
     },
     {
+      "class": "bundle-test-scans-whole-repo",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "MERIDIAN_8415_DREAMING (4 Dec): tests/verify_dream_portfolio_8415.py asserted no file under the repository root mentions greenlane.yml; in the estate Greenlane is live, so bin/drive-custody-operate judged the bundle FAILING on greenlane/__init__.py (idp#9324)",
+        "MERIDIAN_LIGHTSPEED (4 Dec): tests/test_universal_delivery_lifecycle.py read every file under the root as UTF-8 to scan for greenlane.yml and lane/ refs, and raised UnicodeDecodeError on a binary file in the estate (idp#9324)"
+      ],
+      "gap": "Drive bundles are authored as standalone trees; a 'zero forbidden tokens' check written against that tree reads the whole estate once placed in it, where the tokens are legitimate",
+      "compensating_action": "each bundle's scan reads the files the bundle ships, listed in the test itself; the claim it makes (its own artifacts carry no retired references) is unchanged",
+      "falsifier": "python3 tests/verify_dream_portfolio_8415.py and python3 -m pytest tests/test_universal_delivery_lifecycle.py pass on the lane; on main plus the unmodified bundles the first fails on greenlane/__init__.py and the second on UnicodeDecodeError",
+      "owner": "estate-forge",
+      "surfaces": [
+        "drive-custody",
+        "bundles"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
       "class": "tool-drift-from-documented-design",
       "first_seen": "2026-11-09",
       "instances": [
