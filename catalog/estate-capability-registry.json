@@ -54867,7 +54867,9 @@
       "kind": "tool",
       "summary": "Is this pull request genuinely finished? (idp#1046)",
       "contract": {
-        "inputs": [],
+        "inputs": [
+          "--jq"
+        ],
         "outputs": [
           "stdout",
           "exit code"

@@ -19,6 +19,12 @@ METRICS (sources: Claude Code transcripts, read-only, counts only, no transcript
   first_call_refused_rate_24h  percent of main sessions that started in the window whose first
                                tool call was refused (hook error, ungranted permission,
                                approval required, blocked). BLIND under MIN_SESSIONS.
+  ci_poll_calls_24h            tool calls in 24h that waited on CI or PR state (the agent as the
+                               loop: `sleep N; gh api .../check-runs`). Delivery custody belongs to
+                               the submit door and merge-when-green, so every one is inference
+                               spent as a clerk (idp#9279). Matched with the PreToolUse gate's own
+                               POLL_RE, loaded from platform/estate/hooks/mitp-gate. Target 0.
+                               BLIND under MIN_CALLS tool calls in the window.
   page_state                   0 OK, 1 TICKET, 2 PAGE. SLO: at most 10% failed calls.
                                PAGE   >= 50% on the 1h window AND the 5m window (5x budget).
                                TICKET >= 20% on the 6h window AND the 30m window (2x budget).
@@ -218,6 +224,80 @@ def scan(
                 yield {"marker": True, "file": str(p), "first_id": uid, "first_ts": ts0}
 
 
+def poll_re():
+    """The gate's own polling pattern: what is refused there is exactly what is counted here."""
+    import importlib.machinery
+    import importlib.util
+
+    gate = (
+        pathlib.Path(__file__).resolve().parent.parent
+        / "platform/estate/hooks/mitp-gate"
+    )
+    try:
+        loader = importlib.machinery.SourceFileLoader("mitp_gate_poll", str(gate))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod.POLL_RE
+    except (OSError, AttributeError, SyntaxError) as e:
+        raise Blind(
+            f"polling pattern unreadable from {gate.name}: {type(e).__name__}"
+        ) from e
+
+
+def scan_uses(root: pathlib.Path, now: float, span_s: int, deadline: float):
+    """One dict per Bash tool call in the span: its id, time and command. Counts only, no text out."""
+    if not root.is_dir():
+        raise Blind(f"transcript root not readable: {root}")
+    floor_ts = now - span_s - 120
+    seen = set()
+    for dp, _dn, fn in os.walk(root):
+        for f in fn:
+            if not f.endswith(".jsonl"):
+                continue
+            p = pathlib.Path(dp) / f
+            try:
+                if p.stat().st_mtime < floor_ts:
+                    continue
+                fh = open(p, "rb")
+            except OSError:
+                continue
+            with fh:
+                size = os.fstat(fh.fileno()).st_size
+                for raw in lines_backward(fh, size, floor_ts):
+                    if time.time() > deadline:
+                        raise Blind("deadline reached before the scan finished")
+                    if b"tool_use" not in raw:
+                        continue
+                    try:
+                        d = json.loads(raw)
+                    except ValueError:
+                        continue
+                    ts = parse_ts(d.get("timestamp"))
+                    content = (d.get("message") or {}).get("content")
+                    if ts is None or not isinstance(content, list):
+                        continue
+                    for b in content:
+                        if not (isinstance(b, dict) and b.get("type") == "tool_use"):
+                            continue
+                        if b.get("id") in seen:
+                            continue
+                        seen.add(b.get("id"))
+                        cmd = (b.get("input") or {}).get("command")
+                        yield {
+                            "ts": ts,
+                            "id": b.get("id"),
+                            "command": cmd if isinstance(cmd, str) else None,
+                        }
+
+
+def ci_poll_calls(uses, now, span_s, pattern) -> int:
+    inside = [u for u in uses if now - span_s <= u["ts"] <= now]
+    if len(inside) < MIN_CALLS:
+        raise Blind(f"only {len(inside)} tool calls in the window, need {MIN_CALLS}")
+    return sum(1 for u in inside if u["command"] and pattern.search(u["command"]))
+
+
 def collect(root, now, span_s, deadline, want_firsts=False):
     results, firsts, seen = [], {}, set()
     for r in scan(root, now, span_s, deadline, want_firsts):
@@ -291,6 +371,7 @@ METRICS = (
     "call_failure_rate_6h",
     "first_call_refused_rate_24h",
     "page_state",
+    "ci_poll_calls_24h",
 )
 
 
@@ -303,6 +384,10 @@ def measure(metric: str, root: pathlib.Path, now: float, deadline: float) -> flo
         span = WINDOWS["24h"]
     elif metric == "page_state":
         span = WINDOWS["6h"]
+    elif metric == "ci_poll_calls_24h":
+        pattern = poll_re()
+        uses = list(scan_uses(root, now, WINDOWS["24h"], deadline))
+        return ci_poll_calls(uses, now, WINDOWS["24h"], pattern)
     else:
         raise Blind(f"unknown metric {metric}")
     results, firsts = collect(
