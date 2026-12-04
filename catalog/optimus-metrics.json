@@ -790,6 +790,20 @@
       "description": "how many external tools the tests assert or look for that no install source of the lane-tests job names (sovereign/requirements-dev.txt, lane-tests.yml, the estate-tools action, or the runner baseline). 12 when measured 2026-12-01 on origin/main, 11 once ruff is pinned; the 11 are skip-when-absent tools, coverage lost silently (idp#8934)."
     },
     {
+      "name": "portal.phone_runs_against_a_retired_origin",
+      "measure": [
+        "node",
+        "--experimental-strip-types",
+        "--no-warnings",
+        "backstage/packages/app/e2e-tests/deployed-portal.check.mjs",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "governance",
+      "description": "1 while the mobile phone suite would drive the deployed portal that catalog/estate-resources.json declares RETIRED (Cloudflare 525 on every backstage change), 0 once the run proves the ledger instead (retired-portal.check.ts asserts the host has no origin). 1 on main before idp#9231."
+    },
+    {
       "name": "friction.first_call_refused_rate_24h",
       "measure": [
         "python3",
@@ -978,6 +992,18 @@
       "better": "lower",
       "owner": "governance",
       "description": "1 when estate-memory-enforce, copied alone into a bin/ without claim-open (the deployed layout), refuses a live claim's holder under ESTATE_AGENT=estate-agent. 1 on main 43af9f558; 0 with idp#8660."
+    },
+    {
+      "name": "delivery.landable_livelock_scenarios",
+      "measure": [
+        "python3",
+        "tests/test_pr_landable.py",
+        "--optimus"
+      ],
+      "unit": "scenarios",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "of 5 landing verdicts the 2026-12-04 livelock turned on (a mergeable green branch a few behind, a green branch GitHub calls BEHIND, a far-behind green branch, a second red refresh in one tick, a seal-red branch), how many bin/idp-pr-landable gets wrong. 3 on the pre-#9129 verdict, 0 after (DBG-061)."
     },
     {
       "name": "images.hindsight_api_critical_pkgs_unfloored",
