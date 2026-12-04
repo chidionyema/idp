@@ -1,5 +1,5 @@
 # button: Watch, alert & self-heal Meridian + Mumchimp public websites
-# founder: Every 5 minutes (and on push to main), verifies Meridian and Mumchimp public websites return HTTP 200 with real content (refusing 525/530/offline holding pages), auto-heals Cloudflare Edge Worker + DNS routes on any failure, publishes site health to live state, and alerts Telegram immediately on outage or heal.
+# founder: On push to main, every 10-minute guardian/canary tick, and manual dispatch, verifies Meridian and Mumchimp public websites return HTTP 200 with real content (refusing 525/530/offline holding pages), auto-heals Cloudflare Edge Worker + DNS routes on any failure, publishes site health to live state, and alerts Telegram immediately on outage or heal.
 name: public-sites-edge
 on:
   push:
@@ -7,8 +7,9 @@ on:
     paths:
       - "platform/public-sites-edge/**"
       - ".github/workflows/public-sites-edge.yml"
-  schedule:
-    - cron: "*/5 * * * *"
+  workflow_run:
+    workflows: [argon-guardian-relay, Merdian public release assurance]
+    types: [completed]
   workflow_dispatch:
     inputs:
       force_reconcile:
@@ -31,6 +32,8 @@ jobs:
     timeout-minutes: 15
     env:
       BRAND_ZONE: mumchimp.com
+      MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
+      MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,7 +73,7 @@ jobs:
           node platform/public-sites-edge/scripts/watch-and-heal.mjs --check --json-out /tmp/probe1.json
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          if [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_run" ]; then
             echo "need_heal=no" >> "$GITHUB_OUTPUT"
           elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_reconcile }}" != "true" ]; then
             echo "need_heal=no" >> "$GITHUB_OUTPUT"
@@ -105,27 +108,35 @@ jobs:
           jq -e '.success' <<<"$probe" >/dev/null || { echo "FAIL    cloudflare  zone-read child refused"; exit 1; }
           probe_id=$(jq -r .result.id <<<"$probe"); probe_value=$(jq -r .result.value <<<"$probe")
           echo "::add-mask::$probe_value"
+          # Released on every exit path and confirmed absent by the pool's one controller (idp#9114).
+          trap 'CLOUDFLARE_ROOT_TOKEN="$ROOT" node bin/idp-cf-token-lease.mjs release --id "$probe_id" >/dev/null || true' EXIT
           z_estate=$(cf "$probe_value" "$API/zones?name=$ESTATE_ZONE" | jq -r '.result[0].id // empty')
           z_brand=$(cf "$probe_value" "$API/zones?name=$BRAND_ZONE" | jq -r '.result[0].id // empty')
-          cf "$ROOT" -X DELETE "$API/user/tokens/$probe_id" >/dev/null
+          CLOUDFLARE_ROOT_TOKEN="$ROOT" node bin/idp-cf-token-lease.mjs release --id "$probe_id" >/dev/null \
+            || { echo "FAIL    cloudflare  zone-read probe token not confirmed released"; exit 1; }
+          trap - EXIT
           [ -n "$z_estate" ] || { echo "FAIL    cloudflare  zone $ESTATE_ZONE not found"; exit 1; }
           [ -n "$z_brand" ] || { echo "FAIL    cloudflare  zone $BRAND_ZONE not found"; exit 1; }
 
           expires=$(date -u -d '+2 hours' +%FT%TZ)
-          body=$(jq -nc \
-            --arg n "public-sites-edge $GITHUB_RUN_ID" \
+          # Minted through the pool's one controller: admission is decided on Cloudflare's own count
+          # AFTER the mint, an unreadable outcome is reconciled by name, and the lease is owned
+          # ("public-sites-edge <run id>") so crash reconciliation can always find it (idp#9114).
+          lease_dir=$(mktemp -d); trap 'rm -rf "$lease_dir"' EXIT
+          jq -nc \
             --arg a "$ACCOUNT" \
             --arg ze "$z_estate" \
             --arg zb "$z_brand" \
             --arg ws "$WS" --arg wr "$WR" --arg dw "$DW" --arg zr "$ZREAD" \
-            --arg e "$expires" \
-            '{name:$n, expires_on:$e, policies:[
+            '[
               {effect:"allow", resources:{("com.cloudflare.api.account."+$a):"*"}, permission_groups:[{id:$ws}]},
               {effect:"allow", resources:{("com.cloudflare.api.account.zone."+$ze):"*", ("com.cloudflare.api.account.zone."+$zb):"*"}, permission_groups:[{id:$zr},{id:$wr},{id:$dw}]}
-            ]}')
-          out=$(cf "$ROOT" -X POST -d "$body" "$API/user/tokens")
-          jq -e '.success' <<<"$out" >/dev/null || { echo "FAIL    cloudflare  token mint refused:"; jq -c '.errors' <<<"$out"; exit 1; }
-          id=$(jq -r .result.id <<<"$out"); value=$(jq -r .result.value <<<"$out")
+            ]' > "$lease_dir/policies.json"
+          out=$(CLOUDFLARE_ROOT_TOKEN="$ROOT" node bin/idp-cf-token-lease.mjs acquire \
+            --owner public-sites-edge --run-id "$GITHUB_RUN_ID" --ttl 7200 --role deploy \
+            --policies-file "$lease_dir/policies.json" --token-out-file "$lease_dir/token") \
+            || { echo "FAIL    cloudflare  token lease refused (quota, reserve or mint)"; exit 1; }
+          id=$(jq -r .lease.id <<<"$out"); value=$(cat "$lease_dir/token")
           echo "::add-mask::$value"
           { echo "id=$id"; echo "token=$value"; } >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  ephemeral edge token minted for $ESTATE_ZONE + $BRAND_ZONE"
@@ -168,16 +179,14 @@ jobs:
             echo "waiting for Cloudflare Edge route propagation (attempt $attempt/4)"
           done
 
-      - name: Delete ephemeral Cloudflare token regardless of outcome
+      - name: Delete ephemeral Cloudflare token regardless of outcome (fail-closed verified reclamation)
         if: always() && steps.mint.outputs.id != ''
         env:
-          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
         run: |
-          curl -sS -X DELETE -H "Authorization: Bearer $ROOT" \
-            "https://api.cloudflare.com/client/v4/user/tokens/${{ steps.mint.outputs.id }}" \
-            | jq -e '.success' >/dev/null \
-            && echo "ok      cloudflare  ephemeral token deleted" \
-            || echo "WARN    cloudflare  token delete returned non-success; expires within 2h"
+          set -euo pipefail
+          node bin/idp-cf-token-lease.mjs release --id "${{ steps.mint.outputs.id }}"
+          echo "ok      cloudflare  ephemeral token deleted and confirmed absent"
 
       - name: Final verification probe + publish to live state + Telegram alert
         id: verify
@@ -210,7 +219,7 @@ jobs:
           EXISTING=$(gh issue list -R "${{ github.repository }}" --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ "${{ steps.verify.outputs.rc }}" != "0" ]; then
-            BODY="Automated 5-minute public website watch failed even after Cloudflare Edge self-heal attempt.\n\nRun: ${RUN_URL}"
+            BODY="Automated public website watch failed even after Cloudflare Edge self-heal attempt.\n\nRun: ${RUN_URL}"
             if [ -n "$EXISTING" ]; then
               gh issue comment "$EXISTING" -R "${{ github.repository }}" --body "$BODY"
             else

@@ -66,7 +66,11 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+# idp#9153: parents[2]. `parent.parent` of bin/redteam_promoter/promoter.py is bin/, so the worker
+# was looked for at bin/bin/rca_worker/worker.py -- in the checkout and in the image alike
+# (redteam_promoter.Dockerfile keeps the same layout under /app) -- and every promotion died
+# loading it. Found by tests/test_every_test_file_collects.py once it read production code.
+ROOT = Path(__file__).resolve().parents[2]
 WORKER_PATH = ROOT / "bin" / "rca_worker" / "worker.py"
 
 # The proxy's own normalization contract (bin/negative-constraints-proxy/main.go: normalize /

@@ -934,8 +934,10 @@ if [ "$FAST" = 1 ]; then
     pyn=$(printf '%s' "$pyf" | grep -c .)
     if [ "$pyn" = 0 ]; then say "ok    ruff-fmt no Python in the diff against $IDP_CI_BASE"
     else
-      _rf=$(cd "$IDP" && printf '%s\n' "$pyf" | tr '\n' '\0' | xargs -0 "${RUFF[@]}" format --check 2>&1)
-      if printf '%s' "$_rf" | grep -qE 'Would reformat|error'; then
+      # The verdict is ruff's exit status, never its prose: ruff 0.16 prints "File would be
+      # reformatted", which the old grep for 'Would reformat' read as a pass (idp#9130).
+      _rf=$(cd "$IDP" && printf '%s\n' "$pyf" | tr '\n' '\0' | xargs -0 "${RUFF[@]}" format --check 2>&1); _rf_rc=$?
+      if [ "$_rf_rc" -ne 0 ]; then
         say "FAIL  ruff-fmt  the Python this push touches; fix: ruff format <files>"
         printf '%s\n' "$_rf" | head -20 | sed 's/^/      /'; fail=1
       else say "ok    ruff-fmt $pyn file(s) in the diff against $IDP_CI_BASE"; fi
@@ -1629,6 +1631,25 @@ XD=""
 # them and offline-gate sets IDP_CI_SKIP_PYTEST=1; locally (pre-push, bin/idp-ci by hand) they run.
 if [ "${IDP_CI_SKIP_PYTEST:-0}" = 1 ]; then
   say "skip  bdd+incident: run once, by the ci bdd job (IDP_CI_SKIP_PYTEST=1)"
+  # idp#9130 root cause: no required pull-request check ran tests/. The ruleset's required `test`
+  # is factory-ci's job (factory/tests only), and lane-tests runs on lane pushes, which stopped
+  # being the landing path when #9012 retired Greenlane -- so #9012 merged with 7 greenlane tests
+  # red and main kept them. Here, on every PR and queue run, the tests that read this diff run
+  # inside offline-gate, which ci-success (required) judges: a change cannot land while a test of
+  # the files it touched fails. Selection, not the blanket, so pre-existing reds elsewhere do not
+  # hold an unrelated change hostage.
+  if [ -n "${IDP_CI_BASE:-}" ]; then
+    pr_out=$(cd "$IDP" && env -u CI TESTS_FOR_RUN=1 TESTS_FOR_WORKERS=auto bin/idp-tests-for --base "$IDP_CI_BASE" 2>&1); pr_rc=$?
+    if [ "$pr_rc" -eq 0 ]; then
+      say "ok    pr-tests $(printf '%s' "$pr_out" | grep -oE '[0-9]+ passed' | tail -1 || true) -- the tests that read this diff"
+    else
+      say "FAIL  pr-tests the tests that read this diff failed (rc=$pr_rc)"
+      printf '%s\n' "$pr_out" | grep -E '^(FAILED|ERROR) ' | head -20 | sed 's/^/      /'
+      fail=1
+    fi
+  else
+    say "skip  pr-tests: no IDP_CI_BASE (a push to main is judged by the PR that landed it)"
+  fi
 else
 "$BDD_PY" -c 'import pytest_bdd' >/dev/null 2>&1 || BDD_PY=python3
 # crew#584 zero-bottleneck law (founder 2026-08-28: "zero bottleneck law optinise ruthlessly"): run
