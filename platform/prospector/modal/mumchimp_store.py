@@ -126,5 +126,6 @@ def store_web() -> None:
     env = os.environ.copy()
     env.setdefault("NODE_ENV", "production")
     env.setdefault("PORT", str(H.WEB_PORT))
-    env.setdefault("HOSTNAME", "0.0.0.0")
+    # Modal's web_server proxy reaches the container over its network interface, not loopback.
+    env.setdefault("HOSTNAME", "0.0.0.0")  # noqa: S104
     subprocess.Popen(["node", "server.js"], cwd="/app", env=env)
