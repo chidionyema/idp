@@ -87,6 +87,23 @@ def judge(status, answered, *, mobilisable=None):
     return "OK"
 
 
+def probe_grade(probe):
+    """Discovery evidence is not a fitness certificate. Source presence is not capacity."""
+    if "path_exists" in probe:
+        return "SOURCE_ONLY"
+    if "http" in probe and str(probe["http"]).startswith(
+        ("https://raw.githubusercontent.com/", "https://github.com/")
+    ):
+        return "SOURCE_ONLY"
+    if "argv" in probe and "/git/ref/heads/" in " ".join(
+        str(arg) for arg in probe["argv"]
+    ):
+        return "SOURCE_ONLY"
+    if any(k in probe for k in ("http", "argv")):
+        return "REACHABILITY_ONLY"
+    return "UNPROBED"
+
+
 def discover_topology(ledger):
     """Evaluate every resource in ledger and compute mobilisable topology R_t."""
     entries = []
@@ -95,10 +112,15 @@ def discover_topology(ledger):
         answered, detail = run_probe(res.get("probe", {}))
         declared_mob = bool(res.get("mobilisable", False))
         verdict = judge(res["status"], answered, mobilisable=declared_mob)
+        grade = probe_grade(res.get("probe", {}))
+        # A source/configuration read must not enter the executable topology.
+        if res["status"] in UP and grade == "SOURCE_ONLY" and verdict == "OK":
+            verdict = "CLAIM-NO-PROBE"
         effective_mob = (
             declared_mob
             and res["status"] in UP
             and verdict == "OK"
+            and grade == "REACHABILITY_ONLY"
             and res["status"] not in UNCONTROLLABLE
         )
         lines.append(f"{res['id']}\tdeclared={res['status']}\t{detail}\t{verdict}")
@@ -113,6 +135,8 @@ def discover_topology(ledger):
                 "authority_scope": res.get("authority_scope", "unspecified"),
                 "actuator": res.get("actuator", "none"),
                 "detail": detail,
+                "probe_grade": grade,
+                "fitness_certificate": "NOT_ESTABLISHED_BY_DISCOVERY",
                 "verdict": verdict,
             }
         )

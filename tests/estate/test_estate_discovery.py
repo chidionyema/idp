@@ -42,7 +42,8 @@ def test_uncontrollable_resource_cannot_be_mobilised_even_if_flagged_true():
     assert ed.judge("UNCONTROLLABLE", None, mobilisable=False) == "UNPROBED-OK"
 
 
-def test_mobilisable_topology_admits_only_probed_operational_resources():
+def test_mobilisable_topology_admits_only_probed_operational_resources(monkeypatch):
+    monkeypatch.setattr(ed, "run_probe", lambda probe: (True, "http=200") if "http" in probe else (None, "no-probe"))
     ledger = {
         "schema_version": 2,
         "resources": [
@@ -54,7 +55,7 @@ def test_mobilisable_topology_admits_only_probed_operational_resources():
                 "authority_scope": "scoped",
                 "actuator": "edge",
                 "status": "OPERATIONAL",
-                "probe": {"path_exists": "/"},
+                "probe": {"http": "https://example.invalid/health"},
             },
             {
                 "id": "unprobed-browser",
@@ -102,3 +103,36 @@ def test_mobilisable_topology_admits_only_probed_operational_resources():
 def test_relative_repo_path_probe_resolves_against_repo_root():
     ans, detail = ed.run_probe({"path_exists": "catalog/estate-resources.json"})
     assert ans is True, detail
+
+
+def test_source_proxies_cannot_be_counted_as_mobilisable_capacity(monkeypatch):
+    monkeypatch.setattr(ed, "run_probe", lambda probe: (True, "fixture answered"))
+    probes = [
+        {"path_exists": "/"},
+        {"http": "https://raw.githubusercontent.com/example/repo/main/workflow.yml"},
+        {"argv": ["gh", "api", "repos/example/repo/git/ref/heads/main"]},
+    ]
+    ledger = {
+        "schema_version": 2,
+        "resources": [
+            {"id": str(i), "status": "OPERATIONAL", "mobilisable": True, "probe": p}
+            for i, p in enumerate(probes)
+        ],
+    }
+    result = ed.discover_topology(ledger)
+    assert result["mobilisable_count"] == 0
+    assert result["contradicted_count"] == len(probes)
+    for row in result["resources"]:
+        assert row["probe_grade"] == "SOURCE_ONLY"
+        assert row["fitness_certificate"] == "NOT_ESTABLISHED_BY_DISCOVERY"
+
+
+def test_health_is_discovery_evidence_not_a_fitness_certificate(monkeypatch):
+    monkeypatch.setattr(ed, "run_probe", lambda probe: (True, "http=200"))
+    topo = ed.discover_topology({"resources": [{
+        "id": "edge", "status": "OPERATIONAL", "mobilisable": True,
+        "probe": {"http": "https://example.invalid/health"},
+    }]})
+    assert topo["mobilisable_count"] == 1
+    assert topo["resources"][0]["probe_grade"] == "REACHABILITY_ONLY"
+    assert topo["resources"][0]["fitness_certificate"] == "NOT_ESTABLISHED_BY_DISCOVERY"
