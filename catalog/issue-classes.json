@@ -585,6 +585,18 @@
       "status": "open"
     },
     {
+      "class": "optional-lane-key-fails-the-fitness-census",
+      "first_seen": "2026-11-29",
+      "instances": [
+        "lane-fitness scheduled runs 46238727130, 46307524010, 46382747940, 46560395432, 46866457448, 47134522547: census exited 1 on an unset SEED_DEEPSEEK_API_KEY, 6 of 6 red from 29 Nov to 3 Dec (#8283)"
+      ],
+      "gap": "the lane auth census failed on any unset key, while crates/meridian-fitness and admission treat an unset optional key as a notice, so the schedule that certifies lane fitness was never green and a refused key could not be told from an optional lane that was never configured",
+      "compensating_action": "the census fails on a refused key (401/403) or when no lane answers 200, reports an unset key as a notice and writes the per-lane result to the job summary",
+      "falsifier": "python3 tests/test_lane_fitness_census.py --optimus prints optimus.legion.lane_census_matches_writer=0 against the census before the change and 1 with it",
+      "owner": "greenlane",
+      "status": "fixed"
+    },
+    {
       "class": "dependency-pr-fan-out",
       "first_seen": "2026-12-03",
       "instances": [
