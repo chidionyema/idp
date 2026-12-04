@@ -21,6 +21,7 @@ import {
 } from "./passkey-auth.mjs";
 import { FleetExchangeDO } from "./fleet-exchange-do.mjs";
 import { ToolGatewayDO, handleToolGateway, runInstructionIntake } from "./tool-gateway.mjs";
+import { PresenceDO } from "./presence.mjs";
 import { jwksCache, verifyGithubOidc } from "./oidc.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
@@ -33,7 +34,7 @@ import {
   superviseEstate,
 } from "./control-theory.mjs";
 
-export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO, ToolGatewayDO };
+export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO, ToolGatewayDO, PresenceDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
