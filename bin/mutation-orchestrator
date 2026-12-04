@@ -1,227 +1,256 @@
 #!/usr/bin/env python3
-"""mutation-orchestrator — polyglot mutation testing for CI and local use.
-Works standalone: all logic inlined, no external deps except mutmut.
+"""mutation-orchestrator -- mutation testing for CI and local use, FAIL CLOSED (idp#8708, #7819).
+
 Usage: mutation-orchestrator --tier=<save|diff|commit|pr|full> --cwd=<repo> [--files f1,f2] [--stdin]
+       mutation-orchestrator --install          # the mutmut 2.x this gate drives, and `python`
+
+WHY THIS WAS REWRITTEN (unified assurance directive, #7819 comment 7402798561). The gate could not
+fail. Source-confirmed on 8ca076d4: every path below exited 0 and the PR check went green --
+  - a language with no mutator (.rs .ts .tsx .go .cs) was skipped with `continue`;
+  - mutmut's own exit code was never read, so a missing tool, a crash, or mutmut 3.x rejecting the
+    2.x flags this gate passes all looked like success;
+  - the parser looked for "Killed"/"Survived" while mutmut's --simple-output prints KILLED/SURVIVED,
+    so it counted zero of each, and zero mutants exited 0;
+  - tests that fail with no mutation (mutmut aborts) were read as zero mutants -> exit 0;
+  - `python` was symlinked to a macOS-only path, dangling on Linux CI, so mutmut's runner could
+    not start -- and that, too, exited 0;
+  - the save/diff tiers recorded syntax and import errors and exited 0 anyway;
+  - the nightly runs `--tier=full` with no files, printed "no files" and exited 0.
+
+THE VERDICT NOW. Each relevant file is PROVEN, FAILED or UNPROVEN, and the process exits
+    0  every relevant file PROVEN (or there was explicitly nothing to verify)
+    1  a mutant survived, the score is under THRESHOLD, or a quick tier found a syntax/import error
+    2  UNPROVEN: the gate could not establish the property (named reason, never a pass)
+UNPROVEN is not FAILED -- the code may be fine -- but it is never green: a verifier that cannot
+show it would have caught a bad change cannot certify a good one.
 """
 from __future__ import annotations
-import argparse, json, os, subprocess, sys, time
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 HOME = Path.home()
 LEDGER = HOME / ".estate" / "mutation-ledger.jsonl"
-CACHE = HOME / ".estate" / "mutation-cache.json"
-LEDGER.parent.mkdir(parents=True, exist_ok=True)
-
-# Ensure ~/bin/python symlink exists (mutmut spawns child processes as 'python')
-_PYTHON_BIN = HOME / "bin" / "python"
-if not _PYTHON_BIN.exists():
-    try:
-        _PYTHON_BIN.parent.mkdir(parents=True, exist_ok=True)
-        os.symlink("/Library/Developer/CommandLineTools/usr/bin/python3", str(_PYTHON_BIN))
-    except Exception:
-        pass
-
-TOOLS = {
-    ".py": {
-        "tool": "mutmut",
-        "install": ["python3", "-m", "pip", "install", "--user", "mutmut>=2.0,<3.0"],
-        "base_cmd": [
-            "python3", "-m", "mutmut", "run",
-            "--no-progress", "--simple-output",
-            "--paths-to-mutate", "PLACEHOLDER_SRC",
-            "--runner", "python -m pytest PLACEHOLDER_TEST -x -q",
-            "--test-time-multiplier", "2",
-            "PLACEHOLDER_TEST",
-        ],
-    },
-}
-
+MUTMUT_PIN = "mutmut>=2.4,<3.0"
+THRESHOLD = 80.0  # the PR gate's documented bar ("blocks PR merge if mutation score < 80%")
 TIMEOUTS = {"save": 10, "diff": 115, "commit": 115, "pr": 115, "full": 7200}
 
+# Languages the estate ships. A relevant file with no mutator is UNPROVEN, never skipped.
+SUPPORTED = {".py": "mutmut"}
+RELEVANT = {".py", ".rs", ".ts", ".tsx", ".js", ".jsx", ".go", ".cs"}
 
-def run_cmd(cmd, timeout=60, cwd="."):
+PROVEN, FAILED, UNPROVEN = "PROVEN", "FAILED", "UNPROVEN"
+
+_SIMPLE = re.compile(r"KILLED\s+(\d+)\s+TIMEOUT\s+(\d+)\s+SUSPICIOUS\s+(\d+)\s+SURVIVED\s+(\d+)"
+                     r"(?:\s+SKIPPED\s+(\d+))?")
+_EMOJI = re.compile("\U0001f389\\s*(\\d+)\\s+⏰\\s*(\\d+)\\s+\U0001f914\\s*(\\d+)\\s+\U0001f641\\s*(\\d+)"
+                    "(?:\\s+\U0001f507\\s*(\\d+))?")
+_BASELINE = re.compile(r"tests don.t run cleanly|failed to run the tests|unmutated", re.IGNORECASE)
+
+
+def run_cmd(cmd, timeout=60, cwd="."):  # pragma: no cover - subprocess
     t0 = time.time()
     env = dict(os.environ)
     env["PATH"] = str(HOME / "bin") + ":" + env.get("PATH", "")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
         return {"rc": r.returncode, "stdout": r.stdout, "stderr": r.stderr, "elapsed": round(time.time() - t0, 2)}
+    except FileNotFoundError as exc:
+        return {"rc": 127, "stdout": "", "stderr": str(exc), "elapsed": round(time.time() - t0, 2)}
     except subprocess.TimeoutExpired:
         return {"rc": -1, "stdout": "", "stderr": "timeout", "elapsed": timeout}
 
 
-PARSER = argparse.ArgumentParser(description="Polyglot mutation testing orchestrator")
-PARSER.add_argument("--tier", default="diff", choices=list(TIMEOUTS.keys()))
-PARSER.add_argument("--cwd", default=".")
-PARSER.add_argument("--files")
-PARSER.add_argument("--stdin", action="store_true")
-PARSER.add_argument("--shard", default="")
-PARSER.add_argument("--install", action="store_true")
-ARGS = PARSER.parse_args()
+def parse_mutmut2(output: str) -> dict | None:
+    """The LAST progress line of mutmut 2.x (simple or emoji output), or None if there is none."""
+    found = None
+    for line in (output or "").splitlines():
+        m = _SIMPLE.search(line) or _EMOJI.search(line)
+        if m:
+            found = m
+    if not found:
+        return None
+    k, t, sus, s, skip = (int(x or 0) for x in found.groups())
+    return {"killed": k, "timeout": t, "suspicious": sus, "survived": s, "skipped": skip}
 
-CWD = ARGS.cwd
 
-if ARGS.install:
-    subprocess.run(["mkdir", "-p", str(HOME / "bin")], check=False)
-    symlink = HOME / "bin" / "python"
-    target = "/Library/Developer/CommandLineTools/usr/bin/python3"
-    try:
-        os.symlink(target, str(symlink))
-    except FileExistsError:
-        pass
-    r = subprocess.run(
-        [sys.executable, "-m", "pip", "install", "--user", "mutmut>=2.0,<3.0"],
-        capture_output=True, text=True,
-    )
-    sys.stderr.write(f"pip install mutmut: rc={r.returncode}\n")
-    if r.returncode:
-        sys.stderr.write(f"stderr: {r.stderr[:300]}\n")
-    # Symlink mutmut so hooks can find it
-    _pip_bin = HOME / "Library" / "Python" / "3.9" / "bin" / "mutmut"
-    _local_bin = HOME / ".local" / "bin" / "mutmut"
-    if _pip_bin.exists() and not _local_bin.exists():
-        try:
-            os.makedirs(str(_local_bin.parent), exist_ok=True)
-            os.symlink(str(_pip_bin), str(_local_bin))
-            sys.stderr.write(f"symlinked mutmut -> {_local_bin}\n")
-        except Exception as e:
-            sys.stderr.write(f"symlink failed: {e}\n")
-    sys.exit(r.returncode)
+def judge_run(rc: int, output: str, threshold: float = THRESHOLD) -> dict:
+    """One mutmut run -> PROVEN / FAILED / UNPROVEN with the reason. rc is mutmut 2's bitmask:
+    1 fatal, 2 survivors, 4 timeouts, 8 suspicious; the parsed counts decide, rc only refuses."""
+    if rc == -1:
+        return {"verdict": UNPROVEN, "reason": "timed out before a result"}
+    if _BASELINE.search(output or ""):
+        return {"verdict": UNPROVEN, "reason": "the tests do not pass unmutated, so no mutant can be judged"}
+    counts = parse_mutmut2(output)
+    if counts is None:
+        return {"verdict": UNPROVEN, "reason": f"no mutmut result in the output (rc={rc})",
+                "tail": (output or "")[-300:]}
+    if rc == 1 or rc == 127:
+        return {"verdict": UNPROVEN, "reason": f"mutmut failed (rc={rc})", **counts}
+    judged = counts["killed"] + counts["timeout"] + counts["survived"] + counts["suspicious"]
+    if judged == 0:
+        return {"verdict": UNPROVEN, "reason": "zero mutants judged: a vacuous run proves nothing", **counts}
+    score = round((counts["killed"] + counts["timeout"]) / judged * 100, 1)
+    if counts["survived"] or counts["suspicious"] or score < threshold:
+        return {"verdict": FAILED, "reason": f"{counts['survived']} survived, score {score}%",
+                "score": score, **counts}
+    return {"verdict": PROVEN, "reason": f"all {judged} mutants killed", "score": score, **counts}
 
-# Collect files
-files = []
-if ARGS.stdin:
-    files = [line.strip() for line in sys.stdin if line.strip()]
-elif ARGS.files:
-    files = ARGS.files.split(",")
-else:
-    print(json.dumps({"tier": ARGS.tier, "score": None, "note": "no files"}))
-    sys.exit(0)
 
-sys.stderr.write(f"mutation-runner tier={ARGS.tier} cwd={CWD}\n")
-t0 = time.time()
-results = []
-total_k = total_s = total_t = 0
-tier_timeout = TIMEOUTS.get(ARGS.tier, 60)
+def mutmut_version(runner=run_cmd, cwd=".") -> str | None:
+    r = runner([sys.executable, "-c", "import importlib.metadata as m; print(m.version('mutmut'))"],
+               timeout=20, cwd=cwd)
+    v = (r.get("stdout") or "").strip()
+    return v if r.get("rc") == 0 and v else None
 
-# Group by extension
-exts = {}
-for f in files:
-    ext = os.path.splitext(f)[1]
-    exts.setdefault(ext, []).append(f)
 
-for ext, lang_files in exts.items():
-    if ext not in TOOLS:
-        continue
-    td = TOOLS[ext]
-    tool_results = []
+def tool_problem(ext: str, runner=run_cmd, cwd=".") -> str | None:
+    """Why this language cannot be mutation-tested here, or None when it can."""
+    if ext not in SUPPORTED:
+        return f"no mutator for {ext} in this gate (supported: {', '.join(sorted(SUPPORTED))})"
+    version = mutmut_version(runner, cwd)
+    if version is None:
+        return f"mutmut is not installed (bin/mutation-orchestrator --install, or pip install '{MUTMUT_PIN}')"
+    if not version.startswith("2."):
+        return (f"mutmut {version} is installed; this gate drives the mutmut 2.x CLI "
+                f"(pin '{MUTMUT_PIN}')")
+    if not python_on_path_works(runner, cwd):
+        return "`python` on PATH does not run (mutmut's runner needs it): bin/mutation-orchestrator --install"
+    return None
 
-    for f in lang_files:
-        src_file = f
-        if not f.startswith("tests/") and not f.startswith("test_"):
-            candidates = [
-                "tests/" + Path(f).name.replace(".py", "_test.py"),
-                "test_" + Path(f).name,
-            ]
-            test_filter = next((t for t in candidates if Path(t).exists()), f)
+
+def python_on_path_works(runner=run_cmd, cwd=".") -> bool:
+    return runner(["python", "-c", "print(1)"], timeout=20, cwd=cwd).get("rc") == 0
+
+
+def test_for(src: str, cwd: str) -> str | None:
+    """The test file for a source file, or None (a source with no test cannot kill a mutant)."""
+    p = Path(src)
+    if p.name.startswith("test_") or p.parts[:1] == ("tests",):
+        return src
+    for cand in (Path("tests") / f"test_{p.name}", Path("tests") / p.name.replace(".py", "_test.py"),
+                 p.with_name(f"test_{p.name}")):
+        if (Path(cwd) / cand).exists():
+            return str(cand)
+    return None
+
+
+def quick_check(f: str, tier: str, runner=run_cmd, cwd=".") -> dict:
+    """save/diff tiers: syntax (and import) only. Named as NOT mutation-tested; errors fail."""
+    syntax = runner([sys.executable, "-m", "py_compile", f], timeout=10, cwd=cwd)
+    if syntax.get("rc") != 0:
+        return {"verdict": FAILED, "reason": "syntax error: " + (syntax.get("stderr") or "")[-200:]}
+    if tier == "diff":
+        imp = runner([sys.executable, "-c", "import " + Path(f).stem], timeout=10, cwd=cwd)
+        if imp.get("rc") != 0:
+            return {"verdict": FAILED, "reason": "import error: " + (imp.get("stderr") or "")[-200:]}
+    return {"verdict": PROVEN, "reason": f"{tier} tier: syntax{'+import' if tier == 'diff' else ''} only",
+            "mutation": "not run in this tier"}
+
+
+def mutate(f: str, test: str, tier: str, runner=run_cmd, cwd=".") -> dict:
+    cmd = ["python", "-m", "mutmut", "run", "--no-progress", "--simple-output", "--paths-to-mutate", f,
+           "--runner", f"python -m pytest {test} -x -q", "--test-time-multiplier", "2", test]
+    r = runner(cmd, timeout=TIMEOUTS[tier], cwd=cwd)
+    out = (r.get("stdout") or "") + "\n" + (r.get("stderr") or "")
+    return {**judge_run(r.get("rc", 1), out), "elapsed": r.get("elapsed", 0)}
+
+
+def verify(files: list[str], tier: str, runner=run_cmd, cwd=".") -> dict:
+    """Every relevant file judged; irrelevant files (docs, data) listed, never counted as proof."""
+    results, ignored = [], []
+    problems: dict[str, str | None] = {}
+    for f in files:
+        ext = os.path.splitext(f)[1]
+        if ext not in RELEVANT:
+            ignored.append(f)
+            continue
+        if tier in ("save", "diff"):
+            res = quick_check(f, tier, runner, cwd) if ext == ".py" else {
+                "verdict": UNPROVEN, "reason": f"no {tier}-tier check for {ext}"}
         else:
-            test_filter = f
-
-        cmd = []
-        for part in td["base_cmd"]:
-            if part == "PLACEHOLDER_SRC":
-                cmd.append(src_file)
-            elif part == "PLACEHOLDER_TEST":
-                cmd.append(test_filter)
+            if ext not in problems:
+                problems[ext] = tool_problem(ext, runner, cwd)
+            test = test_for(f, cwd) if ext == ".py" else None
+            if problems[ext]:
+                res = {"verdict": UNPROVEN, "reason": problems[ext]}
+            elif test is None:
+                res = {"verdict": UNPROVEN, "reason": "no test file found for it: nothing can kill a mutant"}
             else:
-                cmd.append(part)
+                res = mutate(f, test, tier, runner, cwd)
+                res["test"] = test
+        results.append({"file": f, **res})
+    return {"results": results, "ignored": ignored}
 
-        if ARGS.tier == "save":
-            # save tier: ultra-fast syntax check only
-            syntax_ok = run_cmd(["python3", "-m", "py_compile", f], timeout=5, cwd=CWD)
-            data = {
-                "killed": 0, "survived": 0, "timeout": 0, "score": None,
-                "elapsed": syntax_ok.get("elapsed", 0),
-                "rc": 0 if syntax_ok.get("rc") == 0 else 1,
-                "stdout_tail": "", "error": "",
-                "note": "save tier: syntax check only",
-            }
-            if syntax_ok.get("rc") != 0:
-                data["error"] = "syntax error: " + syntax_ok.get("stderr", "")
-            tool_results.append(data)
-            print(f"  syntax={'ok' if syntax_ok.get('rc')==0 else 'FAIL'} elapsed={data['elapsed']}s {f}", file=sys.stderr)
 
-        elif ARGS.tier == "diff":
-            # diff tier: fast syntax + import check only
-            syntax_ok = run_cmd(["python3", "-m", "py_compile", f], timeout=10, cwd=CWD)
-            import_ok = run_cmd(["python3", "-c", "import " + Path(f).stem], timeout=10, cwd=CWD)
-            data = {
-                "killed": 0, "survived": 0, "timeout": 0, "score": None,
-                "elapsed": syntax_ok.get("elapsed", 0),
-                "rc": 0 if syntax_ok.get("rc") == 0 else 1,
-                "stdout_tail": "", "error": "",
-                "note": "diff tier: syntax+import only, no mutation testing",
-            }
-            if syntax_ok.get("rc") != 0:
-                data["error"] = "syntax error: " + syntax_ok.get("stderr", "")
-            elif import_ok.get("rc") != 0:
-                data["error"] = "import error: " + import_ok.get("stderr", "")
-            tool_results.append(data)
-            print(f"  syntax={'ok' if syntax_ok.get('rc')==0 else 'FAIL'} import={'ok' if import_ok.get('rc')==0 else 'FAIL'} elapsed={data['elapsed']}s {f}", file=sys.stderr)
+def exit_code(results: list[dict]) -> int:
+    verdicts = {r["verdict"] for r in results}
+    if FAILED in verdicts:
+        return 1
+    if UNPROVEN in verdicts:
+        return 2
+    return 0
 
-        else:
-            # commit/pr/full tier: actual mutation testing
-            print(f"  => {td['tool']} run on {f} (test: {test_filter})", file=sys.stderr, flush=True)
-            r = run_cmd(cmd, timeout=tier_timeout, cwd=CWD)
-            out = r.get("stdout", "") + r.get("stderr", "")
-            k = s = t = 0
-            score = None
-            for line in out.splitlines():
-                if "Survived" in line:
-                    for part in line.split():
-                        if part.isdigit():
-                            s = int(part)
-                            break
-                if "Killed" in line:
-                    for part in line.split():
-                        if part.isdigit():
-                            k = int(part)
-                            break
-            total = k + s + t
-            if total:
-                score = round((k + t) / total * 100, 1)
-            data = {
-                "killed": k, "survived": s, "timeout": t, "score": score,
-                "elapsed": r.get("elapsed", 0),
-                "rc": r.get("rc"),
-                "stdout_tail": r.get("stdout", "")[-500:],
-                "error": r.get("error", ""),
-            }
-            tool_results.append(data)
-            total_k += k; total_s += s; total_t += t
-            print(f"  killed={k} survived={s} score={score}% elapsed={data['elapsed']}s rc={r.get('rc')} {f}", file=sys.stderr)
 
-    results.append({"language": ext, "tool": td["tool"], "files": lang_files, "tool_results": tool_results})
+def install(runner=run_cmd) -> int:  # pragma: no cover - installs
+    r = runner([sys.executable, "-m", "pip", "install", "--user", MUTMUT_PIN, "pytest"], timeout=300)
+    sys.stderr.write(f"pip install {MUTMUT_PIN} pytest: rc={r['rc']}\n{r['stderr'][-300:]}\n")
+    link = HOME / "bin" / "python"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink() and not link.exists():
+        link.unlink()  # the old dangling macOS-only link
+    if not link.exists():
+        link.symlink_to(sys.executable)  # the interpreter running this gate, on any OS
+    return r["rc"]
 
-elapsed = round(time.time() - t0, 2)
-total = total_k + total_s + total_t
-score = round((total_k + total_t) / total * 100, 1) if total else None
-budget_ok = elapsed <= tier_timeout
 
-summary = {
-    "tier": ARGS.tier, "score": score, "killed": total_k, "survived": total_s,
-    "timeout": total_t, "elapsed_s": elapsed, "tier_budget_ok": budget_ok,
-    "files": files, "results": results,
-}
+def main(argv=None, runner=run_cmd, stdin=sys.stdin) -> int:
+    parser = argparse.ArgumentParser(description="Mutation testing gate (fail closed)")
+    parser.add_argument("--tier", default="diff", choices=list(TIMEOUTS))
+    parser.add_argument("--cwd", default=".")
+    parser.add_argument("--files")
+    parser.add_argument("--stdin", action="store_true")
+    parser.add_argument("--shard", default="")
+    parser.add_argument("--install", action="store_true")
+    args = parser.parse_args(argv)
+    if args.install:
+        return install(runner)
 
-with open(LEDGER, "a") as f:
-    f.write(json.dumps(summary) + "\n")
+    if args.stdin:
+        files = [line.strip() for line in stdin if line.strip()]
+    elif args.files:
+        files = [f for f in args.files.split(",") if f]
+    else:
+        files = None
+    t0 = time.time()
+    if files is None:
+        # A full run with no scope verified nothing and said "no files" with exit 0 (the nightly).
+        summary = {"tier": args.tier, "verdict": UNPROVEN, "exit": 2, "results": [],
+                   "reason": "no files given: name the scope (--files or --stdin); nothing was verified"}
+    else:
+        out = verify(files, args.tier, runner, args.cwd)
+        code = exit_code(out["results"])
+        summary = {"tier": args.tier, "exit": code,
+                   "verdict": {0: PROVEN, 1: FAILED, 2: UNPROVEN}[code] if out["results"] else "NOTHING_TO_VERIFY",
+                   **out}
+    summary["elapsed_s"] = round(time.time() - t0, 2)
+    try:
+        LEDGER.parent.mkdir(parents=True, exist_ok=True)
+        with open(LEDGER, "a") as fh:
+            fh.write(json.dumps(summary) + "\n")
+    except OSError as exc:
+        summary["ledger_error"] = str(exc)
+    print(json.dumps(summary, indent=2))
+    for r in summary.get("results", []):
+        sys.stderr.write(f"  {r['verdict']:<9} {r['file']}: {r['reason']}\n")
+    return summary["exit"]
 
-print(json.dumps(summary, indent=2))
-# Exit 0 if no surviving mutants (timeouts are acceptable — test is just slow)
-# Exit 1 only if mutants survived or budget exceeded
-if total_s > 0:
-    sys.exit(1)  # real surviving mutants — must fix
-if not budget_ok:
-    sys.exit(1)  # ran over budget
-sys.exit(0)
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
