@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# submit-proof-command <sha> [<base>]  ->  the proof command the submit door runs before it promotes <sha>
+#
+# idp#9260, 2026-12-04: the door read `Proof-Command:` from the head commit alone. A head made by a
+# merge, a refresh or a fold carries no trailer, so the door ran no proof, promoted anyway, and the
+# pull request was born red on fast-gate's bddproof with an older head's proof (#9287 twice in one
+# hour; the founder: "ive seen that failure too many times"). The door now proves every head it
+# promotes:
+#   1. the head's own trailer;
+#   2. else the newest trailer in <base>..<sha> -- the lane's declared proof, re-run on this exact
+#      commit, so a merge or fold is proven by the command its work already declared;
+#   3. else nothing to run: exit 1 with the repair, and the door does not promote.
+# Prints the command on stdout; says where it came from on stderr.
+set -uo pipefail
+sha=${1:?usage: submit-proof-command <sha> [<base>]}
+base=${2:-origin/main}
+trailer() { git log -1 --format=%B "$1" | sed -n 's/^Proof-Command:[[:space:]]*//p' | tail -1; }
+cmd=$(trailer "$sha")
+if [ -n "$cmd" ]; then
+  echo "proof   from the head ${sha:0:9}" >&2
+  printf '%s\n' "$cmd"
+  exit 0
+fi
+if git rev-parse -q --verify "$base^{commit}" >/dev/null; then
+  for c in $(git rev-list "$base..$sha"); do
+    cmd=$(trailer "$c")
+    if [ -n "$cmd" ]; then
+      echo "proof   inherited from ${c:0:9} (the newest Proof-Command: in this lane), run on ${sha:0:9}" >&2
+      printf '%s\n' "$cmd"
+      exit 0
+    fi
+  done
+else
+  echo "BLIND   submit-proof-command  base $base is not in this checkout; cannot read the lane's range" >&2
+  exit 1
+fi
+echo "FAIL    submit-proof-command  no Proof-Command: on ${sha:0:9} or any commit in $base..${sha:0:9}: nothing proves this head, so it is not promoted" >&2
+echo "repair  add a trailer to the head commit: Proof-Command: <the command whose output proves this change, e.g. python3 -m pytest -q tests/test_x.py>" >&2
+exit 1

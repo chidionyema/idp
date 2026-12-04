@@ -140,10 +140,9 @@ def test_the_ruleset_is_applied_from_the_sealed_file_not_by_an_agent():
         encoding="utf-8"
     )
     doc = yaml.safe_load(applier)
-    assert (
-        "platform/github/ruleset.idp.lanes-door-only.json" in doc[True]["push"]["paths"]
-    )
-    assert doc[True]["push"]["branches"] == ["main"]
+    # dispatch only: a push trigger on a permission the App installation lacks left main red
+    assert set(doc[True]) == {"workflow_dispatch"}
+    assert "platform/github/ruleset.idp.lanes-door-only.json" in applier
     assert "permission-administration: write" in applier
 
 

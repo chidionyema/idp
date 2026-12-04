@@ -1,0 +1,136 @@
+# button: Pull your Google AI Studio folder into private custody now
+# founder: AI Studio keeps every app you build in your Google Drive. This reads that folder every 15
+#   minutes and commits any change to private custody, with no export button and no step from you, and
+#   shows the result on /syncs: green only when the folder was really read.
+#
+# idp#9260. Google identity is keyless workload identity (no stored Google key): until the two variables
+# below exist the run reports UNCONFIGURED on /syncs and exits 1, never green.
+#   vars.GCP_WORKLOAD_IDENTITY_PROVIDER  projects/<n>/locations/global/workloadIdentityPools/<p>/providers/<id>
+#   vars.GCP_SERVICE_ACCOUNT_EMAIL       the service account the AI Studio folder is shared with (Viewer)
+# bin/aistudio-drive-bootstrap creates both, once, as the founder. Source goes to the private custody
+# repository (chidionyema/gemini-sync, branch aistudio/drive), never this one, and is never executed.
+name: aistudio-drive-sync
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: aistudio-drive-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Decode the App key
+        id: pem
+        env:
+          PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$PEM_B64" ] || { echo "BLIND   github-app  SEED_GITHUB_APP_PEM_B64 is not set"; exit 2; }
+          pem=$(printf %s "$PEM_B64" | base64 -d)
+          while IFS= read -r line; do [ -n "$line" ] && echo "::add-mask::$line"; done <<< "$pem"
+          { echo "key<<PEM_EOF"; printf '%s\n' "$pem"; echo "PEM_EOF"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          private-key: ${{ steps.pem.outputs.key }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: write
+          permission-metadata: read
+      - name: Derive the live-state ingest token from the one root
+        id: tokens
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          ingest_t=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$ingest_t"
+          echo "ingest=$ingest_t" >> "$GITHUB_OUTPUT"
+      - name: Google identity (keyless)
+        id: gauth
+        if: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT_EMAIL != '' }}
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT_EMAIL }}
+          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+          create_credentials_file: false
+      - name: Read the AI Studio folder from Drive
+        id: pull
+        if: ${{ steps.gauth.outcome == 'success' }}
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
+          OUT_DIR: ${{ runner.temp }}/aistudio
+        run: node platform/estate-live-state/scripts/aistudio-drive.mjs pull
+      - name: Commit the folder to private custody when it changed
+        id: commit
+        if: ${{ steps.pull.outcome == 'success' }}
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          OUT_DIR: ${{ runner.temp }}/aistudio
+        run: |
+          set -euo pipefail
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth"
+          c="$RUNNER_TEMP/custody"; url=https://github.com/chidionyema/gemini-sync
+          git init -q "$c"; cd "$c"
+          git config user.name estate-agents; git config user.email estate-agents@users.noreply.github.com
+          if git fetch -q --depth=1 "$url" aistudio/drive 2>/dev/null; then git checkout -q -B drive FETCH_HEAD; else git checkout -q --orphan drive; fi
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a "$OUT_DIR"/. .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "ok      aistudio-drive  no change since the last custody commit"; echo "sha=" >> "$GITHUB_OUTPUT"
+          else
+            git commit -qm "custody: AI Studio Drive folder at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push -q "$url" HEAD:refs/heads/aistudio/drive
+            echo "ok      aistudio-drive  custody committed $(git rev-parse --short HEAD)"; echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Post the verdict to /syncs
+        if: ${{ always() }}
+        env:
+          RESULT_FILE: ${{ runner.temp }}/aistudio.result.json
+          COMMITTED: ${{ steps.commit.outputs.sha }}
+          COMMIT_OUTCOME: ${{ steps.commit.outcome }}
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+        run: node platform/estate-live-state/scripts/aistudio-drive.mjs post
+      - name: Send the founder the one-time Google setup on Telegram (unconfigured only, once a day)
+        if: ${{ steps.gauth.outcome == 'skipped' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SEED_HERMES_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_HOME_CHANNEL: ${{ secrets.SEED_HERMES_TELEGRAM_HOME_CHANNEL }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_HOME_CHANNEL" ] || { echo "BLIND   telegram  estate Telegram secrets are not set"; exit 0; }
+          # A scheduled tick sends at most once a day (the 09:00 UTC tick); a dispatch always sends.
+          hm=$(date -u +%H%M)
+          if [ "$EVENT" = schedule ] && { [ "$hm" -lt 900 ] || [ "$hm" -ge 915 ]; }; then exit 0; fi
+          # Through the one Python door to the Bot API (bin/estate-fleet-telegram, idp#9228; GOV-016).
+          python3 bin/estate-fleet-telegram send "AI Studio sync needs your Google approval once.
+          1) Open Cloud Shell (runs as your Google account): https://shell.cloud.google.com/?show=terminal
+          2) Paste this line there and approve the two prompts (Google Drive, then GitHub):
+          bash <(curl -fsSL https://raw.githubusercontent.com/chidionyema/idp/main/bin/aistudio-drive-bootstrap)
+          After that your AI Studio folder syncs every 15 minutes with no further step."
+          echo "ok      telegram  setup sent to the founder"
+      - name: Fail loud unless custody is current
+        if: ${{ steps.commit.outcome != 'success' }}
+        run: |
+          echo "::error::aistudio-drive  the AI Studio folder was not taken into custody this run (see /syncs for the verdict)"
+          exit 1
