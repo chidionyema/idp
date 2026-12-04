@@ -19,6 +19,7 @@
 //      - Unseen canonical entities render explicitly as BLIND / dormant (never hidden or fake green).
 
 import { FUTURE_SKEW_MS, STALE_FACTOR } from "./fold.mjs";
+import { SYNC_ENTITIES } from "./sync-entities.mjs";
 
 export const HEARTBEAT_SCHEMA = "estate-heartbeat-atom.v1";
 export const TEMPO_INGEST_KINDS = Object.freeze([
@@ -207,6 +208,8 @@ export const ESTATE_HEARTBEAT_ENTITIES = Object.freeze([
     capability_id: "cap:layer/platform-estate-harness-render",
     source_url: "https://github.com/chidionyema/idp/blob/main/platform/estate/harness/render.py",
   },
+  // Every sync in the estate is a canonical entity: unobserved, it renders BLIND (idp#8165).
+  ...SYNC_ENTITIES,
 ]);
 
 export const ENTITY_BY_ID = Object.freeze(
@@ -583,6 +586,9 @@ export async function evaluateHeartbeats(
       low_time_confidence: Boolean(latest?.time?.low_time_confidence),
       latency_ms: latest?.cost?.latency_ms ?? null,
       http_status: latest?.capability?.http_status ?? null,
+      sync: catalog?.sync ?? null,
+      verdict: latest?.state?.verdict ?? null,
+      metrics: latest?.state?.metrics ?? {},
       commit_sha: latest?.state?.commit_sha || "UNKNOWN",
       latest_atom: latest,
       blind_reason: latest ? null : "no heartbeat received yet",
