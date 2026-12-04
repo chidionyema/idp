@@ -444,3 +444,65 @@ class Settlement(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGuardedFloorParity:
+    """Parity with platform/lightspeed-promoter/src/core.ts (idp#8986, 2026-12-04)."""
+
+    def _is_guarded(self, path):
+        from greenlane.lightspeed import (
+            GUARDED_PREFIXES,
+        )  # noqa: F401  (import proves the module loads)
+        import greenlane.lightspeed as ls
+
+        owner = next(
+            c
+            for c in vars(ls).values()
+            if isinstance(c, type) and hasattr(c, "is_guarded_path")
+        )
+        return owner.is_guarded_path(path)
+
+    def test_floor(self):
+        for p in [
+            ".github/actions/a/action.yml",
+            "bin/idp-pr-landable",
+            "bin/verify_three_proofs.py",
+            "platform/lightspeed-promoter/src/core.ts",
+            "platform/estate/governance/x.rego",
+            "cage/i8096/a",
+            "GENESIS_SPORE.dna",
+            "AGENTS.md",
+            "policy/p.json",
+            "rulesets/r.json",
+        ]:
+            assert self._is_guarded(p), p
+
+    def test_unguarded(self):
+        for p in ["docs/a.md", "tests/t.py", "platform/concierge/x.ts"]:
+            assert not self._is_guarded(p), p
+
+    def test_unnormalisable_is_guarded_and_spellings_agree(self):
+        for p in [
+            "../bin/x",
+            "docs/../bin/x",
+            "/etc/passwd",
+            "docs\\a.md",
+            "",
+            "./bin//x",
+        ]:
+            assert self._is_guarded(p), repr(p)
+
+    def test_same_lists_as_the_worker(self):
+        import re
+        from pathlib import Path
+
+        import greenlane.lightspeed as ls
+
+        core = (
+            Path(__file__).resolve().parents[1]
+            / "platform/lightspeed-promoter/src/core.ts"
+        ).read_text()
+        block = re.search(r"GUARDED_PREFIXES = \[(.*?)\] as const", core, re.S).group(1)
+        assert tuple(re.findall(r'"([^"]+)"', block)) == ls.GUARDED_PREFIXES
+        exact = re.search(r"GUARDED_EXACT = new Set\(\[(.*?)\]\)", core, re.S).group(1)
+        assert frozenset(re.findall(r'"([^"]+)"', exact)) == ls.GUARDED_EXACT
