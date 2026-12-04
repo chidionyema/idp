@@ -43504,6 +43504,10 @@
         {
           "id": "cap:tool/idp-ci",
           "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/pr-parity-checks",
+          "edge": "invokes"
         }
       ],
       "metrics": [],
@@ -63401,7 +63405,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/idp-bdd-proof-gate"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
