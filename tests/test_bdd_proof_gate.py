@@ -934,3 +934,13 @@ def test_a_commit_proof_naming_no_tree_is_refused(tmp_path: Path) -> None:
     )
     rc, _out, err = _live_in(repo, tmp_path, head)
     assert rc == 1, err
+
+
+def test_a_subject_that_names_the_gate_is_not_a_block(tmp_path: Path) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path,
+        "fix(bdd-proof-gate): words END-BDD-PROOF\n\nBDD-PROOF\ntree: TREE\n"
+        "17 passed in 2.30s\nEND-BDD-PROOF\n",
+    )
+    rc, out, err = _live_in(repo, tmp_path, head)
+    assert rc == 0, f"rc={rc} out={out} err={err}"

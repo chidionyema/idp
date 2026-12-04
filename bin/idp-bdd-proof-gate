@@ -624,7 +624,10 @@ def grade_commit_message(
     commit's message names the TREE it ran on -- the exact bytes under test, stricter than a
     head line, which also accepts an ancestor. Same runner-output predicate as a body block.
     """
-    block = extract_block(message or "")
+    # Line-anchored and exact-case: a commit subject that merely names this gate
+    # ("fix(bdd-proof-gate): ...") is prose, not a block.
+    m_block = re.search(rf"^{BEGIN}[ \t]*$(.*?)^{END}[ \t]*$", message or "", re.M | re.S)
+    block = m_block.group(1) if m_block else None
     if block is None:
         return EXIT_REFUSED, f"{label}: the head commit carries no {BEGIN} block either"
     if not looks_like_a_pass(block):
