@@ -214,6 +214,16 @@
       "law": "section 9 R1 (a gate that cannot fail is not a gate) + R2 (no gate has a falsifier) + section 3 (proof, not assertion)"
     },
     {
+      "id": "DBG-083",
+      "title": "A cloud worker returns an empty patch and the mission dies with a second route unused",
+      "symptom": "agent-sandbox ends `harness exit 2 launcher_refusals=1 files_changed=0` after several minutes, provider said: no status, ADMITTED_FALLBACK set but never tried.",
+      "cause": "auto_launch failed over only on a timeout or a non-zero exit. A worker that exits 0 and leaves nothing raises AGENT_EMPTY_PATCH from verify_agent_scope, which was re-raised without trying the second admitted route.",
+      "falsifier": "tests/test_legion_admit.py::test_a_worker_that_exits_zero_with_an_empty_patch_fails_over",
+      "remedy": "FALLBACK_ELIGIBLE_REFUSALS lists AGENT_TIMEOUT and AGENT_EMPTY_PATCH; failover requires a clean tree and an admitted fallback key, runs once, and never carries a scope escape to a second provider.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-005",
       "title": "tests addressed lanes and roles by list index, so inserting a lane broke a correct chooser",
       "symptom": "9 assertions failing in platform/lifeboat/test/lifeboat.test.mjs against code that was working",
