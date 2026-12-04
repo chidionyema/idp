@@ -193,7 +193,12 @@ class TestItStillRefusesUnsafeWork:
 
         A refresh restarts a 30-60 min suite that main outruns while agents land, so a green
         branch refreshed on every move never landed (#9191: green 4 times, refreshed 4 times)."""
-        assert landable.verdict(pr("CLEAN", GREEN, behind_by=4), REQUIRED)[0] == "MERGE"
+        assert (
+            landable.verdict(
+                pr("CLEAN", GREEN, behind_by=4, shared_with_main=[]), REQUIRED
+            )[0]
+            == "MERGE"
+        )
 
     def test_a_green_branch_far_behind_is_still_refreshed(self, landable):
         v = landable.verdict(pr("CLEAN", GREEN, behind_by=11), REQUIRED)
@@ -282,7 +287,8 @@ class TestALaneIsLeftToTheGreenlane:
 
     def test_a_green_behind_lane_github_reports_mergeable_merges(self, landable):
         v = landable.verdict(
-            pr("CLEAN", GREEN, behind_by=3, headRefName="lane/x"), REQUIRED
+            pr("CLEAN", GREEN, behind_by=3, headRefName="lane/x", shared_with_main=[]),
+            REQUIRED,
         )
         assert v[0] == "MERGE", v
 
@@ -455,3 +461,56 @@ if __name__ == "__main__":
 
     if "--optimus" in sys.argv:
         raise SystemExit(_optimus())
+
+
+class TestABehindMergeNeedsDisjointFiles:
+    """idp#9306: #9253 and #9237 both regenerated docs/scheduling/CLOCKS.md on one base; the second
+    merged 1 behind, git took the identical line, and main went red for 3.5 hours."""
+
+    def test_main_changed_a_file_this_branch_changes_so_it_is_refreshed(self, landable):
+        v = landable.verdict(
+            pr(
+                "CLEAN",
+                GREEN,
+                behind_by=1,
+                shared_with_main=["docs/scheduling/CLOCKS.md"],
+            ),
+            REQUIRED,
+        )
+        assert v[0] == "UPDATE" and "CLOCKS.md" in v[1], v
+
+    def test_no_answer_about_the_files_is_never_disjoint(self, landable, monkeypatch):
+        monkeypatch.delenv("GH_REPO", raising=False)
+        v = landable.verdict(pr("CLEAN", GREEN, behind_by=1), REQUIRED)
+        assert v[0] == "UPDATE", v
+
+    def test_overlap_is_computed_from_both_sides_and_keyed_catalogs_do_not_count(
+        self, landable, monkeypatch
+    ):
+        answers = {
+            "lane/x...main": {
+                "docs/scheduling/CLOCKS.md",
+                "catalog/optimus-metrics.json",
+                "a",
+            },
+            "main...lane/x": {
+                "docs/scheduling/CLOCKS.md",
+                "catalog/optimus-metrics.json",
+                "b",
+            },
+        }
+        monkeypatch.setenv("GH_REPO", "o/r")
+        monkeypatch.setattr(
+            landable, "_compare_files", lambda repo, spec: answers[spec]
+        )
+        got = landable.files_shared_with_main(
+            {"headRefName": "lane/x", "baseRefName": "main"}
+        )
+        assert got == ["docs/scheduling/CLOCKS.md"]
+        answers["main...lane/x"] = {"catalog/optimus-metrics.json", "b"}
+        assert landable.files_shared_with_main({"headRefName": "lane/x"}) == []
+        answers["lane/x...main"] = None
+        assert landable.files_shared_with_main({"headRefName": "lane/x"}) is None
+
+    def test_a_current_branch_is_untouched_by_the_rule(self, landable):
+        assert landable.verdict(pr("CLEAN", GREEN), REQUIRED)[0] == "MERGE"

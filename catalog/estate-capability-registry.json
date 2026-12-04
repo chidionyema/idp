@@ -33255,6 +33255,53 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/aistudio-drive-bootstrap",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env bash",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/aistudio-drive-bootstrap",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/architecture-diagram-check",
       "schema_version": 1,
       "kind": "tool",
@@ -37609,7 +37656,8 @@
       "consumers": [
         "cap:tool/estate-founder-replies",
         "cap:tool/estate-runtime-sync",
-        "cap:tool/idp-otto-homes"
+        "cap:tool/idp-otto-homes",
+        "cap:workflow/gha-aistudio-drive-sync"
       ],
       "cost": {
         "estimate": null,
@@ -54819,7 +54867,9 @@
       "kind": "tool",
       "summary": "Is this pull request genuinely finished? (idp#1046)",
       "contract": {
-        "inputs": [],
+        "inputs": [
+          "--jq"
+        ],
         "outputs": [
           "stdout",
           "exit code"
@@ -65734,6 +65784,55 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/submit-proof-command",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env bash",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:workflow/gha-submit-gate"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/submit-proof-command",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/supply-chain",
       "schema_version": 1,
       "kind": "tool",
@@ -67506,6 +67605,125 @@
         "proof",
         "metrics",
         "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:workflow/gha-aistudio-apps-sync",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "aistudio-apps-sync -- the GitHub Actions workflow aistudio-apps-sync.yml.",
+      "contract": {
+        "inputs": [
+          "schedule",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/aistudio-apps-sync.yml",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics",
+        "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:workflow/gha-aistudio-drive-sync",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "aistudio-drive-sync -- the GitHub Actions workflow aistudio-drive-sync.yml.",
+      "contract": {
+        "inputs": [
+          "schedule",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/aistudio-drive-sync.yml",
+      "depends_on": [
+        {
+          "id": "cap:tool/estate-fleet-telegram",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
       ],
       "known_issues": [],
       "mirrors": []
@@ -73434,7 +73652,6 @@
       "summary": "rulesets-apply -- the GitHub Actions workflow rulesets-apply.yml.",
       "contract": {
         "inputs": [
-          "push",
           "workflow_dispatch"
         ],
         "outputs": [
@@ -73728,6 +73945,10 @@
         },
         {
           "id": "cap:tool/idp-ci-guarded-paths",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/submit-proof-command",
           "edge": "invokes"
         },
         {

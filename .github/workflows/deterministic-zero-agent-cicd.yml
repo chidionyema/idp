@@ -20,6 +20,12 @@ jobs:
   control-primitive-freeze:
     name: deterministic-gate / control-primitive-freeze
     runs-on: ubuntu-latest
+    # actions: write is the one addition over the workflow's own grant: it lets this job send the
+    # founder the Face ID button its own verdict asks for (founder-faceid.yml, workflow_dispatch).
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
     steps:
       - name: Checkout repository with full history
         uses: actions/checkout@v7
@@ -62,6 +68,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
         run: node platform/founder-passkey/freeze-check.mjs
+
+      # idp#9260: the check wrote seal_needed=1 and nothing read it, so every head that changed a
+      # control primitive waited for an agent to notice and send the founder a button -- or for the
+      # founder to ask (founder 2026-12-04: "ive seen that failure too many times"). The verdict that
+      # knows a seal is needed now asks for it: one Face ID button for this pull request at this
+      # head, on the founder's Telegram. The tap mints the grant; founder-sealed.yml re-runs this
+      # check; merge-when-green lands the PR. No agent is in that loop. A head whose protected change
+      # is unchanged from an approved ancestor passes above and sends nothing.
+      - name: Ask the founder for the Face ID seal this head needs
+        if: failure() && steps.freeze.outputs.seal_needed == '1' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$REPO/actions/workflows/founder-faceid.yml/dispatches" \
+            -f ref=main -f "inputs[action]=seal" -f "inputs[prs]=$PR" \
+            -f "inputs[change]=#$PR ${TITLE:0:120}"
+          echo "asked   freeze  one Face ID button for #$PR at ${HEAD:0:12} is on the founder's Telegram"
 
   rust-and-bdd-verify:
     name: deterministic-gate / rust-and-bdd-verify
