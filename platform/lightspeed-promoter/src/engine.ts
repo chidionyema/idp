@@ -115,6 +115,12 @@ export class Engine {
       return { ok: false, code: verdict.code, route: verdict.route, status: 409 };
     }
 
+    // idp#8986: main's ruleset (required-checks-main) requires a pull request and has no bypass
+    // actor, so a ref update to main is refused for every identity. A PR candidate lands by merging
+    // its PR, and stays exact-tree: the head must carry the certified tree and already contain live
+    // main, so the squash merge's tree IS the certified tree.
+    if (c.pr !== undefined) return this.promoteThroughPr(c, candidateId, liveMain, verdict.guarded, seal);
+
     // Exact-tree binding: the certificate names tree_sha; the commit we would publish must have it.
     if (this.gh) {
       let commit: { tree: string; parents: string[] };
@@ -150,6 +156,51 @@ export class Engine {
     this.store.setMain(c.commit_sha);
     this.store.setState(candidateId, "PROMOTED", c.commit_sha);
     return { ok: true, state: "PROMOTED", detail: c.commit_sha, guarded: verdict.guarded };
+  }
+
+  private async promoteThroughPr(
+    c: Candidate,
+    candidateId: string,
+    liveMain: string,
+    guarded: boolean,
+    seal?: Seal,
+  ): Promise<Result> {
+    const refuse = (code: string, route: string, status = 409): Result => {
+      this.store.setState(candidateId, "REFUSED", code);
+      return { ok: false, code, route, status };
+    };
+    if (!Number.isInteger(c.pr) || (c.pr as number) <= 0 || c.candidate_id !== `pr-${c.pr}-${c.commit_sha}`) {
+      return refuse("FC_PR_NOT_BOUND", "candidate_id must be pr-<pr>-<commit_sha>, so the certificate binds both");
+    }
+    if (!this.gh || !this.gh.contains || !this.gh.mergePull) {
+      return { ok: false, code: "FC_BLIND_GITHUB", route: "The promoter has no GitHub client that can merge", status: 503 };
+    }
+    let commit: { tree: string; parents: string[] };
+    let current: boolean;
+    try {
+      commit = await this.gh.getCommit(c.commit_sha);
+      current = await this.gh.contains(liveMain, c.commit_sha);
+    } catch (e) {
+      return { ok: false, code: "FC_BLIND_COMMIT", route: String(e).slice(0, 160), status: 503 };
+    }
+    if (commit.tree !== c.tree_sha) {
+      return refuse("FC_COMMIT_NOT_THE_CERTIFIED_TREE", "The PR head must carry the certified tree_sha");
+    }
+    if (!current) {
+      return refuse("FC_PR_BEHIND_MAIN", "Merge live main into the lane, let its checks run, and re-verify");
+    }
+    if (this.cfg.mode === "shadow") {
+      this.store.setState(candidateId, "SHADOW_WOULD_PROMOTE", `would merge #${c.pr} at ${c.commit_sha}`);
+      return { ok: true, state: "SHADOW_WOULD_PROMOTE", detail: `would merge #${c.pr} at ${c.commit_sha}`, guarded };
+    }
+    if (guarded && seal) this.store.burnNonce(seal.nonce, candidateId);
+    const res = await this.gh.mergePull(c.pr as number, c.commit_sha);
+    if (!res.ok) {
+      return refuse(`FC_GITHUB_MERGE_HTTP_${res.status}`, res.body || "GitHub refused the merge");
+    }
+    if (/^[0-9a-f]{40}$/.test(res.sha)) this.store.setMain(res.sha);
+    this.store.setState(candidateId, "PROMOTED", res.sha || c.commit_sha);
+    return { ok: true, state: "PROMOTED", detail: res.sha || c.commit_sha, guarded };
   }
 
   /** A push webhook for the target branch refreshes the cached head. Idempotent per delivery id. */
