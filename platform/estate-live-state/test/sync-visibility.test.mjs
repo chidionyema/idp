@@ -255,6 +255,10 @@ test("the page never writes API data as HTML and never polls", () => {
   assert.match(SYNCS_PAGE, /textContent/);
   assert.match(SYNCS_PAGE, /never shown as healthy/);
 });
+test("the page shows the door state and the last delivery, or that none is on record", () => {
+  assert.ok(SYNCS_PAGE.includes("no delivery on record"), "a silent intake says so on the page");
+  assert.ok(SYNCS_PAGE.includes("last delivery") && SYNCS_PAGE.includes("door "), "delivery time, commit and door state are rendered");
+});
 test("the page script parses", () => {
   const sc = SYNCS_PAGE.split("<script>")[1].split("</script>")[0];
   assert.doesNotThrow(() => new Function(sc));

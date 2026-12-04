@@ -73,6 +73,10 @@ function render(report) {
       if (m.conclusion) bits.push('last run ' + m.conclusion);
       if (m.consecutive_failures) bits.push(m.consecutive_failures + ' failed in a row');
       if (m.last_success_at) bits.push('last success ' + m.last_success_at);
+      if ('last_delivery_at' in m) {
+        bits.push(m.last_delivery_at ? 'last delivery ' + m.last_delivery_at + (m.last_delivery_sha ? ' (' + String(m.last_delivery_sha).slice(0, 9) + ')' : '') : 'no delivery on record');
+        bits.push('door ' + (m.ingest === true ? 'armed' : 'not armed'));
+      }
       if (bits.length) card.appendChild(el('div', 'why', bits.join(' \\u00b7 ')));
       if (m.run_url && /^https:\\/\\/github\\.com\\//.test(m.run_url)) { const a = el('a', 'why', 'open the run'); a.href = m.run_url; a.rel = 'noopener noreferrer'; a.target = '_blank'; card.appendChild(a); }
     }
