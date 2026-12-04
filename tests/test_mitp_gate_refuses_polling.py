@@ -37,6 +37,12 @@ BANNED = [
     "opencode serve --port 4096",
     "cargo build --release",
     "python3 -m pytest -q tests",
+    # The agent-as-loop shape (idp#9279): one tick per tool call, no loop keyword anywhere.
+    "sleep 95; gh api repos/o/r/commits/abc/check-runs -q .total_count",
+    "cd /x; sleep 90; timeout 15 gh api repos/o/r/pulls/9 -q .merged",
+    "sleep 60 && gh run view 123 --json status",
+    "sleep 30\ncurl -s https://api.github.com/repos/o/r/actions/runs",
+    "gh pr checks 9 --watch",
 ]
 
 # Known-good: loops without a sleep in their body, and a sleep after a finished loop, are not
@@ -45,6 +51,10 @@ NOT_POLLING = [
     "for f in a b c; do echo $f; done",
     "for f in a b; do echo $f; done; sleep 2",
     "ls -la",
+    # One read of CI with no wait is diagnosis, not polling.
+    "gh api repos/o/r/actions/jobs/1/logs",
+    "gh pr checks 9",
+    "sleep 2; echo done",
 ]
 POLLING_ERR = "ERR_POLLING_OR_HEAVY_LOCAL_FORBIDDEN"
 

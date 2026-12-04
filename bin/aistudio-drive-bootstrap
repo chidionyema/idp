@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# One time, as the founder, in Google Cloud Shell (it runs as your Google account; nothing is sent to
+# any agent). Gives the estate keyless, read-only access to your "Google AI Studio" Drive folder so
+# .github/workflows/aistudio-drive-sync.yml can take custody of every AI Studio app every 15 minutes.
+#   1 a Google Cloud project (no billing needed)        4 your AI Studio folder shared read-only with it
+#   2 one service account, no key ever created           5 the two non-secret ids written to GitHub
+#   3 GitHub Actions of chidionyema/idp ONLY may act as it (workload identity, attribute condition)
+# Idempotent: re-run it and it skips what exists. idp#9260.
+set -euo pipefail
+REPO=chidionyema/idp
+PROJECT="${PROJECT:-$(gcloud projects list --filter='name:Meridian AI Studio custody' --format='value(projectId)' 2>/dev/null | head -1)}"
+PROJECT="${PROJECT:-meridian-aistudio-$(date +%s | tail -c 7)}"
+SA_NAME=aistudio-drive-reader
+FOLDER="${FOLDER:-Google AI Studio}"
+step() { printf '\n\033[1m[%s] %s\033[0m\n' "$1" "$2"; }
+
+step 1/5 "project $PROJECT"
+gcloud projects describe "$PROJECT" >/dev/null 2>&1 || gcloud projects create "$PROJECT" --name="Meridian AI Studio custody" -q
+gcloud config set project "$PROJECT" -q >/dev/null 2>&1
+NUM=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+gcloud services enable drive.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com -q
+
+step 2/5 "service account (no key)"
+SA="$SA_NAME@$PROJECT.iam.gserviceaccount.com"
+gcloud iam service-accounts describe "$SA" >/dev/null 2>&1 \
+  || gcloud iam service-accounts create "$SA_NAME" --display-name="AI Studio Drive reader (read-only)" -q
+
+step 3/5 "only GitHub Actions of $REPO may act as it"
+gcloud iam workload-identity-pools describe github --location=global >/dev/null 2>&1 \
+  || gcloud iam workload-identity-pools create github --location=global --display-name=GitHub -q
+gcloud iam workload-identity-pools providers describe github --location=global --workload-identity-pool=github >/dev/null 2>&1 \
+  || gcloud iam workload-identity-pools providers create-oidc github --location=global --workload-identity-pool=github \
+       --issuer-uri=https://token.actions.githubusercontent.com \
+       --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository \
+       --attribute-condition="assertion.repository=='$REPO'" -q
+gcloud iam service-accounts add-iam-policy-binding "$SA" --role=roles/iam.workloadIdentityUser -q \
+  --member="principalSet://iam.googleapis.com/projects/$NUM/locations/global/workloadIdentityPools/github/attribute.repository/$REPO" >/dev/null
+PROVIDER="projects/$NUM/locations/global/workloadIdentityPools/github/providers/github"
+
+step 4/5 "share \"$FOLDER\" read-only with it (Google asks you to approve Drive access once)"
+gcloud auth login --enable-gdrive-access --brief --no-launch-browser -q >/dev/null
+TOKEN=$(gcloud auth print-access-token)
+q=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "name='$FOLDER' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'me' in owners")
+ids=$(curl -fsS -H "Authorization: Bearer $TOKEN" "https://www.googleapis.com/drive/v3/files?q=$q&fields=files(id)" | python3 -c 'import sys,json;print(" ".join(f["id"] for f in json.load(sys.stdin)["files"]))')
+[ -n "$ids" ] || { echo "No Drive folder named \"$FOLDER\" owned by you. Re-run with FOLDER=\"<name>\"."; exit 1; }
+for id in $ids; do
+  curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    "https://www.googleapis.com/drive/v3/files/$id/permissions?sendNotificationEmail=false" \
+    -d "{\"role\":\"reader\",\"type\":\"user\",\"emailAddress\":\"$SA\"}" >/dev/null
+  echo "shared folder $id"
+done
+
+step 5/5 "write the two ids to GitHub (GitHub asks you to approve once)"
+command -v gh >/dev/null || { curl -fsSL https://github.com/cli/cli/releases/download/v2.83.1/gh_2.83.1_linux_amd64.tar.gz | tar xz -C "$HOME" && export PATH="$HOME/gh_2.83.1_linux_amd64/bin:$PATH"; }
+gh auth status -h github.com >/dev/null 2>&1 || gh auth login -h github.com -w -s repo
+gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER -R "$REPO" -b "$PROVIDER"
+gh variable set GCP_SERVICE_ACCOUNT_EMAIL -R "$REPO" -b "$SA"
+gh workflow run aistudio-drive-sync.yml -R "$REPO" >/dev/null 2>&1 || true
+printf '\n\033[1mDone. Your AI Studio folder now syncs every 15 minutes; see https://live.meridianlabs.cloud/syncs\033[0m\n'
