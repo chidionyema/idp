@@ -13,7 +13,6 @@
       ],
       "needs": [
         "modal",
-        "oci-vault",
         "prospector"
       ],
       "deploy": "bin/idp-rehearse-mumchimp",
