@@ -124,10 +124,8 @@ GATE = os.path.join(REPO, "bin", "claim-gate")
 LANE_REFS = "refs/remotes/origin/lane"
 FETCH_SECONDS = 15
 
-GUARDED = (  # founder decision D1 (2026-12-03): the same entries as bin/verify_three_proofs.py
-    ".github/workflows/guarded-paths.yml",
-    ".github/workflows/deterministic-zero-agent-cicd.yml",
-    ".github/workflows/founder-passkey-deploy.yml",
+GUARDED = (
+    ".github/workflows/",
     "catalog/dof-registry.json",
     "catalog/genesis-protocols.json",
     ".github/CODEOWNERS",
