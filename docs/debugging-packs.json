@@ -3,6 +3,16 @@
   "version": 1,
   "packs": [
     {
+      "id": "DBG-087",
+      "title": "Production does not run the commit its release shipped, or stops answering",
+      "symptom": "production-proof/<surface> is red on a main commit, or the hourly run says production runs a commit that is not on main; a Telegram line names the surface, what it runs and what was shipped.",
+      "cause": "The release reported success but the deploy did not converge (a cached artifact, a deploy step skipped or rolled back, a route left on an older worker), or production lost fitness after a good deploy.",
+      "falsifier": "tests/test_deploy_rehearsal.py production-proof cases; python3 tests/test_deploy_rehearsal.py --optimus prints optimus.delivery.production_proof_wrong_verdicts, must be 0",
+      "remedy": "Read the receipt artifact production-proof-<surface> on the failing run: identity.running vs identity.expected, and each probe's status. Re-run the surface's release workflow on main; if identity still differs, the deploy step does not publish the commit it names (check its COMMIT_SHA var). A BLIND surface (mumchimp-store) needs a commit identity endpoint before it can ever be ok.",
+      "status": "guarded",
+      "law": "Meridian 2300 (founder 2026-12-04): no deployment obligation is settled without verified operational effect"
+    },
+    {
       "id": "DBG-029",
       "title": "A claim opens before the plan maps edge cases and second-order effects",
       "symptom": "Implementation starts from a goal and a list of subgoals, but no BDD scenario, edge case or knock-on effect was recorded. Failures are discovered after code exists and the work returns for another round.",
