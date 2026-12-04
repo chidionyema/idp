@@ -475,6 +475,16 @@
       "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
     },
     {
+      "id": "DBG-059",
+      "title": "A change adds a host-side Mac agent path",
+      "symptom": "tests/test_the_mac_is_a_thin_client.py fails naming a file that references /Library/Estate, LaunchAgents or launchctl",
+      "cause": "new code makes the founder's Mac a home for estate machinery (a launchd agent, a host daemon, a local gate), which the infrastructure law forbids and which drove the 2026-12-04 swap deadlock",
+      "falsifier": "tests/test_the_mac_is_a_thin_client.py",
+      "remedy": "move the function to its home (the Cloudflare edge for surfaces and state, GitHub Actions for jobs) and drop the Mac path; when a file stops touching the Mac, remove it from catalog/darwin-host-paths.json",
+      "status": "fixed",
+      "law": "AGENTS.md Infrastructure strategy (no device is a home)"
+    },
+    {
       "id": "DBG-002",
       "title": "bin/idp-cloud secret get hangs without a pinned OCI profile",
       "symptom": "exit 142 (SIGALRM) at 40s, or exit 124 at the 100s executor ceiling",
