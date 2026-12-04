@@ -1,0 +1,100 @@
+# button: Every lane lands signed, so its pull request can merge
+# founder: Whenever the door promotes work to a lane, its commits are rewritten as one commit the
+#   estate App creates, which GitHub signs: same files, same message and trailers. Main's
+#   required-signatures rule then admits it. Nothing about the work changes.
+#
+# 2026-12-04, founder ("root cause and class"): submit-gate copies an agent's own commits into its
+# lane, and agent commits are unsigned (no GitHub-registered key: verification `no_user`). Main's
+# ruleset requires signatures, so every agent PR was refused at merge ("base branch policy
+# prohibits the merge"); 20 were open at once, #9287 green and Face-ID sealed among them, and only
+# an admin bypass ever landed one. This runs on every push to lane/** (the App's promotion, which
+# triggers workflows) and on demand for the backlog. It touches only lane/* refs, which only the
+# App writes, and only lanes holding an unsigned commit; a signed lane is left exactly as it is,
+# so its own re-push ends the loop.
+name: lanes-sign
+on:
+  push:
+    branches: ['lane/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: lanes-sign-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decode the App key
+        id: pem
+        env:
+          PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$PEM_B64" ] || { echo "BLIND   lanes-sign  SEED_GITHUB_APP_PEM_B64 is not set"; exit 2; }
+          pem=$(printf %s "$PEM_B64" | base64 -d)
+          while IFS= read -r line; do [ -n "$line" ] && echo "::add-mask::$line"; done <<< "$pem"
+          { echo "key<<PEM_EOF"; printf '%s\n' "$pem"; echo "PEM_EOF"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: app
+        with:
+          app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          private-key: ${{ steps.pem.outputs.key }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Re-sign each lane that holds an unsigned commit
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          R: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PUSHED: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ]; then
+            lanes="$PUSHED"
+          else
+            lanes=$(gh api "repos/$R/pulls?state=open&base=main&per_page=100" --paginate \
+              --jq '.[] | select(.head.ref | startswith("lane/")) | select(.head.repo.full_name == "'"$R"'") | .head.ref')
+          fi
+          signed=0; clean=0; failed=0
+          for ref in $lanes; do
+            head=$(gh api "repos/$R/git/ref/heads/$ref" --jq .object.sha 2>/dev/null) || { echo "note    lanes-sign  $ref is gone"; continue; }
+            unsigned=$(gh api "repos/$R/compare/main...$head" --jq '[.commits[] | select(.commit.verification.verified | not)] | length')
+            if [ "$unsigned" = 0 ]; then clean=$((clean+1)); echo "ok      lanes-sign  $ref already signed"; continue; fi
+            git fetch -q origin main "$head"
+            base=$(git merge-base origin/main "$head")
+            tree=$(git rev-parse "$head^{tree}")
+            src=$(git rev-list --no-merges -1 "$head")   # the agent's head carries its message and trailers
+            git log -1 --format=%B "$src" > "$RUNNER_TEMP/msg"
+            new=$(jq -n --rawfile m "$RUNNER_TEMP/msg" --arg t "$tree" --arg p "$base" '{message: $m, tree: $t, parents: [$p]}' \
+              | gh api "repos/$R/git/commits" --input - --jq .sha)
+            if [ "$(gh api "repos/$R/commits/$new" --jq .commit.verification.verified)" != true ]; then
+              echo "FAIL    lanes-sign  $ref: App commit ${new:0:12} is not Verified; lane untouched"; failed=$((failed+1)); continue
+            fi
+            # The PR (the door opens it right after promoting, so wait for it briefly) names the proof's
+            # head; the tree is byte-identical, so the proof is re-pointed BEFORE the head moves.
+            pr=""
+            for i in $(seq 1 12); do
+              pr=$(gh api "repos/$R/pulls?state=open&head=${R%%/*}:$ref" --jq '.[0].number // empty')
+              [ -n "$pr" ] && break; sleep 10
+            done
+            if [ -n "$pr" ]; then
+              body=$(gh api "repos/$R/pulls/$pr" --jq .body)
+              nb=$(printf '%s' "$body" | sed "s/^head: $head\$/head: $new\nsubmitted: $head/")
+              [ "$nb" = "$body" ] || gh api -X PATCH "repos/$R/pulls/$pr" -f body="$nb" >/dev/null
+            fi
+            if [ "$(gh api "repos/$R/git/ref/heads/$ref" --jq .object.sha)" != "$head" ]; then
+              echo "note    lanes-sign  $ref moved while signing; its own push re-runs this"; continue
+            fi
+            gh api -X PATCH "repos/$R/git/refs/heads/$ref" -f sha="$new" -F force=true >/dev/null
+            echo "ok      lanes-sign  $ref${pr:+ (#$pr)}: ${head:0:12} -> signed ${new:0:12} (tree ${tree:0:12}, parent ${base:0:12})"
+            signed=$((signed+1))
+          done
+          echo "ok      lanes-sign  signed=$signed already-signed=$clean failed=$failed" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$failed" = 0 ]
