@@ -56,6 +56,13 @@ export function gradeSync(state, nowMs) {
     scanned: int(state.scanned_in_window ?? state.scanned),
     backlog_remaining: int(state.backlog_remaining_in_window),
   };
+  // The older backlog drains behind the latest work; how far it still has to go is shown, not graded.
+  const b = state.backfill;
+  if (b && typeof b === "object") {
+    const end = Date.parse(b.end), at = Date.parse(b.cursor_after);
+    if (Number.isFinite(end) && Number.isFinite(at)) metrics.backfill_lag_hours = Math.max(0, Math.round(((end - at) / 3600000) * 10) / 10);
+    if (b.done === true || b.skipped === "backfill_done") metrics.backfill_lag_hours = 0;
+  }
   if (nowMs - runAt > SYNC_STALE_MS) return bad("STALLED", metrics);
   if (state.note === "drive_error") return bad("DRIVE_ERROR", metrics);
   if (state.note === "window_halved") return bad("CANNOT_SCAN_WINDOW", metrics);

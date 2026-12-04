@@ -17,7 +17,8 @@
 const DEFAULT_GITHUB_REPO = 'chidionyema/gemini-sync';
 const DEFAULT_BRANCH = 'main';
 const INITIAL_CUTOFF_ISO = '2026-11-19T00:00:00.000Z';
-const SCHEMA_VERSION = 'v2';
+const SCHEMA_VERSION = 'v3';
+const HEAD_LOOKBACK_HOURS = 48;
 const MAX_FILES_PER_RUN = 40;
 const MAX_FILE_BYTES = 9 * 1024 * 1024;
 const MAX_RUN_PAYLOAD_BYTES = 28 * 1024 * 1024;
@@ -64,7 +65,10 @@ function setupOnce() {
 }
 
 /**
- * Scheduled 5-minute handler. Idempotent, lock-protected, cursor advances every run.
+ * Scheduled 5-minute handler. Two lanes share one run and one ledger:
+ *   head  - the last 48 hours first, then every minute-old change, so today's work lands within a run;
+ *   back  - the older backlog (19 Nov up to where head starts), oldest first, only when head has nothing.
+ * Each lane's cursor advances on every run; the ledger says how far behind now each one is.
  */
 function syncDriveToGitHub() {
   const lock = LockService.getScriptLock();
@@ -81,101 +85,186 @@ function syncDriveToGitHub() {
     const branch = (props.getProperty('GITHUB_BRANCH') || DEFAULT_BRANCH).trim();
 
     migrateToV2_(props);
+    migrateToV3_(props);
 
-    const cursorIso = props.getProperty('LAST_SYNC_ISO') || INITIAL_CUTOFF_ISO;
-    const cursorMs = new Date(cursorIso).getTime();
-    let windowHours = Number(props.getProperty('WINDOW_HOURS') || '24');
-    windowHours = Math.max(MIN_WINDOW_HOURS, Math.min(MAX_WINDOW_HOURS, windowHours));
-    const nowMs = Date.now();
-    const windowEndMs = Math.min(cursorMs + windowHours * 3600 * 1000, nowMs + 60 * 1000);
-    const windowEndIso = new Date(windowEndMs).toISOString();
-    const atHead = windowEndMs >= nowMs;
-
-    const driveToken = ScriptApp.getOAuthToken();
-    const candidates = [];
-    let scanned = 0;
-    let timedOut = false;
-    try {
-      const folderIndex = fetchFolderIndex_(driveToken);
-      const listed = listWindowFiles_(driveToken, cursorIso, windowEndIso, startedMs);
-      scanned = listed.files.length;
-      timedOut = listed.timedOut;
-      if (!timedOut) {
-        for (let i = 0; i < listed.files.length; i++) {
-          const f = listed.files[i];
-          const route = classifyDriveFile_(f, folderIndex);
-          if (!route.include) continue;
-          const updatedMs = Date.parse(f.modifiedTime);
-          const prevSyncedMs = Number(props.getProperty('FILE_TS_' + f.id) || '0');
-          if (updatedMs <= prevSyncedMs) continue;
-          candidates.push({ file: f, updatedIso: f.modifiedTime, updatedMs: updatedMs, destPath: route.destPath });
-        }
-      }
-    } catch (e) {
-      // Visible from GitHub without opening this editor: the state file carries the failure.
-      Logger.log('Drive scan failed: ' + String(e && e.message || e).slice(0, 300));
-      writeStateOnly_(token, repo, branch, { cursor: cursorIso, window_hours: windowHours, scanned: 0, committed: 0, exhausted: false, note: 'drive_error', error: String(e && e.message || e).slice(0, 300) });
+    const ctx = { props: props, driveToken: ScriptApp.getOAuthToken(), startedMs: startedMs, folderIndex: null, folderMs: 0, foldersIndexed: 0 };
+    const head = scanLane_(ctx, LANES.head, 0);
+    if (head.error) {
+      // Visible from GitHub without opening this editor: the ledger carries the failure.
+      Logger.log('Drive scan failed: ' + head.error);
+      writeStateOnly_(token, repo, branch, { cursor: head.cursorIso, window_hours: head.windowHours, scanned: 0, committed: 0, exhausted: false, note: 'drive_error', error: head.error });
       return;
     }
-
-    if (timedOut) {
-      // The window was too big to enumerate in one run: halve it and try again; the cursor stays put.
-      props.setProperty('WINDOW_HOURS', String(Math.max(MIN_WINDOW_HOURS, Math.floor(windowHours / 2))));
-      Logger.log('Window of ' + windowHours + 'h not enumerable in budget (' + scanned + ' scanned); halving.');
-      writeStateOnly_(token, repo, branch, { cursor: cursorIso, window_hours: windowHours, scanned: scanned, committed: 0, exhausted: false, note: 'window_halved' });
-      return;
+    let back = null;
+    let backSkip = 'head_has_work';
+    if (head.timedOut) backSkip = 'head_window_halved';
+    else if (head.candidates.length === 0) {
+      back = Date.now() - startedMs < 100 * 1000 ? scanLane_(ctx, LANES.back, Number(ctx.props.getProperty('BACK_END_MS') || '0')) : null;
+      backSkip = back ? (back.skipped ? 'backfill_done' : '') : 'no_time_left';
     }
 
-    candidates.sort(function(a, b) { return a.updatedMs - b.updatedMs; });
-
-    const prepared = [];
-    let payloadBytes = 0;
-    let taken = 0;
-    let lastTakenIso = null;
-    for (let i = 0; i < candidates.length && taken < MAX_FILES_PER_RUN; i++) {
-      if (Date.now() - startedMs > SCAN_BUDGET_MS + 60 * 1000) break;
-      const item = candidates[i];
-      const payload = extractFilePayload_(item.file, item.destPath, driveToken);
-      const size = payload ? payload.base64Content.length * 0.75 : 0;
-      if (payload && prepared.length > 0 && payloadBytes + size > MAX_RUN_PAYLOAD_BYTES) break;
-      taken++;
-      lastTakenIso = item.updatedIso;
-      if (payload) {
-        payloadBytes += size;
-        prepared.push({ fileId: item.file.id, updatedMs: item.updatedMs, updatedIso: item.updatedIso, path: payload.finalPath, base64Content: payload.base64Content });
-      } else {
-        props.setProperty('FILE_TS_' + item.file.id, String(item.updatedMs));
+    const lanes = [head];
+    if (back && !back.error && !back.skipped) lanes.push(back);
+    const entries = [];
+    const results = {};
+    for (let li = 0; li < lanes.length; li++) {
+      const r = lanes[li];
+      if (r.timedOut) {
+        props.setProperty(r.lane.windowKey, String(Math.max(MIN_WINDOW_HOURS, Math.floor(r.windowHours / 2))));
+        Logger.log(r.lane.name + ': window of ' + r.windowHours + 'h not enumerable in budget; halving.');
       }
+      const took = r.timedOut ? emptyTake_() : takeFromLane_(ctx, r);
+      r.took = took;
+      for (let k = 0; k < took.prepared.length; k++) entries.push(took.prepared[k]);
+      results[r.lane.name] = laneState_(r, took);
     }
 
-    const drained = taken >= candidates.length;
-    const state = {
-      cursor_before: cursorIso, window_hours: windowHours, window_end: windowEndIso,
-      scanned_in_window: scanned, candidates_in_window: candidates.length, committed: prepared.length,
-      window_drained: drained, at_head: atHead, run_at: new Date().toISOString(), schema: SCHEMA_VERSION
-    };
-    const entries = prepared.slice();
-    let nextCursor = cursorIso;
-    if (drained) {
-      nextCursor = windowEndIso;
-      if (atHead) nextCursor = new Date(Math.max(cursorMs, nowMs - 5 * 60 * 1000)).toISOString();
-    } else if (lastTakenIso) {
-      nextCursor = new Date(new Date(lastTakenIso).getTime() - 1000).toISOString();
-    }
-    state.cursor_after = nextCursor;
-    state.backlog_remaining_in_window = Math.max(0, candidates.length - taken);
+    const state = results.head;
+    state.run_at = new Date().toISOString();
+    state.schema = SCHEMA_VERSION;
+    state.folders_indexed = ctx.foldersIndexed;
+    state.folder_ms = ctx.folderMs;
+    state.elapsed_ms = Date.now() - startedMs;
+    if (back && back.error) state.backfill = { note: 'drive_error', error: back.error };
+    else if (results.back) state.backfill = results.back;
+    else state.backfill = { skipped: backSkip, done: backIsDone_(props) };
     entries.push({ fileId: '_state', updatedMs: 0, updatedIso: state.run_at, path: 'drive-custody/_sync-state.json', base64Content: Utilities.base64Encode(JSON.stringify(state, null, 2), Utilities.Charset.UTF_8) });
 
     const commitSha = commitBatchToGitHub_(token, repo, branch, entries);
-    for (let j = 0; j < prepared.length; j++) {
-      props.setProperty('FILE_TS_' + prepared[j].fileId, String(prepared[j].updatedMs));
+    for (let li = 0; li < lanes.length; li++) {
+      const r = lanes[li];
+      for (let j = 0; j < r.took.prepared.length; j++) {
+        props.setProperty('FILE_TS_' + r.took.prepared[j].fileId, String(r.took.prepared[j].updatedMs));
+      }
+      if (!r.timedOut) {
+        props.setProperty(r.lane.cursorKey, results[r.lane.name].cursor_after);
+        if (r.took.drained && r.scanned > 0 && r.windowHours < MAX_WINDOW_HOURS) props.setProperty(r.lane.windowKey, String(Math.min(MAX_WINDOW_HOURS, r.windowHours * 2)));
+      }
     }
-    props.setProperty('LAST_SYNC_ISO', nextCursor);
-    if (drained && scanned > 0 && windowHours < MAX_WINDOW_HOURS) props.setProperty('WINDOW_HOURS', String(Math.min(MAX_WINDOW_HOURS, windowHours * 2)));
-    Logger.log('Synced ' + prepared.length + ' file(s) + state in ' + commitSha + '; cursor ' + cursorIso + ' -> ' + nextCursor + '; drained=' + drained + '; remaining=' + state.backlog_remaining_in_window);
+    Logger.log('Synced ' + entries.length + ' entr(ies) in ' + commitSha + '; head ' + state.cursor_before + ' -> ' + state.cursor_after + ' drained=' + state.window_drained);
   } finally {
     lock.releaseLock();
   }
+}
+
+const LANES = {
+  head: { name: 'head', cursorKey: 'HEAD_CURSOR', windowKey: 'HEAD_WINDOW_HOURS', isHead: true },
+  back: { name: 'back', cursorKey: 'LAST_SYNC_ISO', windowKey: 'WINDOW_HOURS', isHead: false }
+};
+
+function backIsDone_(props) {
+  return new Date(props.getProperty('LAST_SYNC_ISO') || INITIAL_CUTOFF_ISO).getTime() >= Number(props.getProperty('BACK_END_MS') || '0');
+}
+
+function emptyTake_() {
+  return { prepared: [], taken: 0, lastTakenIso: null, drained: false };
+}
+
+/** Lists one lane's window through REST and sorts out what is a candidate. Never writes anything. */
+function scanLane_(ctx, lane, capMs) {
+  const props = ctx.props;
+  const cursorIso = props.getProperty(lane.cursorKey) || INITIAL_CUTOFF_ISO;
+  const cursorMs = new Date(cursorIso).getTime();
+  let windowHours = Number(props.getProperty(lane.windowKey) || '24');
+  windowHours = Math.max(MIN_WINDOW_HOURS, Math.min(MAX_WINDOW_HOURS, windowHours));
+  const nowMs = Date.now();
+  let windowEndMs = Math.min(cursorMs + windowHours * 3600 * 1000, nowMs + 60 * 1000);
+  if (!lane.isHead) windowEndMs = Math.min(windowEndMs, capMs);
+  const r = {
+    lane: lane, cursorIso: cursorIso, cursorMs: cursorMs, windowHours: windowHours, windowEndMs: windowEndMs,
+    windowEndIso: new Date(Math.max(windowEndMs, cursorMs)).toISOString(),
+    atHead: lane.isHead && windowEndMs >= nowMs, nowMs: nowMs, capMs: capMs,
+    candidates: [], scanned: 0, excluded: 0, timedOut: false, listMs: 0, topDirs: {}, error: '', skipped: false
+  };
+  if (!lane.isHead && cursorMs >= capMs) { r.skipped = true; return r; }
+  try {
+    if (!ctx.folderIndex) {
+      const t0 = Date.now();
+      ctx.folderIndex = fetchFolderIndex_(ctx.driveToken);
+      ctx.folderMs = Date.now() - t0;
+      ctx.foldersIndexed = Object.keys(ctx.folderIndex).length;
+    }
+    const tList = Date.now();
+    const listed = listWindowFiles_(ctx.driveToken, cursorIso, r.windowEndIso, ctx.startedMs);
+    r.listMs = Date.now() - tList;
+    r.scanned = listed.files.length;
+    r.timedOut = listed.timedOut;
+    if (!r.timedOut) {
+      for (let i = 0; i < listed.files.length; i++) {
+        const f = listed.files[i];
+        const route = classifyDriveFile_(f, ctx.folderIndex);
+        if (!route.include) { r.excluded++; continue; }
+        const top = route.destPath.split('/')[1];
+        r.topDirs[top] = (r.topDirs[top] || 0) + 1;
+        const updatedMs = Date.parse(f.modifiedTime);
+        const prevSyncedMs = Number(props.getProperty('FILE_TS_' + f.id) || '0');
+        if (updatedMs <= prevSyncedMs) continue;
+        r.candidates.push({ file: f, updatedIso: f.modifiedTime, updatedMs: updatedMs, destPath: route.destPath });
+      }
+      r.candidates.sort(function(a, b) { return a.updatedMs - b.updatedMs; });
+    }
+  } catch (e) {
+    r.error = String(e && e.message || e).slice(0, 300);
+  }
+  return r;
+}
+
+/** Downloads up to MAX_FILES_PER_RUN of a lane's candidates, oldest first, within the run budget. */
+function takeFromLane_(ctx, r) {
+  const props = ctx.props;
+  const prepared = [];
+  let payloadBytes = 0;
+  let taken = 0;
+  let lastTakenIso = null;
+  for (let i = 0; i < r.candidates.length && taken < MAX_FILES_PER_RUN; i++) {
+    if (Date.now() - ctx.startedMs > SCAN_BUDGET_MS + 60 * 1000) break;
+    const item = r.candidates[i];
+    const payload = extractFilePayload_(item.file, item.destPath, ctx.driveToken);
+    const size = payload ? payload.base64Content.length * 0.75 : 0;
+    if (payload && prepared.length > 0 && payloadBytes + size > MAX_RUN_PAYLOAD_BYTES) break;
+    taken++;
+    lastTakenIso = item.updatedIso;
+    if (payload) {
+      payloadBytes += size;
+      prepared.push({ fileId: item.file.id, updatedMs: item.updatedMs, updatedIso: item.updatedIso, path: payload.finalPath, base64Content: payload.base64Content });
+    } else {
+      props.setProperty('FILE_TS_' + item.file.id, String(item.updatedMs));
+    }
+  }
+  return { prepared: prepared, taken: taken, lastTakenIso: lastTakenIso, drained: taken >= r.candidates.length };
+}
+
+/** One lane's slice of the ledger, including the cursor it will move to. */
+function laneState_(r, took) {
+  let next = r.cursorIso;
+  if (!r.timedOut) {
+    if (took.drained) {
+      next = new Date(Math.max(r.cursorMs, r.windowEndMs)).toISOString();
+      if (r.lane.isHead && r.atHead) next = new Date(Math.max(r.cursorMs, r.nowMs - 5 * 60 * 1000)).toISOString();
+    } else if (took.lastTakenIso) {
+      next = new Date(new Date(took.lastTakenIso).getTime() - 1000).toISOString();
+    }
+  }
+  const st = {
+    cursor_before: r.cursorIso, cursor_after: next, window_hours: r.windowHours, window_end: r.windowEndIso,
+    scanned_in_window: r.scanned, candidates_in_window: r.candidates.length, committed: took.prepared.length,
+    window_drained: r.timedOut ? false : took.drained, at_head: r.atHead,
+    backlog_remaining_in_window: Math.max(0, r.candidates.length - took.taken),
+    excluded_in_window: r.excluded, list_ms: r.listMs, top_dirs: topDirsOf_(r.topDirs)
+  };
+  if (r.timedOut) st.note = 'window_halved';
+  if (!r.lane.isHead) {
+    st.end = new Date(r.capMs).toISOString();
+    st.done = !r.timedOut && took.drained && r.windowEndMs >= r.capMs;
+  }
+  return st;
+}
+
+/** The ten biggest top-level folders in this window, so what is flooding custody is visible. */
+function topDirsOf_(counts) {
+  const rows = Object.keys(counts).map(function(k) { return [k.slice(0, 60), counts[k]]; });
+  rows.sort(function(a, b) { return b[1] - a[1]; });
+  return rows.slice(0, 10);
 }
 
 function writeStateOnly_(token, repo, branch, state) {
@@ -190,13 +279,27 @@ function writeStateOnly_(token, repo, branch, state) {
  * bytes commit as a no-op, so nothing is duplicated.
  */
 function migrateToV2_(props) {
-  if (props.getProperty('SCHEMA') === SCHEMA_VERSION) return;
+  const have = props.getProperty('SCHEMA');
+  if (have === 'v2' || have === SCHEMA_VERSION) return;
   const all = props.getKeys();
   for (let i = 0; i < all.length; i++) {
     if (all[i].indexOf('FILE_TS_') === 0) props.deleteProperty(all[i]);
   }
   props.setProperty('LAST_SYNC_ISO', INITIAL_CUTOFF_ISO);
   props.setProperty('WINDOW_HOURS', '24');
+  props.setProperty('SCHEMA', 'v2');
+}
+
+/**
+ * v3: the newest 48 hours get their own lane so today's files land first; the older backlog (the
+ * existing cursor) keeps draining up to where that lane starts. Per-file marks are kept.
+ */
+function migrateToV3_(props) {
+  if (props.getProperty('SCHEMA') === SCHEMA_VERSION) return;
+  const headStart = Date.now() - HEAD_LOOKBACK_HOURS * 3600 * 1000;
+  props.setProperty('HEAD_CURSOR', new Date(headStart).toISOString());
+  props.setProperty('HEAD_WINDOW_HOURS', String(HEAD_LOOKBACK_HOURS));
+  props.setProperty('BACK_END_MS', String(headStart));
   props.setProperty('SCHEMA', SCHEMA_VERSION);
 }
 

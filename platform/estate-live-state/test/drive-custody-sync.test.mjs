@@ -60,7 +60,8 @@ function run({ breakList = false, files, startCursor = '2026-11-19T00:00:00.000Z
     clock += 5 * 60 * 1000;
     sandbox.__sync();
     cursors.push(props.LAST_SYNC_ISO);
-    if (states.length && states[states.length - 1].window_drained && states[states.length - 1].at_head && states[states.length - 1].committed === 0) break;
+    const last = states[states.length - 1];
+    if (last && last.window_drained && last.at_head && last.committed === 0 && last.backfill && (last.backfill.done || last.backfill.skipped === 'backfill_done')) break;
   }
   return { committed, commits, states, cursors, props, fetches };
 }
@@ -74,7 +75,7 @@ test("a 500-file backlog with 60 timestamp ties lands exactly once and the curso
   assert.equal(Object.keys(r.committed).length, 500);
   assert.ok(Object.values(r.committed).every((n) => n === 1), "each exactly once");
   assert.ok(r.cursors.every((c, i) => i === 0 || c >= r.cursors[i - 1]), "cursor never moves backwards");
-  assert.ok(r.states.length > 0 && r.states.every((s) => s.schema === "v2"), "a drain-state file every run");
+  assert.ok(r.states.length > 0 && r.states.every((s) => s.schema === "v3"), "a drain-state file every run");
 });
 
 test("junk is excluded; agy-*, quarantine and root files are included under their folder path", () => {
@@ -93,13 +94,13 @@ test("a v1 install is migrated: stale per-file marks are cleared, the cursor res
   const v1 = { GITHUB_TOKEN: "t", LAST_SYNC_ISO: "2026-11-25T00:00:00.000Z", FILE_TS_m1: String(D + 86400000), FILE_TS_m2: String(D + 2 * 86400000) };
   const r = run({ files, nowMs: D + 4 * 86400000, initProps: v1 });
   assert.deepEqual(Object.keys(r.committed).sort(), ["drive-custody/_root/receipt.md", "drive-custody/agy-20261130/agy.md"]);
-  assert.equal(r.props.SCHEMA, "v2");
+  assert.equal(r.props.SCHEMA, "v3");
 });
 
 test("a window too big to enumerate inside the 150 s budget halves, and nothing is skipped", () => {
   const files = mk(400, (i) => ({ id: "h" + i, name: "h" + i + ".md", ms: D + Math.floor(i * 1.2e6) }));
   const r = run({ files, nowMs: D + 9 * 86400000, perItemMs: 4000, maxRuns: 400 });
-  assert.ok(r.states.some((s) => s.note === "window_halved"), "the window halved at least once");
+  assert.ok(r.states.some((s) => s.note === "window_halved" || (s.backfill && s.backfill.note === "window_halved")), "a window halved at least once");
   assert.equal(Object.keys(r.committed).length, 400);
   assert.ok(Object.values(r.committed).every((n) => n === 1));
 });
@@ -130,4 +131,25 @@ test("a file name containing a slash stays one path segment, not a nested direct
   const path = Object.keys(r.committed)[0];
   assert.equal(path.split("/").length, 3, path);
   assert.ok(path.startsWith("drive-custody/_root/IDP_Slice_3"), path);
+});
+
+test("today's files land before the old backlog: the first run with both present commits the newest 48 hours first", () => {
+  const now = D + 20 * 86400000;
+  const files = [
+    ...mk(50, (i) => ({ id: "old" + i, name: "old" + i + ".md", ms: D + 86400000 + i * 60000 })),
+    ...mk(5, (i) => ({ id: "new" + i, name: "new" + i + ".md", ms: now - 3600000 - i * 60000 })),
+  ];
+  const r = run({ files, nowMs: now, maxRuns: 1 });
+  assert.deepEqual(Object.keys(r.committed).sort(), ["drive-custody/_root/new0.md", "drive-custody/_root/new1.md", "drive-custody/_root/new2.md", "drive-custody/_root/new3.md", "drive-custody/_root/new4.md"]);
+  assert.equal(r.states[0].backfill.skipped, "head_has_work");
+});
+
+test("once head is idle the old backlog drains, every file exactly once, and the ledger says backfill is done", () => {
+  const now = D + 20 * 86400000;
+  const files = [...mk(120, (i) => ({ id: "o" + i, name: "o" + i + ".md", ms: D + 86400000 + i * 600000 })), { id: "n0", name: "n0.md", ms: now - 3600000 }];
+  const r = run({ files, nowMs: now, maxRuns: 60 });
+  assert.equal(Object.keys(r.committed).length, 121);
+  assert.ok(Object.values(r.committed).every((n) => n === 1));
+  const last = r.states[r.states.length - 1];
+  assert.ok(last.backfill.done || last.backfill.skipped === "backfill_done");
 });

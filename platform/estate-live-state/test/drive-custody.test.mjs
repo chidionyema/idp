@@ -125,3 +125,10 @@ test("the sync is a registered entity the /aistudio page lists", () => {
   assert.ok(SYNC_ENTITIES.some((e) => e.entity_id === "sync:aistudio-drive-sync"));
   assert.match("sync:aistudio-drive-sync", /^sync:(ge)?aistudio/);
 });
+
+test("the sync shows how far the older backlog still has to go, without grading it as a fault", () => {
+  const g = gradeSync(ledger({ backfill: { cursor_after: "2026-11-20T00:00:00.000Z", end: "2026-12-02T21:00:00.000Z", done: false } }), NOW);
+  assert.equal(g.verdict, "DRAINING");
+  assert.equal(g.metrics.backfill_lag_hours, Math.round(((Date.parse("2026-12-02T21:00:00.000Z") - Date.parse("2026-11-20T00:00:00.000Z")) / 3600000) * 10) / 10);
+  assert.equal(gradeSync(ledger({ backfill: { skipped: "backfill_done" } }), NOW).metrics.backfill_lag_hours, 0);
+});
