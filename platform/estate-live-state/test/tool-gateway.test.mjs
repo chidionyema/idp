@@ -1,0 +1,286 @@
+// BDD acceptance for the fleet tool gateway (src/tool-gateway.mjs), driven through the worker.
+//
+// AC-G1 No signature, no call: an unsigned or forged caller gets 401 before any tool runs.
+// AC-G2 An MCP client can initialize and list tools; a grant sees only its own tools and tier.
+// AC-G3 A mutation is executed once, read back independently and sealed VERIFIED; the same key
+//       replays the receipt without a second effect; the same key with other arguments is refused.
+// AC-G4 Receipts form one hash chain: each prev_receipt_hash is the previous receipt_hash, and
+//       every receipt_hash recomputes from the receipt's own canonical JSON.
+// AC-G5 HTTP 200 is not proof: a readback that disagrees is RECONCILE_REQUIRED, isError true.
+// AC-G6 A file read is verified by recomputing its git blob hash from the bytes.
+// AC-G7 An unknown tool becomes one deduplicated capability gap, counted per asker.
+// AC-G8 Grants: only the founder session or the ingest credential mint; tier 2 is never mintable;
+//       a grant cannot reach outside its prefix or its tool list; an expired or forged one fails.
+// AC-G9 Health is public, names the tools and the journal head; wrangler binds TOOL_GATEWAY (v5).
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import worker from "../src/index.mjs";
+import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant } from "../src/tool-gateway.mjs";
+import { canonicalJson, sha256Hex } from "../src/instruction-custody.mjs";
+import { GITHUB_OIDC_ISSUER, OIDC_AUDIENCE } from "../src/oidc.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO = "chidionyema/idp";
+const READ = "r-secret";
+const INGEST = "i-secret";
+const b64u = (bytes) => Buffer.from(bytes).toString("base64url");
+const b64uJson = (o) => b64u(Buffer.from(JSON.stringify(o)));
+
+function makeStorage() {
+  const m = new Map();
+  return {
+    async get(k) { return structuredClone(m.get(k)); },
+    async put(k, v) { m.set(k, structuredClone(v)); },
+    async delete(k) { return m.delete(k); },
+    async list({ prefix }) { return new Map([...m].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)])); },
+  };
+}
+
+async function oidcKit() {
+  const pair = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const jwks = { async key(k) { if (k !== "k1") throw new Error("unknown kid"); return { ...jwk, kid: "k1" }; } };
+  async function token(claims = {}) {
+    const now = Math.floor(Date.now() / 1000);
+    const body = { iss: GITHUB_OIDC_ISSUER, aud: OIDC_AUDIENCE, exp: now + 300, nbf: now - 5, repository: REPO, run_id: "9", sha: "a".repeat(40), job_workflow_ref: `${REPO}/.github/workflows/fleet-agent.yml@refs/heads/main`, ...claims };
+    const input = `${b64uJson({ alg: "RS256", kid: "k1" })}.${b64uJson(body)}`;
+    const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(input));
+    return `${input}.${b64u(new Uint8Array(sig))}`;
+  }
+  return { jwks, token };
+}
+
+async function founderCookie() {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(READ), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode("estate-live-state:aei-session:v1"));
+  return `aei_session=${Buffer.from(sig).toString("hex")}`;
+}
+
+/** A fake GitHub: issues and comments live in maps; `tamper` makes readback see something else. */
+function fakeGithub() {
+  const comments = new Map();
+  const issues = new Map();
+  const calls = [];
+  let nextId = 1000;
+  const files = { "README.md": Buffer.from("hello estate\n") };
+  const state = { tamper: false, failPost: false };
+  const res = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  async function fetchImpl(url, init = {}) {
+    const u = new URL(url);
+    const method = init.method ?? "GET";
+    calls.push(`${method} ${u.pathname}`);
+    const body = init.body ? JSON.parse(init.body) : null;
+    let m;
+    if ((m = u.pathname.match(/^\/repos\/([^/]+\/[^/]+)$/)) && method === "GET") {
+      return res(200, { id: 42, full_name: m[1], private: false, visibility: "public", default_branch: "main", archived: false, html_url: `https://github.com/${m[1]}` });
+    }
+    if ((m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/)) && method === "POST") {
+      if (state.failPost) return res(403, { message: "Resource not accessible by integration" });
+      const id = nextId++;
+      comments.set(id, { id, body: body.body, issue_url: `https://api.github.com/repos/${REPO}/issues/${m[1]}` });
+      return res(201, { ...comments.get(id), html_url: `https://github.com/${REPO}/issues/${m[1]}#issuecomment-${id}` });
+    }
+    if ((m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/)) && method === "GET") {
+      const c = comments.get(Number(m[1]));
+      return c ? res(200, state.tamper ? { ...c, body: c.body + " (edited)" } : c) : res(404, { message: "Not Found" });
+    }
+    if (u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues$/) && method === "POST") {
+      const number = nextId++;
+      issues.set(number, { number, title: body.title, body: body.body });
+      return res(201, { ...issues.get(number), html_url: `https://github.com/${REPO}/issues/${number}` });
+    }
+    if ((m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/)) && method === "GET") {
+      const i = issues.get(Number(m[1]));
+      return i ? res(200, i) : res(404, { message: "Not Found" });
+    }
+    if ((m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/contents\/(.+)$/)) && method === "GET") {
+      const name = decodeURIComponent(m[1]);
+      const bytes = files[name];
+      if (!bytes) return res(404, { message: "Not Found" });
+      const head = Buffer.from(`blob ${bytes.length}\0`);
+      const sha = (await import("node:crypto")).createHash("sha1").update(Buffer.concat([head, bytes])).digest("hex");
+      return res(200, { type: "file", path: name, size: bytes.length, encoding: "base64", content: bytes.toString("base64").replace(/(.{60})/g, "$1\n"), sha: state.tamper ? "f".repeat(40) : sha, html_url: `https://github.com/${REPO}/blob/main/${name}` });
+    }
+    return res(404, { message: `unrouted ${method} ${u.pathname}` });
+  }
+  return { fetchImpl, comments, issues, calls, state };
+}
+
+async function makeRig() {
+  const k = await oidcKit();
+  const gh = fakeGithub();
+  const gw = new ToolGatewayDO({ storage: makeStorage() }, {});
+  const env = {
+    TOOL_GATEWAY: { idFromName: (n) => n, get: () => ({ fetch: (req) => gw.fetch(req) }) },
+    LIVE_STATE_READ_TOKEN: READ,
+    LIVE_STATE_INGEST_TOKEN: INGEST,
+    COMMIT_SHA: "c".repeat(40),
+    __jwks: k.jwks,
+    __fetch: gh.fetchImpl,
+    __githubToken: "ghs_fake",
+  };
+  const http = (p, { method = "POST", body, bearer, cookie, headers = {} } = {}) => {
+    const h = { "content-type": "application/json", ...headers };
+    if (bearer) h.authorization = `Bearer ${bearer}`;
+    if (cookie) h.cookie = cookie;
+    return worker.fetch(new Request(`https://live.meridianlabs.cloud${p}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+  };
+  let n = 0;
+  const rpc = async (method, params, auth) => {
+    const r = await http("/v1/mcp", { body: { jsonrpc: "2.0", id: ++n, method, params }, ...auth });
+    return { status: r.status, body: r.status === 202 ? null : await r.json() };
+  };
+  return { http, rpc, gh, env, oidc: await k.token() , kit: k };
+}
+
+test("AC-G1 an unsigned or forged caller is refused before any tool runs", async () => {
+  const rig = await makeRig();
+  assert.equal((await rig.rpc("tools/list", {}, {})).status, 401);
+  assert.equal((await rig.rpc("tools/list", {}, { bearer: INGEST })).status, 401, "the shared ingest token is not an identity");
+  assert.equal((await rig.rpc("tools/list", {}, { bearer: `${GRANT_PREFIX}e30.AAAA` })).status, 401, "a forged grant fails its HMAC");
+  const branchCopy = await rig.kit.token({ job_workflow_ref: `${REPO}/.github/workflows/fleet-agent.yml@refs/heads/feature` });
+  assert.equal((await rig.rpc("tools/list", {}, { bearer: branchCopy })).status, 401, "a branch copy of a workflow is not a fleet identity");
+  assert.deepEqual(rig.gh.calls, []);
+});
+
+test("AC-G2 an MCP client initializes and lists tools; a grant sees only its own", async () => {
+  const rig = await makeRig();
+  const init = await rig.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }, { bearer: rig.oidc });
+  assert.equal(init.status, 200);
+  assert.equal(init.body.result.serverInfo.name, "estate-tool-gateway");
+  assert.ok(init.body.result.capabilities.tools);
+  const note = await rig.http("/v1/mcp", { body: { jsonrpc: "2.0", method: "notifications/initialized" }, bearer: rig.oidc });
+  assert.equal(note.status, 202);
+  const all = (await rig.rpc("tools/list", {}, { bearer: rig.oidc })).body.result.tools.map((t) => t.name);
+  assert.ok(all.includes("github.issue.comment") && all.includes("github.repo.read"));
+  const g = await mintGrant(rig.env, { sub: "kimi-agent", tools: ["github.repo.read", "github.issue.comment"], tier: 0 });
+  const seen = (await rig.rpc("tools/list", {}, { bearer: g.grant })).body.result.tools.map((t) => t.name);
+  assert.deepEqual(seen, ["github.repo.read"], "a tier-0 grant does not see a tier-1 tool even when named");
+});
+
+test("AC-G3 a mutation runs once, is read back and sealed; the key replays; other arguments are refused", async () => {
+  const rig = await makeRig();
+  const args = { repo: REPO, issue: 9300, body: "status: green", idempotency_key: "run-9-comment" };
+  const first = await rig.rpc("tools/call", { name: "github.issue.comment", arguments: args }, { bearer: rig.oidc });
+  const r1 = first.body.result;
+  assert.equal(r1.isError, false);
+  assert.equal(r1.structuredContent.receipt.status, "VERIFIED");
+  assert.equal(r1.structuredContent.receipt.principal, `gha:${REPO}/.github/workflows/fleet-agent.yml`);
+  assert.equal(rig.gh.comments.size, 1);
+  assert.match([...rig.gh.comments.values()][0].body, /estate-tool-gateway principal=gha:/);
+  const again = (await rig.rpc("tools/call", { name: "github.issue.comment", arguments: args }, { bearer: rig.oidc })).body.result;
+  assert.equal(again.structuredContent.replayed, true);
+  assert.equal(again.structuredContent.receipt.receipt_hash, r1.structuredContent.receipt.receipt_hash);
+  assert.equal(rig.gh.comments.size, 1, "a replay never makes a second effect");
+  const clash = await rig.rpc("tools/call", { name: "github.issue.comment", arguments: { ...args, body: "something else" } }, { bearer: rig.oidc });
+  assert.match(clash.body.error.message, /IDEMPOTENCY_CONFLICT/);
+  const noKey = await rig.rpc("tools/call", { name: "github.issue.comment", arguments: { repo: REPO, issue: 1, body: "x" } }, { bearer: rig.oidc });
+  assert.equal(noKey.body.error.code, -32602);
+  assert.equal(rig.gh.comments.size, 1);
+});
+
+test("AC-G4 receipts form one hash chain that recomputes from canonical JSON", async () => {
+  const rig = await makeRig();
+  const ids = [];
+  for (let i = 0; i < 3; i++) {
+    const r = await rig.rpc("tools/call", { name: "github.issue.create", arguments: { repo: REPO, title: `t${i}`, body: `b${i}`, idempotency_key: `k${i}` } }, { bearer: rig.oidc });
+    ids.push(r.body.result.structuredContent.receipt.receipt_id);
+  }
+  let prev = GENESIS_HASH;
+  for (const [i, id] of ids.entries()) {
+    const rec = (await rig.rpc("receipts/get", { receipt_id: id }, { bearer: rig.oidc })).body.result.receipt;
+    assert.equal(rec.seq, i + 1);
+    assert.equal(rec.prev_receipt_hash, prev);
+    const { receipt_hash, output, ...rest } = rec;
+    assert.equal(await sha256Hex(canonicalJson(rest)), receipt_hash, "the hash covers every sealed field");
+    prev = receipt_hash;
+  }
+  const health = await (await rig.http("/v1/mcp/health", { method: "GET" })).json();
+  assert.equal(health.journal.head_hash, prev);
+  assert.equal(health.journal.verified, 3);
+});
+
+test("AC-G5 a readback that disagrees is RECONCILE_REQUIRED, never verified", async () => {
+  const rig = await makeRig();
+  rig.gh.state.tamper = true;
+  const r = (await rig.rpc("tools/call", { name: "github.issue.comment", arguments: { repo: REPO, issue: 5, body: "x", idempotency_key: "t1" } }, { bearer: rig.oidc })).body.result;
+  assert.equal(r.isError, true);
+  assert.equal(r.structuredContent.receipt.status, "RECONCILE_REQUIRED");
+  rig.gh.state.tamper = false;
+  rig.gh.state.failPost = true;
+  const refused = await rig.rpc("tools/call", { name: "github.issue.comment", arguments: { repo: REPO, issue: 5, body: "y", idempotency_key: "t2" } }, { bearer: rig.oidc });
+  assert.equal(refused.body.error.code, -32010);
+  assert.match(refused.body.error.message, /HTTP 403/);
+  const health = await (await rig.http("/v1/mcp/health", { method: "GET" })).json();
+  assert.equal(health.journal.reconcile_required, 1);
+  assert.equal(health.journal.aborted, 1);
+});
+
+test("AC-G6 a file read is verified by recomputing its git blob hash", async () => {
+  const rig = await makeRig();
+  const ok = (await rig.rpc("tools/call", { name: "github.file.read", arguments: { repo: REPO, path: "README.md" } }, { bearer: rig.oidc })).body.result;
+  assert.equal(ok.structuredContent.receipt.status, "VERIFIED");
+  assert.equal(JSON.parse(ok.content[1].text).text, "hello estate\n");
+  rig.gh.state.tamper = true;
+  const bad = (await rig.rpc("tools/call", { name: "github.file.read", arguments: { repo: REPO, path: "README.md" } }, { bearer: rig.oidc })).body.result;
+  assert.equal(bad.structuredContent.receipt.status, "RECONCILE_REQUIRED");
+  const esc = await rig.rpc("tools/call", { name: "github.file.read", arguments: { repo: REPO, path: "../etc/passwd" } }, { bearer: rig.oidc });
+  assert.equal(esc.body.error.code, -32602);
+});
+
+test("AC-G7 an unknown tool is one capability gap, counted per asker", async () => {
+  const rig = await makeRig();
+  const a = await rig.rpc("tools/call", { name: "finance.stripe.reconcile", arguments: { window_days: 7 } }, { bearer: rig.oidc });
+  assert.equal(a.body.error.code, -32044);
+  const gid = a.body.error.data.capability_gap.gap_id;
+  const g = await mintGrant(rig.env, { sub: "concierge", tools: ["*"], tier: 0 });
+  const b = await rig.rpc("capabilities/request_missing", { capability: "finance.stripe.reconcile", rationale: "weekly payouts" }, { bearer: g.grant });
+  assert.equal(b.body.result.capability_gap.gap_id, gid);
+  assert.equal(b.body.result.capability_gap.requests, 2);
+  assert.deepEqual(b.body.result.capability_gap.requested_by, [`gha:${REPO}/.github/workflows/fleet-agent.yml`, "grant:concierge"]);
+  const gaps = await (await rig.http("/v1/mcp/gaps", { method: "GET", bearer: g.grant })).json();
+  assert.equal(gaps.gaps.length, 1);
+});
+
+test("AC-G8 grants: who may mint, tier 2 never, prefix and tool list hold, expiry and forgery fail", async () => {
+  const rig = await makeRig();
+  const body = { principal: "otto", tools: ["github.issue.comment"], tier: 1, prefix: "chidionyema/mums-concierge" };
+  assert.equal((await rig.http("/v1/mcp/grants", { body, bearer: rig.oidc })).status, 401, "a workflow cannot mint for others");
+  assert.equal((await rig.http("/v1/mcp/grants", { body: { ...body, tier: 2 }, bearer: INGEST })).status, 422);
+  const minted = await rig.http("/v1/mcp/grants", { body, cookie: await founderCookie() });
+  assert.equal(minted.status, 201);
+  const { grant } = await minted.json();
+  const outside = await rig.rpc("tools/call", { name: "github.issue.comment", arguments: { repo: REPO, issue: 1, body: "x", idempotency_key: "o1" } }, { bearer: grant });
+  assert.match(outside.body.error.message, /outside the grant's prefix/);
+  const notGranted = await rig.rpc("tools/call", { name: "github.issue.create", arguments: { repo: "chidionyema/mums-concierge", title: "t", body: "b", idempotency_key: "o2" } }, { bearer: grant });
+  assert.match(notGranted.body.error.message, /outside this caller's grant/);
+  const inside = await rig.rpc("tools/call", { name: "github.issue.comment", arguments: { repo: "chidionyema/mums-concierge", issue: 3, body: "hi", idempotency_key: "o3" } }, { bearer: grant });
+  assert.equal(inside.body.result.structuredContent.receipt.principal, "grant:otto");
+  const expired = await mintGrant(rig.env, { sub: "old", tools: ["*"], tier: 0, ttlDays: 1 }, Date.now() - 3 * 86400 * 1000);
+  assert.equal((await rig.rpc("tools/list", {}, { bearer: expired.grant })).status, 401);
+  const [, sig] = grant.slice(GRANT_PREFIX.length).split(".");
+  const widened = `${GRANT_PREFIX}${b64uJson({ ...JSON.parse(Buffer.from(grant.slice(GRANT_PREFIX.length).split(".")[0], "base64url")), tier: 1, tools: ["*"], prefix: "" })}.${sig}`;
+  assert.equal((await rig.rpc("tools/list", {}, { bearer: widened })).status, 401, "widening the claims breaks the signature");
+  const other = await mintGrant({ LIVE_STATE_INGEST_TOKEN: "another-root" }, { sub: "x", tools: ["*"], tier: 0 });
+  assert.equal((await rig.rpc("tools/list", {}, { bearer: other.grant })).status, 401, "a grant from another key is not ours");
+});
+
+test("AC-G9 health is public and honest; wrangler binds TOOL_GATEWAY with a v5 migration", async () => {
+  const rig = await makeRig();
+  const h = await (await rig.http("/v1/mcp/health", { method: "GET" })).json();
+  assert.equal(h.ok, true);
+  assert.equal(h.commit_sha, "c".repeat(40));
+  assert.equal(h.grant_key, "provisioned");
+  assert.equal(h.github_app, "BLIND", "no App credentials in this rig: health says BLIND, never provisioned");
+  assert.ok(h.tools.every((t) => t.tier <= 1), "no tier-2 tool is registered");
+  const unbound = await worker.fetch(new Request("https://live.meridianlabs.cloud/v1/mcp/health"), {});
+  assert.equal(unbound.status, 503);
+  const toml = fs.readFileSync(path.join(__dirname, "..", "wrangler.toml"), "utf8");
+  assert.match(toml, /name = "TOOL_GATEWAY"\s*\nclass_name = "ToolGatewayDO"/);
+  assert.match(toml, /tag = "v5"\s*\nnew_sqlite_classes = \["ToolGatewayDO"\]/);
+});

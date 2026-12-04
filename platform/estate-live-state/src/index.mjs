@@ -19,6 +19,7 @@ import {
   verifyPasskeyAssertion,
 } from "./passkey-auth.mjs";
 import { FleetExchangeDO } from "./fleet-exchange-do.mjs";
+import { ToolGatewayDO, handleToolGateway } from "./tool-gateway.mjs";
 import { jwksCache, verifyGithubOidc } from "./oidc.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
@@ -31,7 +32,7 @@ import {
   superviseEstate,
 } from "./control-theory.mjs";
 
-export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO };
+export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO, ToolGatewayDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
@@ -187,6 +188,14 @@ export default {
         schema: SCHEMA,
         zone: env.DEPLOYMENT_ZONE ?? null,
         commit_sha: env.COMMIT_SHA ?? null,
+      });
+    }
+
+    // The fleet tool gateway (src/tool-gateway.mjs): one MCP endpoint for every agent.
+    if (pathname === "/v1/mcp" || pathname.startsWith("/v1/mcp/")) {
+      return handleToolGateway(request, env, {
+        identify: fleetIdentity,
+        authorizeIngest: (req) => authorize(req, env.LIVE_STATE_INGEST_TOKEN),
       });
     }
 
