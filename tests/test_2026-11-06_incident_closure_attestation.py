@@ -21,6 +21,11 @@ def incident(tmp_path, monkeypatch):
     import json
 
     monkeypatch.setattr(loop, "now_iso", lambda: "2026-11-06T18:00:00Z")
+    # The class below names this very file as its falsifier. Settlement executes falsifiers
+    # (idp#7771), so the run is stubbed to its recorded outcome instead of recursing into itself.
+    monkeypatch.setattr(
+        loop, "prove_falsifier", lambda settlement, repo, path: (True, "e" * 64, "ok")
+    )
     conn = loop.open_ledger(tmp_path / "incident.db")
     policy = loop.load_policy(ROOT / "catalog/incident-policy.json")
     ledger_path = tmp_path / "issue-classes.json"
