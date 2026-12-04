@@ -88,3 +88,66 @@ def test_every_decision_carries_its_reason():
     ]
     [(_, reason)] = reaper.decide(runs, NOW)
     assert reason == "superseded by run 2"
+
+
+# Optimus measure (catalog/optimus-metrics.json: delivery.queue_reaper_wrong_verdicts). Each
+# scenario is one run the reaper must cancel or keep; the measure prints how many it gets wrong.
+# 0 is the target; cancelling a main gate, a branch's newest run or a started run counts as wrong.
+SCENARIOS = (
+    (
+        "older lane duplicate",
+        [
+            run(1, 10, "lane/a", "2026-12-04T06:00:00Z"),
+            run(2, 10, "lane/a", "2026-12-04T07:00:00Z"),
+        ],
+        {1},
+    ),
+    (
+        "main gate superseded",
+        [
+            run(1, 10, "main", "2026-12-04T06:00:00Z"),
+            run(2, 10, "main", "2026-12-04T07:00:00Z"),
+        ],
+        set(),
+    ),
+    (
+        "main reactor superseded",
+        [
+            run(1, 20, "main", "2026-12-04T06:00:00Z", name="deploy-when-green"),
+            run(2, 20, "main", "2026-12-04T07:00:00Z", name="deploy-when-green"),
+        ],
+        {1},
+    ),
+    (
+        "started run",
+        [
+            run(3, 10, "lane/a", "2026-12-04T06:00:00Z", status="in_progress"),
+            run(4, 10, "lane/a", "2026-12-04T07:00:00Z"),
+        ],
+        set(),
+    ),
+    ("queued over a day", [run(1, 10, "lane/x", "2026-09-13T08:43:23Z")], {1}),
+    (
+        "retired workflow",
+        [run(2, 12, "lane/b", "2026-12-04T07:00:00Z", name="greenlane")],
+        {2},
+    ),
+)
+
+
+def test_optimus_scenarios_are_all_right():
+    assert _wrong() == 0
+
+
+def _wrong() -> int:
+    return sum(
+        {r["id"] for r, _ in reaper.decide(runs, NOW)} != want
+        for _, runs, want in SCENARIOS
+    )
+
+
+if __name__ == "__main__":
+    import sys
+
+    if "--optimus" in sys.argv:
+        print(f"optimus.delivery.queue_reaper_wrong_verdicts={_wrong()}")
