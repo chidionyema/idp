@@ -20,6 +20,8 @@ def bucket_block():
 
 
 HARNESS = r"""set -euo pipefail
+R2_SCOPE_FAILED=""
+say() { echo "$*"; }
 R2_VAL=R2_NARROW_TOKEN; ROOT=ROOT_TOKEN; ACCOUNT_ID=ACC; BUCKET=prospector-meridianlabs
 fail() { echo "FAIL $1 $2"; exit 1; }
 cf() {
@@ -49,12 +51,32 @@ cf() {
 
 class R2BootstrapTests(unittest.TestCase):
     def test_r2_principal_and_decision_table(self):
+        # I-8455 Stage 1 (#8508): an R2 failure is SCOPED -- it is reported as a WARN naming the
+        # Cloudflare code and the bootstrap carries on, because R2 gates only R2 and DNS/Workers
+        # vault anyway. This table predated that decision (it expected exit 1) and the harness
+        # lacked the R2_SCOPE_FAILED / say the block now uses, so 5 cases were red on main and no
+        # CI job ran this file (idp#9137).
         scenarios = [
             ("exists", 0, 1, "PASS"),
             ("missing", 0, 2, "PASS"),
-            ("forbidden", 1, 1, "code 10000"),
-            ("entitlement", 1, 1, "code 10042"),
-            ("create-denied", 1, 2, "code 10042"),
+            (
+                "forbidden",
+                0,
+                1,
+                "WARN r2 bucket GET refused by Cloudflare (code 10000)",
+            ),
+            (
+                "entitlement",
+                0,
+                1,
+                "WARN r2 bucket GET refused by Cloudflare (code 10042)",
+            ),
+            (
+                "create-denied",
+                0,
+                2,
+                "WARN r2 bucket prospector-meridianlabs neither exists",
+            ),
         ]
         with tempfile.TemporaryDirectory() as directory:
             for scenario, rc, count, marker in scenarios:

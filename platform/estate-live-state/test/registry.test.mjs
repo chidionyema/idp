@@ -188,3 +188,10 @@ test("projectSpecialistSurfaces: Concierge purchases_enabled=false guard, Optimu
     assert.equal(s.status, "BLIND", `${blindId} must stay BLIND when no DO subject exists`);
   }
 });
+
+test("registryEvents: a witness without a counts header still summarises its kinds (idp#9164)", () => {
+  const bytes = Buffer.from(JSON.stringify({ generator: "g", records: [rec("cap:a"), rec("cap:b", { kind: "layer" }), rec("cap:c")] }));
+  const summary = registryEvents(bytes, { now: 1000 }).at(-1);
+  assert.deepEqual(summary.value.counts, { layer: 1, tool: 2 });
+  assert.equal(summary.value.records, 3);
+});

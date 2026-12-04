@@ -1,5 +1,5 @@
 # button: Watch, alert & self-heal Meridian + Mumchimp public websites
-# founder: Every 5 minutes (and on push to main), verifies Meridian and Mumchimp public websites return HTTP 200 with real content (refusing 525/530/offline holding pages), auto-heals Cloudflare Edge Worker + DNS routes on any failure, publishes site health to live state, and alerts Telegram immediately on outage or heal.
+# founder: On push to main, every 10-minute guardian/canary tick, and manual dispatch, verifies Meridian and Mumchimp public websites return HTTP 200 with real content (refusing 525/530/offline holding pages), auto-heals Cloudflare Edge Worker + DNS routes on any failure, publishes site health to live state, and alerts Telegram immediately on outage or heal.
 name: public-sites-edge
 on:
   push:
@@ -7,8 +7,9 @@ on:
     paths:
       - "platform/public-sites-edge/**"
       - ".github/workflows/public-sites-edge.yml"
-  schedule:
-    - cron: "*/5 * * * *"
+  workflow_run:
+    workflows: [argon-guardian-relay, Merdian public release assurance]
+    types: [completed]
   workflow_dispatch:
     inputs:
       force_reconcile:
@@ -31,6 +32,8 @@ jobs:
     timeout-minutes: 15
     env:
       BRAND_ZONE: mumchimp.com
+      MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
+      MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,7 +73,7 @@ jobs:
           node platform/public-sites-edge/scripts/watch-and-heal.mjs --check --json-out /tmp/probe1.json
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          if [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_run" ]; then
             echo "need_heal=no" >> "$GITHUB_OUTPUT"
           elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_reconcile }}" != "true" ]; then
             echo "need_heal=no" >> "$GITHUB_OUTPUT"
@@ -216,7 +219,7 @@ jobs:
           EXISTING=$(gh issue list -R "${{ github.repository }}" --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ "${{ steps.verify.outputs.rc }}" != "0" ]; then
-            BODY="Automated 5-minute public website watch failed even after Cloudflare Edge self-heal attempt.\n\nRun: ${RUN_URL}"
+            BODY="Automated public website watch failed even after Cloudflare Edge self-heal attempt.\n\nRun: ${RUN_URL}"
             if [ -n "$EXISTING" ]; then
               gh issue comment "$EXISTING" -R "${{ github.repository }}" --body "$BODY"
             else
