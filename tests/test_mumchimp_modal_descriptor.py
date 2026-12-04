@@ -65,6 +65,12 @@ class FakeImage:
     def add_local_file(self, local, remote):
         return self._rec("add_local_file", local, remote)
 
+    def pip_install(self, *pkgs):
+        return self._rec("pip_install", *pkgs)
+
+    def env(self, values):
+        return self._rec("env", values)
+
 
 def fake_modal(calls: list, local: bool = True):
     m = types.ModuleType("modal")
@@ -80,12 +86,19 @@ def fake_modal(calls: list, local: bool = True):
             kind = "api" if "Store.Api" in str(path) else "web"
             return FakeImage(calls, kind, path=str(path), **kw)
 
+        @staticmethod
+        def debian_slim(**kw):
+            return FakeImage(calls, "identity", **kw)
+
     m.Image = Image
     m.Volume = types.SimpleNamespace(from_name=lambda n, **kw: ("volume", n))
     m.Secret = types.SimpleNamespace(from_name=lambda n: ("secret", n))
     m.concurrent = lambda **kw: lambda f: f
     m.web_server = lambda **kw: (
         lambda f: (calls.append(("web_server", f.__name__, kw)), f)[1]
+    )
+    m.fastapi_endpoint = lambda **kw: (
+        lambda f: (calls.append(("fastapi_endpoint", f.__name__, kw)), f)[1]
     )
     return m
 
@@ -198,3 +211,22 @@ def test_deploy_verify_probes_a_route_store_api_serves_and_waits_for_cold_start(
         text = wf.read_text(encoding="utf-8")
         assert '/catalog")' in text and '/health")' not in text, wf
         assert "time.monotonic() + 300" in text, wf
+
+
+def test_the_deploy_carries_its_commit_identity(loaded, monkeypatch):
+    # #9284: production-proof reads the commit this deploy shipped from the identity endpoint.
+    mod, calls, _ = loaded
+    eps = [
+        kw
+        for k, name, kw in calls
+        if k == "fastapi_endpoint" and name == "store_identity"
+    ]
+    assert (
+        eps
+        and eps[0]["label"] == "mumchimp-store-identity"
+        and eps[0]["method"] == "GET"
+    )
+    monkeypatch.setenv("COMMIT_SHA", "a" * 40)
+    assert mod.store_identity() == {"app": "mumchimp-store", "commit_sha": "a" * 40}
+    monkeypatch.delenv("COMMIT_SHA")
+    assert mod.store_identity()["commit_sha"] is None

@@ -281,6 +281,12 @@ _ALL_MARKERS = " ".join(
     for p in s.get("production", {}).get("probes", [])
 )
 DR.fetch_text = lambda url, timeout=20: (200, _ALL_MARKERS)
+# A surface that answers but cannot say what it runs (identity removed): never ok.
+import copy as _copy
+
+CAT_NOID = _copy.deepcopy(CAT)
+for _s in CAT_NOID["surfaces"]:
+    _s["production"].pop("identity", None)
 
 
 def ok_probe(url, deadline):
@@ -339,7 +345,9 @@ def test_an_unset_zone_is_blind_never_an_empty_host():
 
 
 def test_a_surface_that_cannot_say_what_it_runs_is_blind_not_ok():
-    assert DR.prove(CAT, "mumchimp-store", SHA, None, ENV, ok_probe, ident(SHA)) == 2
+    assert (
+        DR.prove(CAT_NOID, "mumchimp-store", SHA, None, ENV, ok_probe, ident(SHA)) == 2
+    )
 
 
 def test_a_malformed_sha_is_blind():
@@ -441,6 +449,11 @@ def test_proof_events_carry_the_verdict(tmp_path):
     )
 
 
+def test_every_production_surface_says_what_it_runs():
+    for s in CAT["surfaces"]:
+        assert s["production"].get("identity"), s["name"]
+
+
 def test_optimus_production_proof_scenarios():
     assert _wrong() == 0
 
@@ -475,7 +488,7 @@ def _wrong() -> int:
             1,
         ),
         (("estate-live-state", SHA, {}, ok_probe, ident(SHA), False, None), 2),
-        (("mumchimp-store", SHA, ENV, ok_probe, ident(SHA), False, None), 2),
+        (("mumchimp-store", SHA, ENV, ok_probe, ident(SHA), False, None), 0),
         (
             (
                 "lightspeed-promoter",
