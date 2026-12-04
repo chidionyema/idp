@@ -10,19 +10,30 @@ import vm from "node:vm";
 
 const code = fs.readFileSync(new URL("../apps-script/drive-custody-sync.gs", import.meta.url), "utf8");
 
-function run({ files, startCursor = '2026-11-19T00:00:00.000Z', nowMs, maxRuns = 200, scanCost = 0, perItemMs = 0, initProps = null }) {
+function run({ breakList = false, files, startCursor = '2026-11-19T00:00:00.000Z', nowMs, maxRuns = 200, scanCost = 0, perItemMs = 0, initProps = null }) {
   const props = initProps || { GITHUB_TOKEN: 't', SCHEMA: 'v2', LAST_SYNC_ISO: startCursor };
   const committed = {}; const commits = []; let clock = nowMs; const states = [];
-  const folders = { root: { id: 'root', name: 'My Drive', parents: [] } };
+  const folders = {};
   const mkFolder = (id, name, parent) => (folders[id] = { id, name, parents: parent ? [parent] : ['root'] });
   mkFolder('f1', 'agy-20261130'); mkFolder('f2', 'quarantine'); mkFolder('f3', 'node_modules');
-  const folderObj = (f) => ({ getId: () => f.id, getName: () => f.name, getParents: () => iter(f.parents.map((p) => folderObj(folders[p]))) });
-  const iter = (arr) => { let i = 0; return { hasNext: () => i < arr.length, next: () => arr[i++] }; };
-  const fileObj = (f) => ({
-    getId: () => f.id, getName: () => f.name, getMimeType: () => f.mime || 'text/markdown', getSize: () => f.size || 10,
-    getLastUpdated: () => new Date(f.ms), getParents: () => iter(f.parent ? [folderObj(folders[f.parent])] : []),
-    getBlob: () => ({ getBytes: () => Buffer.from('x' + f.id) }),
-  });
+  const resp = (code, body) => ({ getResponseCode: () => code, getContentText: () => (typeof body === 'string' ? body : JSON.stringify(body)), getContent: () => Buffer.from(typeof body === 'string' ? body : 'c') });
+  const byId = Object.fromEntries(files.map((f) => [f.id, f]));
+  const fetches = [];
+  const fetchMock = (url) => {
+    fetches.push(url);
+    const u = new URL(url);
+    const m = /\/files\/([^/?]+)(\/export)?$/.exec(u.pathname);
+    if (m) return m[2] ? resp(200, '# doc ' + m[1]) : resp(200, 'x' + m[1]);
+    const q = u.searchParams.get('q') || '';
+    if (breakList) return resp(403, 'rateLimitExceeded');
+    if (q.includes("mimeType = 'application/vnd.google-apps.folder'")) return resp(200, { files: Object.values(folders).map((f) => ({ id: f.id, name: f.name, parents: f.parents })) });
+    const ge = /modifiedTime >= '([^']+)'/.exec(q)[1], lt = /modifiedTime < '([^']+)'/.exec(q)[1];
+    const hit = files.filter((f) => f.ms >= Date.parse(ge) && f.ms < Date.parse(lt)).sort((a, b) => a.ms - b.ms);
+    clock += scanCost + perItemMs * hit.length;
+    const start = Number(u.searchParams.get('pageToken') || 0), page = 300;
+    const rows = hit.slice(start, start + page).map((f) => ({ id: f.id, name: f.name, mimeType: f.mime || 'text/markdown', size: String(f.size || 10), modifiedTime: new Date(f.ms).toISOString(), parents: f.parent ? [f.parent] : ['root'] }));
+    return resp(200, start + page < hit.length ? { files: rows, nextPageToken: String(start + page) } : { files: rows });
+  };
   const sandbox = {
     console, Date: class extends Date { constructor(...a) { a.length ? super(...a) : super(clock); } static now() { return clock; } },
     Logger: { log: () => {} },
@@ -32,13 +43,7 @@ function run({ files, startCursor = '2026-11-19T00:00:00.000Z', nowMs, maxRuns =
       deleteProperty: (k) => { delete props[k]; }, getKeys: () => Object.keys(props) }) },
     ScriptApp: { getOAuthToken: () => 'o' },
     Utilities: { base64Encode: (x) => Buffer.from(x).toString('base64'), Charset: { UTF_8: 'utf8' } },
-    DriveApp: { searchFiles: (q) => {
-      const ge = /modifiedDate >= '([^']+)'/.exec(q)[1], lt = /modifiedDate < '([^']+)'/.exec(q)[1];
-      clock += scanCost;
-      const hit = files.filter((f) => f.ms >= Date.parse(ge) && f.ms < Date.parse(lt)); let i = 0;
-      return { hasNext: () => i < hit.length, next: () => { clock += perItemMs; return fileObj(hit[i++]); } };
-    } },
-    UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContent: () => Buffer.from('c') }) },
+    UrlFetchApp: { fetch: fetchMock },
   };
   vm.createContext(sandbox);
   vm.runInContext(code + '\nglobalThis.__sync = syncDriveToGitHub; globalThis.__commit = (f) => { commitBatchToGitHub_ = f; };', sandbox);
@@ -57,7 +62,7 @@ function run({ files, startCursor = '2026-11-19T00:00:00.000Z', nowMs, maxRuns =
     cursors.push(props.LAST_SYNC_ISO);
     if (states.length && states[states.length - 1].window_drained && states[states.length - 1].at_head && states[states.length - 1].committed === 0) break;
   }
-  return { committed, commits, states, cursors, props };
+  return { committed, commits, states, cursors, props, fetches };
 }
 
 const D = Date.parse("2026-11-19T00:00:00Z");
@@ -97,6 +102,21 @@ test("a window too big to enumerate inside the 150 s budget halves, and nothing 
   assert.ok(r.states.some((s) => s.note === "window_halved"), "the window halved at least once");
   assert.equal(Object.keys(r.committed).length, 400);
   assert.ok(Object.values(r.committed).every((n) => n === 1));
+});
+
+test("the scan uses the Drive REST API and never the DriveApp iterator that stalled the first v2 run", () => {
+  assert.ok(!/DriveApp\.(searchFiles|getFileById|getFolderById)|\.getParents\(|\.getBlob\(/.test(code), "no DriveApp iteration");
+  const files = mk(700, (i) => ({ id: "r" + i, name: "r" + i + ".md", ms: D + 3600000 + i * 1000 }));
+  const r = run({ files, nowMs: D + 2 * 86400000 });
+  assert.equal(Object.keys(r.committed).length, 700, "700 files across 3 list pages all land");
+  assert.ok(r.fetches.some((u) => u.includes("pageToken=")), "paging exercised");
+});
+
+test("a Drive REST failure is written to the state file instead of failing silently", () => {
+  const files = [{ id: "e1", name: "e.md", ms: D + 1e6 }];
+  const r = run({ files, nowMs: D + 2 * 86400000, maxRuns: 1, breakList: true });
+  assert.equal(r.states[0].note, "drive_error");
+  assert.equal(Object.keys(r.committed).length, 0);
 });
 
 test("the script reads its token from a script property and never contains one", () => {

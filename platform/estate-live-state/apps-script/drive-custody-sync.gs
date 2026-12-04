@@ -10,6 +10,9 @@
  *     (a batch is a prefix of the sorted window, so nothing is skipped);
  *   - commits drive-custody/_sync-state.json each run (cursor, window, scanned, committed, exhausted),
  *     so the drain is provable from GitHub with no access to this editor.
+ *   - scans through the Drive REST API (one list call per 1000 files plus one folder map held in
+ *     memory). The DriveApp iterator took over 150 s to return its first file on this Drive, so the
+ *     first v2 run scanned 0 files and halved its window; no window size fixes that.
  */
 const DEFAULT_GITHUB_REPO = 'chidionyema/gemini-sync';
 const DEFAULT_BRANCH = 'main';
@@ -88,24 +91,31 @@ function syncDriveToGitHub() {
     const windowEndIso = new Date(windowEndMs).toISOString();
     const atHead = windowEndMs >= nowMs;
 
-    const query = "modifiedDate >= '" + cursorIso + "' and modifiedDate < '" + windowEndIso +
-      "' and trashed = false and 'me' in owners and mimeType != 'application/vnd.google-apps.folder'";
-    const iter = DriveApp.searchFiles(query);
-    const cache = {};
+    const driveToken = ScriptApp.getOAuthToken();
     const candidates = [];
     let scanned = 0;
     let timedOut = false;
-
-    while (iter.hasNext()) {
-      if (Date.now() - startedMs > SCAN_BUDGET_MS) { timedOut = true; break; }
-      const f = iter.next();
-      scanned++;
-      const route = classifyDriveFile_(f, cache);
-      if (!route.include) continue;
-      const updatedMs = f.getLastUpdated().getTime();
-      const prevSyncedMs = Number(props.getProperty('FILE_TS_' + f.getId()) || '0');
-      if (updatedMs <= prevSyncedMs) continue;
-      candidates.push({ file: f, updatedIso: f.getLastUpdated().toISOString(), updatedMs: updatedMs, destPath: route.destPath });
+    try {
+      const folderIndex = fetchFolderIndex_(driveToken);
+      const listed = listWindowFiles_(driveToken, cursorIso, windowEndIso, startedMs);
+      scanned = listed.files.length;
+      timedOut = listed.timedOut;
+      if (!timedOut) {
+        for (let i = 0; i < listed.files.length; i++) {
+          const f = listed.files[i];
+          const route = classifyDriveFile_(f, folderIndex);
+          if (!route.include) continue;
+          const updatedMs = Date.parse(f.modifiedTime);
+          const prevSyncedMs = Number(props.getProperty('FILE_TS_' + f.id) || '0');
+          if (updatedMs <= prevSyncedMs) continue;
+          candidates.push({ file: f, updatedIso: f.modifiedTime, updatedMs: updatedMs, destPath: route.destPath });
+        }
+      }
+    } catch (e) {
+      // Visible from GitHub without opening this editor: the state file carries the failure.
+      Logger.log('Drive scan failed: ' + String(e && e.message || e).slice(0, 300));
+      writeStateOnly_(token, repo, branch, { cursor: cursorIso, window_hours: windowHours, scanned: 0, committed: 0, exhausted: false, note: 'drive_error', error: String(e && e.message || e).slice(0, 300) });
+      return;
     }
 
     if (timedOut) {
@@ -125,16 +135,16 @@ function syncDriveToGitHub() {
     for (let i = 0; i < candidates.length && taken < MAX_FILES_PER_RUN; i++) {
       if (Date.now() - startedMs > SCAN_BUDGET_MS + 60 * 1000) break;
       const item = candidates[i];
-      const payload = extractFilePayload_(item.file, item.destPath);
+      const payload = extractFilePayload_(item.file, item.destPath, driveToken);
       const size = payload ? payload.base64Content.length * 0.75 : 0;
       if (payload && prepared.length > 0 && payloadBytes + size > MAX_RUN_PAYLOAD_BYTES) break;
       taken++;
       lastTakenIso = item.updatedIso;
       if (payload) {
         payloadBytes += size;
-        prepared.push({ fileId: item.file.getId(), updatedMs: item.updatedMs, updatedIso: item.updatedIso, path: payload.finalPath, base64Content: payload.base64Content });
+        prepared.push({ fileId: item.file.id, updatedMs: item.updatedMs, updatedIso: item.updatedIso, path: payload.finalPath, base64Content: payload.base64Content });
       } else {
-        props.setProperty('FILE_TS_' + item.file.getId(), String(item.updatedMs));
+        props.setProperty('FILE_TS_' + item.file.id, String(item.updatedMs));
       }
     }
 
@@ -191,11 +201,78 @@ function migrateToV2_(props) {
 }
 
 /**
+ * Static scope anchor: keeps the Drive OAuth scope in this project's authorisation, because the
+ * token used for the REST calls below comes from ScriptApp.getOAuthToken().
+ */
+function oauthScopeAnchor_() {
+  if (false) DriveApp.getRootFolder();
+}
+
+function driveGetJson_(driveToken, url) {
+  const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + driveToken }, muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('Drive REST ' + res.getResponseCode() + ': ' + String(res.getContentText()).slice(0, 160));
+  return JSON.parse(res.getContentText());
+}
+
+/** Every folder the account owns, in one pass: id -> {name, parent}. */
+function fetchFolderIndex_(driveToken) {
+  const index = {};
+  let pageToken = '';
+  let pages = 0;
+  do {
+    const q = "mimeType = 'application/vnd.google-apps.folder' and trashed = false and 'me' in owners";
+    let url = 'https://www.googleapis.com/drive/v3/files?pageSize=1000&q=' + encodeURIComponent(q) +
+      '&fields=' + encodeURIComponent('nextPageToken,files(id,name,parents)');
+    if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
+    const res = driveGetJson_(driveToken, url);
+    const rows = res.files || [];
+    for (let i = 0; i < rows.length; i++) {
+      index[rows[i].id] = { name: rows[i].name || 'folder', parent: rows[i].parents && rows[i].parents.length ? rows[i].parents[0] : null };
+    }
+    pageToken = res.nextPageToken || '';
+    pages++;
+  } while (pageToken && pages < 50);
+  return index;
+}
+
+/** Files modified inside [fromIso, toIso), oldest first, 1000 per call; stops at the scan budget. */
+function listWindowFiles_(driveToken, fromIso, toIso, startedMs) {
+  const files = [];
+  let pageToken = '';
+  const q = "modifiedTime >= '" + fromIso + "' and modifiedTime < '" + toIso + "' and trashed = false and 'me' in owners" +
+    " and mimeType != 'application/vnd.google-apps.folder'";
+  do {
+    let url = 'https://www.googleapis.com/drive/v3/files?pageSize=1000&orderBy=' + encodeURIComponent('modifiedTime asc') +
+      '&q=' + encodeURIComponent(q) +
+      '&fields=' + encodeURIComponent('nextPageToken,files(id,name,mimeType,size,modifiedTime,parents)');
+    if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
+    const res = driveGetJson_(driveToken, url);
+    const rows = res.files || [];
+    for (let i = 0; i < rows.length; i++) files.push(rows[i]);
+    pageToken = res.nextPageToken || '';
+    if (Date.now() - startedMs > SCAN_BUDGET_MS) return { files: files, timedOut: true };
+  } while (pageToken);
+  return { files: files, timedOut: false };
+}
+
+function folderChainFromIndex_(index, parentId) {
+  const chain = [];
+  let cur = parentId;
+  let depth = 0;
+  while (cur && index[cur] && depth < 20) {
+    if (index[cur].name !== 'My Drive') chain.unshift(index[cur].name);
+    cur = index[cur].parent;
+    depth++;
+  }
+  return chain;
+}
+
+/**
  * Includes every owned file unless a parent folder is junk, the name is junk, or the type cannot
  * be exported. Path mirrors the Drive folder chain; root files go under drive-custody/_root/.
  */
-function classifyDriveFile_(file, cache) {
-  const mime = file.getMimeType();
+function classifyDriveFile_(f, folderIndex) {
+  const mime = f.mimeType || '';
   if (
     mime === 'application/vnd.google-apps.folder' ||
     mime === 'application/vnd.google-apps.shortcut' ||
@@ -204,35 +281,14 @@ function classifyDriveFile_(file, cache) {
   ) {
     return { include: false };
   }
-  if (IGNORED_NAME_PATTERN.test(file.getName())) return { include: false };
-  const chain = getFolderChain_(file, cache);
+  if (IGNORED_NAME_PATTERN.test(f.name || '')) return { include: false };
+  const chain = folderChainFromIndex_(folderIndex, f.parents && f.parents.length ? f.parents[0] : null);
   for (let i = 0; i < chain.length; i++) {
     if (IGNORED_FOLDER_NAMES.indexOf(chain[i]) !== -1) return { include: false };
   }
-  const safeName = sanitizeSegment_(file.getName());
+  const safeName = sanitizeSegment_(f.name);
   const dir = chain.length ? chain.map(sanitizeSegment_).join('/') : '_root';
   return { include: true, destPath: 'drive-custody/' + dir + '/' + safeName };
-}
-
-function folderChainOf_(folder, cache, depth) {
-  const id = folder.getId();
-  if (cache[id]) return cache[id];
-  const name = folder.getName();
-  let chain;
-  if (name === 'My Drive' || depth > 14) {
-    chain = [];
-  } else {
-    const ps = folder.getParents();
-    const up = ps.hasNext() ? folderChainOf_(ps.next(), cache, depth + 1) : [];
-    chain = up.concat([name]);
-  }
-  cache[id] = chain;
-  return chain;
-}
-
-function getFolderChain_(file, cache) {
-  const ps = file.getParents();
-  return ps.hasNext() ? folderChainOf_(ps.next(), cache || {}, 0) : [];
 }
 
 function sanitizeSegment_(name) {
@@ -243,36 +299,27 @@ function sanitizeSegment_(name) {
 }
 
 /**
- * Exports Google Docs cleanly to Markdown (.md) and binary/JSON/AI Studio prompts as raw bytes.
+ * Exports Google Docs cleanly to Markdown (.md) and binary/JSON/AI Studio prompts as raw bytes,
+ * all through the Drive REST API.
  */
-function extractFilePayload_(file, baseDestPath) {
-  const mime = file.getMimeType();
-  const oauthToken = ScriptApp.getOAuthToken();
+function extractFilePayload_(f, baseDestPath, driveToken) {
+  const mime = f.mimeType || '';
+  const auth = { headers: { Authorization: 'Bearer ' + driveToken }, muteHttpExceptions: true };
+  const id = encodeURIComponent(f.id);
 
   if (mime === 'application/vnd.google-apps.document') {
-    const mdUrl = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(file.getId()) + '/export?mimeType=text/markdown';
-    let res = UrlFetchApp.fetch(mdUrl, {
-      headers: { Authorization: 'Bearer ' + oauthToken },
-      muteHttpExceptions: true
-    });
+    let res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '/export?mimeType=text/markdown', auth);
     let ext = '.md';
     if (res.getResponseCode() !== 200) {
-      const txtUrl = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(file.getId()) + '/export?mimeType=text/plain';
-      res = UrlFetchApp.fetch(txtUrl, {
-        headers: { Authorization: 'Bearer ' + oauthToken },
-        muteHttpExceptions: true
-      });
+      res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '/export?mimeType=text/plain', auth);
       ext = '.txt';
     }
     if (res.getResponseCode() !== 200) {
-      Logger.log('Skipping unexportable Google Doc: ' + file.getName());
+      Logger.log('Skipping unexportable Google Doc: ' + f.name);
       return null;
     }
     const finalPath = baseDestPath.endsWith(ext) ? baseDestPath : baseDestPath + ext;
-    return {
-      finalPath: finalPath,
-      base64Content: Utilities.base64Encode(res.getContent())
-    };
+    return { finalPath: finalPath, base64Content: Utilities.base64Encode(res.getContent()) };
   }
 
   if (mime.indexOf('application/vnd.google-apps.') === 0) {
@@ -280,44 +327,27 @@ function extractFilePayload_(file, baseDestPath) {
     return null;
   }
 
-  if (file.getSize() > MAX_FILE_BYTES) {
+  const size = Number(f.size || '0');
+  if (size > MAX_FILE_BYTES) {
     const pointer = JSON.stringify({
       skipped_reason: 'exceeds_9mb_apps_script_limit',
-      name: file.getName(),
-      size_bytes: file.getSize(),
-      updated_at: file.getLastUpdated().toISOString()
+      name: f.name,
+      size_bytes: size,
+      updated_at: f.modifiedTime
     }, null, 2);
-    return {
-      finalPath: baseDestPath + '.large-pointer.json',
-      base64Content: Utilities.base64Encode(pointer, Utilities.Charset.UTF_8)
-    };
+    return { finalPath: baseDestPath + '.large-pointer.json', base64Content: Utilities.base64Encode(pointer, Utilities.Charset.UTF_8) };
   }
 
-  let bytes = null;
-  try {
-    bytes = file.getBlob().getBytes();
-  } catch (e) {
-    const mediaUrl = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(file.getId()) + '?alt=media';
-    const mediaRes = UrlFetchApp.fetch(mediaUrl, {
-      headers: { Authorization: 'Bearer ' + oauthToken },
-      muteHttpExceptions: true
-    });
-    if (mediaRes.getResponseCode() === 200) {
-      bytes = mediaRes.getContent();
-    }
-  }
-
+  const mediaRes = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media', auth);
+  if (mediaRes.getResponseCode() !== 200) return null;
+  const bytes = mediaRes.getContent();
   if (!bytes) return null;
 
   let finalPath = baseDestPath;
   if ((mime.indexOf('makersuite') !== -1 || mime.indexOf('aistudio') !== -1) && finalPath.indexOf('.') === -1) {
     finalPath = finalPath + '.aistudio.json';
   }
-
-  return {
-    finalPath: finalPath,
-    base64Content: Utilities.base64Encode(bytes)
-  };
+  return { finalPath: finalPath, base64Content: Utilities.base64Encode(bytes) };
 }
 
 /**
