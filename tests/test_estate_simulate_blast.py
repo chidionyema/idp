@@ -17,7 +17,7 @@ from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
     "estate_simulate",
-    Path(__file__).resolve().parents[1] / "mcp" / "plugins" / "estate_simulate.py",
+    Path(__file__).resolve().parents[1] / "mcp" / "plugins" / "estate_world_model.py",
 )
 sim = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sim)  # type: ignore[union-attr]

@@ -1013,6 +1013,24 @@ class Handler(socketserver.StreamRequestHandler):
                 "ledger_dir": ledger_dir,
                 "violation_code": "NO_INVERSE",
             }
+        world = self._grade_world(ledger_id, proposal)
+        if world is not None and world.get("verdict") != "SAFE":
+            try:
+                os.unlink(proposal_path)
+            except OSError:
+                pass
+            return {
+                "ok": False,
+                "admissible": False,
+                "per_domain": {"manifest": f"world model {world.get('verdict')}"},
+                "error": (
+                    f"the world model graded this manifest {world.get('verdict')}: a cluster "
+                    "change is admitted only when all six graders answer SAFE (MUM-288, idp#9153)"
+                ),
+                "world_model": world,
+                "ledger_dir": ledger_dir,
+                "violation_code": f"WORLD_MODEL_{world.get('verdict')}",
+            }
         ledger = Ledger(
             ledger_id=ledger_id,
             ledger_dir=Path(ledger_dir),
@@ -1021,6 +1039,8 @@ class Handler(socketserver.StreamRequestHandler):
             claim=proposal.get("claim", ""),
         )
         verdict = verify(ledger)
+        if world is not None:
+            verdict["world_model"] = world
         verdict["ledger_dir"] = ledger_dir
         verdict["ledger_destroyed"] = not os.path.exists(ledger_dir)
         # `verify()`'s own "domains" is the suffix-keyed summary `mutation_per_domain` reads
@@ -1041,6 +1061,75 @@ class Handler(socketserver.StreamRequestHandler):
             except OSError:
                 pass
         return verdict
+
+    def _grade_world(self, ledger_id: str, proposal: dict) -> dict | None:
+        """The world model's record for this ledger's manifest domain, or None without one.
+
+        idp#9153: the six-grader simulate-before-execute door (MUM-288) that #3956 deleted lives
+        here now, inside the one execute door. Every manifest-domain mutation is graded at verify
+        and the record is kept beside the ledger, so admit can hold it to its expiry and its
+        cluster-state hash. Without the graders door on, every grader is UNKNOWN and so is the
+        record: refused, never admitted on a grader that did not answer.
+        """
+        if not proposal.get("manifest_patch"):
+            return None
+        import estate_world_model  # local: the door's module set, on sys.path via _PLUGINS
+
+        manifests = [f.content for f in parse_unified_diff(proposal["manifest_patch"])]
+        world = estate_world_model.grade_mutation(manifests)
+        world_dir = os.path.join(ledger_root(), "world")
+        os.makedirs(world_dir, mode=0o700, exist_ok=True)
+        path = os.path.join(world_dir, f"{ledger_id}.json")
+        with open(path, "w") as handle:
+            json.dump(world, handle)
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+        return world
+
+    def _world_refusal(self, ledger_id: str, request: dict) -> dict | None:
+        """A refusal when this ledger's manifest grading does not admit it now, else None."""
+        path = os.path.join(ledger_root(), "world", f"{ledger_id}.json")
+        if not os.path.exists(path):
+            proposal_path = os.path.join(
+                ledger_root(), "proposals", f"{ledger_id}.json"
+            )
+            try:
+                with open(proposal_path) as handle:
+                    graded = not json.load(handle).get("manifest_patch")
+            except (OSError, ValueError):
+                graded = True  # no record to read: nothing here names a manifest
+            if graded:
+                return None
+            return {
+                "ok": False,
+                "intercepted": True,
+                "violation_code": "WORLD_MODEL_UNGRADED",
+                "error": "this manifest mutation carries no world-model grading; verify it first",
+            }
+        import estate_world_model  # local: the door's module set, on sys.path via _PLUGINS
+
+        try:
+            with open(path) as handle:
+                record = json.load(handle)
+        except (OSError, ValueError) as exc:
+            return {
+                "ok": False,
+                "intercepted": True,
+                "violation_code": "WORLD_MODEL_UNREADABLE",
+                "error": f"the world-model record could not be read: {exc}",
+            }
+        answer = estate_world_model.admit_check(
+            record, request.get("cluster_state_hash")
+        )
+        if answer.get("executed"):
+            os.unlink(path)  # spent with the ledger: one grading admits one mutation
+            return None
+        return {
+            "ok": False,
+            "intercepted": True,
+            "violation_code": "WORLD_MODEL_REFUSED",
+            "error": answer.get("error", "the world model refused this mutation"),
+            "world_model": {k: v for k, v in answer.items() if k != "executed"},
+        }
 
     def _mutation_is_reversible(self, proposal: dict) -> tuple[bool, str]:
         """Does this proposal carry a verifiable inverse? Ask the gate, never re-decide here.
@@ -1234,6 +1323,11 @@ class Handler(socketserver.StreamRequestHandler):
                 ),
                 "subject_digest": subject,
             }
+
+        refusal = self._world_refusal(ledger_id, request)
+        if refusal is not None:
+            refusal["subject_digest"] = subject
+            return refusal
 
         admitted_dir = os.path.join(ledger_root(), "admitted")
         os.makedirs(admitted_dir, mode=0o700, exist_ok=True)

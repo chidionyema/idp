@@ -55,7 +55,7 @@ export function registryEvents(bytes, { now, intervalS = 3600, path = "catalog/e
     kind: SUMMARY_KIND,
     subject: "main",
     status: "DIRECT",
-    value: { records: records.length, counts: doc.counts ?? null, generator: doc.generator ?? null },
+    value: { records: records.length, counts: doc.counts ?? countKinds(records), generator: doc.generator ?? null },
     evidence: { file: path, sha256 },
   });
   return events;
@@ -74,4 +74,15 @@ export function registryBlindCount(body) {
   if (body === null || typeof body !== "object" || body.schema !== "estate-live-state.v1") return null;
   if (body.subjects === null || typeof body.subjects !== "object" || !Array.isArray(body.blind)) return null;
   return body.blind.length + (`${SUMMARY_KIND}:main` in body.subjects ? 0 : 1);
+}
+
+// idp#9164: the witness no longer commits `counts` (a derived header two lanes rewrote on the same
+// line); the summary derives it from the records, sorted by kind like the old header.
+export function countKinds(records) {
+  const counts = {};
+  for (const r of records) {
+    const kind = r?.kind ?? "unknown";
+    counts[kind] = (counts[kind] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
 }

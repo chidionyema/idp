@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""estate-founder-gate: the admission gate for every message bound for the founder's Telegram.
+"""estate-founder-gate: the deterministic 1-tap Telegram admission gate for every founder request.
 
-Founder ruling, 2026-11-28: Telegram is the only channel to the founder, an agent never messages him
-directly, and the standard is enforced where a message is admitted, not asked for in prose.
+Founder rulings (2026-11-28, 2026-12-03):
+- Telegram is the ONLY channel to the founder (REQ-023 / #8068). Any non-Telegram channel is refused.
+- Every founder request (ACTION) MUST be strictly 1-tap via Telegram inline_keyboard (single public
+  HTTPS URL or Telegram callback_data <= 64 bytes): zero terminal/CLI chores, zero multi-step lists,
+  zero loopback URLs, zero insecure HTTP links, and zero competing URLs.
+- Enforced deterministically where a message is admitted (hook, sender, and CI), never in prose.
 
-    estate-founder-gate --kind DONE|FAILED|ACTION|DIGEST [--key K] < message.txt
+    estate-founder-gate --kind DONE|FAILED|ACTION|DIGEST [--channel telegram] [--key K] < message.txt
 
 stdout is one JSON object. Exit 0 ADMIT (a ready Telegram payload without chat_id), 1 REFUSE (every
 reason code listed; nothing may be sent), 2 BLIND (input unreadable). An empty message is REFUSE.
@@ -20,6 +24,7 @@ import re
 import sys
 
 KINDS = ("DONE", "FAILED", "ACTION", "DIGEST")
+ALLOWED_CHANNEL = "telegram"
 GLYPH = {  # chr() keeps the file ASCII: the pre-push gate refuses non-ASCII bytes
     "DONE": chr(0x2713),
     "FAILED": chr(0x2717),
@@ -29,6 +34,9 @@ GLYPH = {  # chr() keeps the file ASCII: the pre-push gate refuses non-ASCII byt
 MAX_HEADLINE = 100
 MAX_CHARS = 900
 MAX_LINES = 12
+MAX_CALLBACK_BYTES = 64
+MAX_TAP_LABEL = 40
+
 SECRET = re.compile(
     r"\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}"
     r"|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{12,}|\bbot\d{6,}:[A-Za-z0-9_-]{20,}"
@@ -39,6 +47,8 @@ FILLER = re.compile(
 )
 PROOF = re.compile(r"(?im)^proof:.*(https?://\S+|\b[0-9a-f]{7,64}\b|\bexit[= ]\d+)")
 DO_LINE = re.compile(r"(?im)^do:\s*\S")
+TAP_LINE = re.compile(r"(?im)^tap:\s*(.+?)\s*$")
+CALLBACK_LINE = re.compile(r"(?im)^callback:\s*(\S+)\s*$")
 URL = re.compile(r"https?://\S+")
 LAPTOP_DEP = re.compile(
     r"(?i)\b(macbook|your\s+laptop|this\s+laptop|local\s+terminal|127\.0\.0\.1|localhost:\d+)\b"
@@ -53,16 +63,34 @@ HANDBACK = re.compile(
     r"|open\s+github\s+and"
     r")\b"
 )
+INSECURE_URL = re.compile(r"(?i)\bhttp://\S+")
+LOOPBACK_URL = re.compile(
+    r"(?i)\bhttps?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:/|\b)"
+)
+TERMINAL_CHORE = re.compile(
+    r"(?i)(?:^|\s|`)(?:gh|git|curl|kubectl|ssh|npm|npx|wrangler|python3|sudo|bash|zsh)\s+\S"
+    r"|\b(?:open\s+terminal|run\s+this\s+command|copy\s+and\s+paste|paste\s+into\s+terminal|ssh-key\s+add)\b"
+)
+STEP_ONE = re.compile(r"(?im)(?:^\s*1[.)]\s+\S|\bstep\s+1\b)")
+STEP_TWO = re.compile(r"(?im)(?:^\s*2[.)]\s+\S|\bstep\s+2\b)")
 
 
-def judge(kind: str, text: str):
+def _clean_url(raw: str) -> str:
+    return raw.rstrip(".,)")
+
+
+def judge(kind: str, text: str, channel: str = ALLOWED_CHANNEL):
     """Return (verdict, reasons). Pure: the same input always gives the same answer."""
     reasons = []
-    body = (text or "").strip()
+    if (channel or "").strip().lower() != ALLOWED_CHANNEL:
+        reasons.append("CHANNEL_NOT_TELEGRAM")
     if kind not in KINDS:
-        return "REFUSE", ["KIND"]
+        reasons.append("KIND")
+        return "REFUSE", reasons
+    body = (text or "").strip()
     if not body:
-        return "REFUSE", ["EMPTY"]
+        reasons.append("EMPTY")
+        return "REFUSE", reasons
     lines = body.splitlines()
     head = lines[0].strip()
     if not head or len(head) > MAX_HEADLINE:
@@ -81,14 +109,35 @@ def judge(kind: str, text: str):
         reasons.append("FENCE")
     if kind in ("DONE", "FAILED") and not PROOF.search(body):
         reasons.append("NO_PROOF")
-    if kind == "ACTION" and not (DO_LINE.search(body) and URL.search(body)):
-        reasons.append("NO_ACTION")
+    if kind == "ACTION":
+        urls = [_clean_url(u) for u in URL.findall(body)]
+        cb_match = CALLBACK_LINE.search(body)
+        has_do = bool(DO_LINE.search(body))
+        has_target = bool(urls) or bool(cb_match)
+        if not (has_do and has_target):
+            reasons.append("NO_ACTION")
+        if INSECURE_URL.search(body):
+            reasons.append("INSECURE_URL")
+        if LOOPBACK_URL.search(body):
+            reasons.append("LOOPBACK_URL")
+        if len(urls) > 1:
+            reasons.append("MULTI_URL")
+        if cb_match and len(cb_match.group(1).encode("utf-8")) > MAX_CALLBACK_BYTES:
+            reasons.append("CALLBACK_TOO_LONG")
+        if TERMINAL_CHORE.search(body):
+            reasons.append("TERMINAL_CHORE")
+        if STEP_ONE.search(body) and STEP_TWO.search(body):
+            reasons.append("MULTI_STEP")
+        tap_match = TAP_LINE.search(body)
+        if tap_match and len(tap_match.group(1).strip()) > MAX_TAP_LABEL:
+            reasons.append("TAP_LABEL_TOO_LONG")
     return ("REFUSE", reasons) if reasons else ("ADMIT", [])
 
 
 def payload(kind: str, text: str, key: str | None):
     body = text.strip()
     out = {
+        "channel": ALLOWED_CHANNEL,
         "method": "sendMessage",
         "text": f"{GLYPH[kind]} {kind}  {body}",
         # a calm phone: only a failure or a required action is allowed to make a sound
@@ -97,28 +146,60 @@ def payload(kind: str, text: str, key: str | None):
         "edit_key": key,
     }
     if kind == "ACTION":
-        link = URL.search(body).group(0).rstrip(".,)")
+        tap_match = TAP_LINE.search(body)
+        label = tap_match.group(1).strip() if tap_match else "Open"
+        cb_match = CALLBACK_LINE.search(body)
+        url_match = URL.search(body)
+        if cb_match:
+            button = {"text": label, "callback_data": cb_match.group(1)}
+        else:
+            link = _clean_url(url_match.group(0))
+            button = {"text": label, "url": link}
+        out["one_tap"] = True
         out["reply_markup"] = {
-            "inline_keyboard": [[{"text": "Open", "url": link}]],
+            "inline_keyboard": [[button]],
         }
     return out
 
 
 SELFTEST = (
-    ("DONE", "Merged\nProof: exit=0", True),
-    ("DONE", "", False),
-    ("DONE", "Merged\nit works", False),
-    ("DONE", "Merged\nProof: exit=0\nI'll check", False),
-    ("DONE", "Merged\nProof: exit=0\nsk-abcdefghijklmnopqrstuv", False),
-    ("ACTION", "Seal\nDo: approve\nhttps://x.io/1", True),
-    ("ACTION", "Seal\nhttps://x.io/1", False),
-    ("FAILED", "Failed\nProof: exit 1", True),
+    ("DONE", "Merged\nProof: exit=0", "telegram", True),
+    ("DONE", "", "telegram", False),
+    ("DONE", "Merged\nit works", "telegram", False),
+    ("DONE", "Merged\nProof: exit=0\nI'll check", "telegram", False),
+    ("DONE", "Merged\nProof: exit=0\nsk-abcdefghijklmnopqrstuv", "telegram", False),
+    ("ACTION", "Seal\nDo: approve\nhttps://x.io/1", "telegram", True),
+    ("ACTION", "Seal\nhttps://x.io/1", "telegram", False),
+    ("FAILED", "Failed\nProof: exit 1", "telegram", True),
+    # Deterministic 1-tap Telegram enforcement falsifiers (2026-12-03 founder ruling):
+    ("ACTION", "Seal\nDo: tap to approve\nCallback: approve:9052", "telegram", True),
+    ("ACTION", "Seal\nDo: approve\nhttps://x.io/1", "email", False),
+    (
+        "ACTION",
+        "Add key\nDo: run gh ssh-key add ~/.ssh/id_ed25519.pub\nhttps://x.io/1",
+        "telegram",
+        False,
+    ),
+    (
+        "ACTION",
+        "Setup\nDo: complete setup\n1. Open settings\n2. Paste key\nhttps://x.io/1",
+        "telegram",
+        False,
+    ),
+    ("ACTION", "Open local\nDo: check UI\nhttp://127.0.0.1:8799/", "telegram", False),
+    ("ACTION", "Insecure\nDo: open\nhttp://example.com/approve", "telegram", False),
+    (
+        "ACTION",
+        "Pick one\nDo: open link\nhttps://a.io/1\nhttps://b.io/2",
+        "telegram",
+        False,
+    ),
 )
 
 
 def selftest() -> int:
-    """How many known-good and known-bad messages get the right verdict. 8 means every rule bites."""
-    right = sum((judge(k, t)[0] == "ADMIT") == want for k, t, want in SELFTEST)
+    """How many known-good and known-bad messages get the right verdict. 15 means every rule bites."""
+    right = sum((judge(k, t, ch)[0] == "ADMIT") == want for k, t, ch, want in SELFTEST)
     print(f"optimus.founder_gate.falsifiers_passing={right}")
     return 0
 
@@ -126,6 +207,7 @@ def selftest() -> int:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--kind", default=None)
+    ap.add_argument("--channel", default=ALLOWED_CHANNEL)
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--key", default=None)
     ap.add_argument("--text", default=None)
@@ -139,7 +221,7 @@ def main(argv=None):
     except (OSError, UnicodeDecodeError) as exc:
         print(json.dumps({"verdict": "BLIND", "reasons": [f"UNREADABLE: {exc}"]}))
         return 2
-    verdict, reasons = judge(args.kind, text)
+    verdict, reasons = judge(args.kind, text, args.channel)
     result = {"verdict": verdict, "reasons": reasons}
     if verdict == "ADMIT":
         result["payload"] = payload(args.kind, text, args.key)
