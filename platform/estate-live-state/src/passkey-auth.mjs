@@ -8,7 +8,11 @@ const B64U_RE = /^[A-Za-z0-9_-]+$/;
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes, single-use
-export const INVITE_TTL_MS = 10 * 60 * 1000; // 10 minutes, single-use 1-tap enrollment link
+// 24 hours, single-use (idp#9211). The founder is away from the laptop: a 10-minute link expired
+// before he saw it, six times on 2026-12-03 (founder-faceid runs 21:14-22:55Z, none enrolled).
+// The invite rides in the URL fragment (never sent to a server or a link preview) to one private
+// Telegram chat, and enrolment consumes it.
+export const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days (founder 2026-10-05 ruling: 720h)
 export const SHARED_FOUNDER_DOMAIN = "meridianlabs.cloud";
 export const MAX_PASSKEYS = 10;
