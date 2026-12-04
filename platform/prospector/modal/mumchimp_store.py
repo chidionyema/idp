@@ -110,7 +110,8 @@ def store_api() -> None:
     env = os.environ.copy()
     for k, v in H.build_api_env().items():
         env.setdefault(k, v)
-    subprocess.Popen(["dotnet", "Store.Api.dll"], cwd="/app", env=env)
+    # /usr/bin/dotnet: the official aspnet image links it to /usr/share/dotnet/dotnet.
+    subprocess.Popen(["/usr/bin/dotnet", "Store.Api.dll"], cwd="/app", env=env)
 
 
 @app.function(
@@ -128,4 +129,5 @@ def store_web() -> None:
     env.setdefault("PORT", str(H.WEB_PORT))
     # Modal's web_server proxy reaches the container over its network interface, not loopback.
     env.setdefault("HOSTNAME", "0.0.0.0")  # noqa: S104
-    subprocess.Popen(["node", "server.js"], cwd="/app", env=env)
+    # /usr/local/bin/node: where the official node images install it.
+    subprocess.Popen(["/usr/local/bin/node", "server.js"], cwd="/app", env=env)
