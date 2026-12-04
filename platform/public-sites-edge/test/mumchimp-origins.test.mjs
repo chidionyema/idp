@@ -25,7 +25,7 @@ test("origins resolve before the first probe, from the variable else the live Mo
   assert.ok(active.indexOf("id: origins") < active.indexOf("id: probe1"));
   const s = step("origins");
   assert.match(s, /modal\.Function\.from_name\("mumchimp-store", fn\)\.get_web_url\(\)/);
-  assert.match(s, /\("shop", "store_web", "\/"\), \("api", "store_api", "\/health"\)/);
+  assert.match(s, /\("shop", "store_web", "\/"\), \("api", "store_api", "\/catalog"\)/);
   assert.match(s, /if status != 200:/);
   assert.match(s, /echo "MUMCHIMP_SHOP_ORIGIN=\$shop"; echo "MUMCHIMP_API_ORIGIN=\$api"; \} >> "\$GITHUB_ENV"/);
   assert.match(s, /BLIND   origins/);

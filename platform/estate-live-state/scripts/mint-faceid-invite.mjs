@@ -14,6 +14,7 @@ import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 
 function loadEstateEnv() {
   const out = {};
@@ -67,7 +68,7 @@ if (sendTelegram) {
     console.error("REFUSED: --telegram requires TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (or TELEGRAM_HOME_CHANNEL)");
     process.exit(2);
   }
-  const tgRes = await fetch(`https://api.telegram.org/bot${bot}/sendMessage`, {
+  const tgRes = await fetch(telegramMethodUrl(bot, "sendMessage"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({

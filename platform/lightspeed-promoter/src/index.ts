@@ -14,6 +14,9 @@ import { hmacHex, safeEqual } from "./core.ts";
 import { Engine, type State, type Store } from "./engine.ts";
 import { handleEdgeDoor } from "./edge-doors.ts";
 import { githubAppClient, githubClient } from "./github.ts";
+import { handleSovereign, LightspeedBranchDO, type SovereignEnv } from "./sovereign.ts";
+
+export { LightspeedBranchDO };
 import {
   type BatchRecord,
   emitWakes,
@@ -60,6 +63,11 @@ function bearerOk(req: Request, expected: string): boolean {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    // I-9220: the vendor-neutral /v1 doors (src/sovereign.ts); every earlier route is unchanged.
+    if (new URL(req.url).pathname.startsWith("/v1/") && (env as unknown as SovereignEnv).LIGHTSPEED_BRANCH_DO) {
+      const v1 = await handleSovereign(req, env as unknown as SovereignEnv);
+      if (v1) return v1;
+    }
     const doorRes = await handleEdgeDoor(req, env);
     if (doorRes) return doorRes;
     const url = new URL(req.url);

@@ -271,6 +271,16 @@
       "class": "legion-submit-utf8",
       "pattern": "UnicodeDecodeError: 'utf-8' codec can't decode",
       "root_cause": "a tool decodes truncated UTF-8 output strictly"
+    },
+    {
+      "class": "actions-queue-saturated-by-superseded-runs",
+      "pattern": "runs queued behind|queued behind nine|zombie runs|superseded runs",
+      "root_cause": "pull-request workflows without cancel-in-progress queue a full run per push for a head that no longer exists; fixed by the cancel-superseded concurrency groups held by tests/test_pull_request_workflows_cancel_superseded_runs.py"
+    },
+    {
+      "class": "main-red-from-an-unrequired-check",
+      "pattern": "names the Telegram API outside the door|route founder messages through bin/estate-founder-gate|the notifier footer and the edge REF_RE drifted apart",
+      "root_cause": "an invariant test that only lane-tests runs was merged red; it belongs in a check ci-success needs (law-gate)"
     }
   ]
 }
