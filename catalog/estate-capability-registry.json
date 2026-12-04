@@ -37651,9 +37651,10 @@
       "id": "cap:tool/estate-founder-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "estate-founder-gate: the admission gate for every message bound for the founder's Telegram.",
+      "summary": "estate-founder-gate: the deterministic 1-tap Telegram admission gate for every founder request.",
       "contract": {
         "inputs": [
+          "--channel",
           "--key",
           "--kind",
           "--selftest",
