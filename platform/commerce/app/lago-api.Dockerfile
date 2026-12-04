@@ -42,22 +42,31 @@ RUN rubylib="$(ruby -e 'puts RbConfig::CONFIG["rubylibdir"]')" \
 # The load check requires what the app's config/application.rb requires (`rails/all`), never a
 # framework alone: activestorage 8.0.5.2 reads OpenSSL at load and relies on Rails having
 # required it, so `require "active_storage"` by itself fails where the app boots (run 46047259207).
+# websocket-driver 0.8.2 carries CVE-2026-140016 (CRITICAL, fixed in 0.9.0; idp#9199). 0.9.0 needs
+# websocket-extensions >= 0.2.0 and builds a C extension, so a compiler is installed for this layer
+# only and purged in the same RUN: the runtime image ships no compiler, as upstream's does not.
 COPY lago-api-gem-patch.rb /tmp/gem-patch.rb
-RUN mkdir /tmp/gems && cd /tmp/gems \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && mkdir /tmp/gems && cd /tmp/gems \
     && for g in actioncable actionmailbox actionmailer actionpack actiontext actionview activejob \
          activemodel activerecord activestorage activesupport rails railties; do \
          gem fetch "$g" --version 8.0.5.2 || exit 1; done \
     && gem fetch rails-html-sanitizer --version 1.7.2 \
     && gem fetch loofah --version 2.25.3 \
     && gem fetch nokogiri --version 1.19.5 \
+    && gem fetch websocket-extensions --version 0.2.0 \
+    && gem fetch websocket-driver --version 0.9.0 --platform ruby \
     && cd /app \
     && ruby /tmp/gem-patch.rb Gemfile.lock /tmp/gems > /tmp/gems-replaced \
     && gem install --local --no-document --ignore-dependencies /tmp/gems/*.gem \
     && while read -r name version; do \
          gem uninstall --ignore-dependencies --executables "$name" --version "$version" || exit 1; done < /tmp/gems-replaced \
     && rm -rf /tmp/gems /tmp/gem-patch.rb /tmp/gems-replaced \
+    && apt-get purge -y --auto-remove build-essential \
+    && rm -rf /var/lib/apt/lists/* \
     && bundle check \
-    && bundle exec ruby -e 'want = { "activestorage" => "8.0.5.2", "actionview" => "8.0.5.2", "rails-html-sanitizer" => "1.7.2", "loofah" => "2.25.3", "nokogiri" => "1.19.5" }; bad = want.reject { |n, v| Gem.loaded_specs[n] && Gem.loaded_specs[n].version.to_s == v && Gem::Specification.find_all_by_name(n).map { |s| s.version.to_s }.uniq == [v] }; abort "not the only, loaded version: #{bad}" unless bad.empty?; require "rails/all"; require "nokogiri"; puts "patched #{want}"'
+    && bundle exec ruby -e 'want = { "activestorage" => "8.0.5.2", "actionview" => "8.0.5.2", "rails-html-sanitizer" => "1.7.2", "loofah" => "2.25.3", "nokogiri" => "1.19.5", "websocket-driver" => "0.9.0", "websocket-extensions" => "0.2.0" }; bad = want.reject { |n, v| Gem.loaded_specs[n] && Gem.loaded_specs[n].version.to_s == v && Gem::Specification.find_all_by_name(n).map { |s| s.version.to_s }.uniq == [v] }; abort "not the only, loaded version: #{bad}" unless bad.empty?; require "rails/all"; require "nokogiri"; require "websocket/driver"; puts "patched #{want}"'
 RUN groupadd --gid 1000 lago \
     && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin lago \
     && mkdir -p /app/tmp/pids /app/tmp/cache /app/log /app/storage \
