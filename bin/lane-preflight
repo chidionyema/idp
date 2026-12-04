@@ -87,8 +87,15 @@ if [ -n "$changed_py" ]; then
   done
   if [ -z "$pin" ]; then
     blind "ruff: greenlane/ferrari.py on origin/main names no TRUSTED_RUFF_VERSION"
+  elif [ -z "$ruff_bin" ] && [[ "${LANE_PREFLIGHT_TARGET:-}" == refs/heads/submit/* ]]; then
+    # idp#8719: a host without the pin cannot judge formatting, and the submit door exists so it
+    # does not have to (idp#8304): submit-gate runs fast-gate.yml, which installs ruff==$pin and
+    # grades this exact commit before anything is promoted to a lane or a pull request. Deferred to
+    # the gate that has the pin, never passed. A push to any other ref is still refused BLIND.
+    echo "DEFER lane-preflight ruff format: no ruff $pin on this host; submit-gate's fast-gate judges ${head_sha:0:12} with the pin before promotion" >&2
+    deferred="${deferred:-}ruff "
   elif [ -z "$ruff_bin" ]; then
-    blind "ruff: Greenlane pins ruff $pin and none is installed here; install it: python3 -m pip install ruff==$pin"
+    blind "ruff: Greenlane pins ruff $pin and none is installed here; push to submit/<name> (the cloud door judges with the pin), or install it: python3 -m pip install ruff==$pin"
   else
     main_file pyproject.toml >"$tmp/pyproject.toml" || git show "$head_sha:pyproject.toml" >"$tmp/pyproject.toml" 2>/dev/null
     unformatted=""
@@ -234,5 +241,6 @@ else
   fi
 fi
 
-[ "$rc_all" -eq 0 ] && echo "ok    lane-preflight: $(git rev-parse --short "$head_sha") passes language-gate, ruff format, the merge trial and the claim lines, and the guarded paths"
+[ "$rc_all" -eq 0 ] && [ -n "${deferred:-}" ] && echo "ok    lane-preflight: $(git rev-parse --short "$head_sha") passes every rule this host can judge; deferred to submit-gate: ${deferred% }"
+[ "$rc_all" -eq 0 ] && [ -z "${deferred:-}" ] && echo "ok    lane-preflight: $(git rev-parse --short "$head_sha") passes language-gate, ruff format, the merge trial and the claim lines, and the guarded paths"
 exit "$rc_all"

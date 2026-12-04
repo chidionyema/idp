@@ -51,17 +51,20 @@ pre_admit_fix() {
   if command -v ruff >/dev/null 2>&1; then ruff=(ruff)
   elif python3 -m ruff --version >/dev/null 2>&1; then ruff=(python3 -m ruff); fi
   if [ -n "$py" ]; then
-    # Missing or failing formatting tools must not silently pass producer admission.
-    if [ ${#ruff[@]} -eq 0 ]; then
-      echo "BLIND  ruff-format  formatter unavailable" >&2
-      return 2
-    fi
-    local version before after
-    version=$("${ruff[@]}" --version) || return 2
+    # A missing or unpinned formatter is never a silent pass: it is a named DEFER (below).
+    # idp#8719: a commit is local, and nothing reaches a lane or a pull request without a gate
+    # that has the pin: pre-push refuses a lane push from this host BLIND, and the submit door's
+    # fast-gate.yml installs ruff==0.15.18 and judges the exact commit before promotion. So a
+    # host without the pin defers the repair (named, never passed) instead of refusing the
+    # commit and stranding tested work. A host with the pin repairs here, as before.
+    local version="" before after
+    [ ${#ruff[@]} -eq 0 ] || version=$("${ruff[@]}" --version 2>/dev/null) || version=""
     if [ "$version" != "ruff 0.15.18" ]; then
-      echo "BLIND  ruff-format  expected ruff 0.15.18; got $version" >&2
-      return 2
+      echo "DEFER  ruff-format  this host has ${version:-no ruff}, the pin is 0.15.18: not repaired here; push to submit/<name> and the door's fast-gate judges the commit with the pin" >&2
+      py=""
     fi
+  fi
+  if [ -n "$py" ]; then
     before=$(cd "$IDP" && printf '%s\n' "$py" | xargs shasum | sort | shasum) || return 2
     (cd "$IDP" && printf '%s\n' "$py" | xargs "${ruff[@]}" format) || return 2
     (cd "$IDP" && printf '%s\n' "$py" | xargs "${ruff[@]}" check --fix --quiet) || return 2
