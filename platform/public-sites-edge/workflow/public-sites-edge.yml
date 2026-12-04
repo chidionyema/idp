@@ -70,13 +70,13 @@ jobs:
       - name: Resolve Mumchimp origins (repo variable, else the live Modal app)
         id: origins
         env:
-          VAR_SHOP: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
-          VAR_API: ${{ vars.MUMCHIMP_API_ORIGIN }}
+          MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
+          MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
           MODAL_TOKEN_ID: ${{ secrets.SEED_MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.SEED_MODAL_TOKEN_SECRET }}
         run: |
           set -euo pipefail
-          shop="${VAR_SHOP:-}"; api="${VAR_API:-}"; src="repo variable"
+          shop="${MUMCHIMP_SHOP_ORIGIN:-}"; api="${MUMCHIMP_API_ORIGIN:-}"; src="repo variable"
           if [ -z "$shop" ] || [ -z "$api" ]; then
             src="Modal app mumchimp-store"
             if [ -z "${MODAL_TOKEN_ID:-}" ] || [ -z "${MODAL_TOKEN_SECRET:-}" ]; then
