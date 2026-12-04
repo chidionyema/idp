@@ -567,6 +567,18 @@
       "description": "Pull-request workflows (7 named serial state writers excepted) whose newer head does not cancel the older run. 13 on main 7ee1b4c7d (2026-12-04), 0 after idp#9221. Target 0."
     },
     {
+      "name": "generated_pages.stale",
+      "measure": [
+        "python3",
+        "tests/test_generated_pages_current.py",
+        "--optimus"
+      ],
+      "unit": "pages",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Committed generated pages that differ from what their generator writes. 1 on main (docs/scheduling/CLOCKS.md, 2026-12-04, lane-tests red for every lane), 0 once the page is regenerated. Target 0; a change that leaves one stale is refused by GOV-017 in law-gate, and bin/idp-ci --fix writes the page first (idp#9221)."
+    },
+    {
       "name": "bootstrap.r2_scoped_measure_reads",
       "measure": [
         "python3",
@@ -920,6 +932,19 @@
       "better": "higher",
       "owner": "delivery",
       "description": "Number of falsifier tests declared for the founder admission gate (tests/test_estate_founder_gate.py): a FAILED or ACTION message to the founder with no Exhausted receipt, an unresolved receipt, or a receipt replayed for another instruction is refused, and DONE is admitted without one. Counts declared tests, it does not run them; that they pass is proved by the Greenlane running tests/. 0 on main while the suite is absent."
+    },
+    {
+      "name": "aistudio.programme_parts_without_a_source",
+      "measure": [
+        "node",
+        "--input-type=module",
+        "-e",
+        "import('./platform/estate-live-state/src/aistudio-page.mjs').then((m)=>console.log('optimus.aistudio.programme_parts_without_a_source '+m.UNSOURCED.length))"
+      ],
+      "unit": "parts",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Parts of the AI Studio programme (identity and mandate, candidate submission and feedback, Legion allocation, mission #7838) that no source in the estate reports, so /aistudio shows them BLIND. 4 on 2026-12-04 (idp#9302); each moves to 0 only when a live source for it exists."
     },
     {
       "name": "gemini_outbox.verifier_falsifiers_declared",

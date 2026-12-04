@@ -5,9 +5,17 @@ Every runtime registers this one command (bin/estate-memory-install writes the e
 runtime's config holds the door's URL or key: the bridge reads the key by name when the first tool
 is called, from MCP_GATEWAY_KEY or the vault, and forwards to the gateway with the Bearer header.
 
-It serves only the manifest's memory tools (brief, recall, remember). The gateway behind it holds
+It serves the manifest's memory tools (brief, recall, remember). The memory gateway behind it holds
 execute_command and the rest; passing those through would make this a second execution surface,
-and execution is intents only (AGENTS.md section 7). A call to any other tool is refused here.
+and execution is intents only (AGENTS.md section 7), so they are refused here.
+
+It also serves the fleet tool gateway's tools (https://live.<zone>/v1/mcp, idp#9301: read a repo or
+file, comment, open an issue) to every runtime with no config of its own. Those are not
+execute_command: each call there is scoped by a grant, journalled, read back and sealed into a
+hash-chained receipt at the gateway. The grant is this runtime's "fleet-<ESTATE_RUNTIME>" entry
+(else "fleet-local") in the vault entry ESTATE_TOOL_GRANTS, which bin/estate-tool-enroll fills with
+one founder tap; ESTATE_TOOL_GRANT overrides it. With no grant the gateway's tools are not listed,
+and a call to one says how to enroll.
 
 It also serves the plan tools (platform/estate/memory/plan.py: declare_plan, revise_plan, add_bdd,
 address_edgecases, address_2nd_order_effects, complete_goal), answered here with no door and no
@@ -35,12 +43,47 @@ sys.path.insert(
         "memory",
     ),
 )
+import subprocess  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+
 import door  # noqa: E402
 import focus  # noqa: E402
 import plan  # noqa: E402
 
 TOOLS = set(door.MANIFEST["tools"])
 TIMEOUT_S = 30
+IDP_ROOT = Path(os.path.dirname(os.path.realpath(__file__))).parent
+TOOLS_URL = os.environ.get("ESTATE_TOOLS_URL", "https://live.meridianlabs.cloud/v1/mcp")
+
+
+def tool_grant() -> str:
+    """This runtime's tool-gateway grant, by name: ESTATE_TOOL_GRANT, else the vault entry."""
+    given = os.environ.get("ESTATE_TOOL_GRANT", "").strip()
+    if given:
+        return given
+    try:
+        out = subprocess.run(  # noqa: S603 -- the estate's one vault reader, fixed argv
+            [
+                str(IDP_ROOT / "bin" / "idp-cloud"),
+                "secret",
+                "get",
+                "ESTATE_TOOL_GRANTS",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        held = (
+            json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else {}
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+    if not isinstance(held, dict):
+        return ""
+    runtime = (os.environ.get("ESTATE_RUNTIME") or "local").strip()
+    return str(held.get(f"fleet-{runtime}") or held.get("fleet-local") or "")
+
 
 # A bridge is one process per session and lives for hours, so a module imported once at start is
 # a repair that never reaches any agent already running. Measured 2026-11-10: the door on disk was
@@ -63,7 +106,9 @@ def _fresh_door():
     try:
         stamp = os.stat(door.__file__).st_mtime_ns
     except OSError:
-        return door  # cannot stat it: serve what is loaded rather than fail the tool call
+        return (
+            door  # cannot stat it: serve what is loaded rather than fail the tool call
+        )
     if _DOOR_STAMP is None:
         _DOOR_STAMP = stamp
         return door
@@ -92,6 +137,8 @@ class Bridge:
         self.require_session_metadata = require_session_metadata
         self.secret = None
         self.plan = None
+        self.tool_grant = None  # the tool gateway's grant, read once on first need
+        self.gateway_names: "set | None" = None
         # THIS SESSION'S IDENTITY. The bridge is one process per runtime session, so it is the
         # natural place to bind a session to a ledger: the plan it holds is that session's plan
         # and the door reads the same ledger. The id comes from the environment first (the
@@ -185,7 +232,9 @@ class Bridge:
         This mode is for the local stdio bridge, not a public effect door.
         """
         sid = meta.get("ai.opencode/sessionID") if isinstance(meta, dict) else None
-        if not isinstance(sid, str) or not re.fullmatch(r"ses_[A-Za-z0-9_-]{1,120}", sid):
+        if not isinstance(sid, str) or not re.fullmatch(
+            r"ses_[A-Za-z0-9_-]{1,120}", sid
+        ):
             return refuse(mid, "missing or invalid OpenCode session metadata")
         if not isinstance(args, dict):
             return refuse(mid, "plan arguments must be an object")
@@ -208,7 +257,9 @@ class Bridge:
         if "plan" not in r or "message" not in r:
             # A contract violation must cost this one call, not the process: one malformed
             # result killed the shared MCP server for every session (2026-11-22).
-            return refuse(mid, f"Refused: {name} returned an incomplete result; plan unchanged")
+            return refuse(
+                mid, f"Refused: {name} returned an incomplete result; plan unchanged"
+            )
         self.plan = r["plan"]
         # The durable ledger is the plan's home. The in-memory plan above is the same plan
         # (plan.apply is the only interpreter); this writes it where the door can read it, in
@@ -227,6 +278,48 @@ class Bridge:
         if self.secret is None:
             self.secret = door.key()
         return self.secret
+
+    def gateway(self, msg: dict) -> dict:
+        """One JSON-RPC message to the fleet tool gateway with this runtime's grant."""
+        if self.tool_grant is None:
+            self.tool_grant = tool_grant()
+        mid = msg.get("id")
+        if not self.tool_grant:
+            return refuse(
+                mid,
+                "no tool-gateway grant for this runtime: run bin/estate-tool-enroll (one founder tap enrolls the fleet)",
+            )
+        req = urllib.request.Request(
+            TOOLS_URL,
+            data=json.dumps(msg).encode(),
+            headers={
+                "content-type": "application/json",
+                "authorization": f"Bearer {self.tool_grant}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:  # noqa: S310 -- fixed https origin
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return json.loads(e.read() or b"{}")
+            except ValueError:
+                return refuse(mid, f"tool gateway answered HTTP {e.code}")
+        except Exception as e:  # noqa: BLE001 - an unreachable gateway costs this call, not the session
+            return refuse(
+                mid, f"tool gateway unreachable: {type(e).__name__}: {str(e)[:200]}"
+            )
+
+    def gateway_tools(self) -> list:
+        """The gateway's tools this grant may call; [] when there is no grant or no gateway."""
+        reply = self.gateway(
+            {"jsonrpc": "2.0", "id": "tools", "method": "tools/list", "params": {}}
+        )
+        tools = (reply.get("result") or {}).get("tools") or []
+        tools = [t for t in tools if isinstance(t, dict) and t.get("name") not in TOOLS]
+        self.gateway_names = {t["name"] for t in tools}
+        return tools
 
     def handle(self, msg: dict) -> dict | None:
         if "id" not in msg:
@@ -265,6 +358,15 @@ class Bridge:
                 )
             return self.plan_call(mid, params["name"], params.get("arguments") or {})
         if method == "tools/call" and params.get("name") not in TOOLS:
+            if self.gateway_names is None:
+                self.gateway_tools()
+            if params.get("name") in (self.gateway_names or set()):
+                return self.gateway(msg)
+            if not self.tool_grant:
+                return refuse(
+                    mid,
+                    f"'{params.get('name')}' is not a memory tool, and this runtime holds no tool-gateway grant: run bin/estate-tool-enroll (one founder tap enrolls the fleet)",
+                )
             return refuse(
                 mid, f"estate-memory serves {sorted(TOOLS | set(plan.PLAN_TOOLS))} only"
             )
@@ -274,9 +376,11 @@ class Bridge:
             reply = self.forward(mid, msg)
             if "result" not in reply or reply["result"].get("isError"):
                 reply = ok(mid, {"tools": []})
-            reply["result"]["tools"] = [
-                t for t in reply["result"].get("tools", []) if t["name"] in TOOLS
-            ] + plan.TOOL_SCHEMAS
+            reply["result"]["tools"] = (
+                [t for t in reply["result"].get("tools", []) if t["name"] in TOOLS]
+                + plan.TOOL_SCHEMAS
+                + self.gateway_tools()
+            )
             return reply
         reply = self.forward(mid, msg)
         if "result" in reply and not reply["result"].get("isError"):
@@ -354,7 +458,9 @@ def refuse(mid, why: str) -> dict:
 def main() -> int:
     # V2 callers use the explicit per-request identity, never publish a shared PID
     # pointer at process startup. Legacy harnesses keep their existing bridge.
-    bridge = Bridge(require_session_metadata=os.environ.get("ESTATE_OPENCODE_V2") == "1")
+    bridge = Bridge(
+        require_session_metadata=os.environ.get("ESTATE_OPENCODE_V2") == "1"
+    )
     if not bridge.require_session_metadata:
         bridge._publish()
     for line in sys.stdin:
