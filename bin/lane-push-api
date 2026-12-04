@@ -50,7 +50,11 @@ CLAIM_LINE_RE = re.compile(r"^Claim:\s*\S+#\d+\s*$", re.MULTILINE)
 AGENT_LINE_RE = re.compile(r"^Agent:\s*\S+\s*$", re.MULTILINE)
 TRAILER_LINE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:\s+\S")
 TRAILER_RE = re.compile(r"^Language-Exception:\s*(\S+)\s*--\s*\S.*$", re.MULTILINE)
-KEYED_CATALOGS = ("catalog/issue-classes.json", "catalog/optimus-metrics.json")
+KEYED_CATALOGS = (
+    "catalog/issue-classes.json",
+    "catalog/optimus-metrics.json",
+    "docs/debugging-packs.json",
+)
 
 
 class Refused(Exception):

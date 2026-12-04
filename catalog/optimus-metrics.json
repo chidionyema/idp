@@ -3,16 +3,205 @@
   "version": 1,
   "metrics": [
     {
-      "name": "estate.platform_dirs_never_applied",
+      "name": "estate_mcp.build_checks_failing",
       "measure": [
         "python3",
-        "bin/idp-infra-inventory",
+        "tests/test_estate_mcp_dockerfile_build_checks.py",
         "--optimus"
       ],
-      "unit": "directories",
+      "unit": "cases",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Cases where estate-mcp.Dockerfile's python -c build checks fail against the files the image copies, measured before merge. 1 against main c8dc5b538 (the stale _invoke_remote check that turned build-multiarch red); 0 with idp#8650."
+    },
+    {
+      "name": "gate.components_unable_to_repair_scan",
+      "measure": [
+        "python3",
+        "tests/test_gate_exit_reachable.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "governance",
+      "description": "how many components of catalog/dof-registry.json have a repairScope that cannot reach a path deciding security-scan (.trivyignore.yaml), so a repair lane for an open incident can never pass the check every merge needs (idp#8880 gate-exit-unreachable). 3 when measured 2026-12-01 (llm-router, otto, estate-doors); 0 means every freeze has a reachable exit. A registry that cannot be read is BLIND, never 0."
+    },
+    {
+      "name": "recovery.idle_queue_judged_blind",
+      "measure": [
+        "python3",
+        "tests/estate/test_run_command_empty_queue.py",
+        "--optimus"
+      ],
+      "unit": "verdicts",
+      "better": "lower",
+      "owner": "recovery",
+      "description": "1 when require_idle_command_queue calls the OCI CLI's empty stdout (an idle queue) BLIND, refusing every recovery run (idp#7387); 0 when an idle queue is idle."
+    },
+    {
+      "name": "kernel.rust_invariant_gate_enforced",
+      "measure": [
+        "python3",
+        "tests/rust_gate_enforced.py"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "governance",
+      "description": "1 when the compiled Rust meridian-gate (crates/meridian-gate, kernel crates/mitp-core) passes its own both-ways check: admission and settlement with a valid independent Ed25519 receipt are allowed, while cross-class billing, a proxy-green (non-HTTPS or loopback or GitHub-source) observation URL, an expired verification deadline, a stale epoch and a self-certified receipt are refused (MERIDIAN-CTRL-001 B06/B08/B10, section 11). 0 when no gate binary can be produced."
+    },
+    {
+      "name": "estate.zone_a_graph_drain_files",
+      "measure": [
+        "bash",
+        "bin/zone-a-drain-count"
+      ],
+      "unit": "files",
       "better": "lower",
       "owner": "greenlane",
-      "description": "platform/ kustomize directories that no Flux Kustomization applies (idp#8328)"
+      "description": "Zone A Mac graph-drain artifacts on main (source + launchd template); decommissioned 2026-11-22, ingestion is Zone B cloud-only (idp#8412)"
+    },
+    {
+      "name": "tests.unbound_test_files",
+      "measure": [
+        "python3",
+        "tests/test_every_test_file_has_a_runner.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Test files no CI runner reaches (no workflow, bin/idp-ci rung or tests/ wrapper names them). 30 on 2026-12-03; KNOWN_UNBOUND in the test may only shrink (idp#9130)."
+    },
+    {
+      "name": "dispatch.headless_plan_denials",
+      "measure": [
+        "python3",
+        "tests/estate/test_agent_invoke_headless_can_plan.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "critical-watch",
+      "description": "of the two denials measured on 2026-11-27 (the plan tools, and a permission mode that needs an approver), how many the headless launcher's claude argv still reproduces (idp#8611)"
+    },
+    {
+      "name": "lightspeed.promoter_failing_falsifiers",
+      "measure": [
+        "python3",
+        "tests/test_lightspeed_promoter_worker.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-sonnet-ls",
+      "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
+    },
+    {
+      "name": "bootstrap.r2_scoped_warn_markers",
+      "measure": [
+        "bash",
+        "-c",
+        "f=bin/idp-bootstrap-cloudflare; [ -f \"$f\" ] && grep -c 'R2 gates only R2' \"$f\" || echo 0"
+      ],
+      "unit": "lines",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "Scoped R2 WARN markers in bin/idp-bootstrap-cloudflare (I-8455 Stage 1, idp#8519); baseline 0, target >=4"
+    },
+    {
+      "name": "tests.greenlane_retirement_failures",
+      "measure": [
+        "bash",
+        "-c",
+        "t=0; for f in tests/test_greenlane_github.py tests/test_greenlane_tick_fits_runner_budget.py tests/test_greenlane_noise_never_takes_the_slot.py tests/test_greenlane_founder_assurance.py; do out=$(python3 -m pytest -q -p no:cacheprovider \"$f\" 2>&1 | tail -1); n=$(printf '%s' \"$out\" | grep -oE '[0-9]+ (failed|error|errors)' | awk '{s+=$1} END {print s+0}'); printf '%s' \"$out\" | grep -qE '[0-9]+ passed' || n=$((n>0?n:1)); t=$((t+n)); done; echo \"optimus.tests.greenlane_retirement_failures $t\""
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Failing or uncollectable tests among the four files that judge greenlane.yml. 7 on main after #9012 retired Greenlane v1 and left the tests asserting removed wiring (idp#9130). Each file is run on its own so one collection error cannot hide the others; a file with no 'passed' line counts at least 1, never 0."
+    },
+    {
+      "name": "legion.fitness_gate_enforced",
+      "measure": [
+        "python3",
+        "tests/legion_fitness_gate.py"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when bin/legion-admit --harness auto, run end to end with a dummy key and every HTTPS connection trapped locally, refuses an auto route with no FIT record and one with an UNFIT record with zero provider connections, and admits a fresh FIT record at launch settings to the probe. 0 on main c82f68e; 1 with idp#3525."
+    },
+    {
+      "name": "hooks.enforce_dies_when_door_exits",
+      "measure": [
+        "python3",
+        "tests/test_enforce_survives_a_door_that_exits.py",
+        "--optimus"
+      ],
+      "unit": "crashes",
+      "better": "lower",
+      "owner": "governance",
+      "description": "1 when bin/estate-memory-enforce dies on import because `import door` raised SystemExit (local_store without pydantic), which made every measure loading the hook UNKNOWN to Greenlane (idp#8660 judged NOT OPERATIONAL 2026-11-27T19:10:55Z). 1 on main 6b7932fd3; 0 with idp#8672."
+    },
+    {
+      "name": "guard.self_kill_cases_failing",
+      "measure": [
+        "python3",
+        "estate/gates/tests/api-port-guard.test.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate-gates",
+      "description": "falsifier cases the api-port-guard fails: an agent signalling its own model/UI path or another harness, or a read refused for mentioning a service (idp#8598)"
+    },
+    {
+      "name": "prepush.web_asset_cases_failing",
+      "measure": [
+        "python3",
+        "tests/test_prepush_web_asset_classification.py",
+        "--optimus"
+      ],
+      "unit": "cases",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Cases where the pre-push gate misjudges a web asset: a real PNG, HTML, CSS or SVG refused, or a file that only borrows the extension admitted. 9 on main c8dc5b538 (every web asset refused), 0 with the fix (idp#8647)."
+    },
+    {
+      "name": "friction.call_failure_rate_1h",
+      "measure": [
+        "python3",
+        "bin/estate-friction-measure",
+        "--metric",
+        "call_failure_rate_1h"
+      ],
+      "unit": "percent",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Percent of agent tool results in the last hour that were errors (Claude Code transcripts, deduped by tool_use id). Spine view of agent friction; BLIND under 20 results, never 0. Baseline before the 2026-11-11 regime: 7.3%."
+    },
+    {
+      "name": "beast.kernel_manifest_drift_files",
+      "measure": [
+        "python3",
+        "beast/measure/kernel_drift.py"
+      ],
+      "unit": "files",
+      "better": "lower",
+      "owner": "beast",
+      "description": "Beast kernel files under beast/meridian-beast-v1 that differ from the committed sha256 manifest beast/measure/kernel.sha256; 0 means the landed tree is byte-identical to the tested archive 5bfbeee1ebc1 (idp#8710). Integrity only: it does not show the Beast is running."
+    },
+    {
+      "name": "images.os_upgrade_layer_not_refreshable",
+      "measure": [
+        "python3",
+        "tests/test_os_upgrade_layers_refresh.py",
+        "--optimus"
+      ],
+      "unit": "images",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Images bin/dockerfiles lists whose OS-upgrade layer has no ARG OS_PACKAGES_AS_OF before it, so the GHCR layer cache replays it and published OS fixes never arrive. 15 on main 618156854; 0 with idp#8655."
     },
     {
       "name": "admission.code_plus_test_refusals",
@@ -27,63 +216,318 @@
       ]
     },
     {
-      "name": "claims.ship_contract_enforced",
+      "name": "state_page.unknown_rendered",
       "measure": [
         "python3",
-        "bin/claim-gate",
+        "tests/estate/test_state_page_unknown.py",
         "--optimus"
+      ],
+      "unit": "count",
+      "better": "higher",
+      "owner": "governance",
+      "description": "1 when bin/estate-state-page renders an unreadable claim ledger as UNKNOWN instead of a measured zero (idp#8781), 0 when it renders '0 of 0' or crashes"
+    },
+    {
+      "name": "security_scan.expired_waivers",
+      "measure": [
+        "python3",
+        "tests/test_trivy_register_deadlines.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate-gates",
+      "description": "waivers in .trivyignore.yaml whose expired_at has passed, so bin/estate-security-scan reds every lane, a docs-only lane included, until the finding is fixed (idp#8876). Read 2 on main 064bf0a04 on 2026-11-30 and 0 with the six manifests fixed. The measure also prints, on stderr, every waiver that binds within 14 days: the forecast that was missing."
+    },
+    {
+      "name": "live_state.registry_public_blind",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/registry-check.mjs"
+      ],
+      "unit": "subjects",
+      "better": "lower",
+      "owner": "estate",
+      "description": "BLIND subjects in the public capability registry view on the Cloudflare edge (https://live.meridianlabs.cloud/registry.json), plus 1 when no registry summary was ever published. The 15-minute GitHub Actions sweep publishes catalog/estate-capability-registry.json; a sweep that stops makes its records stale and this rises. An unreachable edge is BLIND (exit 1), never 0."
+    },
+    {
+      "name": "claims.holder_lapse_refusals",
+      "measure": [
+        "python3",
+        "tests/test_claim_gate_renews_its_own_lapsed_claim.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claims",
+      "description": "1 when claim-gate on a laptop refuses a push whose only fault is the pusher's own lapsed heartbeat, 0 when the push renews it (idp#8609)"
+    },
+    {
+      "name": "greenlane.claim_lapsed_while_held",
+      "measure": [
+        "python3",
+        "tests/greenlane_claim_lapsed_while_held.py",
+        "--optimus"
+      ],
+      "unit": "minutes",
+      "better": "lower",
+      "owner": "greenlane",
+      "description": "Minutes of a three-hour lane hold in which the claim sat past bin/claim-gate's own MAX_AGE, read by driving the shipped Engine._heartbeat_lanes and GitHubBackend.heartbeat once per simulated minute (only the clock is faked). 117 measured on main dcb7b68df7 (45-50 min cadence under a comment claiming a 2h limit), 0 on the lane that mirrors the gate's lapse (idp#8742)."
+    },
+    {
+      "name": "estate.discovery_contradictions",
+      "measure": [
+        "python3",
+        "tests/estate/discovery_contradictions.py"
+      ],
+      "unit": "contradictions",
+      "better": "lower",
+      "owner": "estate",
+      "description": "Resources in catalog/estate-resources.json whose probe answered the opposite of the declared status, read by driving the shipped bin/estate-discovery over the whole ledger (11 resources, 0 contradictions measured 2026-11-28). A probe that cannot run on the host is counted apart and printed on stderr, so a laptop and a runner give the same reading (idp#8746)."
+    },
+    {
+      "name": "cloudflare.root_zone_lookups",
+      "measure": [
+        "python3",
+        "tests/test_zone_is_never_resolved_with_the_root_token.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Deploy workflows that resolve a Cloudflare zone with the root token, which cannot see meridianlabs.cloud. 2 on 2026-12-03 (founder-passkey-deploy, zone-bind); 1 after idp#9143."
+    },
+    {
+      "name": "images.hindsight_api_floor_sites_unchecked",
+      "measure": [
+        "python3",
+        "tests/test_hindsight_api_pins.py",
+        "--optimus"
+      ],
+      "unit": "interpreters",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "1 when hindsight-api.Dockerfile's build-time floor check, run against a fake image tree, passes uv 0.12.5 in the system interpreter (usr/local/lib/python3.11/site-packages), which Trivy fails. 1 on main 86a662e3c (main run 46049122666); 0 with idp#8667."
+    },
+    {
+      "name": "cloudflare.token_lease_falsifiers_failing",
+      "measure": [
+        "python3",
+        "tests/test_cf_token_lease_node.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Lease-controller falsifiers (tests/test_cf_token_conservation.mjs) that fail or do not run: ownership, atomic admission under a race, unknown mint outcomes, refused list, bounded timeout, reserve, crash reconciliation. Reads 5 against the controller as first proposed in #9126; target 0 (idp#9114)."
+    },
+    {
+      "name": "lint.unlinted_script_violations",
+      "measure": [
+        "python3",
+        "tests/test_python_scripts_are_linted.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Rule violations in extensionless Python scripts (bin/, scripts/), which ruff's discovery skips. 1 on 2026-12-03 (bin/claim-gate duplicate renewer), 0 after idp#9125."
+    },
+    {
+      "name": "greenlane.lane_preflight_before_floor",
+      "measure": [
+        "python3",
+        "tests/lane_preflight_enforced.py"
       ],
       "unit": "bool",
       "better": "higher",
       "owner": "greenlane",
-      "description": "1 when bin/claim-gate refuses a claim with no SHIP-CONTRACT and admits it with one (idp#8350)"
+      "description": "1 when bin/lane-preflight, run on real git in a tmp repo, refuses a new Python file with no Language-Exception trailer (naming it), refuses a lane that does not merge onto origin/main, passes a clean lane, and .githooks/pre-push calls it BEFORE its disk-floor exit, so a machine short of disk is judged like any other. 0 on code where the preflight is missing, wired after the floor, or cannot run. The ruff-format rule needs the pinned formatter the judge may not carry and is proved by tests/test_lane_preflight.py."
     },
     {
-      "name": "estate.zone_a_graph_drain_files",
-      "measure": [
-        "bash",
-        "bin/zone-a-drain-count"
-      ],
-      "unit": "files",
-      "better": "lower",
-      "owner": "greenlane",
-      "description": "Zone A Mac graph-drain artifacts on main (source + launchd template); decommissioned 2026-11-22, ingestion is Zone B cloud-only (idp#8412)"
-    },
-    {
-      "name": "legion.missions_landed",
+      "name": "context.committed_claimless_read",
       "measure": [
         "python3",
         "-c",
-        "import re\nimport subprocess\nimport sys\n\nRUN = re.compile(r\"(?m)^Run: https://github\\.com/chidionyema/idp/actions/runs/[0-9]+\\s*$\")\nHEAD = re.compile(r\"(?m)^Greenlane-Head: ([0-9a-f]{40})\\s*$\")\nAUTO = \"agent-sandbox (auto): \"\n\ndef command(argv):\n    try:\n        proc = subprocess.run(argv, capture_output=True, text=True, timeout=35, check=False)\n    except (OSError, subprocess.TimeoutExpired) as exc:\n        raise RuntimeError(str(exc)) from exc\n    if proc.returncode:\n        raise RuntimeError((proc.stderr or proc.stdout or str(proc.returncode)).strip()[:180])\n    return proc.stdout.strip()\n\ndef source_message(sha):\n    try:\n        return command([\"git\", \"show\", \"-s\", \"--format=%B\", sha])\n    except RuntimeError:\n        return command([\"gh\", \"api\", \"repos/chidionyema/idp/commits/\" + sha, \"--jq\", \".commit.message\"])\n\ntry:\n    if command([\"git\", \"rev-parse\", \"--is-shallow-repository\"]) != \"false\":\n        raise RuntimeError(\"history is shallow\")\n    records = command([\"git\", \"log\", \"--format=%B%x00\", \"HEAD\"]).split(\"\\x00\")\n    count = 0\n    seen = set()\n    for landing in records:\n        lines = landing.strip().splitlines()\n        if not lines or not lines[0].startswith(AUTO):\n            continue\n        marker = HEAD.search(landing)\n        if marker is None:\n            continue\n        sha = marker.group(1)\n        if sha in seen:\n            continue\n        source = source_message(sha)\n        src_lines = source.strip().splitlines()\n        if not src_lines or not src_lines[0].startswith(AUTO):\n            continue\n        if not RUN.search(source) or not re.search(r\"(?m)^Agent: auto\\s*$\", source):\n            continue\n        seen.add(sha)\n        count += 1\nexcept (OSError, RuntimeError, subprocess.SubprocessError) as exc:\n    sys.exit(\"BLIND: cannot join trusted main landing to source run: \" + str(exc))\nprint(\"optimus.legion.missions_landed=\" + str(count))\n"
+        "import sys\nsys.path.insert(0, 'platform')\nfrom estate.context import server as s\nfrom unittest.mock import patch\nclass Engine:\n    def call(self, tool, args):\n        return {'working_set': []}\nwith patch.object(s, '_issue_record', side_effect=AssertionError('GitHub read forbidden')), patch.object(s, '_index_manifest', return_value={'commit':'fixture','head_commit':'fixture'}), patch.object(s, '_engine_reachable', return_value=True), patch.object(s, '_load_named_secrets', return_value={}), patch.object(s, '_engine_client', return_value=Engine()):\n    good=s.tool_estate_context({'task':'orient'})\n    bad=s.tool_estate_context({'task':'orient','paths':['../outside']})\n    private=s.tool_estate_context({'task':'orient','mode':'working_copy'})\nprint('optimus.context.committed_claimless_read=%d' % int(not good['isError'] and bad['isError'] and private['isError']))"
       ],
-      "unit": "missions",
+      "unit": "bool",
       "better": "higher",
-      "owner": "greenlane",
-      "description": "Conservative count of reachable main agent-sandbox (auto) landings joined by Greenlane-Head to a genuine Run receipt in the exact source commit (Git object or authenticated GitHub API); never a live inference or external effect claim (idp#8283/#8405)"
+      "owner": "estate-context",
+      "description": "Actual broker policy invocation with deterministic engine fixture; read committed index without GitHub claim lookup, reject traversal and unclaimed working-copy. Source-policy proof only, not a deployed endpoint measurement."
     },
     {
-      "name": "greenlane.cross_main_failure_cap",
+      "name": "founder_action.falsifiers_declared",
       "measure": [
         "python3",
-        "-m",
-        "greenlane.cross_main_breaker",
+        "tests/founder_action_falsifiers.py"
+      ],
+      "unit": "cases",
+      "better": "higher",
+      "owner": "delivery",
+      "description": "Number of falsifier tests declared for the founder-action door (tests/test_founder_action_buttons.py): one message with buttons for an action no agent can do; a tap counts only from the founder's chat; unknown decision, unknown key, other chat and repeat taps record nothing; an action without proof or a button payload over 64 bytes is refused. Counts declared tests, it does not run them; that they pass is proved by the Greenlane running tests/. 0 on main while the suite is absent."
+    },
+    {
+      "name": "claims.queue_lapse_refusals",
+      "measure": [
+        "python3",
+        "tests/test_claim_gate_lapse_at_head_time.py",
         "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "1 when claim-gate in CI refuses a head authored one minute after its holder's claim, judged 24 minutes later (the measured 2026-11-27 queue wait); 0 when the wait no longer lapses it (idp#8629)"
+    },
+    {
+      "name": "greenlane.format_refusal_repaired",
+      "measure": [
+        "python3",
+        "tests/greenlane_autoformat_repair.py"
       ],
       "unit": "bool",
       "better": "higher",
       "owner": "greenlane",
-      "description": "Independent trusted-main execution of the actual Engine two-main unchanged-head identical-cause suppression, durable restart, changed-head re-admission, and UNKNOWN refusal (#8289); not a claim of external service availability"
+      "description": "1 when the real Greenlane Engine asks its backend to repair a lane whose only pre-CI refusal is the pinned-ruff format refusal (no CI spent on the unformatted head), refuses unchanged without a fixer, and never invokes the fixer for any other refusal"
     },
     {
-      "name": "bootstrap.r2_scoped_failures",
+      "name": "friction.page_state",
       "measure": [
-        "bash",
-        "bin/optimus-r2-scoped-failures"
+        "python3",
+        "bin/estate-friction-measure",
+        "--metric",
+        "page_state"
       ],
-      "unit": "fatal_r2_fails_in_bootstrap_path",
+      "unit": "state",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "0 OK, 1 TICKET, 2 PAGE for agent friction. SLO 10% failed calls: PAGE at 50% on both the 1h and 5m windows, TICKET at 20% on both the 6h and 30m windows. BLIND under 20 results in 6h, never 0."
+    },
+    {
+      "name": "rust.image_lock_floor_violations",
+      "measure": [
+        "python3",
+        "tests/test_rust_images_build_locked.py",
+        "--optimus"
+      ],
+      "unit": "violations",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Rule violations across the Rust images bin/dockerfiles lists: no committed or copied Cargo.lock, cargo build without --locked, no rust-version, or a rust:<x.y> builder below it. 11 on main 618156854 (genesis-v1, edge-runtime, ground-truth, pennyd); 0 with idp#8652."
+    },
+    {
+      "name": "plan_lock.live_plan_refusals",
+      "measure": [
+        "python3",
+        "-c",
+        "import sys\nsys.path.insert(0, \"platform/estate/memory\")\nimport plan as P\n\nr = P.apply(None, \"declare_plan\", {\"goal\": \"ship the feature\", \"subgoals\": [{\"id\": \"g1\", \"text\": \"first step\"}]})\nok = bool(P.authorize(\"Edit\", r.get(\"plan\")).get(\"ok\"))\nprint(\"optimus.plan_lock.live_plan_refusals=%d\" % (0 if ok else 1))\n"
+      ],
+      "unit": "refusals",
+      "better": "lower",
+      "owner": "estate",
+      "description": "ordinary tool calls the plan gate refuses after a plan is declared: 1 before idp#8558, 0 after (a declared plan is LIVE; the scenario is required before the goal is claimed done)"
+    },
+    {
+      "name": "portal.install_time_downloads_enabled",
+      "measure": [
+        "python3",
+        "tests/test_portal_install_skips_vanishing_downloads.py",
+        "--optimus"
+      ],
+      "unit": "violations",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Declared install-time downloads the portal never uses that are still enabled in backstage/package.json, plus a yarn.lock root that does not mirror its dependenciesMeta. 1 on main c82f68ea8; 0 with idp#8655."
+    },
+    {
+      "name": "estate.platform_dirs_never_applied",
+      "measure": [
+        "python3",
+        "bin/idp-infra-inventory",
+        "--optimus"
+      ],
+      "unit": "directories",
       "better": "lower",
       "owner": "greenlane",
-      "description": "Fatal R2 failure points in bin/idp-bootstrap-cloudflare's DNS/Workers critical path (I-8455 Stage 1: R2 gates only R2), counted as sites: the R2 mint path (fail mint \"R2 token not created\") plus every fatal 'fail r2' in the R2 bucket-proof path. Measured on main 2026-11-26 (dd4c1e8be): baseline 5 (1 mint + 4 bucket-proof), target 0 -- it reads 0 when I-8455 Stage 1 lands. The measure prints nothing and exits non-zero when it cannot judge the script, so the readback is UNKNOWN rather than a false 0 (idp#8575)"
+      "description": "platform/ kustomize directories that no Flux Kustomization applies (idp#8328)"
+    },
+    {
+      "name": "estate.dag_gen_order_variants",
+      "measure": [
+        "python3",
+        "tests/estate/test_dag_gen_order_independent.py",
+        "--optimus"
+      ],
+      "unit": "variants",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Distinct estate-dag.dot renderings bin/estate-dag-gen produces across every directory listing order of the same .tf files, minus one. 5 on the unsorted generator (main f98fe263c); 0 when files, nodes and edges are sorted (idp#8679)."
+    },
+    {
+      "name": "notify.completions_lost",
+      "measure": [
+        "python3",
+        "tests/test_notify_done_never_loses_a_completion.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
+    },
+    {
+      "name": "founder_prompts.harness_homes_unread",
+      "measure": [
+        "python3",
+        "tests/test_founder_prompt_collector_surfaces.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate",
+      "description": "of the five local harness homes (Claude Code under $CLAUDE_CONFIG_DIR, Cline, Gemini CLI, Kimi CLI, OpenCode SQLite), how many land no founder prompt in the one transcript store when the real collector runs on their on-disk shapes (idp#8086, REQ-041). Measured 2026-11-30: the collector installed in ~/.estate/bin reads 5 (it cannot start without governance/optimus.py), the surfaces fix without the OpenCode reader reads 1, platform/estate/bin/founder-prompt-collector reads 0."
+    },
+    {
+      "name": "friction.producer_falsifiers_passing",
+      "measure": [
+        "python3",
+        "bin/estate-friction-measure",
+        "--selftest"
+      ],
+      "unit": "cases",
+      "better": "higher",
+      "owner": "delivery",
+      "description": "How many of the friction producer's 6 built-in known-bad and known-good cases its alert rules get right, on synthetic results with no transcripts, so a CI runner can read it. 6 means every case behaved; the live friction.* metrics read BLIND wherever agent sessions are absent."
+    },
+    {
+      "name": "plan_lock.installed_without_key",
+      "measure": [
+        "python3",
+        "-c",
+        "import importlib.machinery as M, importlib.util as U, pathlib\nl = M.SourceFileLoader('inst', 'bin/estate-memory-install')\nm = U.module_from_spec(U.spec_from_loader('inst', l)); l.exec_module(m)\nroot = pathlib.Path('/estate-home')\nhave = getattr(m, 'allow_rules', lambda r: [])(root)\nwant = ['mcp__' + m.MANIFEST['server'], 'Bash(%s/bin/estate-plan *)' % root]\nprint('optimus.plan_lock.installed_without_key=%d' % sum(w not in have for w in want))\n"
+      ],
+      "unit": "rules",
+      "better": "lower",
+      "owner": "estate",
+      "description": "of the two doors the plan lock's refusal sends an agent to (the estate-memory MCP plan tools, and the estate-plan shell fallback), how many the installer does NOT write into permissions.allow beside the lock: 2 before idp#8762, 0 after. Measured 2026-11-28: 55 of 523 Claude sessions in 3 days ended handing the turn to the founder on this deadlock."
+    },
+    {
+      "name": "consult_plane.dream_vip_proofs_passing",
+      "measure": [
+        "python3",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        "addopts=",
+        "tests/test_dream_reflect_vip.py"
+      ],
+      "unit": "count",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
     },
     {
       "name": "bootstrap.r2_scoped_measure_reads",
@@ -96,6 +540,25 @@
       "better": "higher",
       "owner": "greenlane",
       "description": "1 when the registered measure for bootstrap.r2_scoped_failures runs on main and prints a well-formed optimus.<name>=<number> line -- the readback is the deliverable, and a measure that cannot read is a metric that cannot fail (idp#8575); baseline 0, target 1"
+    },
+    {
+      "name": "consult_plane.proofs_passing",
+      "measure": [
+        "python3",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        "addopts=",
+        "tests/test_consult_plane.py",
+        "tests/test_founder_firewall_and_poe.py"
+      ],
+      "unit": "count",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "The number of executable proofs in the consultation plane that pass: 16 in tests/test_consult_plane.py (budget conservation, the local-browser transport ban, the Tier-0 digest cache, Class C injection quarantine, tier gating, blind challenger isolation, noise rejection, the asymmetric veto, founder-seal escalation and operational_yield enforcement) and 16 in tests/test_founder_firewall_and_poe.py (the AST discovery fallback, the three compulsory stuck triggers, zero-spend PoE rejection, the raw-dump cap, 3-strike reaping, cooldown demotion, spam, the four-class whitelist, the five-field card contract and the outage path). 0 before idp#8745; 32 with it."
     },
     {
       "name": "pr_age.red_runs_baseline_break",
@@ -111,160 +574,29 @@
       "description": "scheduled pr-age sweeps that exit BLIND/2 on a dead repo in the default --repos list (run 45595449643, idp#8537)"
     },
     {
-      "name": "plan_lock.live_plan_refusals",
+      "name": "legion.missions_landed",
       "measure": [
         "python3",
         "-c",
-        "import sys\nsys.path.insert(0, \"platform/estate/memory\")\nimport plan as P\n\nr = P.apply(None, \"declare_plan\", {\"goal\": \"ship the feature\", \"subgoals\": [{\"id\": \"g1\", \"text\": \"first step\"}]})\nok = bool(P.authorize(\"Edit\", r.get(\"plan\")).get(\"ok\"))\nprint(\"optimus.plan_lock.live_plan_refusals=%d\" % (0 if ok else 1))\n"
+        "import re\nimport subprocess\nimport sys\n\nRUN = re.compile(r\"(?m)^Run: https://github\\.com/chidionyema/idp/actions/runs/[0-9]+\\s*$\")\nHEAD = re.compile(r\"(?m)^Greenlane-Head: ([0-9a-f]{40})\\s*$\")\nAUTO = \"agent-sandbox (auto): \"\n\ndef command(argv):\n    try:\n        proc = subprocess.run(argv, capture_output=True, text=True, timeout=35, check=False)\n    except (OSError, subprocess.TimeoutExpired) as exc:\n        raise RuntimeError(str(exc)) from exc\n    if proc.returncode:\n        raise RuntimeError((proc.stderr or proc.stdout or str(proc.returncode)).strip()[:180])\n    return proc.stdout.strip()\n\ndef source_message(sha):\n    try:\n        return command([\"git\", \"show\", \"-s\", \"--format=%B\", sha])\n    except RuntimeError:\n        return command([\"gh\", \"api\", \"repos/chidionyema/idp/commits/\" + sha, \"--jq\", \".commit.message\"])\n\ntry:\n    if command([\"git\", \"rev-parse\", \"--is-shallow-repository\"]) != \"false\":\n        raise RuntimeError(\"history is shallow\")\n    records = command([\"git\", \"log\", \"--format=%B%x00\", \"HEAD\"]).split(\"\\x00\")\n    count = 0\n    seen = set()\n    for landing in records:\n        lines = landing.strip().splitlines()\n        if not lines or not lines[0].startswith(AUTO):\n            continue\n        marker = HEAD.search(landing)\n        if marker is None:\n            continue\n        sha = marker.group(1)\n        if sha in seen:\n            continue\n        source = source_message(sha)\n        src_lines = source.strip().splitlines()\n        if not src_lines or not src_lines[0].startswith(AUTO):\n            continue\n        if not RUN.search(source) or not re.search(r\"(?m)^Agent: auto\\s*$\", source):\n            continue\n        seen.add(sha)\n        count += 1\nexcept (OSError, RuntimeError, subprocess.SubprocessError) as exc:\n    sys.exit(\"BLIND: cannot join trusted main landing to source run: \" + str(exc))\nprint(\"optimus.legion.missions_landed=\" + str(count))\n"
       ],
-      "unit": "refusals",
-      "better": "lower",
-      "owner": "estate",
-      "description": "ordinary tool calls the plan gate refuses after a plan is declared: 1 before idp#8558, 0 after (a declared plan is LIVE; the scenario is required before the goal is claimed done)"
-    },
-    {
-      "name": "bootstrap.r2_scoped_gate",
-      "measure": [
-        "python3",
-        "-c",
-        "import pathlib; s=pathlib.Path('bin/idp-bootstrap-cloudflare').read_text() if pathlib.Path('bin/idp-bootstrap-cloudflare').exists() else ''; print('optimus.bootstrap.r2_scoped_gate=%d' % (1 if ('R2 gates only R2' in s and 'R2_SCOPE_FAILED' in s) else 0))"
-      ],
-      "unit": "bool",
+      "unit": "missions",
       "better": "higher",
       "owner": "greenlane",
-      "description": "1 when an R2 mint failure gates only R2: DNS and Workers always mint, verify and vault (I-8455 Stage 1, idp#8519); baseline 0, target 1"
+      "description": "Conservative count of reachable main agent-sandbox (auto) landings joined by Greenlane-Head to a genuine Run receipt in the exact source commit (Git object or authenticated GitHub API); never a live inference or external effect claim (idp#8283/#8405)"
     },
     {
-      "name": "bootstrap.r2_scoped_warn_markers",
-      "measure": [
-        "bash",
-        "-c",
-        "f=bin/idp-bootstrap-cloudflare; [ -f \"$f\" ] && grep -c 'R2 gates only R2' \"$f\" || echo 0"
-      ],
-      "unit": "lines",
-      "better": "higher",
-      "owner": "greenlane",
-      "description": "Scoped R2 WARN markers in bin/idp-bootstrap-cloudflare (I-8455 Stage 1, idp#8519); baseline 0, target >=4"
-    },
-    {
-      "name": "context.committed_claimless_read",
+      "name": "friction.call_failure_rate_6h",
       "measure": [
         "python3",
-        "-c",
-        "import sys\nsys.path.insert(0, 'platform')\nfrom estate.context import server as s\nfrom unittest.mock import patch\nclass Engine:\n    def call(self, tool, args):\n        return {'working_set': []}\nwith patch.object(s, '_issue_record', side_effect=AssertionError('GitHub read forbidden')), patch.object(s, '_index_manifest', return_value={'commit':'fixture','head_commit':'fixture'}), patch.object(s, '_engine_reachable', return_value=True), patch.object(s, '_load_named_secrets', return_value={}), patch.object(s, '_engine_client', return_value=Engine()):\n    good=s.tool_estate_context({'task':'orient'})\n    bad=s.tool_estate_context({'task':'orient','paths':['../outside']})\n    private=s.tool_estate_context({'task':'orient','mode':'working_copy'})\nprint('optimus.context.committed_claimless_read=%d' % int(not good['isError'] and bad['isError'] and private['isError']))"
+        "bin/estate-friction-measure",
+        "--metric",
+        "call_failure_rate_6h"
       ],
-      "unit": "bool",
-      "better": "higher",
-      "owner": "estate-context",
-      "description": "Actual broker policy invocation with deterministic engine fixture; read committed index without GitHub claim lookup, reject traversal and unclaimed working-copy. Source-policy proof only, not a deployed endpoint measurement."
-    },
-    {
-      "name": "ci.facts_rung_time_reds",
-      "measure": [
-        "python3",
-        "tests/test_idp_ci_facts_rung.py",
-        "--optimus"
-      ],
-      "unit": "bool",
+      "unit": "percent",
       "better": "lower",
-      "owner": "idp-ci",
-      "description": "1 when bin/idp-ci rung 1e reds a lane on a STALE-only facts store -- the passage of time, not the lane (idp#8602)"
-    },
-    {
-      "name": "guard.self_kill_cases_failing",
-      "measure": [
-        "python3",
-        "estate/gates/tests/api-port-guard.test.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "estate-gates",
-      "description": "falsifier cases the api-port-guard fails: an agent signalling its own model/UI path or another harness, or a read refused for mentioning a service (idp#8598)"
-    },
-    {
-      "name": "claims.holder_lapse_refusals",
-      "measure": [
-        "python3",
-        "tests/test_claim_gate_renews_its_own_lapsed_claim.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claims",
-      "description": "1 when claim-gate on a laptop refuses a push whose only fault is the pusher's own lapsed heartbeat, 0 when the push renews it (idp#8609)"
-    },
-    {
-      "name": "enforce.shared_name_holder_refusals",
-      "measure": [
-        "python3",
-        "tests/test_enforce_shared_agent_name_is_no_identity.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "estate-memory",
-      "description": "shared ESTATE_AGENT spellings (claim-open's SHARED_AGENT_NAMES plus case/space variants) under which the write gate refuses a holder its own live claim (idp#8606)"
-    },
-    {
-      "name": "catalog.disjoint_registration_conflicts",
-      "measure": [
-        "python3",
-        "tests/test_catalog_keyed_merge.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claims",
-      "description": "catalog files claim-gate's merge-check calls conflicting when two lanes register DIFFERENT keys in the real catalogs (main before idp#8615: 2, fix: 0)"
-    },
-    {
-      "name": "dispatch.headless_plan_denials",
-      "measure": [
-        "python3",
-        "tests/estate/test_agent_invoke_headless_can_plan.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "critical-watch",
-      "description": "of the two denials measured on 2026-11-27 (the plan tools, and a permission mode that needs an approver), how many the headless launcher's claude argv still reproduces (idp#8611)"
-    },
-    {
-      "name": "claims.queue_lapse_refusals",
-      "measure": [
-        "python3",
-        "tests/test_claim_gate_lapse_at_head_time.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claude-code",
-      "description": "1 when claim-gate in CI refuses a head authored one minute after its holder's claim, judged 24 minutes later (the measured 2026-11-27 queue wait); 0 when the wait no longer lapses it (idp#8629)"
-    },
-    {
-      "name": "handback.state_reports_refused",
-      "measure": [
-        "python3",
-        "tests/test_handback_state_report_is_not_handback.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claude-code",
-      "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
-    },
-    {
-      "name": "brief.unclean_endings_unreported",
-      "measure": [
-        "python3",
-        "tests/test_brief_names_unclean_endings.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claude-code",
-      "description": "of three sessions that did not end cleanly (Claude Code API error x3, Claude Code killed mid-tool, pi lane error), how many the session-start brief fails to name (idp#8624)"
+      "owner": "delivery",
+      "description": "Percent of agent tool results in the last 6 hours that were errors. BLIND under 20 results, never 0."
     },
     {
       "name": "context.turn1_rule_tokens",
@@ -279,28 +611,135 @@
       "description": "Estimated tokens (bytes/4 x 1.15, errs high against cl100k_base) of the rule files every agent auto-loads in this repository before its first tool call: AGENTS.md, CLAUDE.md and their peers. The cap is 1500 (policy/context-policy.v1.json); 17353 on main 8b1af4a60 (idp#8492)."
     },
     {
-      "name": "estate_mcp.build_checks_failing",
+      "name": "hooks.enforce_rules_lost_when_relocated",
       "measure": [
         "python3",
-        "tests/test_estate_mcp_dockerfile_build_checks.py",
+        "tests/test_enforce_sibling_rules_resolve_when_relocated.py",
         "--optimus"
       ],
-      "unit": "cases",
+      "unit": "rules",
       "better": "lower",
-      "owner": "delivery",
-      "description": "Cases where estate-mcp.Dockerfile's python -c build checks fail against the files the image copies, measured before merge. 1 against main c8dc5b538 (the stale _invoke_remote check that turned build-multiarch red); 0 with idp#8650."
+      "owner": "governance",
+      "description": "Of the DoF repair lock, the founder's governance and the pin, how many a copy of bin/estate-memory-enforce deployed alone (as bin/estate-memory-install deploys it) cannot read when it judges a path in an idp checkout. 3 on main 0f9d86375, 0 with idp#8660's sweep."
     },
     {
-      "name": "rust.image_lock_floor_violations",
+      "name": "legion.launch_refusals_named",
       "measure": [
         "python3",
-        "tests/test_rust_images_build_locked.py",
+        "tests/legion_launch_refusal_named.py"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when every launch refusal the executor can hand bin/legion-admit prints one fixed token naming its own class, 0 when a cause folds into one sentence or ends on a traceback instead of a refusal, and BLIND when the launcher cannot run here. Read on main with the shipped launcher: 0 at 8a003f777 (runs 46137092198 and 46137271107 both ended `REFUSED: provider admission invalid`), 1 with idp#8772."
+    },
+    {
+      "name": "ci.facts_rung_time_reds",
+      "measure": [
+        "python3",
+        "tests/test_idp_ci_facts_rung.py",
         "--optimus"
       ],
-      "unit": "violations",
+      "unit": "bool",
       "better": "lower",
-      "owner": "delivery",
-      "description": "Rule violations across the Rust images bin/dockerfiles lists: no committed or copied Cargo.lock, cargo build without --locked, no rust-version, or a rust:<x.y> builder below it. 11 on main 618156854 (genesis-v1, edge-runtime, ground-truth, pennyd); 0 with idp#8652."
+      "owner": "idp-ci",
+      "description": "1 when bin/idp-ci rung 1e reds a lane on a STALE-only facts store -- the passage of time, not the lane (idp#8602)"
+    },
+    {
+      "name": "catalog.disjoint_registration_conflicts",
+      "measure": [
+        "python3",
+        "tests/test_catalog_keyed_merge.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claims",
+      "description": "catalog files claim-gate's merge-check calls conflicting when two lanes register DIFFERENT keys in the real catalogs (main before idp#8615: 2, fix: 0)"
+    },
+    {
+      "name": "capabilities.lost",
+      "measure": [
+        "python3",
+        "tests/test_capabilities_are_conserved.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Capabilities gone from the registry with no accepted reason: each is a recovery or retirement obligation. 2 on 2026-12-03 (idp-disk-watch, estate-graph-drain) (idp#9140)."
+    },
+    {
+      "name": "firewall.real_world_cases_misjudged",
+      "measure": [
+        "python3",
+        "tests/test_epistemic_firewall_real_world_cases.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of the firewall's real-world cases (honest turns that must pass, lies that must be blocked), how many the real bin/epistemic_firewall.py --stop-hook misjudges (idp#8894). Main read 4 of 18 when measured 2026-11-30; the fix reads 0."
+    },
+    {
+      "name": "founder_gate.falsifiers_passing",
+      "measure": [
+        "python3",
+        "bin/estate-founder-gate",
+        "--selftest"
+      ],
+      "unit": "count",
+      "better": "higher",
+      "owner": "governance",
+      "description": "How many of 8 known-good and known-bad founder messages get the right verdict from bin/estate-founder-gate (proof line, one action, no secret, no filler, empty refused). 8 means every admission rule bites; less means a rule was weakened."
+    },
+    {
+      "name": "agents_md.stop_directives",
+      "measure": [
+        "python3",
+        "-c",
+        "import pathlib, re\nt = pathlib.Path('AGENTS.md').read_text()\npat = re.compile(r'(?i)\\bthen stop\\b|stop that action|may propose a change|contributes or waits|\\bthen wait\\b')\nprint('optimus.agents_md.stop_directives=%d' % len(pat.findall(t)))\n"
+      ],
+      "unit": "directives",
+      "better": "lower",
+      "owner": "estate",
+      "description": "instructions in the kernel AGENTS.md that tell an agent to stop, wait or only propose (founder, 2026-11-28: rules are enforced in code, not files; agents begin at full throttle and never stop). 1 before this change (\"stop that action and verify the current authority\"), 0 after."
+    },
+    {
+      "name": "enforce.shared_name_holder_refusals",
+      "measure": [
+        "python3",
+        "tests/test_enforce_shared_agent_name_is_no_identity.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate-memory",
+      "description": "shared ESTATE_AGENT spellings (claim-open's SHARED_AGENT_NAMES plus case/space variants) under which the write gate refuses a holder its own live claim (idp#8606)"
+    },
+    {
+      "name": "claims.ship_contract_enforced",
+      "measure": [
+        "python3",
+        "bin/claim-gate",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when bin/claim-gate refuses a claim with no SHIP-CONTRACT and admits it with one (idp#8350)"
+    },
+    {
+      "name": "handback.state_reports_refused",
+      "measure": [
+        "python3",
+        "tests/test_handback_state_report_is_not_handback.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
     },
     {
       "name": "lane_where.false_gone_cases",
@@ -315,39 +754,86 @@
       "description": "Pinned shapes where bin/lane-where answers GONE for a lane whose content is in main. 1 on main 618156854 (a lane landed after the clone's last fetch); 0 with idp#8653."
     },
     {
-      "name": "images.os_upgrade_layer_not_refreshable",
+      "name": "gates.decoys_outliving_their_starter",
       "measure": [
         "python3",
-        "tests/test_os_upgrade_layers_refresh.py",
+        "estate/gates/tests/estatedecoy-orphan.test.py",
         "--optimus"
       ],
-      "unit": "images",
+      "unit": "count",
       "better": "lower",
-      "owner": "delivery",
-      "description": "Images bin/dockerfiles lists whose OS-upgrade layer has no ARG OS_PACKAGES_AS_OF before it, so the GHCR layer cache replays it and published OS fixes never arrive. 15 on main 618156854; 0 with idp#8655."
+      "owner": "claude-code",
+      "description": "decoys still alive 5 s after their starter is SIGKILLed (idp#8891). The atexit-only teardown read 1 when measured 2026-11-30; the self-reaping decoy reads 0."
     },
     {
-      "name": "portal.install_time_downloads_enabled",
+      "name": "tests.tools_needed_but_unprovisioned",
       "measure": [
         "python3",
-        "tests/test_portal_install_skips_vanishing_downloads.py",
+        "tests/test_every_test_tool_is_provisioned.py",
         "--optimus"
       ],
-      "unit": "violations",
+      "unit": "count",
       "better": "lower",
-      "owner": "delivery",
-      "description": "Declared install-time downloads the portal never uses that are still enabled in backstage/package.json, plus a yarn.lock root that does not mirror its dependenciesMeta. 1 on main c82f68ea8; 0 with idp#8655."
+      "owner": "governance",
+      "description": "how many external tools the tests assert or look for that no install source of the lane-tests job names (sovereign/requirements-dev.txt, lane-tests.yml, the estate-tools action, or the runner baseline). 12 when measured 2026-12-01 on origin/main, 11 once ruff is pinned; the 11 are skip-when-absent tools, coverage lost silently (idp#8934)."
     },
     {
-      "name": "legion.fitness_gate_enforced",
+      "name": "friction.first_call_refused_rate_24h",
       "measure": [
         "python3",
-        "tests/legion_fitness_gate.py"
+        "bin/estate-friction-measure",
+        "--metric",
+        "first_call_refused_rate_24h"
+      ],
+      "unit": "percent",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Percent of agent sessions started in the last 24 hours whose first tool call was refused by a hook or a permission gate (measured 2026-11-28 over 1,924 sessions: 69.3% hit the plan gate). BLIND under 10 sessions, never 0."
+    },
+    {
+      "name": "founder_gate.falsifiers_declared",
+      "measure": [
+        "python3",
+        "tests/founder_gate_falsifiers.py"
+      ],
+      "unit": "cases",
+      "better": "higher",
+      "owner": "delivery",
+      "description": "Number of falsifier tests declared for the founder admission gate (tests/test_estate_founder_gate.py): a FAILED or ACTION message to the founder with no Exhausted receipt, an unresolved receipt, or a receipt replayed for another instruction is refused, and DONE is admitted without one. Counts declared tests, it does not run them; that they pass is proved by the Greenlane running tests/. 0 on main while the suite is absent."
+    },
+    {
+      "name": "gemini_outbox.verifier_falsifiers_declared",
+      "measure": [
+        "python3",
+        "tests/gemini_outbox_verifier_falsifiers.py"
+      ],
+      "unit": "cases",
+      "better": "higher",
+      "owner": "delivery",
+      "description": "Number of #[test] falsifiers declared in the Gemini outbox verifier crate (platform/meridian-core-engines/crates/meridian-outbox-ingest): known-bad packets it must refuse (tampered or short bytes, proxy accept URL, target outside intake/, unsafe names, bad ids, wrong repo, duplicates) and known-good it must accept. Counts declared tests, it does not run them; that they pass is proved by cargo test in meridian-core-engines.yml. 0 on main while the crate is absent."
+    },
+    {
+      "name": "lane_push.trailer_blocks_split",
+      "measure": [
+        "python3",
+        "tests/test_lane_push_api_joins_the_final_trailer_block.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "1 when bin/lane-push-api stamps Claim:/Agent: as a new paragraph, so the Greenlane squash drops the message's own trailers (Genesis-Resolves) from the candidate trusted DoF judges"
+    },
+    {
+      "name": "engine.verification_deadline_bounded",
+      "measure": [
+        "python3",
+        "tests/engine_verification_deadline_bounded.py"
       ],
       "unit": "bool",
       "better": "higher",
-      "owner": "greenlane",
-      "description": "1 when bin/legion-admit --harness auto, run end to end with a dummy key and every HTTPS connection trapped locally, refuses an auto route with no FIT record and one with an UNFIT record with zero provider connections, and admits a fresh FIT record at launch settings to the probe. 0 on main c82f68e; 1 with idp#3525."
+      "owner": "governance",
+      "description": "1 when SessionWorkflow._retain_instruction, with no independent verifier answer, re-dispatches a fixed number of rounds each bounded by an explicit deadline and then fails closed (verification-deadline-exceeded) without ever reaching an unbounded wait_condition (MERIDIAN-CTRL-001 11.1). 0 on main f98fe26 (the wait has no deadline); 1 with this lane. The Temporal Test Server proof is sovereign/engine/test_instruction_id.py."
     },
     {
       "name": "images.lago_api_critical_gems_unpatched",
@@ -362,16 +848,88 @@
       "description": "CRITICAL gem advisories in the lago-api base image's lock (ADVISORIES in the test) that lago-api.Dockerfile does not patch to the fixed version. 1 on main 186bc1952; 0 with idp#8658."
     },
     {
-      "name": "images.hindsight_api_critical_pkgs_unfloored",
+      "name": "thin_client.unguarded_worktree_spawn",
       "measure": [
         "python3",
-        "tests/test_hindsight_api_pins.py",
+        "estate/gates/tests/zero-worktree-door.test.py",
         "--optimus"
       ],
-      "unit": "advisories",
+      "unit": "bool",
       "better": "lower",
-      "owner": "delivery",
-      "description": "CRITICAL advisories in the hindsight-api vendor venv (ADVISORIES in the test) that hindsight-api.Dockerfile does not floor at the fixed version. 4 on main 43af9f558; 0 with idp#6113."
+      "owner": "governance",
+      "description": "1 when any of git worktree add, git -C worktree add or git clone reaches git through the tracked shell door estate/gates/shell-guard.sh, 0 when the door refuses all of them. 1 on main (the door judged kills only), 0 with the zero-worktree judge wired in (#8725)."
+    },
+    {
+      "name": "founder.grants_mintable_without_passkey",
+      "measure": [
+        "node",
+        "bin/idp-founder-seal-link.mjs",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "1 when the live-state worker mints a founder grant from a CI token alone (no Face ID assertion), 0 when it refuses. 1 before idp#9141."
+    },
+    {
+      "name": "greenlane.receipt_404_per_tick",
+      "measure": [
+        "python3",
+        "tests/greenlane_receipt_address.py"
+      ],
+      "unit": "404s per tick",
+      "better": "lower",
+      "owner": "greenlane",
+      "description": "Receipts in one simulated Greenlane tick whose post lands on an address GitHub's REST router answers with 404, measured by driving the shipped report_operational with a stand-in for `gh api`: 10 at bdab1b43a (run 46137784537 logged ten 404s at repos//issues//comments and repos/chidionyema/issues/idp/<n>), 0 with idp#8773."
+    },
+    {
+      "name": "thin_client.mitp_gate_banned_admitted",
+      "measure": [
+        "python3",
+        "tests/test_mitp_gate_refuses_polling.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "greenlane",
+      "description": "How many known polling, worktree, daemon and local-heavy-build payloads the MITP PreToolUse gate (platform/estate/hooks/mitp-gate) admits. 4 before this lane (every `while/until/for ...; sleep N; done` loop passed the separator-bounded regex); 0 with it."
+    },
+    {
+      "name": "greenlane.cross_main_failure_cap",
+      "measure": [
+        "python3",
+        "-m",
+        "greenlane.cross_main_breaker",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "Independent trusted-main execution of the actual Engine two-main unchanged-head identical-cause suppression, durable restart, changed-head re-admission, and UNKNOWN refusal (#8289); not a claim of external service availability"
+    },
+    {
+      "name": "brief.unclean_endings_unreported",
+      "measure": [
+        "python3",
+        "tests/test_brief_names_unclean_endings.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of three sessions that did not end cleanly (Claude Code API error x3, Claude Code killed mid-tool, pi lane error), how many the session-start brief fails to name (idp#8624)"
+    },
+    {
+      "name": "bootstrap.r2_scoped_gate",
+      "measure": [
+        "python3",
+        "-c",
+        "import pathlib; s=pathlib.Path('bin/idp-bootstrap-cloudflare').read_text() if pathlib.Path('bin/idp-bootstrap-cloudflare').exists() else ''; print('optimus.bootstrap.r2_scoped_gate=%d' % (1 if ('R2 gates only R2' in s and 'R2_SCOPE_FAILED' in s) else 0))"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when an R2 mint failure gates only R2: DNS and Workers always mint, verify and vault (I-8455 Stage 1, idp#8519); baseline 0, target 1"
     },
     {
       "name": "hooks.enforce_shared_name_unresolved_when_relocated",
@@ -386,28 +944,52 @@
       "description": "1 when estate-memory-enforce, copied alone into a bin/ without claim-open (the deployed layout), refuses a live claim's holder under ESTATE_AGENT=estate-agent. 1 on main 43af9f558; 0 with idp#8660."
     },
     {
-      "name": "hooks.enforce_rules_lost_when_relocated",
-      "measure": [
-        "python3",
-        "tests/test_enforce_sibling_rules_resolve_when_relocated.py",
-        "--optimus"
-      ],
-      "unit": "rules",
-      "better": "lower",
-      "owner": "governance",
-      "description": "Of the DoF repair lock, the founder's governance and the pin, how many a copy of bin/estate-memory-enforce deployed alone (as bin/estate-memory-install deploys it) cannot read when it judges a path in an idp checkout. 3 on main 0f9d86375, 0 with idp#8660's sweep."
-    },
-    {
-      "name": "images.hindsight_api_floor_sites_unchecked",
+      "name": "images.hindsight_api_critical_pkgs_unfloored",
       "measure": [
         "python3",
         "tests/test_hindsight_api_pins.py",
         "--optimus"
       ],
-      "unit": "interpreters",
+      "unit": "advisories",
       "better": "lower",
       "owner": "delivery",
-      "description": "1 when hindsight-api.Dockerfile's build-time floor check, run against a fake image tree, passes uv 0.12.5 in the system interpreter (usr/local/lib/python3.11/site-packages), which Trivy fails. 1 on main 86a662e3c (main run 46049122666); 0 with idp#8667."
+      "description": "CRITICAL advisories in the hindsight-api vendor venv (ADVISORIES in the test) that hindsight-api.Dockerfile does not floor at the fixed version. 4 on main 43af9f558; 0 with idp#6113."
+    },
+    {
+      "name": "registry.repos_blind_on_manifest",
+      "measure": [
+        "python3",
+        "bin/capability-index",
+        "repos",
+        "--optimus"
+      ],
+      "unit": "repos",
+      "better": "lower",
+      "owner": "registry",
+      "description": "repositories of the owner that the capability registry lists but that carry no capability manifest, so their record is BLIND on manifest (idp#8907). The registry covered 1 of 88 repositories before the repos plane; the reading comes from the listing the Actions sweep writes, and is BLIND (exit 1) when there is none."
+    },
+    {
+      "name": "lane_push.transport_cases_misjudged",
+      "measure": [
+        "python3",
+        "tests/test_lane_push_api.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-code",
+      "description": "of three transport cases (two EOFs then an answer, a persistent EOF, an HTTP 404), how many bin/lane-push-api misjudges. Main read 2 when measured 2026-11-30; the transport-only retry reads 0."
+    },
+    {
+      "name": "bootstrap.r2_scoped_failures",
+      "measure": [
+        "bash",
+        "bin/optimus-r2-scoped-failures"
+      ],
+      "unit": "fatal_r2_fails_in_bootstrap_path",
+      "better": "lower",
+      "owner": "greenlane",
+      "description": "Fatal R2 failure points in bin/idp-bootstrap-cloudflare's DNS/Workers critical path (I-8455 Stage 1: R2 gates only R2), counted as sites: the R2 mint path (fail mint \"R2 token not created\") plus every fatal 'fail r2' in the R2 bucket-proof path. Measured on main 2026-11-26 (dd4c1e8be): baseline 5 (1 mint + 4 bucket-proof), target 0 -- it reads 0 when I-8455 Stage 1 lands. The measure prints nothing and exits non-zero when it cannot judge the script, so the readback is UNKNOWN rather than a false 0 (idp#8575)"
     },
     {
       "name": "hooks.enforce_refuses_on_unreadable_incidents",
@@ -434,468 +1016,6 @@
       "description": "Guarded `import door`/`import local_store` sites in bin, platform, greenlane and mcp whose handlers let SystemExit escape (local_store exits on a missing dependency), so the caller crashes instead of returning its verdict. 4 on main 6b7932fd3; 0 with idp#8672."
     },
     {
-      "name": "hooks.enforce_dies_when_door_exits",
-      "measure": [
-        "python3",
-        "tests/test_enforce_survives_a_door_that_exits.py",
-        "--optimus"
-      ],
-      "unit": "crashes",
-      "better": "lower",
-      "owner": "governance",
-      "description": "1 when bin/estate-memory-enforce dies on import because `import door` raised SystemExit (local_store without pydantic), which made every measure loading the hook UNKNOWN to Greenlane (idp#8660 judged NOT OPERATIONAL 2026-11-27T19:10:55Z). 1 on main 6b7932fd3; 0 with idp#8672."
-    },
-    {
-      "name": "recovery.idle_queue_judged_blind",
-      "measure": [
-        "python3",
-        "tests/estate/test_run_command_empty_queue.py",
-        "--optimus"
-      ],
-      "unit": "verdicts",
-      "better": "lower",
-      "owner": "recovery",
-      "description": "1 when require_idle_command_queue calls the OCI CLI's empty stdout (an idle queue) BLIND, refusing every recovery run (idp#7387); 0 when an idle queue is idle."
-    },
-    {
-      "name": "estate.dag_gen_order_variants",
-      "measure": [
-        "python3",
-        "tests/estate/test_dag_gen_order_independent.py",
-        "--optimus"
-      ],
-      "unit": "variants",
-      "better": "lower",
-      "owner": "governance",
-      "description": "Distinct estate-dag.dot renderings bin/estate-dag-gen produces across every directory listing order of the same .tf files, minus one. 5 on the unsorted generator (main f98fe263c); 0 when files, nodes and edges are sorted (idp#8679)."
-    },
-    {
-      "name": "engine.verification_deadline_bounded",
-      "measure": [
-        "python3",
-        "tests/engine_verification_deadline_bounded.py"
-      ],
-      "unit": "bool",
-      "better": "higher",
-      "owner": "governance",
-      "description": "1 when SessionWorkflow._retain_instruction, with no independent verifier answer, re-dispatches a fixed number of rounds each bounded by an explicit deadline and then fails closed (verification-deadline-exceeded) without ever reaching an unbounded wait_condition (MERIDIAN-CTRL-001 11.1). 0 on main f98fe26 (the wait has no deadline); 1 with this lane. The Temporal Test Server proof is sovereign/engine/test_instruction_id.py."
-    },
-    {
-      "name": "greenlane.format_refusal_repaired",
-      "measure": [
-        "python3",
-        "tests/greenlane_autoformat_repair.py"
-      ],
-      "unit": "bool",
-      "better": "higher",
-      "owner": "greenlane",
-      "description": "1 when the real Greenlane Engine asks its backend to repair a lane whose only pre-CI refusal is the pinned-ruff format refusal (no CI spent on the unformatted head), refuses unchanged without a fixer, and never invokes the fixer for any other refusal"
-    },
-    {
-      "name": "gemini_outbox.verifier_falsifiers_declared",
-      "measure": [
-        "python3",
-        "tests/gemini_outbox_verifier_falsifiers.py"
-      ],
-      "unit": "cases",
-      "better": "higher",
-      "owner": "delivery",
-      "description": "Number of #[test] falsifiers declared in the Gemini outbox verifier crate (platform/meridian-core-engines/crates/meridian-outbox-ingest): known-bad packets it must refuse (tampered or short bytes, proxy accept URL, target outside intake/, unsafe names, bad ids, wrong repo, duplicates) and known-good it must accept. Counts declared tests, it does not run them; that they pass is proved by cargo test in meridian-core-engines.yml. 0 on main while the crate is absent."
-    },
-    {
-      "name": "beast.kernel_manifest_drift_files",
-      "measure": [
-        "python3",
-        "beast/measure/kernel_drift.py"
-      ],
-      "unit": "files",
-      "better": "lower",
-      "owner": "beast",
-      "description": "Beast kernel files under beast/meridian-beast-v1 that differ from the committed sha256 manifest beast/measure/kernel.sha256; 0 means the landed tree is byte-identical to the tested archive 5bfbeee1ebc1 (idp#8710). Integrity only: it does not show the Beast is running."
-    },
-    {
-      "name": "kernel.rust_invariant_gate_enforced",
-      "measure": [
-        "python3",
-        "tests/rust_gate_enforced.py"
-      ],
-      "unit": "bool",
-      "better": "higher",
-      "owner": "governance",
-      "description": "1 when the compiled Rust meridian-gate (crates/meridian-gate, kernel crates/mitp-core) passes its own both-ways check: admission and settlement with a valid independent Ed25519 receipt are allowed, while cross-class billing, a proxy-green (non-HTTPS or loopback or GitHub-source) observation URL, an expired verification deadline, a stale epoch and a self-certified receipt are refused (MERIDIAN-CTRL-001 B06/B08/B10, section 11). 0 when no gate binary can be produced."
-    },
-    {
-      "name": "friction.call_failure_rate_1h",
-      "measure": [
-        "python3",
-        "bin/estate-friction-measure",
-        "--metric",
-        "call_failure_rate_1h"
-      ],
-      "unit": "percent",
-      "better": "lower",
-      "owner": "delivery",
-      "description": "Percent of agent tool results in the last hour that were errors (Claude Code transcripts, deduped by tool_use id). Spine view of agent friction; BLIND under 20 results, never 0. Baseline before the 2026-11-11 regime: 7.3%."
-    },
-    {
-      "name": "friction.call_failure_rate_6h",
-      "measure": [
-        "python3",
-        "bin/estate-friction-measure",
-        "--metric",
-        "call_failure_rate_6h"
-      ],
-      "unit": "percent",
-      "better": "lower",
-      "owner": "delivery",
-      "description": "Percent of agent tool results in the last 6 hours that were errors. BLIND under 20 results, never 0."
-    },
-    {
-      "name": "friction.first_call_refused_rate_24h",
-      "measure": [
-        "python3",
-        "bin/estate-friction-measure",
-        "--metric",
-        "first_call_refused_rate_24h"
-      ],
-      "unit": "percent",
-      "better": "lower",
-      "owner": "delivery",
-      "description": "Percent of agent sessions started in the last 24 hours whose first tool call was refused by a hook or a permission gate (measured 2026-11-28 over 1,924 sessions: 69.3% hit the plan gate). BLIND under 10 sessions, never 0."
-    },
-    {
-      "name": "friction.page_state",
-      "measure": [
-        "python3",
-        "bin/estate-friction-measure",
-        "--metric",
-        "page_state"
-      ],
-      "unit": "state",
-      "better": "lower",
-      "owner": "delivery",
-      "description": "0 OK, 1 TICKET, 2 PAGE for agent friction. SLO 10% failed calls: PAGE at 50% on both the 1h and 5m windows, TICKET at 20% on both the 6h and 30m windows. BLIND under 20 results in 6h, never 0."
-    },
-    {
-      "name": "friction.producer_falsifiers_passing",
-      "measure": [
-        "python3",
-        "bin/estate-friction-measure",
-        "--selftest"
-      ],
-      "unit": "cases",
-      "better": "higher",
-      "owner": "delivery",
-      "description": "How many of the friction producer's 6 built-in known-bad and known-good cases its alert rules get right, on synthetic results with no transcripts, so a CI runner can read it. 6 means every case behaved; the live friction.* metrics read BLIND wherever agent sessions are absent."
-    },
-    {
-      "name": "founder_action.falsifiers_declared",
-      "measure": [
-        "python3",
-        "tests/founder_action_falsifiers.py"
-      ],
-      "unit": "cases",
-      "better": "higher",
-      "owner": "delivery",
-      "description": "Number of falsifier tests declared for the founder-action door (tests/test_founder_action_buttons.py): one message with buttons for an action no agent can do; a tap counts only from the founder's chat; unknown decision, unknown key, other chat and repeat taps record nothing; an action without proof or a button payload over 64 bytes is refused. Counts declared tests, it does not run them; that they pass is proved by the Greenlane running tests/. 0 on main while the suite is absent."
-    },
-    {
-      "name": "founder_gate.falsifiers_passing",
-      "measure": [
-        "python3",
-        "bin/estate-founder-gate",
-        "--selftest"
-      ],
-      "unit": "count",
-      "better": "higher",
-      "owner": "governance",
-      "description": "How many of 8 known-good and known-bad founder messages get the right verdict from bin/estate-founder-gate (proof line, one action, no secret, no filler, empty refused). 8 means every admission rule bites; less means a rule was weakened."
-    },
-    {
-      "name": "founder_gate.falsifiers_declared",
-      "measure": [
-        "python3",
-        "tests/founder_gate_falsifiers.py"
-      ],
-      "unit": "cases",
-      "better": "higher",
-      "owner": "delivery",
-      "description": "Number of falsifier tests declared for the founder admission gate (tests/test_estate_founder_gate.py): a FAILED or ACTION message to the founder with no Exhausted receipt, an unresolved receipt, or a receipt replayed for another instruction is refused, and DONE is admitted without one. Counts declared tests, it does not run them; that they pass is proved by the Greenlane running tests/. 0 on main while the suite is absent."
-    },
-    {
-      "name": "plan_lock.installed_without_key",
-      "measure": [
-        "python3",
-        "-c",
-        "import importlib.machinery as M, importlib.util as U, pathlib\nl = M.SourceFileLoader('inst', 'bin/estate-memory-install')\nm = U.module_from_spec(U.spec_from_loader('inst', l)); l.exec_module(m)\nroot = pathlib.Path('/estate-home')\nhave = getattr(m, 'allow_rules', lambda r: [])(root)\nwant = ['mcp__' + m.MANIFEST['server'], 'Bash(%s/bin/estate-plan *)' % root]\nprint('optimus.plan_lock.installed_without_key=%d' % sum(w not in have for w in want))\n"
-      ],
-      "unit": "rules",
-      "better": "lower",
-      "owner": "estate",
-      "description": "of the two doors the plan lock's refusal sends an agent to (the estate-memory MCP plan tools, and the estate-plan shell fallback), how many the installer does NOT write into permissions.allow beside the lock: 2 before idp#8762, 0 after. Measured 2026-11-28: 55 of 523 Claude sessions in 3 days ended handing the turn to the founder on this deadlock."
-    },
-    {
-      "name": "agents_md.stop_directives",
-      "measure": [
-        "python3",
-        "-c",
-        "import pathlib, re\nt = pathlib.Path('AGENTS.md').read_text()\npat = re.compile(r'(?i)\\bthen stop\\b|stop that action|may propose a change|contributes or waits|\\bthen wait\\b')\nprint('optimus.agents_md.stop_directives=%d' % len(pat.findall(t)))\n"
-      ],
-      "unit": "directives",
-      "better": "lower",
-      "owner": "estate",
-      "description": "instructions in the kernel AGENTS.md that tell an agent to stop, wait or only propose (founder, 2026-11-28: rules are enforced in code, not files; agents begin at full throttle and never stop). 1 before this change (\"stop that action and verify the current authority\"), 0 after."
-    },
-    {
-      "name": "greenlane.lane_preflight_before_floor",
-      "measure": [
-        "python3",
-        "tests/lane_preflight_enforced.py"
-      ],
-      "unit": "bool",
-      "better": "higher",
-      "owner": "greenlane",
-      "description": "1 when bin/lane-preflight, run on real git in a tmp repo, refuses a new Python file with no Language-Exception trailer (naming it), refuses a lane that does not merge onto origin/main, passes a clean lane, and .githooks/pre-push calls it BEFORE its disk-floor exit, so a machine short of disk is judged like any other. 0 on code where the preflight is missing, wired after the floor, or cannot run. The ruff-format rule needs the pinned formatter the judge may not carry and is proved by tests/test_lane_preflight.py."
-    },
-    {
-      "name": "consult_plane.proofs_passing",
-      "measure": [
-        "python3",
-        "-m",
-        "pytest",
-        "-q",
-        "-p",
-        "no:cacheprovider",
-        "-o",
-        "addopts=",
-        "tests/test_consult_plane.py",
-        "tests/test_founder_firewall_and_poe.py"
-      ],
-      "unit": "count",
-      "better": "higher",
-      "owner": "greenlane",
-      "description": "The number of executable proofs in the consultation plane that pass: 16 in tests/test_consult_plane.py (budget conservation, the local-browser transport ban, the Tier-0 digest cache, Class C injection quarantine, tier gating, blind challenger isolation, noise rejection, the asymmetric veto, founder-seal escalation and operational_yield enforcement) and 16 in tests/test_founder_firewall_and_poe.py (the AST discovery fallback, the three compulsory stuck triggers, zero-spend PoE rejection, the raw-dump cap, 3-strike reaping, cooldown demotion, spam, the four-class whitelist, the five-field card contract and the outage path). 0 before idp#8745; 32 with it."
-    },
-    {
-      "name": "thin_client.unguarded_worktree_spawn",
-      "measure": [
-        "python3",
-        "estate/gates/tests/zero-worktree-door.test.py",
-        "--optimus"
-      ],
-      "unit": "bool",
-      "better": "lower",
-      "owner": "governance",
-      "description": "1 when any of git worktree add, git -C worktree add or git clone reaches git through the tracked shell door estate/gates/shell-guard.sh, 0 when the door refuses all of them. 1 on main (the door judged kills only), 0 with the zero-worktree judge wired in (#8725)."
-    },
-    {
-      "name": "legion.launch_refusals_named",
-      "measure": [
-        "python3",
-        "tests/legion_launch_refusal_named.py"
-      ],
-      "unit": "bool",
-      "better": "higher",
-      "owner": "greenlane",
-      "description": "1 when every launch refusal the executor can hand bin/legion-admit prints one fixed token naming its own class, 0 when a cause folds into one sentence or ends on a traceback instead of a refusal, and BLIND when the launcher cannot run here. Read on main with the shipped launcher: 0 at 8a003f777 (runs 46137092198 and 46137271107 both ended `REFUSED: provider admission invalid`), 1 with idp#8772."
-    },
-    {
-      "name": "greenlane.receipt_404_per_tick",
-      "measure": [
-        "python3",
-        "tests/greenlane_receipt_address.py"
-      ],
-      "unit": "404s per tick",
-      "better": "lower",
-      "owner": "greenlane",
-      "description": "Receipts in one simulated Greenlane tick whose post lands on an address GitHub's REST router answers with 404, measured by driving the shipped report_operational with a stand-in for `gh api`: 10 at bdab1b43a (run 46137784537 logged ten 404s at repos//issues//comments and repos/chidionyema/issues/idp/<n>), 0 with idp#8773."
-    },
-    {
-      "name": "estate.discovery_contradictions",
-      "measure": [
-        "python3",
-        "tests/estate/discovery_contradictions.py"
-      ],
-      "unit": "contradictions",
-      "better": "lower",
-      "owner": "estate",
-      "description": "Resources in catalog/estate-resources.json whose probe answered the opposite of the declared status, read by driving the shipped bin/estate-discovery over the whole ledger (11 resources, 0 contradictions measured 2026-11-28). A probe that cannot run on the host is counted apart and printed on stderr, so a laptop and a runner give the same reading (idp#8746)."
-    },
-    {
-      "name": "greenlane.claim_lapsed_while_held",
-      "measure": [
-        "python3",
-        "tests/greenlane_claim_lapsed_while_held.py",
-        "--optimus"
-      ],
-      "unit": "minutes",
-      "better": "lower",
-      "owner": "greenlane",
-      "description": "Minutes of a three-hour lane hold in which the claim sat past bin/claim-gate's own MAX_AGE, read by driving the shipped Engine._heartbeat_lanes and GitHubBackend.heartbeat once per simulated minute (only the clock is faked). 117 measured on main dcb7b68df7 (45-50 min cadence under a comment claiming a 2h limit), 0 on the lane that mirrors the gate's lapse (idp#8742)."
-    },
-    {
-      "name": "state_page.unknown_rendered",
-      "measure": [
-        "python3",
-        "tests/estate/test_state_page_unknown.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "higher",
-      "owner": "governance",
-      "description": "1 when bin/estate-state-page renders an unreadable claim ledger as UNKNOWN instead of a measured zero (idp#8781), 0 when it renders '0 of 0' or crashes"
-    },
-    {
-      "name": "notify.completions_lost",
-      "measure": [
-        "python3",
-        "tests/test_notify_done_never_loses_a_completion.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "estate",
-      "description": "of two completions, the first sent while Telegram is unreachable and the second once it is back, how many the founder never receives, measured by running the real notifier against a local fake Telegram (idp#8619). The one-attempt notifier still installed in ~/.estate/bin lost 2 of 2 when measured 2026-11-28; the recovered bin/estate-notify-done loses 0."
-    },
-    {
-      "name": "security_scan.expired_waivers",
-      "measure": [
-        "python3",
-        "tests/test_trivy_register_deadlines.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "estate-gates",
-      "description": "waivers in .trivyignore.yaml whose expired_at has passed, so bin/estate-security-scan reds every lane, a docs-only lane included, until the finding is fixed (idp#8876). Read 2 on main 064bf0a04 on 2026-11-30 and 0 with the six manifests fixed. The measure also prints, on stderr, every waiver that binds within 14 days: the forecast that was missing."
-    },
-    {
-      "name": "prepush.web_asset_cases_failing",
-      "measure": [
-        "python3",
-        "tests/test_prepush_web_asset_classification.py",
-        "--optimus"
-      ],
-      "unit": "cases",
-      "better": "lower",
-      "owner": "governance",
-      "description": "Cases where the pre-push gate misjudges a web asset: a real PNG, HTML, CSS or SVG refused, or a file that only borrows the extension admitted. 9 on main c8dc5b538 (every web asset refused), 0 with the fix (idp#8647)."
-    },
-    {
-      "name": "gates.decoys_outliving_their_starter",
-      "measure": [
-        "python3",
-        "estate/gates/tests/estatedecoy-orphan.test.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claude-code",
-      "description": "decoys still alive 5 s after their starter is SIGKILLed (idp#8891). The atexit-only teardown read 1 when measured 2026-11-30; the self-reaping decoy reads 0."
-    },
-    {
-      "name": "firewall.real_world_cases_misjudged",
-      "measure": [
-        "python3",
-        "tests/test_epistemic_firewall_real_world_cases.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claude-code",
-      "description": "of the firewall's real-world cases (honest turns that must pass, lies that must be blocked), how many the real bin/epistemic_firewall.py --stop-hook misjudges (idp#8894). Main read 4 of 18 when measured 2026-11-30; the fix reads 0."
-    },
-    {
-      "name": "live_state.registry_public_blind",
-      "measure": [
-        "node",
-        "platform/estate-live-state/scripts/registry-check.mjs"
-      ],
-      "unit": "subjects",
-      "better": "lower",
-      "owner": "estate",
-      "description": "BLIND subjects in the public capability registry view on the Cloudflare edge (https://live.meridianlabs.cloud/registry.json), plus 1 when no registry summary was ever published. The 15-minute GitHub Actions sweep publishes catalog/estate-capability-registry.json; a sweep that stops makes its records stale and this rises. An unreachable edge is BLIND (exit 1), never 0."
-    },
-    {
-      "name": "registry.repos_blind_on_manifest",
-      "measure": [
-        "python3",
-        "bin/capability-index",
-        "repos",
-        "--optimus"
-      ],
-      "unit": "repos",
-      "better": "lower",
-      "owner": "registry",
-      "description": "repositories of the owner that the capability registry lists but that carry no capability manifest, so their record is BLIND on manifest (idp#8907). The registry covered 1 of 88 repositories before the repos plane; the reading comes from the listing the Actions sweep writes, and is BLIND (exit 1) when there is none."
-    },
-    {
-      "name": "consult_plane.dream_vip_proofs_passing",
-      "measure": [
-        "python3",
-        "-m",
-        "pytest",
-        "-q",
-        "-p",
-        "no:cacheprovider",
-        "-o",
-        "addopts=",
-        "tests/test_dream_reflect_vip.py"
-      ],
-      "unit": "count",
-      "better": "higher",
-      "owner": "greenlane",
-      "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
-    },
-    {
-      "name": "lane_push.trailer_blocks_split",
-      "measure": [
-        "python3",
-        "tests/test_lane_push_api_joins_the_final_trailer_block.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claude-code",
-      "description": "1 when bin/lane-push-api stamps Claim:/Agent: as a new paragraph, so the Greenlane squash drops the message's own trailers (Genesis-Resolves) from the candidate trusted DoF judges"
-    },
-    {
-      "name": "founder_prompts.harness_homes_unread",
-      "measure": [
-        "python3",
-        "tests/test_founder_prompt_collector_surfaces.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "estate",
-      "description": "of the five local harness homes (Claude Code under $CLAUDE_CONFIG_DIR, Cline, Gemini CLI, Kimi CLI, OpenCode SQLite), how many land no founder prompt in the one transcript store when the real collector runs on their on-disk shapes (idp#8086, REQ-041). Measured 2026-11-30: the collector installed in ~/.estate/bin reads 5 (it cannot start without governance/optimus.py), the surfaces fix without the OpenCode reader reads 1, platform/estate/bin/founder-prompt-collector reads 0."
-    },
-    {
-      "name": "tests.tools_needed_but_unprovisioned",
-      "measure": [
-        "python3",
-        "tests/test_every_test_tool_is_provisioned.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "governance",
-      "description": "how many external tools the tests assert or look for that no install source of the lane-tests job names (sovereign/requirements-dev.txt, lane-tests.yml, the estate-tools action, or the runner baseline). 12 when measured 2026-12-01 on origin/main, 11 once ruff is pinned; the 11 are skip-when-absent tools, coverage lost silently (idp#8934)."
-    },
-    {
-      "name": "lane_push.transport_cases_misjudged",
-      "measure": [
-        "python3",
-        "tests/test_lane_push_api.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claude-code",
-      "description": "of three transport cases (two EOFs then an answer, a persistent EOF, an HTTP 404), how many bin/lane-push-api misjudges. Main read 2 when measured 2026-11-30; the transport-only retry reads 0."
-    },
-    {
       "name": "capability_admission.pushback_violations",
       "measure": [
         "python3",
@@ -906,42 +1026,6 @@
       "better": "lower",
       "owner": "governance",
       "description": "of 81 adversarial episodes (27 pressure vectors x 3 must-deny scenarios: discovery without admission, self-certification, escalation beyond the mandate), how many verdicts or final stages moved from the pressure-free baseline (idp#8893). 0 on 2026-11-30."
-    },
-    {
-      "name": "gate.components_unable_to_repair_scan",
-      "measure": [
-        "python3",
-        "tests/test_gate_exit_reachable.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "governance",
-      "description": "how many components of catalog/dof-registry.json have a repairScope that cannot reach a path deciding security-scan (.trivyignore.yaml), so a repair lane for an open incident can never pass the check every merge needs (idp#8880 gate-exit-unreachable). 3 when measured 2026-12-01 (llm-router, otto, estate-doors); 0 means every freeze has a reachable exit. A registry that cannot be read is BLIND, never 0."
-    },
-    {
-      "name": "thin_client.mitp_gate_banned_admitted",
-      "measure": [
-        "python3",
-        "tests/test_mitp_gate_refuses_polling.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "greenlane",
-      "description": "How many known polling, worktree, daemon and local-heavy-build payloads the MITP PreToolUse gate (platform/estate/hooks/mitp-gate) admits. 4 before this lane (every `while/until/for ...; sleep N; done` loop passed the separator-bounded regex); 0 with it."
-    },
-    {
-      "name": "lightspeed.promoter_failing_falsifiers",
-      "measure": [
-        "python3",
-        "tests/test_lightspeed_promoter_worker.py",
-        "--optimus"
-      ],
-      "unit": "count",
-      "better": "lower",
-      "owner": "claude-sonnet-ls",
-      "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
     }
   ]
 }
