@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -41,7 +42,7 @@ def line(tag: str, msg: str) -> None:
 
 
 def rehearsal_config(text: str, name: str) -> str:
-    """The release's wrangler.toml with routes and cron triggers removed, workers.dev on, renamed.
+    """The release's wrangler.toml with routes and cron triggers removed, workers.dev left to the tool, renamed.
 
     Fails closed: if anything that could bind a production hostname or fire on a schedule is still
     in the result, there is no rehearsal config."""
@@ -65,11 +66,11 @@ def rehearsal_config(text: str, name: str) -> str:
         if top and re.match(r"^name\s*=", raw):
             raw = f'name = "{name}"'
         elif top and re.match(r"^workers_dev\s*=", raw):
-            raw = "workers_dev = true"
+            raw = "workers_dev = false"  # the tool enables it, after the script is visible
         out.append(raw)
     cfg = "\n".join(out) + "\n"
-    if "workers_dev = true" not in cfg:
-        cfg = "workers_dev = true\n" + cfg
+    if "workers_dev = false" not in cfg:
+        cfg = "workers_dev = false\n" + cfg
     if re.search(
         r"^\s*(routes?\s*=|pattern\s*=|crons\s*=|\[\[?(routes|triggers)\b)", cfg, re.M
     ):
@@ -141,6 +142,28 @@ def mint(root: str, account: str, name: str) -> tuple[str, str]:
     return out["result"]["id"], out["result"]["value"]
 
 
+SETTLE_CODE = 10007  # "This Worker does not exist": the upload is not yet visible to the subdomain call
+SETTLE_SECONDS = 90
+
+
+def enable_subdomain(account: str, name: str, token: str) -> str | None:
+    """Turn workers.dev on for the uploaded script. Cloudflare answers 10007 for a script that was
+    uploaded moments ago (submit-gate run 47333599193); that one code is waited out, for a bounded
+    time, and nothing else is retried. Returns None when enabled, else the reason."""
+    url = f"{API}/accounts/{account}/workers/scripts/{name}/subdomain"
+    deadline = time.monotonic() + SETTLE_SECONDS
+    while True:
+        res = call("POST", url, token, {"enabled": True, "previews_enabled": False})
+        if res.get("success"):
+            return None
+        codes = [e.get("code") for e in res.get("errors") or []]
+        if codes != [SETTLE_CODE]:
+            return f"workers.dev not enabled: {json.dumps(res.get('errors'))[:200]}"
+        if time.monotonic() >= deadline:
+            return f"the script was still not visible after {SETTLE_SECONDS}s (code {SETTLE_CODE})"
+        time.sleep(3)
+
+
 def deploy(worker: str) -> int:
     if worker not in WORKERS:
         line("FAIL", f"{worker} is not a worker this tool rehearses: {sorted(WORKERS)}")
@@ -191,6 +214,10 @@ def deploy(worker: str) -> int:
     sys.stderr.write((run.stdout + run.stderr)[-3000:])
     if run.returncode != 0:
         line("FAIL", f"wrangler deploy exited {run.returncode}")
+        return 1
+    why = enable_subdomain(account, name, token)
+    if why:
+        line("FAIL", why)
         return 1
     sub = call("GET", f"{API}/accounts/{account}/workers/subdomain", token)
     host = (sub.get("result") or {}).get("subdomain")

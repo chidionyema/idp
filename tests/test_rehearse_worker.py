@@ -31,7 +31,7 @@ def test_the_real_configs_lose_every_route_and_cron_and_keep_their_objects(worke
     src = (ROOT / "platform" / worker / "wrangler.toml").read_text()
     cfg = mod.rehearsal_config(src, f"{worker}-rehearsal")
     assert f'name = "{worker}-rehearsal"' in cfg
-    assert "workers_dev = true" in cfg and "workers_dev = false" not in cfg
+    assert "workers_dev = false" in cfg and "workers_dev = true" not in cfg
     assert not re.search(r"pattern\s*=|crons\s*=|\[\[?routes|\[triggers", cfg)
     # What the worker needs to boot survives: its Durable Object bindings and migrations.
     assert cfg.count("[[durable_objects.bindings]]") == src.count(
@@ -191,3 +191,54 @@ def test_teardown_of_a_script_that_never_existed_is_ok_and_any_other_failure_is_
     )
     assert mod.teardown("estate-live-state") == 1
     assert "FAIL" in capsys.readouterr().out
+
+
+def test_a_script_not_yet_visible_is_waited_for_and_nothing_else_is_retried(
+    monkeypatch,
+):
+    mod = load()
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    seen = []
+
+    def seq(answers):
+        it = iter(answers)
+
+        def fake(method, url, token, body=None):
+            seen.append((method, url, body))
+            return next(it)
+
+        return fake
+
+    gone = {
+        "success": False,
+        "errors": [{"code": 10007, "message": "This Worker does not exist"}],
+    }
+    monkeypatch.setattr(mod, "call", seq([gone, gone, {"success": True}]))
+    assert mod.enable_subdomain("a", "w-rehearsal", "t") is None
+    assert len(seen) == 3 and seen[-1][2] == {
+        "enabled": True,
+        "previews_enabled": False,
+    }
+    # any other error is final on the first answer
+    seen.clear()
+    denied = {
+        "success": False,
+        "errors": [{"code": 10000, "message": "Authentication error"}],
+    }
+    monkeypatch.setattr(mod, "call", seq([denied, {"success": True}]))
+    assert "not enabled" in mod.enable_subdomain("a", "w-rehearsal", "t")
+    assert len(seen) == 1
+    # a script that never appears fails after the bound, naming the code
+    clock = iter([0.0, 10.0, 50.0, 100.0, 200.0])
+    monkeypatch.setattr(mod.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mod, "call", seq([gone] * 10))
+    assert "10007" in mod.enable_subdomain("a", "w-rehearsal", "t")
+
+
+def test_wrangler_is_never_asked_to_enable_workers_dev():
+    mod = load()
+    for w in WORKERS:
+        cfg = mod.rehearsal_config(
+            (ROOT / "platform" / w / "wrangler.toml").read_text(), f"{w}-rehearsal"
+        )
+        assert "workers_dev = true" not in cfg
