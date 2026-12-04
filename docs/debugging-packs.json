@@ -345,6 +345,16 @@
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
     },
     {
+      "id": "DBG-090",
+      "title": "A Worker rehearsal fails after its script uploaded: wrangler's workers.dev sync meets 10007",
+      "symptom": "wrangler deploy prints 'Uploaded <name>-rehearsal', then '[ERROR] A request to the Cloudflare API (/accounts/.../workers/scripts/<name>-rehearsal/subdomain) failed. This Worker does not exist on your account. [code: 10007]', and the rehearsal fails (submit-gate run 47441318937).",
+      "cause": "Cloudflare's subdomain endpoint does not yet see a script uploaded moments earlier. bin/idp-rehearse-worker already waited this code out for its own enable call (DBG for run 47333599193), but wrangler's own workers_dev=false sync makes the same call first and exits 1.",
+      "falsifier": "tests/test_rehearse_worker.py::test_only_the_upload_then_10007_subdomain_race_is_settled and ::test_the_10007_race_continues_to_the_bounded_subdomain_settle",
+      "remedy": "When the only error is that script's /subdomain call with code 10007 after its upload line, the deploy stands and enable_subdomain sets workers.dev, waiting 10007 out for at most 90 s; any other output is still a failed rehearsal.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion); idp#9048"
+    },
+    {
       "id": "DBG-053",
       "title": "A capability the estate had is gone and nobody decided it",
       "symptom": "a tool, workflow, intent or service that used to exist is missing; its removal commit is about something else",
