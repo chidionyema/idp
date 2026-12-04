@@ -1,0 +1,65 @@
+# button: Ingest every AI Studio app into private custody now
+# founder: AI Studio writes each app to its own private GitHub repository. This mirrors every app's
+#   latest version into private custody, with no step from you, every 15 minutes, and shows the result
+#   on /syncs: green only when every app is mirrored at its latest version.
+#
+# idp#9260, claim chidionyema/idp#8165. platform/estate-live-state/scripts/aistudio-apps.mjs does the
+# work; this file only gives it the estate App's installation token and the live-state ingest token,
+# neither ever printed. A run that leaves any app unmirrored, sees no app, or cannot read custody exits
+# 1, so a no-op can never look like a success (the outbox workflow's `unconfigured` job did exactly
+# that). Source is mirrored to a private repository and never executed; nothing goes to this repository.
+name: aistudio-apps-sync
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aistudio-apps-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Decode the App key
+        id: pem
+        env:
+          PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$PEM_B64" ] || { echo "BLIND   github-app  SEED_GITHUB_APP_PEM_B64 is not set"; exit 2; }
+          pem=$(printf %s "$PEM_B64" | base64 -d)
+          while IFS= read -r line; do [ -n "$line" ] && echo "::add-mask::$line"; done <<< "$pem"
+          { echo "key<<PEM_EOF"; printf '%s\n' "$pem"; echo "PEM_EOF"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          private-key: ${{ steps.pem.outputs.key }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: write
+          permission-metadata: read
+      - name: Derive the live-state ingest token from the one root
+        id: tokens
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          ingest_t=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$ingest_t"
+          echo "ingest=$ingest_t" >> "$GITHUB_OUTPUT"
+      - name: Mirror every AI Studio app into private custody and grade it
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+        run: node platform/estate-live-state/scripts/aistudio-apps.mjs
