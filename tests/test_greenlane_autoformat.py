@@ -45,7 +45,12 @@ def _ruff() -> str:
         str(Path.home() / ".local/bin/ruff"),
         "ruff",
     ):
-        r = subprocess.run([cand, "--version"], capture_output=True, text=True)
+        try:
+            r = subprocess.run([cand, "--version"], capture_output=True, text=True)
+        except (
+            OSError
+        ):  # an absent candidate is the next candidate, not a crash (lane-tests, #9065)
+            continue
         if r.returncode == 0 and r.stdout.strip() == f"ruff {TRUSTED_RUFF_VERSION}":
             return cand
     raise AssertionError("pinned ruff not installed; these tests never skip it")
