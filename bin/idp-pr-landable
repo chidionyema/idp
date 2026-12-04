@@ -48,6 +48,20 @@ HOLD = {"hold", "do-not-merge", "wip"}
 # greenlane/github.py MARKER and ADOPTED: the bodies of the PRs the Greenlane raised or adopted
 GREENLANE_STAMPS = ("Greenlane-Batch:", "Greenlane-Lane:")
 
+# A refresh of a RED branch is speculative: it costs a full CI fan-out (~10 workflows) on a runner
+# pool that, measured 2026-12-04 05:00-06:20Z, held 120-185 queued runs against 6-9 running. In
+# that window 8 ticks issued 21 refreshes and landed 1 pull request; one tick alone refreshed 9,
+# four of them (#9142 #9133 #8939 #8834) red on claim-gate or the control-primitive freeze, which
+# no refresh can turn green. So: a green branch that is behind is always refreshed (it is about to
+# land); a red one is refreshed only if its failures could be main's doing, and at most
+# RED_REFRESH_BUDGET of those per tick (one process is one tick: the workflow judges every PR in
+# a single import of this module).
+NOT_FIXED_BY_REFRESH = frozenset(
+    {"claim-gate", "deterministic-gate / control-primitive-freeze"}
+)
+RED_REFRESH_BUDGET = int(os.environ.get("LANDABLE_RED_REFRESH_BUDGET", "1"))
+_red_refreshes = 0
+
 
 def required_contexts(path=RULESET):
     """The contexts main actually requires, from the file that installs them."""
@@ -170,6 +184,24 @@ def verdict(pr, required):
                 f"running: a refresh now cancels them, and the branch would come back behind with "
                 f"its evidence destroyed. It lands or goes red on this run; the refresh waits"
             )
+        if bad:
+            global _red_refreshes
+            stuck = sorted(
+                {c.get("name") or c.get("context") for c in bad} & NOT_FIXED_BY_REFRESH
+            )
+            if stuck:
+                return "SKIP", (
+                    "behind main and red on "
+                    + ",".join(stuck)
+                    + ", which a refresh cannot "
+                    "change (a claim or a seal can); not refreshed, so no CI fan-out is spent on it"
+                )
+            if _red_refreshes >= RED_REFRESH_BUDGET:
+                return "SKIP", (
+                    f"behind main and red; this tick's {RED_REFRESH_BUDGET} speculative red "
+                    f"refresh(es) are spent, so it waits for the next tick"
+                )
+            _red_refreshes += 1
         return "UPDATE", (
             f"behind main by {behind_by} commit(s); refreshed now, so a check that is red only "
             f"because main has moved on gets the fix it needs and lands next tick"

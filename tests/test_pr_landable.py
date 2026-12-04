@@ -327,3 +327,50 @@ def test_cancelled_non_required_check_does_not_brick_green_pr(landable):
         landable.verdict(pr("CLEAN", GREEN + [("lane-tests", "FAILURE")]), REQUIRED)[0]
         == "SKIP"
     )
+
+
+class TestARedRefreshIsBudgeted:
+    """A refresh is a full CI fan-out. Measured 2026-12-04: one tick refreshed 9 PRs, four of them
+    red on checks no refresh can fix, against a runner pool 120-185 runs deep. Green-behind still
+    refreshes every time; red-behind is budgeted per tick (one module import is one tick)."""
+
+    RED = [("ci", "FAILURE"), ("bdd", "SUCCESS")]
+
+    def test_only_the_budgeted_red_refresh_happens_in_one_tick(self, landable):
+        first = landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
+        second = landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
+        assert first[0] == "UPDATE", first
+        assert second[0] == "SKIP" and "next tick" in second[1], second
+
+    def test_a_green_behind_branch_refreshes_even_when_the_red_budget_is_spent(
+        self, landable
+    ):
+        landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
+        v = landable.verdict(pr("BEHIND", GREEN, behind_by=3), REQUIRED)
+        assert v[0] == "UPDATE", v
+
+    @pytest.mark.parametrize(
+        "stuck", ["claim-gate", "deterministic-gate / control-primitive-freeze"]
+    )
+    def test_red_on_a_check_no_refresh_can_fix_is_never_refreshed(
+        self, landable, stuck
+    ):
+        v = landable.verdict(
+            pr("BLOCKED", [*GREEN, (stuck, "FAILURE")], behind_by=5), REQUIRED
+        )
+        assert v[0] == "SKIP" and stuck in v[1], v
+
+    def test_the_budget_is_read_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("LANDABLE_RED_REFRESH_BUDGET", "2")
+        tool = ROOT / "bin" / "idp-pr-landable"
+        loader = importlib.machinery.SourceFileLoader("landable_b", str(tool))
+        spec = importlib.util.spec_from_file_location(
+            "landable_b", str(tool), loader=loader
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        verdicts = [
+            mod.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)[0]
+            for _ in range(3)
+        ]
+        assert verdicts == ["UPDATE", "UPDATE", "SKIP"], verdicts
