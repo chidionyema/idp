@@ -14,6 +14,18 @@
       "owner": "claude-forge"
     },
     {
+      "class": "worker-empty-patch-never-fails-over",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "agent-sandbox run 47055835238 (#8283): admission passed, the worker ran 444 s with 66 transcript lines and no files, the launcher refused AGENT_EMPTY_PATCH and the mission died with ADMITTED_FALLBACK unused"
+      ],
+      "gap": "bin/legion-admit auto_launch failed over to the second admitted route only on a harness timeout or a non-zero exit, so a worker that exited 0 with an empty patch on a clean tree killed the mission although a safe retry existed",
+      "compensating_action": "auto_launch fails over on FALLBACK_ELIGIBLE_REFUSALS (AGENT_TIMEOUT, AGENT_EMPTY_PATCH) when the tree is clean and a fallback key is admitted; a scope escape or a dirty tree never reaches the second provider",
+      "falsifier": "python3 tests/test_legion_admit.py --optimus prints optimus.legion.empty_patch_failover=0 against main's legion-admit before the change and 1 with it",
+      "owner": "greenlane",
+      "status": "fixed"
+    },
+    {
       "class": "capability-lost-in-an-unrelated-change",
       "first_seen": "2026-12-03",
       "instances": [
