@@ -169,28 +169,29 @@ EVENTS = {
 }
 
 
+# #9012 retired Greenlane v1. The property these tests held -- a noise event never takes the
+# Greenlane slot -- now holds absolutely: the only trigger left is a human dispatch, so no
+# repository event (check_run, workflow_run, issues, pushes, PRs) can start the workflow at all.
+# The interpreter above stays for the day a triggered Greenlane returns.
+def _on() -> dict:
+    wf = yaml.safe_load(WF.read_text())
+    return wf.get("on", wf.get(True))
+
+
 def test_an_event_the_job_skips_never_shares_a_slot():
+    triggers = set(_on())
     for name, ctx in EVENTS.items():
-        if not _runs(ctx):
-            assert _group(ctx) == "greenlane-noise-4242", name
+        if ctx["github"]["event_name"] != "workflow_dispatch":
+            assert ctx["github"]["event_name"] not in triggers, name
 
 
 def test_an_event_the_job_runs_keeps_the_group_it_had():
-    expect = {
-        "lane push": "greenlane",
-        "queue push": "greenlane",
-        "image updates": "greenlane",
-        "lane incident": "greenlane",
-        "re-arm dispatch": "greenlane",
-        "hand-raised PR": "greenlane",
-        "queue verdict": "greenlane-judge",
-    }
-    for name, group in expect.items():
-        assert _runs(EVENTS[name]), name
-        assert _group(EVENTS[name]) == group, name
+    assert set(_on()) == {"workflow_dispatch"}
+    # and the one job left only tells the dispatcher Greenlane is retired: it holds no slot.
+    assert set(_wf()["jobs"]) == {"retired-notice"}
 
 
 def test_the_measured_noise_is_noise():
     for name in ("main push", "submit push", "a PR run", "other check", "other issue"):
-        assert not _runs(EVENTS[name]), name
-        assert _group(EVENTS[name]).startswith("greenlane-noise-"), name
+        assert name in EVENTS, name
+        assert EVENTS[name]["github"]["event_name"] not in set(_on()), name

@@ -1,0 +1,213 @@
+{
+  "$comment": "Every capability that has left catalog/estate-capability-registry.json, and why. Append-only: an entry may change status (lost -> recovered/retired) but is never deleted. tests/test_capabilities_are_conserved.py refuses a change that drops a registered capability without an entry here (idp#9140).",
+  "schema_version": 1,
+  "statuses": {
+    "retired": "removed on purpose, reason recorded",
+    "consolidated": "its function lives on in 'successor'",
+    "reindexed": "never a capability; the generator stopped listing it",
+    "lost": "gone with no accepted reason: a recovery obligation"
+  },
+  "entries": [
+    {
+      "id": "cap:intent/oci-kubeconfig-refresh",
+      "kind": "intent",
+      "status": "retired",
+      "reason": "OKE is retired (AGENTS.md); the intent was deleted inside #8148, a commit about memory output, with no record",
+      "removed_by": "51e03d902ad3",
+      "removed_in": "2026-11-15|fix(memory): keep --json stdout pure when the door is broken (#8148)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-config-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-efficiency-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-efficiency-token_killer",
+      "kind": "layer",
+      "status": "retired",
+      "reason": "deleted on purpose in e2a7f19 (2026-11-11): a stub that fabricated its own savings",
+      "removed_by": "e2a7f19990d2",
+      "removed_in": "2026-11-11|chore(efficiency): delete token_killer, a stub that fabricated its own savings (#7896)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-eval-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-execution-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-integration-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-jit-broker-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-llm-callbacks-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-mcp-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-orchestration-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-queue-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-telemetry-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:layer/platform-warden-__init__",
+      "kind": "layer",
+      "status": "reindexed",
+      "reason": "a package marker, not a capability: the generator stopped counting __init__ modules as layers in #7234 (2026-10-26)",
+      "removed_by": "0f9ad6da0d4c",
+      "removed_in": "2026-10-26|feat(registry): the map knows who depends on whom (#7234)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:service/kube-system/cluster-autoscaler",
+      "kind": "service",
+      "status": "retired",
+      "reason": "removed with the one-node infrastructure cut, #7529 (2026-10-30)",
+      "removed_by": "626731e5db1c",
+      "removed_in": "2026-10-30|feat(infra): one node, one admission list, and the cuts it pays for (#7529)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:tool/estate-graph-drain",
+      "kind": "tool",
+      "status": "lost",
+      "reason": "deleted inside #8413, a commit that registers a metric, with its launchd job, no record and no successor named; recovery or retirement is owed (idp#9140)",
+      "removed_by": "945078d8f160",
+      "removed_in": "2026-11-22|optimus: register estate.zone_a_graph_drain_files (idp#8412) (#8413)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:tool/idp-disk-watch",
+      "kind": "tool",
+      "status": "lost",
+      "reason": "deleted inside #8148, a commit about memory output, with no record and no successor named; recovery or retirement is owed (idp#9140)",
+      "removed_by": "51e03d902ad3",
+      "removed_in": "2026-11-15|fix(memory): keep --json stdout pure when the door is broken (#8148)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:workflow/gha-greenlane-land",
+      "kind": "workflow",
+      "status": "retired",
+      "reason": "Greenlane is retired by #9012 (LightSpeed cutover, 2026-12-02); the land workflow had already been deleted inside #7741, a regex test fix, on 2026-11-06, with no record",
+      "removed_by": "c2c8143070eb",
+      "removed_in": "2026-11-06|fix(test): normalize dispatch-ref regex literal (#7741)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:workflow/gha-oke-check",
+      "kind": "workflow",
+      "status": "retired",
+      "reason": "OKE is retired (AGENTS.md, infrastructure strategy); the workflow was deleted inside #8148, a commit about memory output, with no record",
+      "removed_by": "51e03d902ad3",
+      "removed_in": "2026-11-15|fix(memory): keep --json stdout pure when the door is broken (#8148)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9140"
+    },
+    {
+      "id": "cap:mcp-tool/simulate_change+execute_change",
+      "kind": "mcp-tool",
+      "status": "consolidated",
+      "successor": "cap:layer/platform-executor-daemon",
+      "reason": "the MUM-288 six-grader simulate-before-execute door was deleted by #3956 (one execution model); its function -- six graders SAFE, an unexpired grading, an unchanged cluster-state hash -- is enforced by the executor daemon on every manifest mutation (mcp/plugins/estate_world_model.py, verify_mutation and admit_mutation). Founder decision 2026-12-03: port into the one door, no second door",
+      "removed_by": "a7d721151",
+      "removed_in": "2026-09-24|feat(estate): consolidate to one execution model -- 24 intents, 1 MCP (#3956)",
+      "recorded": "2026-12-03",
+      "instruction": "idp#9153"
+    }
+  ]
+}
