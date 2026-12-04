@@ -49,6 +49,7 @@ def test_a_full_ledger_still_dispatches_an_existing_p0(monkeypatch, tmp_path):
         loop, "sense_ci", lambda repo, policy: [_incident("new red run")]
     )
     monkeypatch.setattr(loop, "sense_doors", lambda policy: [])
+    monkeypatch.setattr(loop, "sense_identity", lambda repo, policy: [])
     monkeypatch.setattr(loop.clock_guard, "commit", lambda: {"state": "ok"})
 
     def ticket(conn, row_policy, row):
@@ -67,7 +68,10 @@ def test_a_full_ledger_still_dispatches_an_existing_p0(monkeypatch, tmp_path):
     monkeypatch.setattr(loop, "verify_incident", lambda *args: False)
     result = loop.tick(policy, "chidionyema/idp")
 
-    assert result["opened"] == 0
+    # idp#7771 RFCE: the cap throttles dispatch, never custody. The new red run is recorded
+    # (it used to be dropped before it was written), and the existing P0 is still dispatched first.
+    assert result["opened"] == 1
+    assert result["throttled"] == 1
     assert result["dispatched"] == 1
     assert seen == [(old["id"], 7581)]
     conn = original_open(db)
