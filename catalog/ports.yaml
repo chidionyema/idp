@@ -66,6 +66,12 @@ ports:
   - {port: 8421, service: edge-runtime-expert,  compose: none, bind: 127.0.0.1}
   - {port: 8443, service: prospector-edge-tls,  compose: prospector, bind: 127.0.0.1}
   - {port: 8611, service: prospector-engine,    compose: prospector}
+  # The founder's local estate surface (platform/estate/bin/estate-surface --port 8799): a laptop
+  # CLIENT of the live state, never a home (AGENTS.md: no device is a home). Declared because
+  # bin/estate-founder-gate names it in the fixture proving a laptop link is refused as a founder
+  # action, and an undeclared literal loopback port fails the port gate (offline-gate red on main,
+  # 2026-12-04, "portprobe").
+  - {port: 8799, service: estate-surface,       compose: none}
   - {port: 8765, service: consultd,             compose: none}
   - {port: 8766, service: kimi_bridge,          compose: none}
   - {port: 8767, service: kimi_bridge,          compose: none}
