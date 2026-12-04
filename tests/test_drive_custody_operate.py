@@ -207,7 +207,9 @@ def test_documents_are_preserved_and_hashed_not_applied(repo, tmp_path):
     assert all(len(r["sha256"]) == 64 for r in out["receipts"])
 
 
-def test_the_sync_ledger_is_read_as_the_syncs_own_state_not_judged_as_an_artifact(repo, tmp_path):
+def test_the_sync_ledger_is_read_as_the_syncs_own_state_not_judged_as_an_artifact(
+    repo, tmp_path
+):
     folder = _custody(tmp_path)
     (folder / "SPEC.md").write_text("# spec\n")
     (folder / "_sync-state.json").write_text(
@@ -217,12 +219,18 @@ def test_the_sync_ledger_is_read_as_the_syncs_own_state_not_judged_as_an_artifac
     out = dco.operate(str(folder), str(repo))
     assert out["artifacts"] == 1, "the ledger is not an artifact"
     st = out["sync_state"]
-    assert st["committed"] == 3 and st["window_drained"] is True and st["at_head"] is False
+    assert (
+        st["committed"] == 3 and st["window_drained"] is True and st["at_head"] is False
+    )
     assert "evil" not in st, "only the known fields are carried"
 
 
-@pytest.mark.parametrize("body", ["not json", "[1, 2]", "{}", '{"committed": "3", "window_drained": 1}'])
-def test_a_malformed_sync_ledger_is_none_or_drops_the_badly_typed_fields(repo, tmp_path, body):
+@pytest.mark.parametrize(
+    "body", ["not json", "[1, 2]", "{}", '{"committed": "3", "window_drained": 1}']
+)
+def test_a_malformed_sync_ledger_is_none_or_drops_the_badly_typed_fields(
+    repo, tmp_path, body
+):
     folder = _custody(tmp_path)
     (folder / "_sync-state.json").write_text(body)
     st = dco.operate(str(folder), str(repo))["sync_state"]
