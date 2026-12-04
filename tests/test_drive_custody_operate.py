@@ -38,18 +38,25 @@ dco = _load()
 
 def _git(repo, *args):
     env = {
-        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
-        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
-        "PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(repo),
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        "PATH": "/usr/bin:/bin:/usr/local/bin",
+        "HOME": str(repo),
     }
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, env=env
+    )
 
 
 @pytest.fixture()
 def repo(tmp_path):
     root = tmp_path / "repo"
     (root / "bin").mkdir(parents=True)
-    (root / "bin" / "idp-guarded-paths").write_text("#!/usr/bin/env bash\ncat <<'P'\n.githooks/\nbin/idp-auth\nP\n")
+    (root / "bin" / "idp-guarded-paths").write_text(
+        "#!/usr/bin/env bash\ncat <<'P'\n.githooks/\nbin/idp-auth\nP\n"
+    )
     (root / "bin" / "existing-tool").write_text("original\n")
     (root / "README.md").write_text("repo\n")
     _git(root, "init", "-q")
@@ -80,7 +87,10 @@ RED = "def test_it():\n    assert 1 + 1 == 3\n"
 
 
 def test_a_bundle_of_new_paths_with_a_green_proof_is_a_candidate(repo, tmp_path):
-    z = _zip(_custody(tmp_path) / "ok.zip", {"pkg/__init__.py": "", "tests/test_pkg.py": GREEN})
+    z = _zip(
+        _custody(tmp_path) / "ok.zip",
+        {"pkg/__init__.py": "", "tests/test_pkg.py": GREEN},
+    )
     r = _judge(repo, z)
     assert r["status"] == "CANDIDATE", r
     assert r["proof_command"] == "python3 -m pytest -q tests/test_pkg.py"
@@ -88,7 +98,10 @@ def test_a_bundle_of_new_paths_with_a_green_proof_is_a_candidate(repo, tmp_path)
 
 
 def test_a_wrapper_folder_is_the_archives_not_a_repo_path(repo, tmp_path):
-    z = _zip(_custody(tmp_path) / "wrapped.zip", {"v1/pkg/__init__.py": "", "v1/tests/test_pkg.py": GREEN})
+    z = _zip(
+        _custody(tmp_path) / "wrapped.zip",
+        {"v1/pkg/__init__.py": "", "v1/tests/test_pkg.py": GREEN},
+    )
     r = _judge(repo, z)
     assert r["status"] == "CANDIDATE" and "tests/test_pkg.py" in r["files"], r
 
@@ -102,7 +115,10 @@ def test_a_zip_whose_only_content_is_a_repo_folder_keeps_that_folder(repo, tmp_p
 
 
 def test_an_existing_file_is_never_overwritten(repo, tmp_path):
-    z = _zip(_custody(tmp_path) / "clash.zip", {"bin/existing-tool": "replaced\n", "tests/test_pkg.py": GREEN})
+    z = _zip(
+        _custody(tmp_path) / "clash.zip",
+        {"bin/existing-tool": "replaced\n", "tests/test_pkg.py": GREEN},
+    )
     r = _judge(repo, z)
     assert r["status"] == "NEEDS_DECISION", r
     assert r["differs"] == ["bin/existing-tool"] and "decision" in r
@@ -110,14 +126,22 @@ def test_an_existing_file_is_never_overwritten(repo, tmp_path):
 
 
 def test_a_guarded_path_is_never_touched_even_when_new(repo, tmp_path):
-    z = _zip(_custody(tmp_path) / "guard.zip", {".githooks/pre-push": "x\n", "tests/test_pkg.py": GREEN})
+    z = _zip(
+        _custody(tmp_path) / "guard.zip",
+        {".githooks/pre-push": "x\n", "tests/test_pkg.py": GREEN},
+    )
     r = _judge(repo, z)
     assert r["status"] == "NEEDS_DECISION" and r["guarded"] == [".githooks/pre-push"], r
     assert not (repo / ".githooks").exists()
 
 
-def test_the_commit_gate_is_always_a_decision_whatever_the_guarded_list_says(repo, tmp_path):
-    z = _zip(_custody(tmp_path) / "gate.zip", {"bin/verify_three_proofs.py": "x=1\n", "tests/test_pkg.py": GREEN})
+def test_the_commit_gate_is_always_a_decision_whatever_the_guarded_list_says(
+    repo, tmp_path
+):
+    z = _zip(
+        _custody(tmp_path) / "gate.zip",
+        {"bin/verify_three_proofs.py": "x=1\n", "tests/test_pkg.py": GREEN},
+    )
     assert _judge(repo, z)["status"] == "NEEDS_DECISION"
 
 
@@ -129,16 +153,23 @@ def test_a_failing_proof_is_failing_with_the_first_error(repo, tmp_path):
 
 
 def test_a_bundle_with_no_runnable_proof_is_unproven_never_a_candidate(repo, tmp_path):
-    z = _zip(_custody(tmp_path) / "ts.zip", {"src/a.ts": "export {}\n", "test/a.test.ts": "x\n"})
+    z = _zip(
+        _custody(tmp_path) / "ts.zip",
+        {"src/a.ts": "export {}\n", "test/a.test.ts": "x\n"},
+    )
     r = _judge(repo, z)
     assert r["status"] == "UNPROVEN", r
     assert r["unrunnable_proofs"] == ["test/a.test.ts"]
 
 
 def test_a_verify_script_is_run_as_the_proof(repo, tmp_path):
-    z = _zip(_custody(tmp_path) / "v.zip", {"tests/verify_x.py": "import sys\nsys.exit(0)\n"})
+    z = _zip(
+        _custody(tmp_path) / "v.zip", {"tests/verify_x.py": "import sys\nsys.exit(0)\n"}
+    )
     r = _judge(repo, z)
-    assert r["status"] == "CANDIDATE" and r["proof_command"] == "python3 tests/verify_x.py", r
+    assert (
+        r["status"] == "CANDIDATE" and r["proof_command"] == "python3 tests/verify_x.py"
+    ), r
 
 
 @pytest.mark.parametrize("name", ["../escape.py", "/abs.py", "a/../../b.py"])
@@ -156,9 +187,13 @@ def test_a_file_that_is_not_a_zip_is_unpackable(repo, tmp_path):
 
 def test_a_run_leaves_the_repo_and_its_worktree_list_as_it_was(repo, tmp_path):
     z = _zip(_custody(tmp_path) / "ok.zip", {"tests/test_pkg.py": GREEN})
-    before = subprocess.run(["git", "-C", str(repo), "worktree", "list"], capture_output=True, text=True).stdout
+    before = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list"], capture_output=True, text=True
+    ).stdout
     _judge(repo, z)
-    after = subprocess.run(["git", "-C", str(repo), "worktree", "list"], capture_output=True, text=True).stdout
+    after = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list"], capture_output=True, text=True
+    ).stdout
     assert before == after
     assert not (repo / "tests").exists()
 
@@ -179,20 +214,41 @@ def test_the_cli_prints_one_line_each_and_a_summary_and_writes_receipts(repo, tm
     (folder / "SPEC.md").write_text("# spec\n")
     receipts = tmp_path / "r.json"
     done = subprocess.run(
-        ["python3", str(TOOL), "--custody", str(folder), "--repo", str(repo), "--out", str(receipts)],
-        capture_output=True, text=True,
+        [
+            "python3",
+            str(TOOL),
+            "--custody",
+            str(folder),
+            "--repo",
+            str(repo),
+            "--out",
+            str(receipts),
+        ],
+        capture_output=True,
+        text=True,
     )
     assert done.returncode == 0, done.stderr
     lines = done.stdout.strip().splitlines()
     assert any(l.startswith("CANDIDATE") and "ok.zip" in l for l in lines)
     assert any(l.startswith("FAILING") and "red.zip" in l for l in lines)
-    assert lines[-1] == "summary  CANDIDATE=1 NEEDS_DECISION=0 FAILING=1 UNPROVEN=0 UNPACKABLE=0 REFERENCE=1"
+    assert (
+        lines[-1]
+        == "summary  CANDIDATE=1 NEEDS_DECISION=0 FAILING=1 UNPROVEN=0 UNPACKABLE=0 REFERENCE=1"
+    )
     assert json.loads(receipts.read_text())["counts"]["CANDIDATE"] == 1
 
 
 def test_a_missing_custody_folder_is_blind_not_green(repo, tmp_path):
     done = subprocess.run(
-        ["python3", str(TOOL), "--custody", str(tmp_path / "nope"), "--repo", str(repo)],
-        capture_output=True, text=True,
+        [
+            "python3",
+            str(TOOL),
+            "--custody",
+            str(tmp_path / "nope"),
+            "--repo",
+            str(repo),
+        ],
+        capture_output=True,
+        text=True,
     )
     assert done.returncode == 2 and done.stdout.startswith("BLIND")
