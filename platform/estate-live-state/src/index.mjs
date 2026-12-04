@@ -6,6 +6,7 @@ import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
 import { SYNCS_PAGE } from "./syncs-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
+import { runObserver } from "./production-observer.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
 import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
 import {
@@ -897,6 +898,11 @@ export default {
 
   /** The edge's own clock (wrangler.toml [triggers]): redeliver lapsed fleet exchanges every minute. */
   async scheduled(_event, env, ctx) {
+    // #9284: the independent effect observer re-reads every production contract from the edge.
+    if (env.LIVE_STATE) {
+      const lStub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
+      ctx.waitUntil(runObserver(lStub, (u, i) => fetch(u, i)).catch(() => null));
+    }
     if (!env.FLEET_EXCHANGE) return;
     const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
     ctx.waitUntil(xStub.fetch(new Request("https://fleet-exchange/tick", { method: "POST" })));
