@@ -357,6 +357,19 @@
       "description": "Actual broker policy invocation with deterministic engine fixture; read committed index without GitHub claim lookup, reject traversal and unclaimed working-copy. Source-policy proof only, not a deployed endpoint measurement."
     },
     {
+      "name": "friction.ci_poll_calls_24h",
+      "measure": [
+        "python3",
+        "bin/estate-friction-measure",
+        "--metric",
+        "ci_poll_calls_24h"
+      ],
+      "unit": "calls",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Agent tool calls in the last 24 hours that waited on CI or PR state (a wait then a CI/PR read, a watch, a sleep loop), matched with the PreToolUse gate's own POLL_RE. Delivery custody belongs to the submit door and merge-when-green, so each is inference spent as a clerk (founder 2026-12-04, idp#9279). Target 0. BLIND under 20 calls, never 0."
+    },
+    {
       "name": "founder_action.falsifiers_declared",
       "measure": [
         "python3",
