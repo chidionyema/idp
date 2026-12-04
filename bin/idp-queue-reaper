@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""idp-queue-reaper -- the queue batches itself (founder, 2026-12-04 07:16: "175 queued runs need to
+batch"; "we need all the work in and I'm not waiting").
+
+Measured that morning: 158 queued runs, of which 26 were superseded by a newer queued run of the
+SAME workflow on the SAME branch (their verdict would never be read), 18 had been queued for more
+than 24 hours (the oldest since 2026-09-13), and 1 belonged to the retired Greenlane. They sat ahead
+of live work for hosted runner slots.
+
+Rule, per queued run (never an in-progress or completed one):
+  - superseded: a newer queued run exists for the same (workflow, branch)  -> cancel
+  - stale:      queued longer than STALE_S                                   -> cancel
+  - retired:    a workflow named in RETIRED                                  -> cancel
+  - main:       a run that must judge every commit (ci and the gates) is never cancelled for being
+                superseded; only the event-driven reactors in MAIN_REACTORS are, because their
+                newest run does the whole job. A run queued over 24 h is dead on any branch.
+  - never:      the newest queued run of any (workflow, branch), or a run that has started
+Every decision is printed with its reason; --dry-run decides without cancelling.
+
+    idp-queue-reaper [--dry-run] [--max N]     (GITHUB_REPOSITORY, GH_TOKEN from the workflow)
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+STALE_S = 24 * 3600
+RETIRED = {"greenlane"}
+MAIN = "main"
+# Idempotent reactors on main: the newest queued run sees the latest state and does all the work.
+MAIN_REACTORS = {"deploy-when-green", "merge-when-green", "flux-events", "registry-snapshot"}
+
+
+def decide(runs: list[dict], now: float) -> list[tuple[dict, str]]:
+    """(run, reason) for each queued run to cancel. Pure: no network, no clock of its own."""
+    queued = [r for r in runs if r.get("status") == "queued"]
+    newest: dict[tuple, dict] = {}
+    for r in queued:
+        key = (r.get("workflow_id"), r.get("head_branch") or "")
+        if key not in newest or r["created_at"] > newest[key]["created_at"]:
+            newest[key] = r
+    out = []
+    for r in queued:
+        branch = r.get("head_branch") or ""
+        name = r.get("name") or ""
+        key = (r.get("workflow_id"), branch)
+        age = now - datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).timestamp()
+        superseded = newest[key] is not r and (branch != MAIN or name in MAIN_REACTORS)
+        if name in RETIRED:
+            out.append((r, "retired workflow"))
+        elif superseded:
+            out.append((r, f"superseded by run {newest[key]['id']}"))
+        elif age > STALE_S and newest[key] is not r:
+            out.append((r, f"queued {age / 3600:.0f}h, and a newer run exists"))
+        elif age > STALE_S:
+            out.append((r, f"queued {age / 3600:.0f}h"))
+    return out
+
+
+def _gh(*args: str) -> str:  # pragma: no cover - network
+    return subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True,
+                          timeout=60).stdout
+
+
+def queued_runs(repo: str) -> list[dict]:  # pragma: no cover - network
+    runs, page = [], 1
+    while page <= 10:
+        data = json.loads(_gh(f"repos/{repo}/actions/runs?status=queued&per_page=100&page={page}"))
+        batch = data.get("workflow_runs", [])
+        runs += batch
+        if len(batch) < 100:
+            break
+        page += 1
+    return runs
+
+
+def main(argv: list[str]) -> int:  # pragma: no cover - network
+    repo = os.environ["GITHUB_REPOSITORY"]
+    dry = "--dry-run" in argv
+    cap = int(argv[argv.index("--max") + 1]) if "--max" in argv else 300
+    runs = queued_runs(repo)
+    decisions = decide(runs, time.time())[:cap]
+    done = 0
+    for run, reason in decisions:
+        line = f"{run['id']} {run.get('name')} {run.get('head_branch')}: {reason}"
+        if dry:
+            print(f"would cancel {line}")
+            continue
+        try:
+            _gh("-X", "POST", f"repos/{repo}/actions/runs/{run['id']}/cancel")
+            done += 1
+            print(f"cancelled {line}")
+        except subprocess.CalledProcessError as exc:  # a run that started meanwhile: leave it
+            print(f"left {line} ({exc.stderr.strip()[:120]})")
+    print(f"queued={len(runs)} decided={len(decisions)} cancelled={done} dry_run={dry}")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main(sys.argv[1:]))

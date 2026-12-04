@@ -45,6 +45,8 @@ def test_no_secret_and_no_link_is_printed():
     assert "idp-founder-seal-link.mjs" in run and ">/dev/null" in run
 
 
-def test_it_can_only_read():
+def test_it_can_only_read_code_and_index_the_grant():
+    # pull-requests: write posts the grant index line the seal gate reads; it cannot approve,
+    # since the gate reads the grant itself, minted only by the founder's Face ID (idp#9141)
     perms = _flow()["permissions"]
-    assert perms == {"contents": "read", "pull-requests": "read"}
+    assert perms == {"contents": "read", "pull-requests": "write"}

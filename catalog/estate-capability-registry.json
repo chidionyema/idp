@@ -38708,6 +38708,63 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/estate-notify-done",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "Send final agent work to the founder's Telegram once, without blocking the turn.",
+      "contract": {
+        "inputs": [
+          "--flush",
+          "--hook",
+          "--key",
+          "--text"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/estate-founder-replies",
+        "cap:tool/estate-runtime-sync",
+        "cap:tool/estate-stranded-watch",
+        "cap:tool/idp-otto-homes"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/estate-notify-done",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/estate-patch",
       "schema_version": 1,
       "kind": "tool",
@@ -49063,6 +49120,66 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/idp-founder-seal-link.mjs",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env node",
+      "contract": {
+        "inputs": [
+          "--change",
+          "--jq",
+          "--no-send",
+          "--optimus",
+          "--pr"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/idp-seal-gate.mjs"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-founder-seal-link.mjs",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-seal-gate.mjs",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/idp-gateway-emit",
       "schema_version": 1,
       "kind": "tool",
@@ -55533,6 +55650,58 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/idp-queue-reaper",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "idp-queue-reaper -- the queue batches itself (founder, 2026-12-04 07:16: \"175 queued runs need to",
+      "contract": {
+        "inputs": [
+          "--dry-run",
+          "--max"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:workflow/gha-queue-reaper"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-queue-reaper",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/idp-read-shunt",
       "schema_version": 1,
       "kind": "tool",
@@ -56983,6 +57152,66 @@
         },
         {
           "id": "cap:tool/start",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:tool/idp-seal-gate.mjs",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env node",
+      "contract": {
+        "inputs": [
+          "--event",
+          "--head",
+          "--head-ref",
+          "--pr",
+          "--sha"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/idp-founder-seal-link.mjs"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-seal-gate.mjs",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-founder-seal-link.mjs",
           "edge": "invokes"
         }
       ],
@@ -72100,6 +72329,66 @@
         "proof",
         "metrics",
         "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:workflow/gha-queue-reaper",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "queue-reaper -- the GitHub Actions workflow queue-reaper.yml.",
+      "contract": {
+        "inputs": [
+          "push",
+          "schedule",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/queue-reaper.yml",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-queue-reaper",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
       ],
       "known_issues": [],
       "mirrors": []

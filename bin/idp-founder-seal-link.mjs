@@ -13,6 +13,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { canonicalApprovalPayload } from "../platform/founder-passkey/batch-grant-do.mjs";
 
 const SEAL_URL = process.env.FOUNDER_SEAL_URL || "https://live.meridianlabs.cloud/seal";
 const REPO = process.env.GITHUB_REPOSITORY || "chidionyema/idp";
@@ -59,6 +60,33 @@ export function buildManifest({ change, targets, baseSha, now = new Date() }) {
   };
 }
 
+/** The id the worker gives the grant this manifest mints (batch-grant-do.mjs mint()). */
+export function grantIdFor(manifest) {
+  const hex = createHash("sha256").update(canonicalApprovalPayload(manifest)).digest("hex");
+  return `bg-${hex.slice(0, 16)}`;
+}
+
+/** The line the seal gate (bin/idp-seal-gate.mjs) reads. It is an index, not an approval: the gate
+ * reads the grant itself, which exists only once the founder's Face ID signs this manifest. */
+export function grantIndexLine(manifest, pr) {
+  const t = manifest.targets.find((x) => x.pr === pr);
+  return `founder-seal grant=${grantIdFor(manifest)} pr=${pr} head=${t.head} -- waiting for the founder's Face ID; this line approves nothing by itself.`;
+}
+
+async function postIndex(manifest) {
+  for (const t of manifest.targets) {
+    try {
+      execFileSync("gh", ["api", `repos/${REPO}/issues/${t.pr}/comments`, "-f", `body=${grantIndexLine(manifest, t.pr)}`], {
+        encoding: "utf8",
+        timeout: 20_000,
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+    } catch (err) {
+      fail(`could not post the grant index on PR #${t.pr}: ${String(err.stderr || err.message).trim()}`);
+    }
+  }
+}
+
 export function sealLink(manifest, enrollmentCommit) {
   const blob = Buffer.from(
     JSON.stringify({ manifest, enrollment_commit: enrollmentCommit, ttl_seconds: TTL_SECONDS }),
@@ -91,6 +119,7 @@ async function main() {
   const url = sealLink(manifest, baseSha);
   process.stdout.write(`${url}\n`);
   if (args.send) {
+    await postIndex(manifest);
     const text = `${args.change}\n${targets.map((t) => `PR #${t.pr}`).join(", ")} -- one tap, valid 10 minutes.`;
     process.stderr.write(`${await sendTelegram(text, url)}\n`);
   }

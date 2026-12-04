@@ -26,7 +26,9 @@ on:
         default: ""
 permissions:
   contents: read
-  pull-requests: read
+  # write only to post the grant index line the seal gate reads (bin/idp-seal-gate.mjs); the line
+  # approves nothing, only the founder's Face ID over the exact heads mints the grant it names
+  pull-requests: write
 concurrency:
   group: founder-faceid
   cancel-in-progress: false

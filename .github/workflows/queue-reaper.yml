@@ -1,0 +1,31 @@
+# The queue batches itself (bin/idp-queue-reaper). Founder, 2026-12-04: "175 queued runs need to
+# batch", "we need all the work in and I'm not waiting". Cancels only QUEUED runs that are
+# superseded on the same workflow and branch, queued over 24 h, or from a retired workflow; never
+# main, never the newest run of any branch, never a run already started.
+name: queue-reaper
+on:
+  push:
+    branches-ignore: [main]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: queue-reaper
+  cancel-in-progress: true
+jobs:
+  reap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: bin/idp-queue-reaper
+          sparse-checkout-cone-mode: false
+      - name: Reap superseded, stale and retired queued runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 bin/idp-queue-reaper | tee -a "$GITHUB_STEP_SUMMARY"

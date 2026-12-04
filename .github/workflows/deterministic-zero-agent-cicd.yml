@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   control-primitive-freeze:
@@ -22,6 +23,7 @@ jobs:
           fetch-depth: 0
 
       - name: Reject Trojan Commit 937dda9d and Unauthorized Control Edits
+        id: freeze
         run: |
           set -euo pipefail
           if git rev-parse --verify --quiet 937dda9d >/dev/null; then
@@ -40,14 +42,47 @@ jobs:
             CHANGED=$(git diff --name-only "$BASE_REF"..."$AUTHORED")
             for protected in "dof-registry" ".github/workflows/" "catalog/genesis-protocols.json" ".github/CODEOWNERS"; do
               if echo "$CHANGED" | grep -q "^${protected}"; then
-                COMMIT_MSG=$(git log -1 --format=%B "$AUTHORED")
-                if ! echo "$COMMIT_MSG" | grep -q "^X-Founder-Passkey-Seal: "; then
-                  echo "FATAL: Protected control primitive (${protected}) modified without Founder Passkey seal."
-                  exit 1
-                fi
+                echo "protected=${protected}" >> "$GITHUB_OUTPUT"
+                break
               fi
             done
           fi
+
+      # The seal is the founder's Face ID over this exact head, read from the grant
+      # live.meridianlabs.cloud minted after verifying his passkey (idp#9141). A typed
+      # "X-Founder-Passkey-Seal:" line used to pass on its own; it no longer counts.
+      - name: Derive the live-state read token
+        id: tokens
+        if: steps.freeze.outputs.protected != ''
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND    seal  no root to derive the live-state read token"; exit 2; }
+          read_t=$(printf '%s' "estate-live-state:read:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$read_t"
+          echo "read=$read_t" >> "$GITHUB_OUTPUT"
+
+      - name: Founder Face ID seal for the exact head
+        if: steps.freeze.outputs.protected != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          SHA: ${{ github.sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          PROTECTED: ${{ steps.freeze.outputs.protected }}
+        run: |
+          set -euo pipefail
+          echo "protected control primitive changed: ${PROTECTED}"
+          case "$EVENT" in
+            pull_request) node bin/idp-seal-gate.mjs --event pull_request --pr "$PR" --head "$HEAD" ;;
+            merge_group)  node bin/idp-seal-gate.mjs --event merge_group --head-ref "$QUEUE_REF" ;;
+            push)         node bin/idp-seal-gate.mjs --event push --sha "$SHA" ;;
+            *) echo "REFUSED  seal  unknown event $EVENT"; exit 2 ;;
+          esac
 
   rust-and-bdd-verify:
     name: deterministic-gate / rust-and-bdd-verify
