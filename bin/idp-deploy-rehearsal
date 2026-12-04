@@ -30,6 +30,19 @@ Usage:
   bin/idp-deploy-rehearsal plan --base REF --head REF          one surface name per line
   bin/idp-deploy-rehearsal run SURFACE --head SHA [--receipt PATH]
   bin/idp-deploy-rehearsal events [--receipts DIR] [--run-url URL]   live-state events (JSON)
+  bin/idp-deploy-rehearsal prove SURFACE --sha SHA [--receipt PATH]   production proof after a deploy
+  bin/idp-deploy-rehearsal prove SURFACE --sustain [--receipt PATH]   hourly: still answering, and running a commit on main
+  bin/idp-deploy-rehearsal prove-events [--receipts DIR] [--run-url URL]  live-state events (JSON)
+
+PRODUCTION PROOF (founder 2026-12-04 15:36: "No deployment obligation is settled without verified
+operational effect"). A rehearsal proves a head before admission; `prove` proves production after
+the deploy, from outside the deploying job. For surface s deployed from commit c, with s.production:
+  1. identity: GET origin+identity.path answers JSON whose identity.field == c exactly. Anything
+     else (another commit, no field, no answer) is FAIL: production is not running what was shipped.
+     A surface with no identity block is BLIND for identity, never ok: it cannot say what it runs.
+  2. behaviour: every production probe answers HTTP 200 before s.production.deadline_s.
+Origins may name ${VAR}; the value comes from the environment (ESTATE_ZONE is a repository
+variable, LAW 46), and an unset variable is BLIND, not an empty host.
 Exit: 0 ok, 1 FAIL, 2 BLIND.
 """
 
@@ -269,6 +282,196 @@ def run(cat: dict, name: str, head: str, receipt_path: str | None) -> int:
     return 1
 
 
+VAR_RE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
+
+
+def expand(value: str, env: dict) -> str | None:
+    """${VAR} from the environment; None when any named variable is unset or empty."""
+    missing = [v for v in VAR_RE.findall(value) if not env.get(v)]
+    if missing:
+        return None
+    return VAR_RE.sub(lambda m: env[m.group(1)], value)
+
+
+def fetch_json(url: str, timeout: float = 20) -> tuple[int, dict | None, str]:
+    if not url.startswith("https://"):
+        return (0, None, "not an https origin")
+    try:
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "idp-production-proof"}
+        )  # noqa: S310 -- https only
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 -- https only, checked above
+            body = r.read(65536).decode("utf-8", "replace")
+            try:
+                return (r.status, json.loads(body), "")
+            except json.JSONDecodeError:
+                return (r.status, None, "not JSON")
+    except urllib.error.HTTPError as e:
+        return (e.code, None, e.reason or "")
+    except Exception as e:  # noqa: BLE001 -- an unreachable origin is a FAIL with its reason
+        return (0, None, type(e).__name__)
+
+
+def on_main(sha: str) -> bool:
+    r = subprocess.run(
+        [GIT, "merge-base", "--is-ancestor", sha, "origin/main"],
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
+    )
+    return r.returncode == 0
+
+
+def prove(
+    cat: dict,
+    name: str,
+    sha: str,
+    receipt_path: str | None,
+    env: dict | None = None,
+    prober=None,
+    fetcher=None,
+    sustain: bool = False,
+    landed=None,
+) -> int:
+    """Production proof for one surface. After a release: it runs exactly `sha`. Sustained (hourly):
+    it runs some commit that landed on main and still answers. 0 ok, 1 FAIL, 2 BLIND."""
+    import os
+
+    env = dict(os.environ) if env is None else env
+    prober = prober or probe
+    fetcher = fetcher or fetch_json
+    s = next((x for x in cat["surfaces"] if x["name"] == name), None)
+    if s is None:
+        line("FAIL", f"no surface named {name} in {CATALOG.name}")
+        return 1
+    prod = s.get("production")
+    receipt = {
+        "surface": name,
+        "sha": sha,
+        "identity": None,
+        "probes": [],
+        "ok": False,
+        "verdict": "BLIND",
+        "at": int(time.time()),
+    }
+
+    def finish(verdict: str, reason: str | None = None) -> int:
+        receipt["verdict"] = verdict
+        receipt["ok"] = verdict == "ok"
+        if reason:
+            receipt["reason"] = reason
+        if receipt_path:
+            Path(receipt_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(receipt_path).write_text(
+                json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
+            )
+        at = (receipt.get("sha") or "?")[:12]
+        done = (
+            "running a commit on main and answering"
+            if sustain
+            else "running the shipped commit and answering"
+        )
+        line(
+            "ok" if verdict == "ok" else verdict,
+            f"production-proof {name} at {at}: {reason or done}",
+        )
+        return {"ok": 0, "FAIL": 1}.get(verdict, 2)
+
+    if not prod:
+        return finish(
+            "BLIND",
+            "the surface declares no production block: nothing says where it runs",
+        )
+    landed = landed or on_main
+    if not sustain and not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return finish(
+            "BLIND",
+            f"--sha must be the 40-hex commit the release deployed (got {sha!r})",
+        )
+    origins = {}
+    for k, v in prod.get("origins", {}).items():
+        u = expand(v, env)
+        if u is None:
+            return finish("BLIND", f"origin {k} names an unset variable: {v}")
+        origins[k] = u.rstrip("/")
+    ident = prod.get("identity")
+    if ident:
+        url = origins[ident["origin"]] + ident["path"]
+        status, body, why = fetcher(url)
+        running = (body or {}).get(ident["field"]) if isinstance(body, dict) else None
+        receipt["identity"] = {
+            "url": url,
+            "status": status,
+            "running": running,
+            "expected": sha if not sustain else "a commit on main",
+        }
+        if sustain:
+            if not (
+                isinstance(running, str)
+                and re.fullmatch(r"[0-9a-f]{40}", running)
+                and landed(running)
+            ):
+                got = (
+                    running
+                    if running
+                    else f"no {ident['field']} (HTTP {status} {why})".rstrip()
+                )
+                return finish(
+                    "FAIL", f"production runs {got}, which is not a commit on main"
+                )
+            receipt["sha"] = running
+        elif running != sha:
+            got = (
+                running
+                if running
+                else f"no {ident['field']} (HTTP {status} {why})".rstrip()
+            )
+            return finish("FAIL", f"production runs {got}, not the shipped {sha}")
+    deadline = time.monotonic() + int(prod.get("deadline_s", 120))
+    for pr in prod.get("probes", []):
+        url = origins[pr["origin"]] + pr["path"]
+        status, why = prober(url, deadline)
+        receipt["probes"].append({"url": url, "status": status, "why": why})
+        if status != 200:
+            return finish("FAIL", f"{url} answered HTTP {status} {why}".rstrip())
+    if not ident:
+        return finish(
+            "BLIND",
+            "answers, but exposes no commit identity: cannot prove it runs what was shipped",
+        )
+    return finish("ok")
+
+
+def prove_events(receipts_dir: str | None, run_url: str) -> list[dict]:
+    now = int(time.time() * 1000)
+    out = []
+    for p in sorted(Path(receipts_dir).glob("*.json")) if receipts_dir else []:
+        r = json.loads(p.read_text(encoding="utf-8"))
+        status = {"ok": "DIRECT", "FAIL": "FAIL"}.get(r.get("verdict"), "BLIND")
+        out.append(
+            {
+                "source": "production-proof",
+                "kind": "production",
+                "subject": r["surface"],
+                "status": status,
+                "ts": now,
+                "interval_s": 3_600,
+                "value": {
+                    "sha": r["sha"],
+                    "identity": r.get("identity"),
+                    "probes": r.get("probes"),
+                },
+                **(
+                    {}
+                    if r.get("ok")
+                    else {"reason": r.get("reason", "production proof failed")}
+                ),
+                "evidence": run_url,
+            }
+        )
+    return out
+
+
 def events(cat: dict, receipts_dir: str | None, run_url: str) -> list[dict]:
     now = int(time.time() * 1000)
     out = []
@@ -344,6 +547,22 @@ def main(argv: list[str]) -> int:
     if cmd == "events":
         a = dict(zip(rest[::2], rest[1::2], strict=False))
         print(json.dumps(events(cat, a.get("--receipts"), a.get("--run-url", ""))))
+        return 0
+    if cmd == "prove":
+        name = rest[0]
+        a = dict(zip(rest[1::2], rest[2::2], strict=False))
+        sustain = "--sustain" in rest
+        a = dict(
+            zip(
+                [x for x in rest[1:] if x != "--sustain"][::2],
+                [x for x in rest[1:] if x != "--sustain"][1::2],
+                strict=False,
+            )
+        )
+        return prove(cat, name, a.get("--sha", ""), a.get("--receipt"), sustain=sustain)
+    if cmd == "prove-events":
+        a = dict(zip(rest[::2], rest[1::2], strict=False))
+        print(json.dumps(prove_events(a.get("--receipts"), a.get("--run-url", ""))))
         return 0
     line("FAIL", f"unknown command {cmd}")
     return 1
