@@ -126,10 +126,16 @@ async function main() {
     }
     console.log(`ok      fleet-exchange  asked ${asked.data.id} digest=${asked.data.digest} state=${asked.data.state}`);
     // A bounded proof wait in CI, not a founder-facing poll: the founder screen is pushed over /ws.
-    for (let i = 0; i < 96; i++) {
-      await new Promise((r) => setTimeout(r, 5_000));
+    // The worker and observer are dispatched workflow runs, so the bound covers the hosted-runner
+    // queue (run 47273746497 timed out at 480s with the worker run still queued). 19 minutes fits
+    // the release job's 25 and stays inside the DO's 24-minute delivery window.
+    const waitMs = Number(process.env.FLEET_EXCHANGE_WAIT_S || 1140) * 1000;
+    let last = null;
+    while (Date.now() - t0 < waitMs) {
+      await new Promise((r) => setTimeout(r, 10_000));
       const list = await call(edge, "/exchange", { token: read, method: "GET" });
       const item = (list.data.items ?? []).find((x) => x.id === asked.data.id);
+      if (item) last = item;
       if (item && ["VERIFIED", "VERIFY_FAILED", "EXPIRED"].includes(item.state)) {
         console.log(`${item.state === "VERIFIED" ? "ok     " : "FAIL   "} fleet-exchange  ${item.id} ${item.state} in ${Date.now() - t0}ms  asked_by=${item.asked_by} answered_by=${item.answered_by} checked_by=${item.checked_by}`);
         console.log(`        receipts  ${item.receipts.map((r) => r.stage).join(" > ")}`);
@@ -137,7 +143,8 @@ async function main() {
         return item.state === "VERIFIED" ? 0 : 1;
       }
     }
-    console.log(`FAIL    fleet-exchange  ${asked.data.id} not settled in 480s`);
+    console.log(`FAIL    fleet-exchange  ${asked.data.id} not settled in ${Math.round(waitMs / 1000)}s: state=${last?.state ?? "unknown"} attempts=${last?.attempts ?? "?"}`);
+    if (last) console.log(`        receipts  ${last.receipts.map((r) => r.stage).join(" > ")}`);
     return 1;
   }
   console.log("usage: fleet-exchange-agent.mjs worker|observer|ask <path>");
