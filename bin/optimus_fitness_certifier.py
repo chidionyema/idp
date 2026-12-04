@@ -19,11 +19,14 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+REHEARSAL_SIGNING_KEY = "optimus-rehearsal-test-key"  # noqa: S105 -- public by design: marks rehearsal certificates
 
 REQUIRED_PROOF_CLASSES = (
     "artifact_identity",
@@ -50,12 +53,18 @@ class ProofSubmission:
 def load_contracts(catalog_path: Path) -> dict[str, dict[str, Any]]:
     payload = json.loads(catalog_path.read_text(encoding="utf-8"))
     if "count" in payload or "total" in payload:
-        raise ValueError("Derived count headers are forbidden in canonical catalogs (#9164).")
+        raise ValueError(
+            "Derived count headers are forbidden in canonical catalogs (#9164)."
+        )
     contracts = payload.get("contracts", [])
     ids = [entry["id"] for entry in contracts]
-    expected_ids = sorted(ids, key=lambda ident: hashlib.sha256(ident.encode("utf-8")).hexdigest())
+    expected_ids = sorted(
+        ids, key=lambda ident: hashlib.sha256(ident.encode("utf-8")).hexdigest()
+    )
     if ids != expected_ids:
-        raise ValueError("Catalog entries violate canonical sha256(id) sort order (#9165).")
+        raise ValueError(
+            "Catalog entries violate canonical sha256(id) sort order (#9165)."
+        )
     return {entry["service_class"]: entry for entry in contracts}
 
 
@@ -69,7 +78,7 @@ def evaluate_delivery_proofs(
     verifier_id: str,
     proofs: list[ProofSubmission],
     contracts_by_class: dict[str, dict[str, Any]],
-    signing_secret: str = "optimus-rehearsal-test-key",
+    signing_secret: str | None = None,
 ) -> dict[str, Any]:
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -202,9 +211,19 @@ def evaluate_delivery_proofs(
         "proof_digests": {p.proof_class: p.evidence_digest for p in ordered},
         "operational_effect_verified": True,
     }
-    canonical_bytes = json.dumps(cert_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    signature = hmac.new(signing_secret.encode("utf-8"), canonical_bytes, hashlib.sha256).hexdigest()
+    canonical_bytes = json.dumps(
+        cert_payload, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    # The key comes from the environment. Without one the certificate is still signed, with the
+    # public rehearsal key, and says so: a consumer can tell a rehearsal certificate from a real one,
+    # and a production key is never a string in this file.
+    key = signing_secret or os.environ.get("OPTIMUS_SIGNING_SECRET", "")
+    key_source = "explicit" if signing_secret else ("env" if key else "rehearsal")
+    signature = hmac.new(
+        (key or REHEARSAL_SIGNING_KEY).encode("utf-8"), canonical_bytes, hashlib.sha256
+    ).hexdigest()
     cert_payload["optimus_attestation_sig"] = signature
+    cert_payload["optimus_signing_key_source"] = key_source
     return cert_payload
 
 
@@ -219,7 +238,9 @@ def _failure_verdict(
     contract: dict[str, Any] | None,
     now_iso: str,
 ) -> dict[str, Any]:
-    failure_sig = hashlib.sha256(f"{service_class}:{failure_code}".encode("utf-8")).hexdigest()[:16]
+    failure_sig = hashlib.sha256(
+        f"{service_class}:{failure_code}".encode("utf-8")
+    ).hexdigest()[:16]
     return {
         "schema": "meridian.optimus.fitness-certificate.v1",
         "status": "REJECTED_RECOVERY_REQUIRED",
@@ -232,7 +253,9 @@ def _failure_verdict(
         "issued_at_utc": now_iso,
         "operational_effect_verified": False,
         "recovery_directive": {
-            "controller": contract["karma_recovery_controller"] if contract else "controller:fail-closed-freeze",
+            "controller": contract["karma_recovery_controller"]
+            if contract
+            else "controller:fail-closed-freeze",
             "target_state": "ROLLING_BACK",
             "require_reverification_after_rollback": True,
         },
@@ -253,11 +276,36 @@ def _failure_verdict(
 
 def _run_self_test(catalog_path: Path) -> int:
     contracts = load_contracts(catalog_path)
-    assert len(contracts) == 11, f"Expected 11 service classes, got {len(contracts)}"
+    if not (len(contracts) == 11):
+        raise SystemExit(f"Expected 11 service classes, got {len(contracts)}")
     good_proofs = [
-        ProofSubmission("artifact_identity", "cf-versions-api", "edge_manifest_probe", "abc1234", True, "2026-12-04T15:18:00Z", "sha256:111"),
-        ProofSubmission("operational_behaviour", "playwright-runner", "headless_browser_contract", "abc1234", True, "2026-12-04T15:18:02Z", "sha256:222"),
-        ProofSubmission("independent_effect", "oci-arm-canary", "external_synthetic_canary", "abc1234", True, "2026-12-04T15:18:05Z", "sha256:333"),
+        ProofSubmission(
+            "artifact_identity",
+            "cf-versions-api",
+            "edge_manifest_probe",
+            "abc1234",
+            True,
+            "2026-12-04T15:18:00Z",
+            "sha256:111",
+        ),
+        ProofSubmission(
+            "operational_behaviour",
+            "playwright-runner",
+            "headless_browser_contract",
+            "abc1234",
+            True,
+            "2026-12-04T15:18:02Z",
+            "sha256:222",
+        ),
+        ProofSubmission(
+            "independent_effect",
+            "oci-arm-canary",
+            "external_synthetic_canary",
+            "abc1234",
+            True,
+            "2026-12-04T15:18:05Z",
+            "sha256:333",
+        ),
     ]
     res = evaluate_delivery_proofs(
         candidate_id="cand-001",
@@ -269,7 +317,12 @@ def _run_self_test(catalog_path: Path) -> int:
         proofs=good_proofs,
         contracts_by_class=contracts,
     )
-    assert res["status"] == "CERTIFIED" and res["operational_effect_verified"] is True
+    if not (
+        res["status"] == "CERTIFIED" and res["operational_effect_verified"] is True
+    ):
+        raise SystemExit(
+            'self-test: res["status"] == "CERTIFIED" and res["operational_effect_ver'
+        )
 
     self_cert = evaluate_delivery_proofs(
         candidate_id="cand-002",
@@ -281,17 +334,27 @@ def _run_self_test(catalog_path: Path) -> int:
         proofs=good_proofs,
         contracts_by_class=contracts,
     )
-    assert self_cert["status"] == "REJECTED_RECOVERY_REQUIRED"
-    assert self_cert["failure_code"] == "LIGHTSPEED_SELF_CERTIFICATION_FORBIDDEN"
+    if not (self_cert["status"] == "REJECTED_RECOVERY_REQUIRED"):
+        raise SystemExit(
+            'self-test: self_cert["status"] == "REJECTED_RECOVERY_REQUIRED"'
+        )
+    if not (self_cert["failure_code"] == "LIGHTSPEED_SELF_CERTIFICATION_FORBIDDEN"):
+        raise SystemExit(
+            'self-test: self_cert["failure_code"] == "LIGHTSPEED_SELF_CERTIFICATION_'
+        )
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Optimus 3-converging-proofs verifier.")
+    parser = argparse.ArgumentParser(
+        description="Optimus 3-converging-proofs verifier."
+    )
     parser.add_argument(
         "--catalog",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "catalog" / "service-verification-contracts.json",
+        default=Path(__file__).resolve().parents[1]
+        / "catalog"
+        / "service-verification-contracts.json",
     )
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--input-json", type=Path)
