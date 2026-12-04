@@ -136,3 +136,33 @@ def test_health_is_discovery_evidence_not_a_fitness_certificate(monkeypatch):
     assert topo["mobilisable_count"] == 1
     assert topo["resources"][0]["probe_grade"] == "REACHABILITY_ONLY"
     assert topo["resources"][0]["fitness_certificate"] == "NOT_ESTABLISHED_BY_DISCOVERY"
+
+
+def test_receipt_integrity_freshness_and_coverage():
+    import hashlib
+    import json
+
+    raw = json.dumps({"resources": [{"id": "a"}, {"id": "b"}]}).encode()
+    lines = ["a\tdeclared=OPERATIONAL\thttp=200\tOK", "b\tdeclared=RETIRED\tno-probe\tUNPROBED-OK"]
+
+    def receipt(rows=lines, at=100):
+        return {
+            "at": at,
+            "ledger_sha256": hashlib.sha256(raw).hexdigest(),
+            "receipt_sha256": hashlib.sha256(("\n".join(rows) + "\n").encode()).hexdigest(),
+            "clean": True,
+            "total_resources": 2,
+            "lines": rows,
+        }
+
+    assert ed.validate_discovery_receipt(receipt(), raw, 110, 20)
+    assert not ed.validate_discovery_receipt(receipt(at=111), raw, 110, 20)
+    assert not ed.validate_discovery_receipt(receipt(at=80), raw, 110, 20)
+    assert not ed.validate_discovery_receipt(receipt(), raw + b" ", 110, 20)
+    assert not ed.validate_discovery_receipt(receipt(lines[:1]), raw, 110, 20)
+    assert not ed.validate_discovery_receipt(receipt([lines[0], lines[0]]), raw, 110, 20)
+    assert not ed.validate_discovery_receipt(receipt([lines[0], "b\tCONTRADICTED"]), raw, 110, 20)
+    tampered = receipt()
+    tampered["receipt_sha256"] = "0" * 64
+    assert not ed.validate_discovery_receipt(tampered, raw, 110, 20)
+    assert not ed.validate_discovery_receipt({}, raw, 110, 20)

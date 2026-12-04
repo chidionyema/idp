@@ -167,29 +167,48 @@ def discover(ledger):
     return discover_topology(ledger)["lines"]
 
 
+def validate_discovery_receipt(rec, raw, now, limit):
+    """Check integrity and freshness of discovery data, NOT independent authority."""
+    try:
+        age = now - rec["at"]
+        if not (0 <= age <= limit):
+            return False
+        if rec["ledger_sha256"] != hashlib.sha256(raw).hexdigest():
+            return False
+        ids = [r["id"] for r in json.loads(raw)["resources"]]
+        lines = rec["lines"]
+        if not isinstance(lines, list) or len(lines) != len(ids):
+            return False
+        if len(set(ids)) != len(ids):
+            return False
+        if rec["total_resources"] != len(ids):
+            return False
+        if [line.split("\t", 1)[0] for line in lines] != ids:
+            return False
+        if any(line.rsplit("\t", 1)[-1] not in ("OK", "UNPROBED-OK") for line in lines):
+            return False
+        if rec["clean"] is not True:
+            return False
+        body = "\n".join(lines) + "\n"
+        return rec["receipt_sha256"] == hashlib.sha256(body.encode()).hexdigest()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 def main(argv):
-    if argv[:1] == ["--require-fresh"]:
-        limit = int(argv[1])
-        try:
-            rec = json.loads(RECEIPT.read_text())
-        except (OSError, ValueError):
-            print(
-                "estate-discovery: no receipt; run estate-discovery first",
-                file=sys.stderr,
-            )
-            return 1
-        age = time.time() - rec["at"]
-        if age > limit or not rec["clean"]:
-            print(
-                f"estate-discovery: receipt age={age:.0f}s clean={rec['clean']} (limit {limit}s)",
-                file=sys.stderr,
-            )
-            return 1
-        print(
-            f"estate-discovery: fresh receipt {rec['receipt_sha256'][:12]} age={age:.0f}s"
-        )
-        return 0
     ledger_path = Path(os.environ.get("ESTATE_RESOURCES", str(LEDGER)))
+    if argv[:1] == ["--require-fresh"]:
+        try:
+            limit = int(argv[1])
+            rec = json.loads(RECEIPT.read_text())
+            valid = validate_discovery_receipt(rec, ledger_path.read_bytes(), time.time(), limit)
+        except (OSError, ValueError, IndexError):
+            valid = False
+        if not valid:
+            print("estate-discovery: invalid, incomplete, stale or contradicted receipt", file=sys.stderr)
+            return 1
+        print(f"estate-discovery: fresh discovery receipt {rec['receipt_sha256'][:12]}; not fitness certification")
+        return 0
     raw = ledger_path.read_bytes()
     topo = discover_topology(json.loads(raw))
     lines = topo["lines"]
