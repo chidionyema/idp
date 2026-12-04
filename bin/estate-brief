@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import select
 import sys
 import threading
 
@@ -145,18 +146,95 @@ def _estate_zone() -> str:
     return "${ESTATE_ZONE}"
 
 
-def onboarding_section() -> str:
+SOLOMON_DISK_FLOOR_MIB = 1024.0
+
+
+def _hook_session_id() -> str:
+    """Extract session_id from env or non-blocking SessionStart hook stdin JSON."""
+    env_sid = os.environ.get("SOLOMON_SESSION_ID", "").strip()
+    if env_sid:
+        return env_sid
+    try:
+        if not sys.stdin.isatty():
+            ready, _, _ = select.select([sys.stdin], [], [], 0.02)
+            if ready:
+                raw = sys.stdin.read(8192)
+                if raw.strip():
+                    data = json.loads(raw)
+                    if isinstance(data, dict):
+                        sid = str(data.get("session_id") or "").strip()
+                        if sid:
+                            return sid
+    except (OSError, ValueError, TypeError):
+        pass
+    return ""
+
+
+def _measure_data_free_mib(mount_path: str = "/System/Volumes/Data") -> float | None:
+    target = mount_path if os.path.exists(mount_path) else "/"
+    try:
+        st = os.statvfs(target)
+        return (st.f_bavail * st.f_frsize) / (1024.0 * 1024.0)
+    except OSError:
+        return None
+
+
+def solomon_bootstrap_lines(
+    solomon_root: str | None = None,
+    session_id: str | None = None,
+    disk_free_mb: float | None = None,
+) -> list[str]:
+    """Capability advertisement for Solomon PreToolUse gate & S4 survival floor."""
+    sroot = solomon_root or os.environ.get("SOLOMON_ROOT", "/Library/Estate/solomon")
+    gate_bin = os.path.join(sroot, "bin", "solomon-mitp-gate")
+    dispatch_bin = os.path.join(sroot, "bin", "solomon-beast-dispatch")
+    if not os.path.isfile(gate_bin):
+        return []
+    free_mb = _measure_data_free_mib() if disk_free_mb is None else disk_free_mb
+    sid = (
+        session_id if session_id is not None else _hook_session_id()
+    ).strip() or "<SESSION_ID>"
+    lines: list[str] = []
+    if free_mb is not None and free_mb < SOLOMON_DISK_FLOOR_MIB:
+        lines.append(
+            f"- Solomon S4 ACTIVE (disk_free_mb={free_mb:.0f} < {SOLOMON_DISK_FLOOR_MIB:.0f} MiB): "
+            "mutating tools and non-root lease minting fail closed with ERR_S4_WORKLOAD_RESTRICTED. "
+            "First safe step (admitted pre-lease): ~/.estate/bin/estate-cache-trim"
+        )
+    lines.append(
+        f"- Solomon session lease (prevents ERR_NO_EXTERNAL_AUTHORITY in non-AGY sessions; run standalone with ZERO shell operators ;&|$()): "
+        f'{dispatch_bin} pre-dispatch --session {sid} --scope "<comma-files-in-one-subsystem>" '
+        '--goal "<goal>" --subgoals "<s1,s2>" --prod-path "<url>" --eta-minutes 15 --dependencies "none"'
+    )
+    lines.append(
+        "- Solomon read-only shell & Face ID recovery: unchained ls/cat/rg/git status/git diff/git log/df/pwd/stat pass pre-lease (never join with && or |); "
+        ">5-file or .github/ lanes use AGY_EXEMPT coordinator or cloud submit/* + `gh workflow run founder-faceid.yml -f action=seal -f prs=<N> -f change=...` (or `gh workflow run founder-faceid.yml -f action=enroll` when browser is signed out of GitHub)."
+    )
+    return lines
+
+
+def onboarding_section(
+    solomon_root: str | None = None,
+    session_id: str | None = None,
+    disk_free_mb: float | None = None,
+) -> str:
     """Deterministic Turn-1 operational map (zero network, strictly anti-stasis)."""
     z = _estate_zone()
-    return "\n".join(
-        [
-            "Anti-stasis Turn-1 map (nothing is ever blocked; auto-repair, fallback, or 1-tap Telegram):",
-            f"- Cloud homes (no laptop home): https://llm.{z}/health (router), https://live.{z}/health (AEI + live state), https://lightspeed.{z}/health (CI/CD), https://submit.{z}/health, https://beast.{z}/health, https://mcp.{z}/health (cloud Postgres memory).",
-            "- Founder comms (off-laptop, 1-tap Telegram only): bin/estate-founder-gate --kind ACTION --channel telegram, bin/founder-decision ask, ~/.estate/bin/estate-escalate send.",
-            "- Pre-publish contract (verify locally BEFORE push): .githooks/commit-msg (X-Idp-Signed), ADMISSION + BDD-PROOF (bin/idp-bdd-proof-gate), Claim/Agent + SHIP-CONTRACT (bin/claim-gate), pure 7-bit ASCII, ruff, yamllint.",
-            "- Local executor doors: declare plan via ~/.estate/memory/bin/estate-plan --session <id> declare_plan; reclaim disk via ~/.estate/bin/estate-execute disk-reclaim.",
-        ]
+    base = [
+        "Anti-stasis Turn-1 map (nothing is ever blocked; auto-repair, fallback, or 1-tap Telegram):",
+        f"- Cloud homes (no laptop home): https://llm.{z}/health (router), https://live.{z}/health (AEI + live state), https://lightspeed.{z}/health (CI/CD), https://submit.{z}/health, https://beast.{z}/health, https://mcp.{z}/health (cloud Postgres memory).",
+        "- Founder comms (off-laptop, 1-tap Telegram only): bin/estate-founder-gate --kind ACTION --channel telegram, bin/founder-decision ask, ~/.estate/bin/estate-escalate send, gh workflow run founder-faceid.yml -f action=enroll.",
+        "- Pre-publish contract (verify locally BEFORE push): .githooks/commit-msg (X-Idp-Signed), ADMISSION + BDD-PROOF (bin/idp-bdd-proof-gate), Claim/Agent + SHIP-CONTRACT (bin/claim-gate), pure 7-bit ASCII, ruff, yamllint.",
+        "- Local executor doors: declare plan via ~/.estate/memory/bin/estate-plan --session <id> declare_plan; reclaim disk via ~/.estate/bin/estate-cache-trim and ~/.estate/bin/estate-execute disk-reclaim.",
+    ]
+    base.extend(
+        solomon_bootstrap_lines(
+            solomon_root=solomon_root,
+            session_id=session_id,
+            disk_free_mb=disk_free_mb,
+        )
     )
+    return "\n".join(base)
 
 
 def _cached_state_page() -> str:

@@ -42,6 +42,17 @@ rm -rf "${HOME}/Library/Caches/pip" 2>/dev/null || true
 rm -rf "${HOME}/.cache/pip" 2>/dev/null || true
 rm -rf "${HOME}/Library/Caches/go-build" 2>/dev/null || true
 rm -rf "${HOME}/Library/Caches/node-gyp" 2>/dev/null || true
+# Measured 2026-12-03: ~/.cache/codex-runtimes (1304 MB) + ~/.cache/uv (141 MB) + cargo unpacked src
+# (138 MB) pinned /System/Volumes/Data at 287 MB free (<1024 MiB Solomon S4 floor) while this script
+# freed 0 MB. lsof guards codex-runtimes so a live runtime directory is never removed mid-flight.
+rm -rf "${HOME}/.cache/uv" 2>/dev/null || true
+rm -rf "${HOME}/.cargo/registry/src" 2>/dev/null || true
+if [ -d "${HOME}/.cache/codex-runtimes" ]; then
+  for _cr in "${HOME}/.cache/codex-runtimes"/*; do
+    [ -e "$_cr" ] || continue
+    lsof +D "$_cr" >/dev/null 2>&1 || rm -rf "$_cr" 2>/dev/null || true
+  done
+fi
 # 2b. Idle Cargo target/ build caches inside antigravity-cli brain scratch directories
 #     (measured 2026-12-03: 1,095 MB across 4 target/ dirs triggered ENOSPC -> SIGABRT).
 #     Triple-guarded: requires Cargo CACHEDIR.TAG signature, idle >60m, and zero open fds.
