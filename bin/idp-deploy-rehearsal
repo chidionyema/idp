@@ -246,7 +246,8 @@ def run(cat: dict, name: str, head: str, receipt_path: str | None) -> int:
         if td.returncode != 0:
             line(
                 "FAIL",
-                f"{name}: teardown exited {td.returncode}: {' '.join(td.stderr.split())[-160:]}",
+                f"{name}: teardown exited {td.returncode}: "
+                + " ".join((td.stdout + " " + td.stderr).split())[-240:],
             )
             receipt["ok"] = False
             receipt.setdefault(

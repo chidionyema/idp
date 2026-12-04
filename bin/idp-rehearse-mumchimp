@@ -13,13 +13,15 @@ set -euo pipefail
 APP=mumchimp-store-rehearsal
 if [ "${1:-}" = teardown ]; then
   # min_containers=1 keeps a rehearsal billing until it is stopped, so a failed stop is a failure.
-  if out=$(modal app stop "$APP" 2>&1); then
+  # --yes: since modal 1.4.2 `app stop` asks for confirmation and a gate job has no terminal
+  # (submit-gate run 47298562633: both probes 200, teardown exited 1 on the prompt).
+  if out=$(modal app stop --yes "$APP" 2>&1); then
     echo "ok      rehearse-mumchimp  $APP stopped"; exit 0
   fi
   case "$out" in
     *"not found"*|*"No app"*|*"no app"*) echo "ok      rehearse-mumchimp  $APP was never deployed"; exit 0 ;;
   esac
-  echo "FAIL    rehearse-mumchimp  modal app stop $APP: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; exit 1
+  echo "FAIL    rehearse-mumchimp  stopping $APP: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; exit 1
 fi
 : "${MUMCHIMP_STORE_PLATFORM:?prospector checkout}"
 # The API boots on the live secret, mounted read-only: the vault that fills it answers only main's
