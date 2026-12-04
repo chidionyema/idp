@@ -1270,6 +1270,17 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "agent-session-blocked-by-its-local-toolchain",
+      "first_seen": "2026-11-28",
+      "instances": [
+        "idp#8719: a cloud session with ruff 0.16.9 and no package network got BLIND ruff-format from .githooks/pre-commit -> bin/idp-ci --fix, so no commit touching Python could be made (patch for #8536 stranded); the same refusal again on 2026-12-04, six days later, in a session that also formatted with the unpinned ruff"
+      ],
+      "gap": "mandatory verification ran on the interactive session's own machine, so a session without the pinned tools or the network could neither verify nor submit, and the founder became its formatter installer and courier",
+      "compensating_action": "verification stays mandatory and moves to the cloud: bin/idp-ci defers only the format repair off CI (DEFER; CI stays BLIND), the submit/** door runs the pinned fast-gate on the exact commit, and bin/estate-session-preflight, run by idp-session-bootstrap, reports toolchain pins, permissions, submission capability and the recovery route, and exits 3 so a session that cannot submit advertises it as its blocker and its obligation is transferred (RFCE-001: a repeat takes a larger, asymmetric compensation, not another local workaround)",
+      "falsifier": "tests/test_the_gate_repairs_before_it_judges.py::test_a_host_with_another_ruff_defers_the_format_repair_to_the_cloud and tests/test_estate_session_preflight.py",
+      "owner": "governance"
     }
   ]
 }
