@@ -47,13 +47,16 @@ def test_the_freeze_asks_the_founder_for_the_seal_it_needs():
     assert "steps.freeze.outputs.seal_needed == '1'" in ask["if"]
     assert "failure()" in ask["if"] and "pull_request" in ask["if"]
     assert "founder-faceid.yml/dispatches" in ask["run"]
-    assert 'inputs[action]=seal' in ask["run"] and 'inputs[prs]=$PR' in ask["run"]
+    assert "inputs[action]=seal" in ask["run"] and "inputs[prs]=$PR" in ask["run"]
     assert ask["env"]["PR"] == "${{ github.event.pull_request.number }}"
-    assert job["permissions"]["actions"] == "write", "dispatching the button needs actions: write"
+    assert job["permissions"]["actions"] == "write", (
+        "dispatching the button needs actions: write"
+    )
 
 
 def test_the_check_still_writes_the_signal_the_ask_reads():
     src = (
-        Path(__file__).resolve().parents[1] / "platform/founder-passkey/freeze-check.mjs"
+        Path(__file__).resolve().parents[1]
+        / "platform/founder-passkey/freeze-check.mjs"
     ).read_text()
     assert 'appendFileSync(env.GITHUB_OUTPUT, "seal_needed=1\\n")' in src

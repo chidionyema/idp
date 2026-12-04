@@ -128,7 +128,11 @@ def _commit(repo: Path, msg: str) -> str:
         ["git", "commit", "-q", "--allow-empty", "-m", msg], cwd=repo, check=True
     )
     return subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
@@ -169,7 +173,11 @@ def test_a_head_nothing_proves_is_not_promoted_and_the_repair_is_printed(tmp_pat
 def test_the_door_reads_the_whole_range_and_never_promotes_unproven():
     promote = _flow()["jobs"]["promote"]
     checkout = promote["steps"][0]
-    assert checkout["with"]["fetch-depth"] == 0, "the lane's range must be in the checkout"
+    assert checkout["with"]["fetch-depth"] == 0, (
+        "the lane's range must be in the checkout"
+    )
     proof = next(s for s in promote["steps"] if s.get("id") == "proof")["run"]
     assert "bin/submit-proof-command" in proof
-    assert "the PR carries no machine proof" not in proof, "an unproven head was promoted"
+    assert "the PR carries no machine proof" not in proof, (
+        "an unproven head was promoted"
+    )
