@@ -63207,7 +63207,8 @@
       "consumers": [
         "cap:tool/catalog-platform",
         "cap:tool/estate-twin-runtime",
-        "cap:tool/idp-estate-seed"
+        "cap:tool/idp-estate-seed",
+        "cap:tool/optimus_fitness_certifier.py"
       ],
       "cost": {
         "estimate": null,
@@ -63269,6 +63270,64 @@
       "depends_on": [
         {
           "id": "cap:tool/idp-bootstrap-cloudflare",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:tool/optimus_fitness_certifier.py",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "Optimus Independent Three-Converging-Proofs Verifier & Fitness Certifier.",
+      "contract": {
+        "inputs": [
+          "--catalog",
+          "--input-json",
+          "--self-test"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:workflow/gha-lightspeed-post-deploy-certify"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/optimus_fitness_certifier.py",
+      "depends_on": [
+        {
+          "id": "cap:tool/observer",
           "edge": "invokes"
         }
       ],
@@ -69014,6 +69073,61 @@
       "mirrors": []
     },
     {
+      "id": "cap:workflow/gha-dream-squad-cadence",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "dream-squad-cadence -- the GitHub Actions workflow dream-squad-cadence.yml.",
+      "contract": {
+        "inputs": [
+          "schedule",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/dream-squad-cadence.yml",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics",
+        "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:workflow/gha-effect-receipt",
       "schema_version": 1,
       "kind": "workflow",
@@ -71585,6 +71699,66 @@
         "proof",
         "metrics",
         "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:workflow/gha-lightspeed-post-deploy-certify",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "lightspeed-post-deploy-certify -- the GitHub Actions workflow lightspeed-post-deploy-certify.yml.",
+      "contract": {
+        "inputs": [
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/lightspeed-post-deploy-certify.yml",
+      "depends_on": [
+        {
+          "id": "cap:tool/optimus_fitness_certifier.py",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
       ],
       "known_issues": [],
       "mirrors": []
