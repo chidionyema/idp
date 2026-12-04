@@ -52744,6 +52744,7 @@
       "summary": "!/usr/bin/env bash",
       "contract": {
         "inputs": [
+          "--cached",
           "--exclude-standard",
           "--name-only",
           "--others"
