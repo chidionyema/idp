@@ -33,8 +33,24 @@ for (const path of ["/admit", "/promote"]) {
 const wh = await fetch(`${url}/webhook`, { method: "POST", body: "{}" }).catch(() => ({ status: 0 }));
 if (wh.status !== 401) fails.push(`unsigned POST /webhook answered ${wh.status}, want 401`);
 
+// The /v1 doors (I-9230): onboarding is public and must answer. A mutating door must never admit an
+// anonymous call: 401 means Telegram is bound and the bearer gate holds; 503 means the founder's
+// Telegram is not yet provisioned (fail closed). EXPECT_V1_READY=1, set by the release once it
+// provisions the /v1 secrets, accepts only 401.
+const v1Ready = process.env.EXPECT_V1_READY === "1";
+const boot = await fetch(`${url}/v1/onboarding/bootstrap`).catch(() => ({ status: 0, json: async () => ({}) }));
+const bootBody = boot.status === 200 ? await boot.json().catch(() => ({})) : {};
+if (boot.status !== 200 || bootBody.protocol !== "GENESIS_SOVEREIGN_ONBOARDING_V1") {
+  fails.push(`GET /v1/onboarding/bootstrap answered ${boot.status} protocol=${bootBody.protocol}, want 200 GENESIS_SOVEREIGN_ONBOARDING_V1`);
+}
+for (const path of ["/v1/custody/prompt", "/v1/submissions"]) {
+  const r = await fetch(`${url}${path}`, { method: "POST", body: "{}" }).catch(() => ({ status: 0 }));
+  const want = v1Ready ? [401] : [401, 503];
+  if (!want.includes(r.status)) fails.push(`anonymous POST ${path} answered ${r.status}, want ${want.join(" or ")}`);
+}
+
 if (fails.length) {
   for (const f of fails) console.log(`FAIL    probe  ${f}`);
   process.exit(1);
 }
-console.log(`ok      probe  ${url} service=${body.service} mode=${body.mode} target=${body.target_branch} commit=${body.commit_sha} github_auth=${body.github_auth ?? "none"} anonymous /admit /promote /webhook all 401`);
+console.log(`ok      probe  ${url} service=${body.service} mode=${body.mode} target=${body.target_branch} commit=${body.commit_sha} github_auth=${body.github_auth ?? "none"} anonymous /admit /promote /webhook all 401; /v1 onboarding 200, /v1 custody and submissions closed to anonymous (v1_ready=${v1Ready})`);
