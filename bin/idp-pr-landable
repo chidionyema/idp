@@ -56,10 +56,22 @@ GREENLANE_STAMPS = ("Greenlane-Batch:", "Greenlane-Lane:")
 # land); a red one is refreshed only if its failures could be main's doing, and at most
 # RED_REFRESH_BUDGET of those per tick (one process is one tick: the workflow judges every PR in
 # a single import of this module).
-NOT_FIXED_BY_REFRESH = frozenset(
-    {"claim-gate", "deterministic-gate / control-primitive-freeze"}
-)
-RED_REFRESH_BUDGET = int(os.environ.get("LANDABLE_RED_REFRESH_BUDGET", "1"))
+# claim-gate is NOT in this set: it reads the issue's claims when it runs, so a refresh re-runs it
+# against a renewed claim and can turn it green (a claim lapsing during a 30-60 min suite is the
+# common case). The seal is in the authored commit; a refresh merge cannot add it.
+NOT_FIXED_BY_REFRESH = frozenset({"deterministic-gate / control-primitive-freeze"})
+
+
+def _env_int(name: str, default: int, floor: int) -> int:
+    """A malformed knob falls back to its default: merge-when-green imports this module, and a
+    ValueError at import would stop every landing in the estate, not just this rule."""
+    try:
+        return max(floor, int(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
+RED_REFRESH_BUDGET = _env_int("LANDABLE_RED_REFRESH_BUDGET", 1, 0)
 _red_refreshes = 0
 
 # A GREEN branch that is behind is merged, not refreshed, while it is at most MERGE_BEHIND_MAX
@@ -68,7 +80,7 @@ _red_refreshes = 0
 # refreshed 4 times; 8 ticks, 21 refreshes, 1 landing). The merge is by estate-agents[bot], a
 # bypass actor on the up-to-date rule; GitHub still refuses a real conflict (DIRTY), and main's own
 # push CI re-proves the merged tree. Further behind than the bound, it is refreshed as before.
-MERGE_BEHIND_MAX = int(os.environ.get("LANDABLE_MERGE_BEHIND_MAX", "10"))
+MERGE_BEHIND_MAX = _env_int("LANDABLE_MERGE_BEHIND_MAX", 10, 0)
 
 
 def required_contexts(path=RULESET):
@@ -210,7 +222,16 @@ def verdict(pr, required):
                     f"refresh(es) are spent, so it waits for the next tick"
                 )
             _red_refreshes += 1
-        green_behind = not bad and not missing and 0 < behind_by <= MERGE_BEHIND_MAX
+        # GitHub reports mergeStateStatus for the identity asking (estate-agents[bot] in the
+        # workflow). CLEAN/UNSTABLE while behind means it may merge without the up-to-date
+        # rule; BEHIND means it may not, and a MERGE verdict would then fail every tick with
+        # no refresh to rescue it. Only GitHub's own "mergeable" turns a refresh into a merge.
+        green_behind = (
+            state in ("CLEAN", "UNSTABLE")
+            and not bad
+            and not missing
+            and 0 < behind_by <= MERGE_BEHIND_MAX
+        )
         if not green_behind:
             return "UPDATE", (
                 f"behind main by {behind_by} commit(s); refreshed now, so a check that is red only "
@@ -218,12 +239,7 @@ def verdict(pr, required):
                 if behind_by
                 else "behind main; refresh now, land next tick"
             )
-    if state not in ("CLEAN", "UNSTABLE", "BLOCKED") and not (
-        state == "BEHIND"
-        and not bad
-        and not missing
-        and 0 < behind_by <= MERGE_BEHIND_MAX
-    ):
+    if state not in ("CLEAN", "UNSTABLE", "BLOCKED"):
         return "SKIP", f"state {state}"
     if not checks:
         return "SKIP", "no checks ran, so it is unproven rather than green"
