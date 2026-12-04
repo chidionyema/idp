@@ -703,7 +703,8 @@
       "class": "head-promoted-without-its-proof",
       "first_seen": "2026-12-04",
       "instances": [
-        "idp#9260: the submit door promoted #9287's heads db5e64131 (a fold) and its merge-with-main successor with no Proof-Command: trailer, ran no proof, and the PR was born red on fast-gate bddproof with handover's adcae50f9 proof; the unrun proof also hid a failing sync-visibility test (founder: \"ive seen that failure too many times\")"
+        "idp#9260: the submit door promoted #9287's heads db5e64131 (a fold) and its merge-with-main successor with no Proof-Command: trailer, ran no proof, and the PR was born red on fast-gate bddproof with handover's adcae50f9 proof; the unrun proof also hid a failing sync-visibility test (founder: \"ive seen that failure too many times\")",
+        "idp#9221: the door's proof step installed only pytest and pyyaml, so #9283's Proof-Command died on ModuleNotFoundError: redis at the door while lane-tests (sovereign/requirements-dev.txt) passed it; the head was not promoted and the PR kept its old, conflicting head for 40 minutes"
       ],
       "gap": "the door read Proof-Command: from the head commit alone and promoted with no proof when it was absent, so every merge, refresh or fold head reached the pull request unproven and red",
       "compensating_action": "bin/submit-proof-command resolves the head's trailer, else the newest Proof-Command: in the lane's range re-run on the exact head, else refuses promotion and prints the repair; the promote job reads the full range (fetch-depth 0)",
