@@ -607,6 +607,19 @@
       "owner": "claude-forge"
     },
     {
+      "class": "estate-sync-invisible-to-founder",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "Operation Phoenix failed 13 of 13 daily runs and fleet-3day-sync-verify failed on its only run, both unseen until a manual audit on 2026-12-04 (idp#7760, idp#8165)",
+        "the Bitwarden sync (bin/estate-bws-sync, a laptop daemon) and the in-cluster human-vault bridge had no surface at all: the founder could not tell whether secrets were syncing"
+      ],
+      "gap": "each sync reported (or failed) only inside its own job, so a sync could fail for weeks, or never be observed, with no place the founder looks showing it, and a new sync had no obligation to register anywhere",
+      "compensating_action": "every sync is a canonical heartbeat entity (platform/estate-live-state/src/sync-entities.mjs) shown on /syncs: BLIND until observed, an anomaly beat when its last run failed or is overdue; test/sync-visibility.test.mjs and optimus.estate.syncs_uncovered refuse a sync-shaped mechanism that no entity or reviewed exclusion covers",
+      "falsifier": "node platform/estate-live-state/scripts/sync-coverage.mjs prints optimus.estate.syncs_uncovered=17 before this change (every mechanism unregistered) and 0 with it; adding bin/zz-new-data-sync makes it 1",
+      "owner": "delivery",
+      "status": "fixed"
+    },
+    {
       "class": "empty-cli-stdout-misread-as-blind",
       "first_seen": "2026-11-27",
       "instances": [

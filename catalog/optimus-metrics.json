@@ -829,6 +829,17 @@
       "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
     },
     {
+      "name": "estate.syncs_uncovered",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/sync-coverage.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "how many sync-shaped mechanisms (bin scripts, workflows, CronJob manifests whose name says sync, mirror, backup, replic, relay, ingest or outbox) no registered sync entity or reviewed exclusion accounts for, so are invisible on the founder surface's /syncs page. 0 when every data sync is registered; BLIND when the scan cannot find the Bitwarden sync it must find. 17 before idp#8165, 0 after."
+    },
+    {
       "name": "founder_gate.falsifiers_declared",
       "measure": [
         "python3",
