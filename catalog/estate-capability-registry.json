@@ -37765,8 +37765,10 @@
         "inputs": [
           "--answer",
           "--direct",
+          "--harness",
           "--key",
           "--resume",
+          "--session",
           "--status",
           "--text"
         ],
