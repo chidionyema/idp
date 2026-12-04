@@ -943,6 +943,18 @@
       "description": "1 when SessionWorkflow._retain_instruction, with no independent verifier answer, re-dispatches a fixed number of rounds each bounded by an explicit deadline and then fails closed (verification-deadline-exceeded) without ever reaching an unbounded wait_condition (MERIDIAN-CTRL-001 11.1). 0 on main f98fe26 (the wait has no deadline); 1 with this lane. The Temporal Test Server proof is sovereign/engine/test_instruction_id.py."
     },
     {
+      "name": "delivery.production_proof_wrong_verdicts",
+      "measure": [
+        "python3",
+        "tests/test_deploy_rehearsal.py",
+        "--optimus"
+      ],
+      "unit": "scenarios",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "of 8 production states (shipped commit running; another commit; identity unreachable; probe down; zone unset; surface with no identity; sustained on main; sustained off main), how many bin/idp-deploy-rehearsal prove misjudges. 0 is the target (Meridian 2300)."
+    },
+    {
       "name": "images.lago_api_critical_gems_unpatched",
       "measure": [
         "python3",

@@ -177,6 +177,17 @@
       "status": "open"
     },
     {
+      "class": "merged-but-not-proven-in-production",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "2026-12-04: an agent checked estate-live-state-release by hand for #9233's merge commit before the founder could approve; no machine proved production ran the merged commit, and LightSpeed certifies only pre-merge (core.ts certificateSig)"
+      ],
+      "gap": "a release run's success was read as production running the change; nothing outside the deploying job compared what production serves with what was shipped",
+      "compensating_action": "bin/idp-deploy-rehearsal prove + .github/workflows/production-proof.yml: after every release of a deploy surface, and hourly, an independent job reads production's commit identity and probes, marks production-proof/<surface> on the commit, publishes to the live state and tells the founder on failure",
+      "falsifier": "tests/test_deploy_rehearsal.py; optimus.delivery.production_proof_wrong_verdicts target 0",
+      "owner": "delivery-proof"
+    },
+    {
       "class": "thin-client-door-not-wired",
       "first_seen": "2026-11-28",
       "instances": [

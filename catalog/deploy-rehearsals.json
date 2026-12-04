@@ -27,7 +27,19 @@
           "path": "/catalog"
         }
       ],
-      "deadline_s": 420
+      "deadline_s": 420,
+      "production": {
+        "origins": {
+          "web": "https://mumchimp.com"
+        },
+        "probes": [
+          {
+            "origin": "web",
+            "path": "/"
+          }
+        ],
+        "deadline_s": 180
+      }
     },
     {
       "name": "estate-live-state",
@@ -47,7 +59,24 @@
           "path": "/health"
         }
       ],
-      "deadline_s": 180
+      "deadline_s": 180,
+      "production": {
+        "origins": {
+          "edge": "https://live.${ESTATE_ZONE}"
+        },
+        "identity": {
+          "origin": "edge",
+          "path": "/health",
+          "field": "commit_sha"
+        },
+        "probes": [
+          {
+            "origin": "edge",
+            "path": "/health"
+          }
+        ],
+        "deadline_s": 120
+      }
     },
     {
       "name": "lightspeed-promoter",
@@ -67,7 +96,24 @@
           "path": "/health"
         }
       ],
-      "deadline_s": 180
+      "deadline_s": 180,
+      "production": {
+        "origins": {
+          "edge": "https://lightspeed.${ESTATE_ZONE}"
+        },
+        "identity": {
+          "origin": "edge",
+          "path": "/health",
+          "field": "commit_sha"
+        },
+        "probes": [
+          {
+            "origin": "edge",
+            "path": "/health"
+          }
+        ],
+        "deadline_s": 120
+      }
     },
     {
       "name": "public-sites-edge",
@@ -88,7 +134,28 @@
           "path": "/_edge/health"
         }
       ],
-      "deadline_s": 180
+      "deadline_s": 180,
+      "production": {
+        "origins": {
+          "edge": "https://${ESTATE_ZONE}"
+        },
+        "identity": {
+          "origin": "edge",
+          "path": "/_edge/health",
+          "field": "commit_sha"
+        },
+        "probes": [
+          {
+            "origin": "edge",
+            "path": "/_edge/health"
+          },
+          {
+            "origin": "edge",
+            "path": "/"
+          }
+        ],
+        "deadline_s": 120
+      }
     }
   ],
   "uncovered": [
