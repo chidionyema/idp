@@ -666,3 +666,33 @@ def test_submit_lane_bootstraps_exact_hook_python_and_falsifies_missing_pytest()
     assert "python3 -m pytest --version" in cmd
     assert "bin/idp-production-readiness" in cmd
     assert "sudo apt-get install -y -qq shellcheck" in cmd
+
+
+def test_auto_fallback_survives_the_trusted_job_output_boundary():
+    """#7775: an admitted backup is unusable if its route dies between jobs."""
+    outputs = JOBS["admit"]["outputs"]
+    worker = _step("agent", "Run the agent")["env"]
+    for field in ("provider", "model", "key_env", "key_secret"):
+        key = f"fallback_{field}"
+        assert outputs.get(key) == "${{ steps.admission.outputs." + key + " }}", (
+            f"The independently admitted {key} must reach the agent job"
+        )
+    for name, output in {
+        "ADMITTED_FALLBACK_PROVIDER": "fallback_provider",
+        "ADMITTED_FALLBACK_MODEL": "fallback_model",
+        "ADMITTED_FALLBACK_KEY_ENV": "fallback_key_env",
+    }.items():
+        assert worker.get(name) == "${{ needs.admit.outputs." + output + " }}", (
+            f"The actual launcher requires {name}, not the legacy fallback boolean"
+        )
+
+
+def test_auto_fallback_receives_only_its_independently_admitted_secret():
+    """The backup key is selected by trusted admission, never by the task/model."""
+    worker = _step("agent", "Run the agent")["env"]
+    assert worker.get("LEGION_FALLBACK_KEY") == (
+        "${{ needs.admit.outputs.fallback_key_secret != '' && "
+        "secrets[needs.admit.outputs.fallback_key_secret] || '' }}"
+    )
+    assert JOBS["agent"]["permissions"] == {"contents": "read"}
+    assert "firewall" in JOBS["submit-lane"]["needs"]
