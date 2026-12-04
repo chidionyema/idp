@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import sys
 import unittest
+
+import yaml
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -152,40 +154,24 @@ class FounderAssuranceTests(unittest.TestCase):
         )
 
     def test_unreviewed_lane_cannot_replace_privileged_engine_source(self):
-        workflow = (ROOT / ".github/workflows/greenlane.yml").read_text()
-        # A GitHub Actions push workflow executes the YAML from the pushed
-        # branch. A privileged lane-push event is therefore a code-injection
-        # path even when it initially checks out main.
-        self.assertNotIn("  push:\n    branches: [lane/**", workflow)
-        self.assertIn("  workflow_run:", workflow)
-        self.assertIn("workflows: [no-harness-folders, ci]", workflow)
-        self.assertIn(
-            "startsWith(github.event.workflow_run.head_branch || '', 'queue/')",
-            workflow,
+        # #9012 retired Greenlane v1: the strongest form of the original property is a workflow
+        # that no event but a human dispatch can start, so no pushed lane YAML ever executes
+        # with privilege. The old assertions read wiring that no longer exists and failed on main.
+        wf = yaml.safe_load((ROOT / ".github/workflows/greenlane.yml").read_text())
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(set(on), {"workflow_dispatch"})
+        self.assertNotIn(
+            "cron:", (ROOT / ".github/workflows/greenlane.yml").read_text()
         )
-        self.assertIn("  check_run:", workflow)
-        self.assertIn("  issues:", workflow)
-        self.assertIn("github.event.workflow_run.head_branch", workflow)
-        self.assertIn("          ref: main", workflow)
-        self.assertNotIn("git reset --hard", workflow)
-        self.assertNotIn("git checkout", workflow)
-        self.assertIn('trusted_main_sha="$(git rev-parse HEAD)"', workflow)
-        # Both lane-arrival and queue CI provide independent native triggers;
-        # the founder forbids schedule-driven queue polling. Explicit recovery
-        # dispatch survives a lost event, without executing untrusted YAML.
-        self.assertNotIn("cron:", workflow)
-        self.assertIn("  workflow_dispatch:", workflow)
 
     def test_event_filter_is_before_app_token_in_live_workflow(self):
-        workflow = (ROOT / ".github/workflows/greenlane.yml").read_text()
-        check = workflow.index("id: check_relevance")
-        app = workflow.index("uses: ./.github/actions/github-app-token")
-        tick = workflow.index("- name: one tick of the lane")
-        self.assertTrue(check < app < tick)
-        self.assertEqual(
-            workflow.count("if: steps.check_relevance.outputs.needs_judge == 'true'"), 2
-        )
-        self.assertIn("python3 bin/idp-greenlane-check-trigger", workflow)
+        # Retired: there is no App token to order the filter before. Holding that is stronger
+        # than ordering it: the workflow can mint no credential and reads only contents.
+        text = (ROOT / ".github/workflows/greenlane.yml").read_text()
+        wf = yaml.safe_load(text)
+        self.assertNotIn("github-app-token", text)
+        self.assertNotIn("secrets.", text)
+        self.assertEqual(wf["permissions"], {"contents": "read"})
 
 
 if __name__ == "__main__":

@@ -24,28 +24,44 @@ edit would break.
 
 from __future__ import annotations
 
-import importlib.util
-import re
 import sys
 from pathlib import Path
 
+import yaml
+
 _ROOT = Path(__file__).resolve().parents[1]
 
-_spec = importlib.util.spec_from_file_location(
-    "greenlane_engine", _ROOT / "greenlane" / "engine.py"
-)
-engine = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = engine  # dataclasses resolve their module through sys.modules
-_spec.loader.exec_module(engine)
+# idp#9153: engine.py imports its siblings relatively since #8701 (2026-11-28), so loading the
+# file by path as a top-level module died at collection ("attempted relative import with no known
+# parent package"). It is imported as the package member it is.
+_REPO = str(Path(__file__).resolve().parents[1])
+if _REPO not in sys.path:
+    sys.path.insert(0, _REPO)
+from greenlane import engine  # noqa: E402
 
 
-def _runner_budget_minutes() -> float:
-    """`timeout-minutes` on the greenlane `tick` job, read from the workflow itself."""
-    text = (_ROOT / ".github" / "workflows" / "greenlane.yml").read_text()
-    job = text.split("jobs:", 1)[1]
-    m = re.search(r"^\s+timeout-minutes:\s*(\d+)\s*$", job, re.MULTILINE)
-    assert m, "greenlane.yml declares no timeout-minutes on the tick job"
-    return float(m.group(1))
+def _jobs() -> dict:
+    return yaml.safe_load(
+        (_ROOT / ".github" / "workflows" / "greenlane.yml").read_text()
+    )["jobs"]
+
+
+def _runner_budget_minutes() -> float | None:
+    """`timeout-minutes` on the greenlane `tick` job, read from the workflow itself; None once
+    Greenlane v1 is retired (#9012) and no tick job exists. It used to read the first
+    `timeout-minutes` under `jobs:`, which after the retirement was the notice job's 5 minutes."""
+    tick = _jobs().get("tick")
+    if tick is None:
+        return None
+    assert "timeout-minutes" in tick, (
+        "greenlane.yml declares no timeout-minutes on the tick job"
+    )
+    return float(tick["timeout-minutes"])
+
+
+def _assert_retired() -> None:
+    # #9012 retired Greenlane v1: no tick runs, so there is no tick budget to bound.
+    assert set(_jobs()) == {"retired-notice"}, sorted(_jobs())
 
 
 def test_the_runner_budget_does_not_pretend_to_cover_a_candidate():
@@ -56,6 +72,9 @@ def test_the_runner_budget_does_not_pretend_to_cover_a_candidate():
     from a bisect duration again.
     """
     budget = _runner_budget_minutes()
+    if budget is None:
+        _assert_retired()
+        return
     assert budget <= engine.DEFAULT_TIMEOUT / 3, (
         f"runner budget {budget:g}min approaches DEFAULT_TIMEOUT="
         f"{engine.DEFAULT_TIMEOUT:g}min. A tick pushes one candidate and returns; only "
@@ -68,6 +87,9 @@ def test_the_runner_budget_leaves_the_tick_room_to_finish():
     # The tick is a poll plus (maybe) a push and a state save; the floor is only here to catch a
     # budget cut so small it cannot cover those, e.g. a CI step that hangs on a cold fetch.
     budget = _runner_budget_minutes()
+    if budget is None:
+        _assert_retired()
+        return
     assert budget >= 10, (
         f"runner budget {budget:g}min is too tight to cover one tick's fetch, poll, push and "
         f"state save."

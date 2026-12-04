@@ -1,0 +1,230 @@
+# button: Watch, alert & self-heal Meridian + Mumchimp public websites
+# founder: On push to main, every 10-minute guardian/canary tick, and manual dispatch, verifies Meridian and Mumchimp public websites return HTTP 200 with real content (refusing 525/530/offline holding pages), auto-heals Cloudflare Edge Worker + DNS routes on any failure, publishes site health to live state, and alerts Telegram immediately on outage or heal.
+name: public-sites-edge
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/public-sites-edge/**"
+      - ".github/workflows/public-sites-edge.yml"
+  workflow_run:
+    workflows: [argon-guardian-relay, Merdian public release assurance]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      force_reconcile:
+        description: Force Cloudflare Worker deploy & DNS/route reconciliation even if probes pass
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: public-sites-edge
+  cancel-in-progress: false
+
+jobs:
+  watch-and-heal:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BRAND_ZONE: mumchimp.com
+      MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
+      MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Run unit + falsifier tests before touching production
+        working-directory: platform/public-sites-edge
+        run: npm test
+
+      - name: Resolve ESTATE_ZONE from clusters config and derive live-state ingest token
+        id: cfg
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          EZ=$(awk -F': *' '/^[[:space:]]*ESTATE_ZONE:/ {gsub(/["'\'' ]/, "", $2); print $2; exit}' clusters/oke/estate-config.yaml)
+          [ -n "$EZ" ] || { echo "BLIND   config  ESTATE_ZONE not found in clusters/oke/estate-config.yaml"; exit 2; }
+          echo "estate_zone=$EZ" >> "$GITHUB_OUTPUT"
+          if [ -n "$ROOT" ]; then
+            INGEST=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+            echo "::add-mask::$INGEST"
+            echo "ingest_token=$INGEST" >> "$GITHUB_OUTPUT"
+          fi
+          echo "ok      config  resolved ESTATE_ZONE=$EZ BRAND_ZONE=$BRAND_ZONE"
+
+      - name: Initial public website truth probe (HTTP 200 + identity + no holding/525/530)
+        id: probe1
+        env:
+          ESTATE_ZONE: ${{ steps.cfg.outputs.estate_zone }}
+          BRAND_ZONE: mumchimp.com
+        run: |
+          set +e
+          node platform/public-sites-edge/scripts/watch-and-heal.mjs --check --json-out /tmp/probe1.json
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_run" ]; then
+            echo "need_heal=no" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_reconcile }}" != "true" ]; then
+            echo "need_heal=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "need_heal=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint ephemeral Cloudflare token for edge deploy & DNS/route self-heal
+        id: mint
+        if: steps.probe1.outputs.need_heal == 'yes'
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          ACCOUNT: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          ESTATE_ZONE: ${{ steps.cfg.outputs.estate_zone }}
+          BRAND_ZONE: mumchimp.com
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN"; exit 2; }
+          [ -n "$ACCOUNT" ] || { echo "BLIND   cloudflare  no SEED_R2_ACCOUNT_ID"; exit 2; }
+          API=https://api.cloudflare.com/client/v4
+          cf() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
+          groups=$(cf "$ROOT" "$API/user/tokens/permission_groups")
+          gid() { jq -r --arg n "$1" --arg s "$2" '.result[] | select(.name==$n and (.scopes|index($s))) | .id' <<<"$groups" | head -1; }
+          WS=$(gid "Workers Scripts Write" com.cloudflare.api.account)
+          WR=$(gid "Workers Routes Write" com.cloudflare.api.account.zone)
+          DW=$(gid "DNS Write" com.cloudflare.api.account.zone)
+          ZREAD=$(gid "Zone Read" com.cloudflare.api.account.zone.read) || true
+          [ -n "$ZREAD" ] || ZREAD=$(jq -r '.result[] | select((.scopes|index("com.cloudflare.api.account.zone.read")) or (.name|test("Zone Read";"i"))) | .id' <<<"$groups" | head -1)
+          [ -n "$WS" ] && [ -n "$WR" ] && [ -n "$DW" ] && [ -n "$ZREAD" ] || { echo "FAIL    cloudflare  missing permission group(s)"; exit 1; }
+
+          probe=$(cf "$ROOT" -X POST -d "$(jq -nc --arg n "public-sites-edge zone-read $GITHUB_RUN_ID" --arg g "$ZREAD" '{name:$n,policies:[{effect:"allow",resources:{"com.cloudflare.api.account.zone.*":"*"},permission_groups:[{id:$g}]}]}')" "$API/user/tokens")
+          jq -e '.success' <<<"$probe" >/dev/null || { echo "FAIL    cloudflare  zone-read child refused"; exit 1; }
+          probe_id=$(jq -r .result.id <<<"$probe"); probe_value=$(jq -r .result.value <<<"$probe")
+          echo "::add-mask::$probe_value"
+          # Released on every exit path and confirmed absent by the pool's one controller (idp#9114).
+          trap 'CLOUDFLARE_ROOT_TOKEN="$ROOT" node bin/idp-cf-token-lease.mjs release --id "$probe_id" >/dev/null || true' EXIT
+          z_estate=$(cf "$probe_value" "$API/zones?name=$ESTATE_ZONE" | jq -r '.result[0].id // empty')
+          z_brand=$(cf "$probe_value" "$API/zones?name=$BRAND_ZONE" | jq -r '.result[0].id // empty')
+          CLOUDFLARE_ROOT_TOKEN="$ROOT" node bin/idp-cf-token-lease.mjs release --id "$probe_id" >/dev/null \
+            || { echo "FAIL    cloudflare  zone-read probe token not confirmed released"; exit 1; }
+          trap - EXIT
+          [ -n "$z_estate" ] || { echo "FAIL    cloudflare  zone $ESTATE_ZONE not found"; exit 1; }
+          [ -n "$z_brand" ] || { echo "FAIL    cloudflare  zone $BRAND_ZONE not found"; exit 1; }
+
+          expires=$(date -u -d '+2 hours' +%FT%TZ)
+          # Minted through the pool's one controller: admission is decided on Cloudflare's own count
+          # AFTER the mint, an unreadable outcome is reconciled by name, and the lease is owned
+          # ("public-sites-edge <run id>") so crash reconciliation can always find it (idp#9114).
+          lease_dir=$(mktemp -d); trap 'rm -rf "$lease_dir"' EXIT
+          jq -nc \
+            --arg a "$ACCOUNT" \
+            --arg ze "$z_estate" \
+            --arg zb "$z_brand" \
+            --arg ws "$WS" --arg wr "$WR" --arg dw "$DW" --arg zr "$ZREAD" \
+            '[
+              {effect:"allow", resources:{("com.cloudflare.api.account."+$a):"*"}, permission_groups:[{id:$ws}]},
+              {effect:"allow", resources:{("com.cloudflare.api.account.zone."+$ze):"*", ("com.cloudflare.api.account.zone."+$zb):"*"}, permission_groups:[{id:$zr},{id:$wr},{id:$dw}]}
+            ]' > "$lease_dir/policies.json"
+          out=$(CLOUDFLARE_ROOT_TOKEN="$ROOT" node bin/idp-cf-token-lease.mjs acquire \
+            --owner public-sites-edge --run-id "$GITHUB_RUN_ID" --ttl 7200 --role deploy \
+            --policies-file "$lease_dir/policies.json" --token-out-file "$lease_dir/token") \
+            || { echo "FAIL    cloudflare  token lease refused (quota, reserve or mint)"; exit 1; }
+          id=$(jq -r .lease.id <<<"$out"); value=$(cat "$lease_dir/token")
+          echo "::add-mask::$value"
+          { echo "id=$id"; echo "token=$value"; } >> "$GITHUB_OUTPUT"
+          echo "ok      cloudflare  ephemeral edge token minted for $ESTATE_ZONE + $BRAND_ZONE"
+
+      - name: Deploy public-sites-edge Worker and reconcile DNS + Worker Routes
+        if: steps.probe1.outputs.need_heal == 'yes'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          ESTATE_ZONE: ${{ steps.cfg.outputs.estate_zone }}
+          BRAND_ZONE: mumchimp.com
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.cfg.outputs.ingest_token }}
+          MUMCHIMP_SHOP_ORIGIN: ${{ vars.MUMCHIMP_SHOP_ORIGIN }}
+          MUMCHIMP_API_ORIGIN: ${{ vars.MUMCHIMP_API_ORIGIN }}
+        run: |
+          set -euo pipefail
+          deploy_vars=(
+            --var "COMMIT_SHA:${{ github.sha }}"
+            --var "ESTATE_ZONE:${ESTATE_ZONE}"
+            --var "BRAND_ZONE:${BRAND_ZONE}"
+          )
+          if [ -n "${MUMCHIMP_SHOP_ORIGIN:-}" ]; then
+            deploy_vars+=(--var "MUMCHIMP_SHOP_ORIGIN:${MUMCHIMP_SHOP_ORIGIN}")
+          fi
+          if [ -n "${MUMCHIMP_API_ORIGIN:-}" ]; then
+            deploy_vars+=(--var "MUMCHIMP_API_ORIGIN:${MUMCHIMP_API_ORIGIN}")
+          fi
+          npx --yes wrangler@4 deploy \
+            --config platform/public-sites-edge/wrangler.toml \
+            "${deploy_vars[@]}"
+          if [ -n "${LIVE_STATE_INGEST_TOKEN:-}" ]; then
+            printf '%s' "$LIVE_STATE_INGEST_TOKEN" | npx --yes wrangler@4 secret put LIVE_STATE_INGEST_TOKEN \
+              --config platform/public-sites-edge/wrangler.toml
+          fi
+          node platform/public-sites-edge/scripts/reconcile-cloudflare.mjs
+          for attempt in 1 2 3 4; do
+            if node platform/public-sites-edge/scripts/watch-and-heal.mjs --check; then
+              break
+            fi
+            echo "waiting for Cloudflare Edge route propagation (attempt $attempt/4)"
+          done
+
+      - name: Delete ephemeral Cloudflare token regardless of outcome (fail-closed verified reclamation)
+        if: always() && steps.mint.outputs.id != ''
+        env:
+          CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          node bin/idp-cf-token-lease.mjs release --id "${{ steps.mint.outputs.id }}"
+          echo "ok      cloudflare  ephemeral token deleted and confirmed absent"
+
+      - name: Final verification probe + publish to live state + Telegram alert
+        id: verify
+        if: always()
+        env:
+          ESTATE_ZONE: ${{ steps.cfg.outputs.estate_zone }}
+          BRAND_ZONE: mumchimp.com
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.cfg.outputs.ingest_token }}
+          NOTIFY_TELEGRAM_BOT_TOKEN: ${{ secrets.NOTIFY_TELEGRAM_BOT_TOKEN }}
+          NOTIFY_TELEGRAM_CHAT_ID: ${{ secrets.NOTIFY_TELEGRAM_CHAT_ID }}
+        run: |
+          set +e
+          node platform/public-sites-edge/scripts/watch-and-heal.mjs --check --publish-live-state --json-out /tmp/probe_final.json
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ]; then
+            node platform/public-sites-edge/scripts/watch-and-heal.mjs --no-fail --notify-telegram DOWN || true
+          elif [ "${{ steps.probe1.outputs.rc }}" != "0" ]; then
+            node platform/public-sites-edge/scripts/watch-and-heal.mjs --no-fail --notify-telegram HEALED || true
+          fi
+          exit "$rc"
+
+      - name: Open or auto-close P0 GitHub incident ticket on public site outage
+        if: always() && (steps.verify.outputs.rc != '0' || steps.probe1.outputs.rc != '0')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TITLE="[P0-SITE-DOWN] Public website outage detected by public-sites-edge"
+          EXISTING=$(gh issue list -R "${{ github.repository }}" --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ "${{ steps.verify.outputs.rc }}" != "0" ]; then
+            BODY="Automated public website watch failed even after Cloudflare Edge self-heal attempt.\n\nRun: ${RUN_URL}"
+            if [ -n "$EXISTING" ]; then
+              gh issue comment "$EXISTING" -R "${{ github.repository }}" --body "$BODY"
+            else
+              gh issue create -R "${{ github.repository }}" --title "$TITLE" --body "$BODY"
+            fi
+          elif [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" -R "${{ github.repository }}" --comment "Auto-healed and verified HTTP 200 with real content. Run: ${RUN_URL}"
+          fi

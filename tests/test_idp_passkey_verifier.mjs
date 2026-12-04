@@ -255,3 +255,20 @@ test('P18..P20 verifyAndConsumeBatchGrant admits once, revokes immediately on re
     /GRANT_ALREADY_CONSUMED/,
   );
 });
+
+test('P21 shared parent domain RP ID accepts valid HTTPS subdomains and refuses lookalikes', () => {
+  const sharedKeyring = {
+    ...baseKeyring,
+    rpId: 'meridianlabs.cloud',
+    origin: 'https://passkey.meridianlabs.cloud',
+  };
+  const ok = check({ keyring: sharedKeyring });
+  assert.equal(ok.signatureVerified, true);
+
+  const lookalikeKeyring = {
+    ...baseKeyring,
+    rpId: 'meridianlabs.cloud',
+    origin: 'https://evil-meridianlabs.cloud',
+  };
+  assert.throws(() => check({ keyring: lookalikeKeyring }), /origin mismatch/);
+});
