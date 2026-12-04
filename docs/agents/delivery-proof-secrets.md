@@ -13,7 +13,8 @@ can fail should never be allowed to be raised", "main must never go red, never")
 **Greenlane is retired. Nobody uses it** (founder 2026-12-04: "we don't need to use greenlane
 anymore", "we have lightspeed", "need to stop anyone using greenlane"; idp#8986, #9012). Its
 workflows are disabled (`greenlane.yml`, `greenlane-efficiency-preflight.yml`,
-`greenlane-common-failure-reaction.yml`: `disabled_manually`). Do not push for it, wait on it,
+`greenlane-common-failure-reaction.yml`, and its submit queue `submitqueue-acceptance.yml`,
+`submitqueue-speculative-advisory.yml`: all `disabled_manually`). Do not push for it, wait on it,
 cite its status, read `docs/runbooks/greenlane.md` as current, or tell anyone it will land work.
 LightSpeed (`platform/lightspeed-promoter/`, https://lightspeed.meridianlabs.cloud) is the one
 convergence plane (decision 2026-12-03 anti-stasis, LAW A5).
@@ -25,10 +26,14 @@ The one path to main:
 2. `submit-gate.yml` runs the pinned `fast-gate.yml` on that exact SHA; green -> the estate App
    pushes it to `lane/<name>` and opens the pull request; red -> the failing run is posted on the
    claim issue;
-3. the pull request's required checks run; the merge plane lands it on main once every required
+3. the pull request's required checks run; the merge plane (`merge-when-green.yml`) lands it on main once every required
    check is green (`bin/idp-pr-landable`). No agent opens, approves or merges a pull request;
 4. the release workflow for the changed path deploys from main and its health route reports the
    landed commit. A real production log line is the only "done."
+5. LightSpeed owns the change from main to production: the promoter Worker
+   (`platform/lightspeed-promoter/`, https://lightspeed.meridianlabs.cloud) admits a verified
+   candidate (`POST /admit`), promotes it (`POST /promote`) and reports its mode and commit on
+   `GET /health`. Nothing else promotes; no Greenlane run, queue ref or receipt is evidence.
 
 A hand-raised pull request is closed and resubmitted; a push to main is refused by the ruleset.
 If the local `gh` CLI (HTTPS) stalls or the pre-push gate hangs, that is a flaky network path to
