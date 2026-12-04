@@ -796,3 +796,59 @@ def test_json_mode_still_refuses_a_failing_cargo_summary() -> None:
             ),
         )
         assert rc == 1, f"expected refusal for {line!r}, got rc={rc} err={err}"
+
+
+def test_a_typed_seal_line_grants_nothing_at_admission() -> None:
+    """idp#9177 P8. The first version of this rule admitted a control-primitive PR whose body carried
+    "X-Founder-Passkey-Seal: webauthn-sig-0123456789abcdef": a forgeable line of text an agent is
+    forbidden to type. Control primitives are judged by the control-primitive-freeze job against a
+    verified seal; this gate gives a typed seal line no meaning at all, in either direction."""
+    import hashlib
+
+    base = "a" * 40
+    scope = [
+        ".github/workflows/estate-live-state-release.yml",
+        "tests/test_estate_live_state_release_contract.py",
+    ]
+    digest = hashlib.sha256(
+        json.dumps({"base": base, "scope": sorted(scope)}, sort_keys=True).encode()
+    ).hexdigest()
+    body = (
+        f"ADMISSION\nbase: {base}\nscope: {json.dumps(scope)}\ndigest: {digest}\nEND-ADMISSION\n\n"
+        f"BDD-PROOF\nhead: {HEAD}\ncommand: pytest -q\n2 passed in 0.10s\nEND-BDD-PROOF\n"
+    )
+    typed = body + "X-Founder-Passkey-Seal: webauthn-sig-0123456789abcdef\n"
+    plain = run_gate(
+        [],
+        clean_env(),
+        stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": body}),
+    )
+    forged = run_gate(
+        [],
+        clean_env(),
+        stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": typed}),
+    )
+    assert plain[0] == forged[0], (
+        f"a typed seal changed the verdict: {plain} vs {forged}"
+    )
+    assert "PASSKEY_SEAL_RE" not in GATE.read_text(), "a regex is not a seal"
+
+
+def test_admission_refuses_founder_handback_or_laptop_breach() -> None:
+    """Zero blockers and zero MacBook/laptop handbacks enforced deterministically at PR admission."""
+    for bad_phrase in (
+        "One Constitutional Blocker remaining",
+        "Action needed from Founder: open dashboard",
+        "Apply your hardware Passkey seal to #9117",
+        "Run this on this MacBook to finish",
+        "Prune expired tokens in Cloudflare dashboard",
+    ):
+        body = f"{bad_phrase}\n\n" + proof_body(HEAD)
+        rc, _out, err = run_gate(
+            [],
+            clean_env(),
+            stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": body}),
+        )
+        assert rc != 0 and "FOUNDER_HANDBACK_OR_LAPTOP_BREACH" in err, (
+            f"phrase {bad_phrase!r} not refused: rc={rc} err={err}"
+        )

@@ -677,14 +677,32 @@ def _self_test() -> int:
 
 MAX_ADMISSION_PATHS = 5
 
+# Control primitives (.github/workflows/, dof-registry, genesis-protocols, CODEOWNERS) are judged by ONE
+# authority: deterministic-zero-agent-cicd.yml's control-primitive-freeze, against the founder's seal.
+# This gate deliberately does not judge them a second time: the first version of this rule accepted
+# any 16-character string after "X-Founder-Passkey-Seal:" as a seal, so the text an agent is forbidden
+# to type would have opened the door (idp#9177 P8). A seal is a WebAuthn signature verified against
+# the enrolled key, never a line of text.
+FOUNDER_HANDBACK_OR_LAPTOP_RE = re.compile(
+    r"(?i)\b("
+    r"constitutional\s+blocker"
+    r"|action\s+needed\s+from\s+founder"
+    r"|waiting\s+on\s+founder"
+    r"|apply\s+your\s+(?:hardware\s+)?passkey"
+    r"|on\s+this\s+macbook"
+    r"|on\s+your\s+(?:macbook|laptop)"
+    r"|in\s+cloudflare\s+dashboard"
+    r")\b"
+)
+
 
 def verify_admission_block(body: str) -> tuple[bool, str]:
     """I-8107 binding: a change must ADMIT its scope before it is inferred or landed.
 
     The block is part of the proof, so this gate refuses a proof that does not carry it.
-    The rule is the estate's own: <= 5 paths, one subsystem, a real 40-hex base and a
-    sha256 digest over {base, scope}. Nothing here is optional -- a proof without an
-    admission is a proof from an agent that has not been bound.
+    The rule is the estate's own: <= 5 paths, one subsystem, a real 40-hex base, a
+    sha256 digest over {base, scope},
+    and zero founder-handback or laptop-dependency breaches.
     """
     import hashlib
     import json
@@ -726,6 +744,13 @@ def verify_admission_block(body: str) -> tuple[bool, str]:
     ).hexdigest()
     if fields.get("digest", "") != expected:
         return False, "ADMISSION_REFUSED: digest does not cover this base and scope"
+    handback = FOUNDER_HANDBACK_OR_LAPTOP_RE.search(body)
+    if handback:
+        return (
+            False,
+            "ADMISSION_REFUSED: FOUNDER_HANDBACK_OR_LAPTOP_BREACH "
+            f"({handback.group(0)!r}); founder comms are Telegram-only and laptop-free",
+        )
     return True, f"ADMITTED {len(scope)} path(s) on {base[:9]}"
 
 
