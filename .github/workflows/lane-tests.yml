@@ -64,6 +64,15 @@ jobs:
         # in the lane. requirements-dev.txt carries the repo's pytest pin (>=8.0,<9.2) too.
         run: >-
           pip install -q -r sovereign/requirements-dev.txt "pytest-xdist==3.6.1"
+      - name: git identity for test fixtures (runner has none; repo-local fixture config still wins)
+        # A runner ships no git identity, so any test that clones a fixture repository and commits in
+        # the clone dies with exit 128 there while passing on every machine that has one
+        # (tests/test_prepush_grades_only_what_the_push_changes.py, idp#9048, lane-tests job
+        # 144877361035). Global scope only: a fixture's own `git config user.*` is repo-local and
+        # takes precedence, so no test that asserts an author is affected.
+        run: |
+          git config --global user.name estate-ci
+          git config --global user.email estate-ci@users.noreply.github.com
       - name: the tests this lane's diff selects
         id: selected
         env:

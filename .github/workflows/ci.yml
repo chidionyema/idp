@@ -350,6 +350,16 @@ jobs:
       - name: ruff (crew#325 step 3; the rule set is pyproject.toml)
         if: matrix.suite == 'tests'
         run: pip install -q ruff==0.15.18 && ruff check .
+      - name: git identity for test fixtures (runner has none; repo-local fixture config still wins)
+        if: matrix.suite == 'tests'
+        # A runner ships no git identity, so any test that clones a fixture repository and commits in
+        # the clone dies with exit 128 there while passing on every machine that has one
+        # (tests/test_prepush_grades_only_what_the_push_changes.py, idp#9048, lane-tests job
+        # 144877361035). Global scope only: a fixture's own `git config user.*` is repo-local and
+        # takes precedence, so no test that asserts an author is affected.
+        run: |
+          git config --global user.name estate-ci
+          git config --global user.email estate-ci@users.noreply.github.com
       - name: pytest tests (diff-scoped via bin/idp-tests-for)
         if: matrix.suite == 'tests'
         env:
