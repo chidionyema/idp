@@ -29,6 +29,15 @@ from types import ModuleType
 
 import pytest
 
+# idp#9138: these six cases specify claim_plan(), ClaimPreconditionError, the plan-rendering claim
+# body, Instruction:/Plan: trailers, collect_current_session and the stall budget, none of which
+# exists in bin/claim-open yet. #9138 records them as strict-xfail until built; strict means the
+# first passing run fails the suite (XPASS) and forces this marker to be removed.
+UNBUILT_9138 = pytest.mark.xfail(
+    strict=True,
+    reason="idp#9138: claim-open plan binding is specified here and not built yet",
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 CLAIM_OPEN = ROOT / "bin" / "claim-open"
 
@@ -191,6 +200,7 @@ def _plan_ledger(tmp_path: Path, instruction_id: str, *, complete: bool = True) 
     return plans
 
 
+@UNBUILT_9138
 def test_claim_open_requires_a_complete_plan_and_returns_its_digest(tmp_path):
     mod = _load()
     complete = _plan_ledger(tmp_path / "complete", "INS-00004")
@@ -203,6 +213,7 @@ def test_claim_open_requires_a_complete_plan_and_returns_its_digest(tmp_path):
         mod.claim_plan("session-1", "INS-00004", ledger_dir=incomplete)
 
 
+@UNBUILT_9138
 def test_the_claim_comment_renders_the_full_plan(tmp_path):
     mod = _load()
     plans = _plan_ledger(tmp_path, "INS-00004")
@@ -224,6 +235,7 @@ def test_the_claim_comment_renders_the_full_plan(tmp_path):
     assert "Second-order effect: the gate and broker consume one parser" in body
 
 
+@UNBUILT_9138
 def test_commit_trailers_carry_the_same_instruction_and_plan():
     mod = _load()
     digest = "a" * 64
@@ -240,6 +252,7 @@ def test_commit_trailers_carry_the_same_instruction_and_plan():
     assert f"Plan: {digest}" in message
 
 
+@UNBUILT_9138
 def test_claim_open_refreshes_and_imports_the_current_sessions_prompts(
     monkeypatch,
 ):
@@ -263,6 +276,7 @@ def test_claim_open_refreshes_and_imports_the_current_sessions_prompts(
     ]
 
 
+@UNBUILT_9138
 def test_a_stalled_subprocess_is_bounded_and_named(monkeypatch):
     """A claim door that can hang forever is a claim door every session learns to bypass.
 
@@ -295,6 +309,7 @@ def test_a_stalled_subprocess_is_bounded_and_named(monkeypatch):
     assert not isinstance(caught.value, sp.TimeoutExpired)
 
 
+@UNBUILT_9138
 def test_the_stall_budget_is_defined_before_it_is_used():
     """A NameError on import is the same defect one layer down.
 

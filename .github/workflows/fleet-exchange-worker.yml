@@ -1,0 +1,30 @@
+# button: Answer a fleet exchange as the worker
+# idp#7481 E2. One verified fleet exchange: the cloud worker: claims the request under its own OIDC identity, answers it at main, reports.
+# Woken only by the edge (live.meridianlabs.cloud, FleetExchangeDO) through repository_dispatch
+# 'fleet-exchange-ask'. Its identity is this file on main, proven by GitHub's OIDC signature; it holds no secret.
+# Payload values reach the script through env only and are validated there (scripts/fleet-exchange-agent.mjs).
+name: fleet-exchange-worker
+on:
+  repository_dispatch:
+    types: [fleet-exchange-ask]
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: fleet-exchange-worker-${{ github.event.client_payload.request_id }}
+  cancel-in-progress: false
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Run the worker side of the exchange
+        env:
+          REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          QPATH: ${{ github.event.client_payload.question.path }}
+        run: node platform/estate-live-state/scripts/fleet-exchange-agent.mjs worker
