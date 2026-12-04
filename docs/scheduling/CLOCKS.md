@@ -11,6 +11,7 @@ Regenerate with `bin/estate-clocks`; the test tests/test_estate_clocks.py fails 
 | `agent-trunk-batch` | GitHub Actions | 23 */6 * * * | `.github/workflows/agent-trunk-batch.yml` | button: Batch agent work into one PR |
 | `aistudio-apps-sync` | GitHub Actions | */15 * * * * | `.github/workflows/aistudio-apps-sync.yml` | button: Ingest every AI Studio app into private custody now |
 | `argon-guardian-relay` | GitHub Actions | */10 * * * * | `.github/workflows/argon-guardian-relay.yml` | button: Check argon's main branch for commits that skipped provenance |
+| `argus-closed-loop` | GitHub Actions | 17 5 * * * | `.github/workflows/argus-closed-loop.yml` | ARGUS v2.0 closed loop (#7799, #7771, #7481). Founder, 2026-12-04: "Get this done also Argus lane". |
 | `branch-archive` | GitHub Actions | 41 3 * * 1 | `.github/workflows/branch-archive.yml` | button: Archive stale branches |
 | `build-multiarch` | GitHub Actions | 23 4 * * * | `.github/workflows/build-multiarch.yml` | button: Build every container image |
 | `bytesync-web-deploy` | GitHub Actions | 17 */6 * * * | `.github/workflows/bytesync-web-deploy.yml` | The Bytesync company site's road to Cloudflare Pages (crew#690; placement ADR 0034 rung 4). |
@@ -40,6 +41,7 @@ Regenerate with `bin/estate-clocks`; the test tests/test_estate_clocks.py fails 
 | `otto-parity` | GitHub Actions | */15 * * * * | `.github/workflows/otto-parity.yml` | button: Check what Otto can do |
 | `pr-age` | GitHub Actions | 41 * * * * | `.github/workflows/pr-age.yml` | button: Tidy old pull requests |
 | `probe-mutations` | GitHub Actions | 17 6 * * 1 | `.github/workflows/probe-mutations.yml` | button: Test the checks against broken targets |
+| `queue-reaper` | GitHub Actions | */15 * * * * | `.github/workflows/queue-reaper.yml` | The queue batches itself (bin/idp-queue-reaper). Founder, 2026-12-04: "175 queued runs need to |
 | `recovery-data` | GitHub Actions | 19 7 * * * | `.github/workflows/recovery-data.yml` | button: Protect the surviving data, and repair the router host |
 | `router-catalog-gate` | GitHub Actions | 11 */1 * * * | `.github/workflows/router-catalog-gate.yml` | button: Ask every router lane's provider, live |
 | `scorecard` | GitHub Actions | 17 3 * * 2 | `.github/workflows/scorecard.yml` | button: none -- scheduled and on every push to main, no dispatch needed |
