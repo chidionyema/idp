@@ -30,6 +30,9 @@ The one path to main:
 4. the release workflow for the changed path deploys from main and its health route reports the
    landed commit. A real production log line is the only "done."
 
+An agent that needs a tool (read a repository or file, comment, open an issue) calls the fleet tool
+gateway, never a provider API with its own key: `docs/agents/tool-gateway.md`.
+
 A hand-raised pull request is closed and resubmitted; a push to main is refused by the ruleset.
 If the local `gh` CLI (HTTPS) stalls or the pre-push gate hangs, that is a flaky network path to
 report and a missing door to add -- not a reason to drag the founder through manual re-runs.
