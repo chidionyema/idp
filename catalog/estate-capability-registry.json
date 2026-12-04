@@ -2,13 +2,6 @@
   "schema_version": 1,
   "generator": "bin/capability-index emit",
   "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
-  "counts": {
-    "intent": 121,
-    "layer": 356,
-    "service": 123,
-    "tool": 558,
-    "workflow": 120
-  },
   "records": [
     {
       "id": "cap:intent/agent-invoke",
