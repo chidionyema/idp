@@ -11,6 +11,10 @@ export interface Gh {
   getRef(branch: string): Promise<string>;
   getCommit(sha: string): Promise<{ tree: string; parents: string[] }>;
   advance(branch: string, sha: string): Promise<{ ok: true } | { ok: false; status: number; body: string }>;
+  /** True when `base` is `head` or one of its ancestors (compare API: identical or ahead). */
+  contains?(base: string, head: string): Promise<boolean>;
+  /** Merge pull request `pr` only if its head is still `head` (GitHub's own sha guard). */
+  mergePull?(pr: number, head: string): Promise<{ ok: true; sha: string } | { ok: false; status: number; body: string }>;
 }
 
 const b64u = (bytes: Uint8Array): string => {
@@ -124,6 +128,23 @@ function clientWithTokenProvider(opts: {
       const j = (await r.json()) as { tree?: { sha?: string }; parents?: { sha: string }[] };
       if (!j.tree?.sha) throw new Error(`getCommit ${sha}: no tree`);
       return { tree: j.tree.sha, parents: (j.parents ?? []).map((p) => p.sha) };
+    },
+    async contains(baseSha, headSha) {
+      const r = await f(`${base}/compare/${baseSha}...${headSha}`, { headers: await authHeaders() });
+      if (!r.ok) throw new Error(`compare ${baseSha.slice(0, 12)}...${headSha.slice(0, 12)}: HTTP ${r.status}`);
+      const j = (await r.json()) as { status?: string; behind_by?: number };
+      return (j.status === "ahead" || j.status === "identical") && (j.behind_by ?? 0) === 0;
+    },
+    async mergePull(pr, head) {
+      const r = await f(`${base}/pulls/${pr}/merge`, {
+        method: "PUT",
+        headers: { ...(await authHeaders()), "Content-Type": "application/json" },
+        body: JSON.stringify({ sha: head, merge_method: "squash" }),
+      });
+      const text = await r.text();
+      if (!r.ok) return { ok: false, status: r.status, body: text.slice(0, 300) };
+      const sha = (JSON.parse(text || "{}") as { sha?: string }).sha ?? "";
+      return { ok: true, sha };
     },
     async advance(branch, sha) {
       const r = await f(`${base}/git/refs/heads/${branch}`, {
