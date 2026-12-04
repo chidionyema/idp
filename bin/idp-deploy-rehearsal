@@ -421,6 +421,7 @@ def prove(
             "status": status,
             "running": running,
             "expected": sha if not sustain else "a commit on main",
+            "field": ident["field"],
         }
         if sustain:
             if not (
