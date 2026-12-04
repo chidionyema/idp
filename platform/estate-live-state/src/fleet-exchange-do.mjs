@@ -165,6 +165,10 @@ export class FleetExchangeDO {
 
   async deliver(rec, stage) {
     rec.attempts += 1;
+    // Write-ahead (idp#7481 N2): the attempt and its deadline are durable BEFORE the provider call,
+    // so an instance evicted inside the call leaves a record the edge clock redelivers.
+    rec.deliver_deadline = this.now() + DELIVER_TIMEOUT_MS;
+    await this.state.storage.put(REQ_PREFIX + rec.id, rec);
     const out = await this.dispatch(rec, "fleet-exchange-ask");
     if (out.ok) {
       rec.state = "DELIVERED";
@@ -186,7 +190,7 @@ export class FleetExchangeDO {
     if (c.error) return json({ error: c.error }, 422);
     const digest = await sha256Hex(JSON.stringify(c.question));
     const id = `fx-${this.now()}-${crypto.randomUUID().slice(0, 8)}`;
-    const rec = { id, digest, question: c.question, sender, state: "PERSISTED", attempts: 0, duplicates: 0, receipts: [] };
+    const rec = { id, digest, question: c.question, sender, state: "PERSISTED", attempts: 0, duplicates: 0, fence: 0, receipts: [], deliver_deadline: this.now() + DELIVER_TIMEOUT_MS };
     this.receipt(rec, "AUTHENTICATED", sender);
     this.receipt(rec, "BROKER_PERSISTED", "edge", { digest });
     await this.state.storage.put(REQ_PREFIX + id, rec); // durable before acknowledgement or delivery
@@ -210,9 +214,12 @@ export class FleetExchangeDO {
     rec.state = "CLAIMED";
     rec.lease_until = this.now() + LEASE_MS;
     rec.worker_run = String(body?.run_id ?? "");
-    this.receipt(rec, "CLAIMED", identity, { run_id: rec.worker_run });
+    // Fencing token (idp#7481 N3): every lease gets a strictly higher fence; only the holder of the
+    // current fence, on the signed run that took it, can record the one logical result.
+    rec.fence = (Number(rec.fence) || 0) + 1;
+    this.receipt(rec, "CLAIMED", identity, { run_id: rec.worker_run, fence: rec.fence });
     await this.save(rec);
-    return json({ ok: true, id: rec.id, digest: rec.digest, question: rec.question, lease_until: rec.lease_until });
+    return json({ ok: true, id: rec.id, digest: rec.digest, question: rec.question, lease_until: rec.lease_until, fence: rec.fence });
   }
 
   async result(body) {
@@ -226,6 +233,11 @@ export class FleetExchangeDO {
       await this.save(rec);
       return json({ ok: false, duplicate: true, state: rec.state }, 409);
     }
+    if (Number(body?.fence) !== rec.fence || String(body?.run_id ?? "") !== rec.worker_run) {
+      this.receipt(rec, "FENCED_RESULT_REFUSED", identity, { run_id: String(body?.run_id ?? ""), fence: body?.fence ?? null, current: rec.fence });
+      await this.save(rec);
+      return json({ ok: false, fenced: true, state: rec.state }, 409);
+    }
     const r = body?.answer ?? {};
     if (r.path !== rec.question.path || !SHA_RE.test(String(r.commit)) || !HEX64_RE.test(String(r.sha256))) {
       return json({ error: "answer must carry the asked path, a 40-hex commit and a 64-hex sha256" }, 422);
@@ -233,10 +245,11 @@ export class FleetExchangeDO {
     rec.result = { commit: r.commit, path: r.path, sha256: r.sha256, name: String(r.name ?? "").slice(0, 120) };
     rec.worker = identity;
     rec.state = "RESULT_RECORDED";
-    this.receipt(rec, "RESULT_RECORDED", identity, { commit: r.commit, sha256: r.sha256, run_id: String(body?.run_id ?? "") });
+    this.receipt(rec, "RESULT_RECORDED", identity, { commit: r.commit, sha256: r.sha256, run_id: String(body?.run_id ?? ""), fence: rec.fence });
+    rec.verify_deadline = this.now() + DELIVER_TIMEOUT_MS;
+    await this.state.storage.put(REQ_PREFIX + rec.id, rec); // write-ahead: the result survives an eviction in the observer call
     const out = await this.dispatch(rec, "fleet-exchange-verify", { commit: rec.result.commit });
     this.receipt(rec, out.ok ? "OBSERVER_DELIVERED" : "OBSERVER_DELIVERY_FAILED", "edge", out.ok ? {} : { error: out.error });
-    rec.verify_deadline = this.now() + DELIVER_TIMEOUT_MS;
     await this.save(rec);
     return json({ ok: true, state: rec.state });
   }
@@ -265,7 +278,7 @@ export class FleetExchangeDO {
     const touched = [];
     for (const [, rec] of all) {
       if (TERMINAL.has(rec.state)) continue;
-      const lapsedDelivery = (rec.state === "DELIVERED" || rec.state === "WAITING") && rec.deliver_deadline <= now;
+      const lapsedDelivery = (rec.state === "PERSISTED" || rec.state === "DELIVERED" || rec.state === "WAITING") && rec.deliver_deadline <= now;
       const lapsedLease = rec.state === "CLAIMED" && rec.lease_until <= now;
       const lapsedVerify = rec.state === "RESULT_RECORDED" && rec.verify_deadline <= now;
       if (!lapsedDelivery && !lapsedLease && !lapsedVerify) continue;
