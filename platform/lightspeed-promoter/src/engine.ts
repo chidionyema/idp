@@ -9,7 +9,7 @@
 import { type Candidate, type Seal, decide } from "./core.ts";
 import type { Gh } from "./github.ts";
 
-export type State = "ADMITTED" | "REFUSED" | "SHADOW_WOULD_PROMOTE" | "PROMOTED";
+export type State = "ADMITTED" | "REFUSED" | "SHADOW_WOULD_PROMOTE" | "PROMOTION_UNKNOWN" | "PROMOTED";
 
 export interface Store {
   getCandidate(id: string): { candidate: Candidate; state: State; detail: string } | null;
@@ -21,6 +21,8 @@ export interface Store {
   markDelivery(id: string): void;
   getMain(): string | null;
   setMain(sha: string): void;
+  getKv?(key: string): string | null;
+  setKv?(key: string, value: string): void;
 }
 
 export interface EngineConfig {
@@ -88,6 +90,9 @@ export class Engine {
     }
     if (row.state === "PROMOTED") {
       return { ok: true, state: "PROMOTED", detail: row.detail, guarded: false };
+    }
+    if (row.state === "PROMOTION_UNKNOWN") {
+      return { ok: false, code: "FC_PROMOTION_RECONCILIATION_REQUIRED", route: "Independently reconcile the previous write; do not retry it", status: 409 };
     }
     const c = row.candidate;
 
@@ -193,14 +198,58 @@ export class Engine {
       this.store.setState(candidateId, "SHADOW_WOULD_PROMOTE", `would merge #${c.pr} at ${c.commit_sha}`);
       return { ok: true, state: "SHADOW_WOULD_PROMOTE", detail: `would merge #${c.pr} at ${c.commit_sha}`, guarded };
     }
-    if (guarded && seal) this.store.burnNonce(seal.nonce, candidateId);
-    const res = await this.gh.mergePull(c.pr as number, c.commit_sha);
-    if (!res.ok) {
-      return refuse(`FC_GITHUB_MERGE_HTTP_${res.status}`, res.body || "GitHub refused the merge");
+    // Re-read before any write. This reduces the stale-base window; it does NOT turn
+    // GitHub's head-only merge API into atomic expected-base CAS.
+    try {
+      if (await this.gh.getRef(this.cfg.targetBranch) !== liveMain) {
+        return refuse("FC_STALE_BASE_PROMOTION_BLOCKED", "Re-verify against the current base");
+      }
+    } catch {
+      return { ok: false, code: "FC_BLIND_LIVE_MAIN", route: "Read live main before mutation", status: 503 };
     }
-    if (/^[0-9a-f]{40}$/.test(res.sha)) this.store.setMain(res.sha);
-    this.store.setState(candidateId, "PROMOTED", res.sha || c.commit_sha);
-    return { ok: true, state: "PROMOTED", detail: res.sha || c.commit_sha, guarded };
+    const latest = this.store.getCandidate(candidateId);
+    if (!latest || latest.state !== "ADMITTED") {
+      return { ok: false, code: "FC_PROMOTION_RECONCILIATION_REQUIRED", route: "No second write without reconciliation", status: 409 };
+    }
+    // The actual DO's SQLite store provides these synchronous methods. No await between
+    // checking and reserving the single mutation slot: distinct candidates cannot overlap.
+    // The durable reservation survives a restart; an ambiguous write retains it.
+    if (!this.store.getKv || !this.store.setKv) {
+      return { ok: false, code: "FC_BLIND_WRITER_FENCE", route: "Use the durable promoter store", status: 503 };
+    }
+    if (this.store.getKv("promotion_writer")) {
+      return { ok: false, code: "FC_WRITER_RESERVED", route: "Reconcile the outstanding promotion first", status: 409 };
+    }
+    this.store.setKv("promotion_writer", candidateId);
+    // Persist uncertainty BEFORE the remote mutation. A lost response or process crash
+    // must never be treated as permission to repeat a potentially completed write.
+    this.store.setState(candidateId, "PROMOTION_UNKNOWN", "write attempted; independent readback required");
+    if (guarded && seal) this.store.burnNonce(seal.nonce, candidateId);
+    const unknown = (route: string): Result => ({ ok: false, code: "FC_PROMOTION_RECONCILIATION_REQUIRED", route, status: 503 });
+    try {
+      const res = await this.gh.mergePull(c.pr as number, c.commit_sha);
+      if (!res.ok) {
+        if (![401, 403, 404, 405, 409, 422].includes(res.status)) {
+          return unknown("Ambiguous GitHub response; reconcile the actual remote effect");
+        }
+        const denied = refuse(`FC_GITHUB_MERGE_HTTP_${res.status}`, res.body || "GitHub refused the merge");
+        this.store.setKv("promotion_writer", "");
+        return denied;
+      }
+      if (!SHA.test(res.sha)) return unknown("Missing valid merge commit identity");
+      const published = await this.gh.getCommit(res.sha);
+      if (published.tree !== c.tree_sha || published.parents.length !== 1 || published.parents[0] !== liveMain) {
+        return unknown("Published merge does not match certified tree and base");
+      }
+      const observed = await this.gh.getRef(this.cfg.targetBranch);
+      if (observed !== res.sha) return unknown("Target head readback does not match merge receipt");
+      this.store.setMain(res.sha);
+      this.store.setState(candidateId, "PROMOTED", res.sha);
+      this.store.setKv("promotion_writer", "");
+      return { ok: true, state: "PROMOTED", detail: res.sha, guarded };
+    } catch {
+      return unknown("Remote write or readback uncertain; reconcile before any retry");
+    }
   }
 
   /** A push webhook for the target branch refreshes the cached head. Idempotent per delivery id. */

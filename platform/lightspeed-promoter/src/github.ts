@@ -143,8 +143,13 @@ function clientWithTokenProvider(opts: {
       });
       const text = await r.text();
       if (!r.ok) return { ok: false, status: r.status, body: text.slice(0, 300) };
-      const sha = (JSON.parse(text || "{}") as { sha?: string }).sha ?? "";
-      return { ok: true, sha };
+      // A 2xx transport response does not prove the write occurred. An invalid receipt is
+      // ambiguous, not a safe rejection: the caller must reconcile before retrying.
+      const receipt = JSON.parse(text || "{}") as { sha?: string; merged?: boolean };
+      if (receipt.merged !== true || typeof receipt.sha !== "string" || !/^[0-9a-f]{40}$/.test(receipt.sha)) {
+        throw new Error("BLIND: GitHub merge response lacks affirmative merge receipt");
+      }
+      return { ok: true, sha: receipt.sha };
     },
     async advance(branch, sha) {
       const r = await f(`${base}/git/refs/heads/${branch}`, {

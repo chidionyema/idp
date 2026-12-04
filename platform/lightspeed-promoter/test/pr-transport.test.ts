@@ -20,6 +20,9 @@ class MemStore implements Store {
   rows = new Map<string, { candidate: Candidate; state: State; detail: string }>();
   nonces = new Set<string>();
   main: string | null = null;
+  kv = new Map<string, string>();
+  getKv(key: string) { return this.kv.get(key) ?? null; }
+  setKv(key: string, value: string) { this.kv.set(key, value); }
   getCandidate(id: string) { return this.rows.get(id) ?? null; }
   putCandidate(c: Candidate, state: State, detail: string) { this.rows.set(c.candidate_id, { candidate: c, state, detail }); }
   setState(id: string, state: State, detail: string) { const r = this.rows.get(id); if (r) { r.state = state; r.detail = detail; } }
@@ -42,12 +45,20 @@ async function cand(over: Partial<Candidate> = {}): Promise<Candidate> {
 
 function fakeGh(opts: { tree?: string; contains?: boolean; merge?: { ok: true; sha: string } | { ok: false; status: number; body: string } } = {}) {
   const calls = { merges: [] as [number, string][], advances: [] as string[] };
+  let live = MAIN;
   const gh: Gh = {
-    async getRef() { return MAIN; },
-    async getCommit() { return { tree: opts.tree ?? TREE, parents: [OTHER, MAIN] }; },
+    async getRef() { return live; },
+    async getCommit(sha) {
+      return { tree: opts.tree ?? TREE, parents: sha === HEAD ? [OTHER, MAIN] : [MAIN] };
+    },
     async advance(_b, sha) { calls.advances.push(sha); return { ok: false, status: 422, body: "ruleset" }; },
     async contains() { return opts.contains ?? true; },
-    async mergePull(pr, head) { calls.merges.push([pr, head]); return opts.merge ?? { ok: true, sha: "e".repeat(40) }; },
+    async mergePull(pr, head) {
+      calls.merges.push([pr, head]);
+      const result = opts.merge ?? { ok: true as const, sha: "e".repeat(40) };
+      if (result.ok) live = result.sha;
+      return result;
+    },
   };
   return { gh, calls };
 }
@@ -126,4 +137,69 @@ test("P07 the GitHub client merges with the head sha guard and reads containment
   assert.equal(seen[1].method, "PUT");
   assert.match(seen[1].url, /\/pulls\/9196\/merge$/);
   assert.deepEqual(JSON.parse(seen[1].body), { sha: HEAD, merge_method: "squash" });
+});
+
+test("P08 HTTP success without an affirmative valid merge receipt is ambiguous", async () => {
+  for (const body of [{ merged: false, sha: HEAD }, { merged: true }, { sha: HEAD }, { merged: true, sha: "bad" }]) {
+    const gh = githubClient({ repo: "chidionyema/idp", token: "t", fetchImpl: async () => new Response(JSON.stringify(body), { status: 200 }) });
+    await assert.rejects(gh.mergePull!(9196, HEAD), /affirmative merge receipt/);
+  }
+});
+
+test("P09 a lost merge response persists uncertainty and prevents a second write", async () => {
+  const { gh, calls } = fakeGh();
+  gh.mergePull = async (pr, head) => { calls.merges.push([pr, head]); throw new Error("lost response"); };
+  const store = new MemStore();
+  const c = await cand();
+  const eng = new Engine(cfg("production"), store, gh);
+  eng.admit(c);
+  const first = await eng.promote(c.candidate_id, "lightspeed-edge");
+  assert.ok(!first.ok && first.code === "FC_PROMOTION_RECONCILIATION_REQUIRED");
+  assert.equal(store.getCandidate(c.candidate_id)?.state, "PROMOTION_UNKNOWN");
+  const restarted = new Engine(cfg("production"), store, gh);
+  const second = await restarted.promote(c.candidate_id, "lightspeed-edge");
+  assert.ok(!second.ok && second.code === "FC_PROMOTION_RECONCILIATION_REQUIRED");
+  assert.equal(calls.merges.length, 1);
+});
+
+test("P10 a merge with a different resulting tree cannot settle", async () => {
+  const { gh } = fakeGh();
+  const get = gh.getCommit.bind(gh);
+  gh.getCommit = async (sha) => sha === HEAD ? get(sha) : { tree: OTHER, parents: [MAIN] };
+  const store = new MemStore();
+  const c = await cand();
+  const eng = new Engine(cfg("production"), store, gh);
+  eng.admit(c);
+  const r = await eng.promote(c.candidate_id, "lightspeed-edge");
+  assert.ok(!r.ok && r.code === "FC_PROMOTION_RECONCILIATION_REQUIRED");
+  assert.equal(store.getCandidate(c.candidate_id)?.state, "PROMOTION_UNKNOWN");
+  assert.equal(store.main, null);
+});
+
+test("P11 main advancing before the write refuses without mutation", async () => {
+  const { gh, calls } = fakeGh();
+  let reads = 0;
+  gh.getRef = async () => ++reads === 1 ? MAIN : OTHER;
+  const c = await cand();
+  const eng = new Engine(cfg("production"), new MemStore(), gh);
+  eng.admit(c);
+  const r = await eng.promote(c.candidate_id, "lightspeed-edge");
+  assert.ok(!r.ok && r.code === "FC_STALE_BASE_PROMOTION_BLOCKED");
+  assert.equal(calls.merges.length, 0);
+});
+
+test("P12 an unresolved write fences distinct candidates even after restart", async () => {
+  const { gh, calls } = fakeGh();
+  gh.mergePull = async (pr, head) => { calls.merges.push([pr, head]); throw new Error("lost response"); };
+  const store = new MemStore();
+  const a = await cand();
+  const b = await cand({ pr: 9197, candidate_id: `pr-9197-${HEAD}` });
+  const eng = new Engine(cfg("production"), store, gh);
+  eng.admit(a); eng.admit(b);
+  assert.ok(!(await eng.promote(a.candidate_id, "lightspeed-edge")).ok);
+  assert.equal(store.getKv("promotion_writer"), a.candidate_id);
+  const restarted = new Engine(cfg("production"), store, gh);
+  const r = await restarted.promote(b.candidate_id, "lightspeed-edge");
+  assert.ok(!r.ok && r.code === "FC_WRITER_RESERVED");
+  assert.equal(calls.merges.length, 1);
 });
