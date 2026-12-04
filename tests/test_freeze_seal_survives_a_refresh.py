@@ -4,16 +4,12 @@ The node tests in platform/founder-passkey/freeze-check.test.mjs build a real gi
 them where the repository's tests run.
 """
 
-import shutil
 import subprocess
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_freeze_check_node_tests_pass():
     done = subprocess.run(
         ["node", "--test", "platform/founder-passkey/freeze-check.test.mjs"],
