@@ -40,7 +40,8 @@ try:
 except ImportError:  # pragma: no cover - py310 on this machine
     import tomli as tomllib  # type: ignore
 
-AGENTS_MD_ENV = "SB_POLICY_AGENTS_MD"
+# The policy path is not configurable by environment (founder audit 2026-12-04).
+REMOVED_AGENTS_MD_ENV = "SB_POLICY_AGENTS_MD"
 AGENTS_MD_FILENAME = "AGENTS.md"
 POLICY_DOC = Path("docs") / "agents" / "living-policy.md"
 FENCE = "```"
@@ -62,10 +63,9 @@ def checkout_root() -> Path:
 def agents_md_path() -> Path:
     """The policy document this checkout runs under, docs/agents/living-policy.md
     (the name is kept for its callers). Computed from this file's location,
-    never a literal path; SB_POLICY_AGENTS_MD overrides it."""
-    override = os.environ.get(AGENTS_MD_ENV)
-    if override:
-        return Path(override)
+    never a literal path, and never redirected by the environment: founder audit 2026-12-04
+    found SB_POLICY_AGENTS_MD let any caller swap the governing policy for a file of its own.
+    Tests substitute the document by patching this function, not by an environment variable."""
     return checkout_root() / POLICY_DOC
 
 
