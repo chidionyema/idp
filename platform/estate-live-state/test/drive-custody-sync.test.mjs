@@ -103,3 +103,11 @@ test("the script reads its token from a script property and never contains one",
   assert.ok(code.includes("getProperty('GITHUB_TOKEN')"));
   assert.ok(!/gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/.test(code), "no token literal");
 });
+
+test("a file name containing a slash stays one path segment, not a nested directory", () => {
+  const files = [{ id: "s1", name: "IDP Slice 3 \u2014 platform/internet-plane (submit/internet-plane-v1)", ms: D + 1e6, mime: "application/vnd.google-apps.document" }];
+  const r = run({ files, nowMs: D + 2 * 86400000 });
+  const path = Object.keys(r.committed)[0];
+  assert.equal(path.split("/").length, 3, path);
+  assert.ok(path.startsWith("drive-custody/_root/IDP_Slice_3"), path);
+});

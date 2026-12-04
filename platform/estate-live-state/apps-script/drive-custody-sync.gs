@@ -237,7 +237,7 @@ function getFolderChain_(file, cache) {
 
 function sanitizeSegment_(name) {
   return String(name || 'untitled')
-    .replace(/[\\:*?"<>|]/g, '_')
+    .replace(/[\\/:*?"<>|]/g, '_')
     .replace(/\s+/g, '_')
     .replace(/^\.+/, '_');
 }
