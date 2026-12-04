@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 """The founder's Telegram replies, delivered to the agent that asked (idp#8914).
 
-The edge (platform/lifeboat, /webhook/notify) stores each reply at the live-state spine and
-serves them at /replies. This is a client of that: it asks for replies newer than its cursor,
-appends each to a local inbox, acks nothing (the edge already told the founder "delivered"),
-and resumes the Claude Code session the reply's ref names. The laptop is a client; with it
-off, replies wait at the edge and are delivered on the next run.
+The edge (platform/lifeboat, /webhook/notify) stores each reply and 1-tap approval at the
+live-state spine, steers live cloud AgentSessionDO sessions directly, and serves replies at
+/replies. This is the local/offline client for laptop harnesses: it fetches replies newer than
+its cursor, appends each to a local inbox, and continues the local session regardless of model
+or harness (Claude, Codex, Gemini, Pi, OpenCode, Antigravity, or custom ESTATE_HARNESS_RESUME_CMD).
 
-    estate-founder-replies            one pass: fetch, record, resume, advance the cursor
+    estate-founder-replies            one pass: fetch, record, continue, advance the cursor
     estate-founder-replies --status   print the cursor and the inbox size
-
-The ref is the key the agent passed to estate-notify-done. A ref that holds the id of a Claude
-session on this machine resumes that session with the reply as its prompt. Any other ref stays
-in the inbox, named, for whoever owns it: nothing is dropped and nothing is guessed.
 """
 
 from __future__ import annotations
@@ -23,6 +19,7 @@ import hmac
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -34,11 +31,22 @@ HOME = Path(os.environ.get("HOME", "~")).expanduser()
 STATE = HOME / ".estate/founder-replies"
 ENV_FILE = HOME / ".config/estate/estate.env"
 SESSIONS = HOME / ".estate/harness/cc/projects"
+CODEX_SESSIONS = HOME / ".codex/sessions"
+GEMINI_SESSIONS = HOME / ".gemini/tmp"
+PI_SESSIONS = HOME / ".pi/agent/sessions"
+OPENCODE_SESSIONS = HOME / ".local/share/opencode"
+ANTIGRAVITY_SESSIONS = HOME / ".gemini/antigravity-cli/brain"
 READ_LABEL = (
     b"estate-notify-reply:read:v1"  # platform/lifeboat/src/replies.js READ_LABEL
 )
-REF_RE = re.compile(r"(?:^|\n)ref: ([A-Za-z0-9][A-Za-z0-9._:/-]{2,119})\s*$")
+REF_RE = re.compile(r"(?:^|\n)ref: ([A-Za-z0-9][A-Za-z0-9._:/-]{2,119})\s*(?:\n|$)")
+SESSION_RE = re.compile(
+    r"(?:^|\n)session: ([A-Za-z0-9][A-Za-z0-9._:-]{2,119})\s*(?:\n|$)"
+)
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+HARNESS_PREFIX_RE = re.compile(
+    r"^(claude|codex|gemini|pi|opencode|antigravity):([A-Za-z0-9._-]+)"
+)
 
 
 def env_values() -> dict[str, str]:
@@ -129,11 +137,15 @@ def telegram(token: str, method: str, payload: dict) -> dict:
 
 
 def direct_fetch(token: str, chat: str, after: int) -> tuple[list[dict], int]:
-    """The founder's replies from getUpdates, and the highest update id seen (kept or not)."""
+    """The founder's replies and 1-tap callbacks from getUpdates, and the highest update id seen."""
     body = telegram(
         token,
         "getUpdates",
-        {"offset": after + 1, "timeout": 0, "allowed_updates": ["message"]},
+        {
+            "offset": after + 1,
+            "timeout": 0,
+            "allowed_updates": ["message", "callback_query"],
+        },
     )
     if not body.get("ok"):
         if body.get("error_code") == 409:
@@ -145,6 +157,45 @@ def direct_fetch(token: str, chat: str, after: int) -> tuple[list[dict], int]:
     top = after
     for upd in body["result"]:
         top = max(top, upd["update_id"])
+        cq = upd.get("callback_query")
+        if isinstance(cq, dict) and cq.get("id") and isinstance(cq.get("data"), str):
+            from_id = (cq.get("from") or {}).get("id")
+            msg_obj = cq.get("message") or {}
+            chat_id = (msg_obj.get("chat") or {}).get("id")
+            if (
+                from_id is None
+                or str(from_id) != str(chat)
+                or (chat_id is not None and str(chat_id) != str(chat))
+            ):
+                continue
+            parent_text = msg_obj.get("text") or ""
+            rm = REF_RE.search(parent_text)
+            sm = SESSION_RE.search(parent_text)
+            data = cq["data"].strip()
+            parts = data.split(":")
+            if len(parts) >= 3 and parts[0] == "dec":
+                dec_id, option = parts[1], ":".join(parts[2:])
+            elif len(parts) >= 2:
+                option, dec_id = parts[0], ":".join(parts[1:])
+            else:
+                option, dec_id = data, None
+            ref = (rm.group(1) if rm else None) or dec_id
+            replies.append(
+                {
+                    "seq": upd["update_id"],
+                    "kind": "callback",
+                    "ref": ref,
+                    "session_id": sm.group(1) if sm else None,
+                    "decision_id": dec_id,
+                    "option": option,
+                    "callback_query_id": str(cq["id"]),
+                    "text": f"FOUNDER_DECISION option={option}"
+                    + (f" decision_id={dec_id}" if dec_id else ""),
+                    "message_id": msg_obj.get("message_id"),
+                    "update_id": upd["update_id"],
+                }
+            )
+            continue
         msg = upd.get("message") or {}
         text = msg.get("text")
         if str((msg.get("chat") or {}).get("id")) != str(chat) or not isinstance(
@@ -153,11 +204,15 @@ def direct_fetch(token: str, chat: str, after: int) -> tuple[list[dict], int]:
             continue  # a stranger, or no text: never stored, never answered
         parent = msg.get("reply_to_message") or {}
         agent = (parent.get("from") or {}).get("is_bot") is True
-        m = REF_RE.search(parent.get("text") or "") if agent else None
+        parent_text = parent.get("text") or ""
+        m = REF_RE.search(parent_text) if agent else None
+        sm = SESSION_RE.search(parent_text) if agent else None
         replies.append(
             {
                 "seq": upd["update_id"],
+                "kind": "message",
                 "ref": m.group(1) if m else None,
+                "session_id": sm.group(1) if sm else None,
                 "text": text,
                 "message_id": msg.get("message_id"),
                 "update_id": upd["update_id"],
@@ -166,23 +221,111 @@ def direct_fetch(token: str, chat: str, after: int) -> tuple[list[dict], int]:
     return replies, top
 
 
+def _local_session_exists(harness: str, sid: str) -> bool:
+    if harness == "claude":
+        return any(SESSIONS.glob(f"*/{sid}.jsonl"))
+    if harness == "codex":
+        return CODEX_SESSIONS.exists() and any(CODEX_SESSIONS.rglob(f"*{sid}*.jsonl"))
+    if harness == "gemini":
+        return GEMINI_SESSIONS.exists() and any(GEMINI_SESSIONS.rglob(f"*{sid}*"))
+    if harness == "pi":
+        return PI_SESSIONS.exists() and any(PI_SESSIONS.rglob(f"*{sid}*.jsonl"))
+    if harness == "opencode":
+        return OPENCODE_SESSIONS.exists() and any(OPENCODE_SESSIONS.rglob(f"*{sid}*"))
+    if harness == "antigravity":
+        return (ANTIGRAVITY_SESSIONS / sid).exists()
+    return False
+
+
+def session_target(
+    ref: str | None, session_id: str | None = None
+) -> tuple[str | None, str | None]:
+    """Resolve (harness, session_id) for any supported local harness, or (None, None)."""
+    raw = (ref or "").strip()
+    m = HARNESS_PREFIX_RE.match(raw)
+    if m:
+        harness, sid = m.group(1), m.group(2)
+        if _local_session_exists(harness, sid):
+            return harness, sid
+    candidates = []
+    if session_id:
+        candidates.append(session_id.strip())
+    candidates.extend(UUID.findall(raw))
+    for sid in dict.fromkeys(candidates):
+        for harness in ("claude", "codex", "gemini", "pi", "opencode", "antigravity"):
+            if _local_session_exists(harness, sid):
+                return harness, sid
+    return None, None
+
+
 def session_for(ref: str | None) -> str | None:
-    """The Claude session id inside the ref, only when that session exists on this machine."""
-    for sid in UUID.findall(ref or ""):
-        if any(SESSIONS.glob(f"*/{sid}.jsonl")):
-            return sid
+    """Backwards-compatible helper returning the resolved local session id, if any."""
+    _, sid = session_target(ref)
+    return sid
+
+
+def _build_resume_argv(harness: str, sid: str, prompt: str) -> list[str] | None:
+    custom = os.environ.get("ESTATE_HARNESS_RESUME_CMD", "").strip()
+    if custom:
+        return [
+            tok.replace("{harness}", harness)
+            .replace("{session}", sid)
+            .replace("{prompt}", prompt)
+            for tok in shlex.split(custom)
+        ]
+    if harness == "claude":
+        exe = shutil.which("claude") or str(HOME / ".local/bin/claude")
+        return [exe, "--resume", sid, "-p", prompt]
+    if harness == "codex":
+        exe = shutil.which("codex") or str(HOME / ".local/bin/codex")
+        return [exe, "exec", "resume", sid, prompt]
+    if harness == "gemini":
+        exe = shutil.which("gemini") or str(HOME / ".local/bin/gemini")
+        return [exe, "--resume", sid, "-p", prompt]
+    if harness == "pi":
+        exe = shutil.which("pi") or str(HOME / ".local/bin/pi")
+        return [exe, "--session", sid, "-p", prompt]
+    if harness == "opencode":
+        exe = shutil.which("opencode") or str(HOME / ".local/bin/opencode")
+        return [exe, "run", "--session", sid, prompt]
     return None
 
 
-def resume(sid: str, text: str) -> int:
+def record_session_wake(harness: str, sid: str, text: str) -> Path:
+    """Write a durable per-session wake record for harnesses without a CLI resume flag."""
+    wake_dir = STATE / "sessions"
+    wake_dir.mkdir(parents=True, exist_ok=True)
+    wake_file = wake_dir / f"{sid}.jsonl"
+    with wake_file.open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps(
+                {"harness": harness, "session": sid, "text": text}, sort_keys=True
+            )
+            + "\n"
+        )
+    return wake_file
+
+
+def resume(sid: str, text: str, harness: str = "claude") -> int:
     """Detached: the session answers in its own time; this pass never waits on it.
 
     The detached child is this script in --answer mode, so the session's answer travels back to
-    the founder on Telegram (keyed by the session id, so the founder's next reply routes again).
+    the founder on Telegram (keyed by harness:session, so the founder's next reply routes again).
     """
+    record_session_wake(harness, sid, text)
+    if _build_resume_argv(harness, sid, text) is None:
+        return 0
     log = (STATE / "resume.log").open("ab")
     proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-        [sys.executable, str(Path(__file__).resolve()), "--answer", sid, text],
+        [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--harness",
+            harness,
+            "--answer",
+            sid,
+            text,
+        ],
         stdout=log,
         stderr=log,
         stdin=subprocess.DEVNULL,
@@ -191,11 +334,15 @@ def resume(sid: str, text: str) -> int:
     return proc.pid
 
 
-def answer(sid: str, text: str) -> int:
-    """Resume session `sid` with the founder's reply, then send what it said back to the founder."""
-    claude = shutil.which("claude") or str(HOME / ".local/bin/claude")
+def answer(sid: str, text: str, harness: str = "claude") -> int:
+    """Resume session `sid` on any supported harness, then send its reply back on Telegram."""
+    prompt = f"The founder replied on Telegram: {text}"
+    argv = _build_resume_argv(harness, sid, prompt)
+    if argv is None:
+        print(f"answer  harness={harness} session={sid} queued_in_wake_file=true")
+        return 0
     done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        [claude, "--resume", sid, "-p", f"The founder replied on Telegram: {text}"],
+        argv,
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
@@ -209,13 +356,13 @@ def answer(sid: str, text: str) -> int:
         HOME / ".estate/bin/estate-notify-done"
     )
     sent = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        [notify, "--text", said[:3500], "--key", sid],
+        [notify, "--text", said[:3500], "--key", f"{harness}:{sid}"],
         capture_output=True,
         text=True,
         check=False,
     )
     print(
-        f"answer  session={sid} claude_exit={done.returncode} notify_exit={sent.returncode}"
+        f"answer  harness={harness} session={sid} exit={done.returncode} notify_exit={sent.returncode}"
     )
     return sent.returncode
 
@@ -224,10 +371,11 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--direct", action="store_true")
+    parser.add_argument("--harness", default="claude")
     parser.add_argument("--answer", nargs=2, metavar=("SESSION", "TEXT"))
     args = parser.parse_args(argv)
     if args.answer:
-        return answer(*args.answer)
+        return answer(*args.answer, harness=args.harness)
     STATE.mkdir(parents=True, exist_ok=True)
     cursor_file, inbox = STATE / "cursor", STATE / "inbox.jsonl"
     after = int(cursor_file.read_text()) if cursor_file.exists() else 0
@@ -255,22 +403,39 @@ def main(argv: list[str]) -> int:
         replies, top = fetch(base, token, after), None
         mode = "edge"
     for r in replies:
-        sid = session_for(r.get("ref"))
-        pid = resume(sid, r["text"]) if sid else None
+        harness, sid = session_target(r.get("ref"), r.get("session_id"))
+        pid = resume(sid, r["text"], harness=harness) if sid and harness else None
         # Record before advancing: a crash between the two replays the reply, never loses it.
         with inbox.open("a", encoding="utf-8") as fh:
             fh.write(
-                json.dumps({**r, "session": sid, "resumed_pid": pid}, sort_keys=True)
+                json.dumps(
+                    {**r, "harness": harness, "session": sid, "resumed_pid": pid},
+                    sort_keys=True,
+                )
                 + "\n"
             )
         cursor_file.write_text(str(r["seq"]))
         where = (
-            f"resumed session {sid} pid={pid}"
-            if sid
+            f"resumed {harness} session {sid} pid={pid}"
+            if sid and harness
             else "kept in inbox (no local session)"
         )
         if direct:
-            to = r["ref"] or "the inbox (reply to a message to route it to its agent)"
+            to = (
+                r.get("session_id")
+                or r.get("ref")
+                or "the inbox (reply to a message to route it to its agent)"
+            )
+            if r.get("kind") == "callback" and r.get("callback_query_id"):
+                telegram(
+                    token,
+                    "answerCallbackQuery",
+                    {
+                        "callback_query_id": r["callback_query_id"],
+                        "text": f"\u2713 {r.get('option') or 'approved'} \u2014 {to}"[:180],
+                        "show_alert": False,
+                    },
+                )
             telegram(
                 token,
                 "sendMessage",
