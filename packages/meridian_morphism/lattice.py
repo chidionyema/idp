@@ -1,11 +1,12 @@
 """Crystal Lattice: 5-dimensional product bounded lattice enforcing structural impossibility."""
+
 from __future__ import annotations
 
 import hashlib
 import json
 from dataclasses import dataclass, field
 from enum import IntEnum, Enum
-from typing import Any, FrozenSet, Iterable, Mapping, Optional, Tuple
+from typing import Any, FrozenSet, Mapping, Optional, Tuple
 
 
 def canonical_json(obj: Any) -> str:
@@ -85,7 +86,11 @@ class EffectFootprint:
         return c1 and c2
 
     def union(self, other: "EffectFootprint") -> "EffectFootprint":
-        zone = Zone.ZONE_A_DARWIN if (self.zone == Zone.ZONE_A_DARWIN or other.zone == Zone.ZONE_A_DARWIN) else Zone.ZONE_B_CLOUD
+        zone = (
+            Zone.ZONE_A_DARWIN
+            if (self.zone == Zone.ZONE_A_DARWIN or other.zone == Zone.ZONE_A_DARWIN)
+            else Zone.ZONE_B_CLOUD
+        )
         return EffectFootprint(
             read_set=self.read_set | other.read_set,
             write_set=self.write_set | other.write_set,
@@ -109,14 +114,27 @@ class BudgetEnvelope:
     max_tokens: int = 0
     max_wall_ms: int = 10_000
 
-    def combine_seq(self, other: "BudgetEnvelope") -> Tuple[Optional["BudgetEnvelope"], Optional[str]]:
+    def combine_seq(
+        self, other: "BudgetEnvelope"
+    ) -> Tuple[Optional["BudgetEnvelope"], Optional[str]]:
         if self.billing_class != other.billing_class:
             # FREE_ALLOWANCE can compose cleanly with a paid lane only if paid lane is explicitly declared,
             # but two distinct paid classes MUST NOT silently cross-bind.
-            paid = {BillingClass.MONTHLY_SUBSCRIPTION, BillingClass.API_CREDIT, BillingClass.FOUNDER_EXCEPTION}
+            paid = {
+                BillingClass.MONTHLY_SUBSCRIPTION,
+                BillingClass.API_CREDIT,
+                BillingClass.FOUNDER_EXCEPTION,
+            }
             if self.billing_class in paid and other.billing_class in paid:
-                return None, f"ERR_BILLING_CLASS_COLLISION: {self.billing_class.value} vs {other.billing_class.value}"
-            chosen = self.billing_class if self.billing_class in paid else other.billing_class
+                return (
+                    None,
+                    f"ERR_BILLING_CLASS_COLLISION: {self.billing_class.value} vs {other.billing_class.value}",
+                )
+            chosen = (
+                self.billing_class
+                if self.billing_class in paid
+                else other.billing_class
+            )
         else:
             chosen = self.billing_class
         return BudgetEnvelope(
@@ -126,7 +144,9 @@ class BudgetEnvelope:
             max_wall_ms=self.max_wall_ms + other.max_wall_ms,
         ), None
 
-    def combine_par(self, other: "BudgetEnvelope") -> Tuple[Optional["BudgetEnvelope"], Optional[str]]:
+    def combine_par(
+        self, other: "BudgetEnvelope"
+    ) -> Tuple[Optional["BudgetEnvelope"], Optional[str]]:
         combined, err = self.combine_seq(other)
         if err or combined is None:
             return None, err
@@ -178,7 +198,14 @@ class LatticeVerdict:
         return self.status == "ALLOW"
 
 
-FORBIDDEN_DARWIN_PATHS = ("~/.estate", "/Users/", "LaunchAgents", "LaunchDaemons", "launchctl", "127.0.0.1")
+FORBIDDEN_DARWIN_PATHS = (
+    "~/.estate",
+    "/Users/",
+    "LaunchAgents",
+    "LaunchDaemons",
+    "launchctl",
+    "127.0.0.1",
+)
 PROXY_GREEN_HOSTS = ("github.com/", "api.github.com/", "localhost", "127.0.0.1")
 
 
@@ -216,15 +243,30 @@ class CrystalLattice:
         budget_available_micros: Optional[int] = None,
     ) -> LatticeVerdict:
         if cid in self.quarantined_cids:
-            return LatticeVerdict("REFUSE", "ERR_CID_QUARANTINED", f"CID {cid[:12]} quarantined by Crystal Lattice", self.policy_epoch)
+            return LatticeVerdict(
+                "REFUSE",
+                "ERR_CID_QUARANTINED",
+                f"CID {cid[:12]} quarantined by Crystal Lattice",
+                self.policy_epoch,
+            )
 
         # 1. Zone B / DARWIN_THIN_CLIENT check
         if not self.allow_darwin:
             if coord.effect.zone == Zone.ZONE_A_DARWIN:
-                return LatticeVerdict("REFUSE", "ERR_ZONE_A_DARWIN_REGRESSION", "Zone A Darwin execution is structurally prohibited", self.policy_epoch)
-            for path in (coord.effect.read_set | coord.effect.write_set):
+                return LatticeVerdict(
+                    "REFUSE",
+                    "ERR_ZONE_A_DARWIN_REGRESSION",
+                    "Zone A Darwin execution is structurally prohibited",
+                    self.policy_epoch,
+                )
+            for path in coord.effect.read_set | coord.effect.write_set:
                 if any(bad in path for bad in FORBIDDEN_DARWIN_PATHS):
-                    return LatticeVerdict("REFUSE", "ERR_ZONE_A_DARWIN_REGRESSION", f"Forbidden Darwin path in footprint: {path}", self.policy_epoch)
+                    return LatticeVerdict(
+                        "REFUSE",
+                        "ERR_ZONE_A_DARWIN_REGRESSION",
+                        f"Forbidden Darwin path in footprint: {path}",
+                        self.policy_epoch,
+                    )
 
         # 2. Authority conservation
         if actor_authority < coord.authority:
@@ -243,7 +285,10 @@ class CrystalLattice:
                 f"Billing class {coord.budget.billing_class.value} is not eligible",
                 self.policy_epoch,
             )
-        if actor_billing_class is not None and actor_billing_class != coord.budget.billing_class:
+        if (
+            actor_billing_class is not None
+            and actor_billing_class != coord.budget.billing_class
+        ):
             if coord.budget.billing_class != BillingClass.FREE_ALLOWANCE:
                 return LatticeVerdict(
                     "REFUSE",
@@ -251,7 +296,10 @@ class CrystalLattice:
                     f"Cannot bind {coord.budget.billing_class.value} inside {actor_billing_class.value} lane",
                     self.policy_epoch,
                 )
-        if budget_available_micros is not None and coord.budget.max_usd_micros > budget_available_micros:
+        if (
+            budget_available_micros is not None
+            and coord.budget.max_usd_micros > budget_available_micros
+        ):
             return LatticeVerdict(
                 "REFUSE",
                 "ERR_BUDGET_INSUFFICIENT",
@@ -259,11 +307,18 @@ class CrystalLattice:
                 self.policy_epoch,
             )
 
-        return LatticeVerdict("ALLOW", "OK", "Admitted by Crystal Lattice", self.policy_epoch)
+        return LatticeVerdict(
+            "ALLOW", "OK", "Admitted by Crystal Lattice", self.policy_epoch
+        )
 
     def verify_non_proxy_target(self, target_url: str) -> LatticeVerdict:
         if not target_url or not target_url.startswith(("https://", "http://", "urn:")):
-            return LatticeVerdict("BLIND", "ERR_INVALID_TARGET_URI", f"Unreadable target URI: {target_url!r}", self.policy_epoch)
+            return LatticeVerdict(
+                "BLIND",
+                "ERR_INVALID_TARGET_URI",
+                f"Unreadable target URI: {target_url!r}",
+                self.policy_epoch,
+            )
         for forbidden in PROXY_GREEN_HOSTS:
             if forbidden in target_url:
                 return LatticeVerdict(
@@ -272,4 +327,6 @@ class CrystalLattice:
                     f"Proxy/source URL cannot certify operational reality: {target_url}",
                     self.policy_epoch,
                 )
-        return LatticeVerdict("ALLOW", "OK", "Independent external target verified", self.policy_epoch)
+        return LatticeVerdict(
+            "ALLOW", "OK", "Independent external target verified", self.policy_epoch
+        )

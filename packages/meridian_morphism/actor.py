@@ -1,4 +1,5 @@
 """Polymorphic Morphable Actors, Groupoid Reversible Estate, and State-Manifold Discovery."""
+
 from __future__ import annotations
 
 import copy
@@ -6,10 +7,16 @@ import hmac
 import hashlib
 import time
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from .lattice import AuthorityLevel, CrystalLattice, LatticeVerdict, canonical_json, content_digest
+from .lattice import (
+    AuthorityLevel,
+    CrystalLattice,
+    LatticeVerdict,
+    canonical_json,
+    content_digest,
+)
 from .morphism import CommandCodeAtom
 
 
@@ -52,6 +59,7 @@ class TransitionReceipt:
 @dataclass
 class Actor:
     """Universal morphable unit: agent, service, sensor, controller, or subsystem."""
+
     actor_id: str
     role: str
     authority: AuthorityLevel
@@ -77,7 +85,11 @@ class Actor:
 class Estate:
     """The Estate itself as a top-level morphable composite Actor with Groupoid rollback."""
 
-    def __init__(self, lattice: CrystalLattice, signing_key: bytes = b"meridian-zone-b-ephemeral-key"):
+    def __init__(
+        self,
+        lattice: CrystalLattice,
+        signing_key: bytes = b"meridian-zone-b-ephemeral-key",
+    ):
         self.lattice = lattice
         self._signing_key = signing_key
         self.actors: Dict[str, Actor] = {}
@@ -106,7 +118,9 @@ class Estate:
         }
 
     def _sign(self, body: Mapping[str, Any]) -> str:
-        return hmac.new(self._signing_key, canonical_json(body).encode("ascii"), hashlib.sha256).hexdigest()
+        return hmac.new(
+            self._signing_key, canonical_json(body).encode("ascii"), hashlib.sha256
+        ).hexdigest()
 
     def verify_receipt_signature(self, receipt: TransitionReceipt) -> bool:
         d = receipt.to_dict()
@@ -130,8 +144,16 @@ class Estate:
 
         if expected_epoch is not None and actor.epoch != expected_epoch:
             return self._emit_receipt(
-                actor_id, morphism, actor.epoch, actor.epoch, h_before, h_before,
-                "REFUSE", "ERR_STALE_FENCE_EPOCH", False, ts
+                actor_id,
+                morphism,
+                actor.epoch,
+                actor.epoch,
+                h_before,
+                h_before,
+                "REFUSE",
+                "ERR_STALE_FENCE_EPOCH",
+                False,
+                ts,
             )
 
         verdict: LatticeVerdict = self.lattice.admit_coordinate(
@@ -139,8 +161,16 @@ class Estate:
         )
         if not verdict.ok:
             return self._emit_receipt(
-                actor_id, morphism, actor.epoch, actor.epoch, h_before, h_before,
-                verdict.status, verdict.code, False, ts
+                actor_id,
+                morphism,
+                actor.epoch,
+                actor.epoch,
+                h_before,
+                h_before,
+                verdict.status,
+                verdict.code,
+                False,
+                ts,
             )
 
         # Pre-commit savepoint dry-run
@@ -148,14 +178,22 @@ class Estate:
         status, new_state = morphism.execute_pure(before_copy)
         if status != "ALLOW":
             return self._emit_receipt(
-                actor_id, morphism, actor.epoch, actor.epoch, h_before, h_before,
-                status, str(new_state.get("code", "ERR_EXECUTION_REFUSED")), False, ts
+                actor_id,
+                morphism,
+                actor.epoch,
+                actor.epoch,
+                h_before,
+                h_before,
+                status,
+                str(new_state.get("code", "ERR_EXECUTION_REFUSED")),
+                False,
+                ts,
             )
 
         rev_ok = False
         if morphism.inverse_kernel is not None:
             inv_status, inv_state = morphism.inverse_kernel(copy.deepcopy(new_state))
-            rev_ok = (inv_status == "ALLOW" and content_digest(inv_state) == h_before)
+            rev_ok = inv_status == "ALLOW" and content_digest(inv_state) == h_before
         elif not require_reversible and not morphism.coordinate.effect.reversible:
             rev_ok = False
         elif require_reversible:
@@ -171,11 +209,23 @@ class Estate:
         self._save_checkpoint()
 
         return self._emit_receipt(
-            actor_id, morphism, prev_epoch, actor.epoch, h_before, actor.state_hash,
-            "ALLOW", "OK", rev_ok, ts
+            actor_id,
+            morphism,
+            prev_epoch,
+            actor.epoch,
+            h_before,
+            actor.state_hash,
+            "ALLOW",
+            "OK",
+            rev_ok,
+            ts,
         )
 
-    def switch_aspect(self, aspect_name: str, actor_authority: AuthorityLevel = AuthorityLevel.L2_SCOPED_MUTATION) -> int:
+    def switch_aspect(
+        self,
+        aspect_name: str,
+        actor_authority: AuthorityLevel = AuthorityLevel.L2_SCOPED_MUTATION,
+    ) -> int:
         """Seamlessly project the entire Estate into a target Aspect without rebuilding any component."""
         if actor_authority < AuthorityLevel.L1_BOUNDED_LANE:
             raise PermissionError("ERR_AUTHORITY_EXCEEDED")
@@ -208,7 +258,17 @@ class Estate:
         return shadow
 
     def _emit_receipt(
-        self, target_id, morphism, e_before, e_after, h_before, h_after, status, code, rev_ok, ts
+        self,
+        target_id,
+        morphism,
+        e_before,
+        e_after,
+        h_before,
+        h_after,
+        status,
+        code,
+        rev_ok,
+        ts,
     ) -> TransitionReceipt:
         rid = f"rcpt-{len(self.journal) + 1:06d}"
         body = {
@@ -245,7 +305,9 @@ class ManifoldExplorer:
         max_depth: int = 3,
         max_states: int = 64,
     ) -> Dict[str, Any]:
-        visited: Dict[str, Dict[str, Any]] = {seed_actor.state_hash: copy.deepcopy(seed_actor.state)}
+        visited: Dict[str, Dict[str, Any]] = {
+            seed_actor.state_hash: copy.deepcopy(seed_actor.state)
+        }
         edges: List[Dict[str, str]] = []
         pruned: List[Dict[str, str]] = []
         q = deque([(copy.deepcopy(seed_actor), 0)])
@@ -255,16 +317,36 @@ class ManifoldExplorer:
             if depth >= max_depth:
                 continue
             for m in morphisms:
-                v = self.lattice.admit_coordinate(m.coordinate, cur_actor.authority, m.cid)
+                v = self.lattice.admit_coordinate(
+                    m.coordinate, cur_actor.authority, m.cid
+                )
                 if not v.ok:
-                    pruned.append({"from": cur_actor.state_hash[:10], "morphism": m.name, "code": v.code})
+                    pruned.append(
+                        {
+                            "from": cur_actor.state_hash[:10],
+                            "morphism": m.name,
+                            "code": v.code,
+                        }
+                    )
                     continue
                 status, nxt_state = m.execute_pure(cur_actor.state)
                 if status != "ALLOW":
-                    pruned.append({"from": cur_actor.state_hash[:10], "morphism": m.name, "code": str(nxt_state.get("code", status))})
+                    pruned.append(
+                        {
+                            "from": cur_actor.state_hash[:10],
+                            "morphism": m.name,
+                            "code": str(nxt_state.get("code", status)),
+                        }
+                    )
                     continue
                 nxt_hash = content_digest(nxt_state)
-                edges.append({"from": cur_actor.state_hash[:10], "to": nxt_hash[:10], "morphism": m.name})
+                edges.append(
+                    {
+                        "from": cur_actor.state_hash[:10],
+                        "to": nxt_hash[:10],
+                        "morphism": m.name,
+                    }
+                )
                 if nxt_hash not in visited and len(visited) < max_states:
                     visited[nxt_hash] = nxt_state
                     nxt_actor = Actor(

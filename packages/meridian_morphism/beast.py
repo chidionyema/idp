@@ -1,11 +1,11 @@
 """BEAST: Pre-Dispatch Compiler & Zero-Discretion Morphism Executor."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 from .actor import Estate, TransitionReceipt
-from .lattice import CrystalLattice
 from .morphism import CommandCodeAtom
 from .otto import OttoCustodian
 
@@ -33,7 +33,9 @@ class BeastCompiler:
         self.library[atom.cid] = atom
         return atom.cid
 
-    def select_morphism(self, actor_id: str, aspect: str) -> Tuple[Optional[CommandCodeAtom], str]:
+    def select_morphism(
+        self, actor_id: str, aspect: str
+    ) -> Tuple[Optional[CommandCodeAtom], str]:
         """Pure deterministic recommendation-only selector; abstains if no eligible atom matches."""
         if actor_id not in self.estate.actors:
             return None, "ABSTAIN:UNKNOWN_ACTOR"
@@ -44,7 +46,9 @@ class BeastCompiler:
                 continue
             if atom.aspect != aspect and atom.aspect != "multi-aspect":
                 continue
-            v = self.estate.lattice.admit_coordinate(atom.coordinate, actor.authority, cid)
+            v = self.estate.lattice.admit_coordinate(
+                atom.coordinate, actor.authority, cid
+            )
             if not v.ok:
                 continue
             ok_in, _ = atom.coordinate.input_schema.validate_payload(actor.state)

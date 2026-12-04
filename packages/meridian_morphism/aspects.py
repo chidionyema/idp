@@ -6,18 +6,18 @@ Demonstrates seamless transformation across:
   3. NonLinearDynamicsAspect (Coupled nonlinear maps, Lyapunov stability & reversible lab experiments)
 Zero core rewrites required.
 """
+
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
 
-from .actor import Actor, Estate
+from .actor import Estate
 from .lattice import (
     AuthorityLevel,
     BillingClass,
     BudgetEnvelope,
-    CrystalLattice,
     EffectFootprint,
     EpistemicTier,
     LatticeCoordinate,
@@ -31,6 +31,7 @@ from .morphism import CommandCodeAtom
 # ---------------------------------------------------------------------------
 # ASPECT 1: THOUGHT MERCHANDISING (.mtp Packaging & Empirical Valuation)
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class RunObservation:
@@ -78,9 +79,17 @@ class ThoughtMerchandisingAspect:
         treat = [o for o in observations if o.arm == "treatment"]
         ctrl = [o for o in observations if o.arm == "control"]
         if not treat:
-            return {"compression_fidelity": 0.0, "false_green_rate": 0.0, "avoided_reasoning": 0.0, "net_economic_value_usd": 0.0, "cumulative_intelligence": 0.0}
+            return {
+                "compression_fidelity": 0.0,
+                "false_green_rate": 0.0,
+                "avoided_reasoning": 0.0,
+                "net_economic_value_usd": 0.0,
+                "cumulative_intelligence": 0.0,
+            }
 
-        fgr = sum(1 for o in treat if o.claimed_green and o.yield_settled == 0) / len(treat)
+        fgr = sum(1 for o in treat if o.claimed_green and o.yield_settled == 0) / len(
+            treat
+        )
         yield_rate = sum(o.yield_settled for o in treat) / len(treat)
 
         ctrl_settled = [o for o in ctrl if o.yield_settled == 1]
@@ -89,15 +98,41 @@ class ThoughtMerchandisingAspect:
         def effort(o: RunObservation) -> float:
             return o.tokens + turn_penalty_tokens * o.turns
 
-        avg_ctrl_effort = sum(effort(o) for o in ctrl_settled) / len(ctrl_settled) if ctrl_settled else 0.0
-        avg_treat_effort = sum(effort(o) for o in treat_settled) / len(treat_settled) if treat_settled else 0.0
+        avg_ctrl_effort = (
+            sum(effort(o) for o in ctrl_settled) / len(ctrl_settled)
+            if ctrl_settled
+            else 0.0
+        )
+        avg_treat_effort = (
+            sum(effort(o) for o in treat_settled) / len(treat_settled)
+            if treat_settled
+            else 0.0
+        )
         avoided_reasoning = avg_ctrl_effort - avg_treat_effort
 
-        avg_ctrl_cost = sum(o.cost_usd for o in ctrl_settled) / len(ctrl_settled) if ctrl_settled else 0.0
-        avg_treat_cost = sum(o.cost_usd for o in treat_settled) / len(treat_settled) if treat_settled else 1e-9
+        avg_ctrl_cost = (
+            sum(o.cost_usd for o in ctrl_settled) / len(ctrl_settled)
+            if ctrl_settled
+            else 0.0
+        )
+        avg_treat_cost = (
+            sum(o.cost_usd for o in treat_settled) / len(treat_settled)
+            if treat_settled
+            else 1e-9
+        )
 
-        v_net = sum((o.value_usd - o.cost_usd) for o in treat_settled) - sum(o.cost_usd for o in treat if o.yield_settled == 0) - distill_cost_usd - maint_cost_usd
-        ci = 0.0 if fgr > 0 else yield_rate * math.log(1.0 + (avg_ctrl_cost / max(avg_treat_cost, 1e-9)))
+        v_net = (
+            sum((o.value_usd - o.cost_usd) for o in treat_settled)
+            - sum(o.cost_usd for o in treat if o.yield_settled == 0)
+            - distill_cost_usd
+            - maint_cost_usd
+        )
+        ci = (
+            0.0
+            if fgr > 0
+            else yield_rate
+            * math.log(1.0 + (avg_ctrl_cost / max(avg_treat_cost, 1e-9)))
+        )
 
         return {
             "compression_fidelity": round(yield_rate, 4),
@@ -111,6 +146,7 @@ class ThoughtMerchandisingAspect:
 # ---------------------------------------------------------------------------
 # ASPECT 2: CONTROL SYSTEMS (0-Shot Control Barrier Functions & Hysteresis)
 # ---------------------------------------------------------------------------
+
 
 class ControlSystemsAspect:
     """Projects Estate Actors as a forward-invariant dynamical plant with CBFs and hysteresis."""
@@ -172,7 +208,15 @@ class ControlSystemsAspect:
         min_dwell_ticks: int = 3,
     ) -> CommandCodeAtom:
         """Dual-hysteresis priority switcher preventing lane chattering."""
-        req = frozenset({"active_lane", "active_score_micros", "candidate_lane", "candidate_score_micros", "dwell_ticks"})
+        req = frozenset(
+            {
+                "active_lane",
+                "active_score_micros",
+                "candidate_lane",
+                "candidate_score_micros",
+                "dwell_ticks",
+            }
+        )
         schema = TypeSchema("hysteresis_state", required_keys=req)
         coord = LatticeCoordinate(
             input_schema=schema,
@@ -191,7 +235,11 @@ class ControlSystemsAspect:
         def kernel(s: Mapping[str, Any]) -> Tuple[str, Dict[str, Any]]:
             nxt = dict(s)
             gain = int(s["candidate_score_micros"]) - int(s["active_score_micros"])
-            if s["candidate_lane"] != s["active_lane"] and s["dwell_ticks"] >= min_dwell_ticks and gain >= deadband_micros:
+            if (
+                s["candidate_lane"] != s["active_lane"]
+                and s["dwell_ticks"] >= min_dwell_ticks
+                and gain >= deadband_micros
+            ):
                 nxt["active_lane"] = s["candidate_lane"]
                 nxt["active_score_micros"] = s["candidate_score_micros"]
                 nxt["dwell_ticks"] = 0
@@ -207,13 +255,17 @@ class ControlSystemsAspect:
             aspect="control-systems",
             coordinate=coord,
             kernel=kernel,
-            metadata=(("deadband_micros", deadband_micros), ("min_dwell_ticks", min_dwell_ticks)),
+            metadata=(
+                ("deadband_micros", deadband_micros),
+                ("min_dwell_ticks", min_dwell_ticks),
+            ),
         )
 
 
 # ---------------------------------------------------------------------------
 # ASPECT 3: NON-LINEAR DYNAMICS & REVERSIBLE EXPERIMENTATION LAB
 # ---------------------------------------------------------------------------
+
 
 class NonLinearDynamicsAspect:
     """Projects an isolated shadow fold of the Estate into a nonlinear dynamics lab.
@@ -296,12 +348,14 @@ class NonLinearDynamicsAspect:
                 regime = "FIXED_POINT"
             else:
                 regime = f"PERIODIC_{min(unique_attractor, 16)}"
-            results.append({
-                "r": r,
-                "lyapunov_exponent": round(lyap, 4),
-                "regime": regime,
-                "attractor_sample": sorted(set(tail))[:4],
-            })
+            results.append(
+                {
+                    "r": r,
+                    "lyapunov_exponent": round(lyap, 4),
+                    "regime": regime,
+                    "attractor_sample": sorted(set(tail))[:4],
+                }
+            )
 
         parent_hash_after = estate.estate_hash
         return {
