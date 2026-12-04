@@ -10,13 +10,14 @@ Scenarios mirror what the founder lives: the link is tapped late, and the page s
 Prints one PASS/FAIL line per scenario.
 """
 
-import json, subprocess, sys, time, urllib.request
+import json, shutil, subprocess, sys, time, urllib.request
 
 
 def urlopen_local(req, timeout=10):
     """urlopen, only ever against the local rig (http://localhost)."""
     url = req.full_url if isinstance(req, urllib.request.Request) else req
-    assert url.startswith("http://localhost:"), url
+    if not url.startswith("http://localhost:"):
+        raise ValueError(f"the E2E only talks to the local rig, not {url}")
     return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 -- asserted local http above
 
 
@@ -25,6 +26,7 @@ from playwright.sync_api import sync_playwright
 ROOT = sys.argv[1]
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8787
 RIG = f"{ROOT}/platform/estate-live-state/scripts/faceid-e2e-rig.mjs"
+NODE = shutil.which("node") or "node"
 BASE = f"http://localhost:{PORT}"
 
 
@@ -76,8 +78,8 @@ def run(
     seal_late_ms=None,
     expect_refusal=False,
 ):
-    srv = subprocess.Popen(
-        ["node", RIG, ROOT, str(PORT)], stdout=subprocess.PIPE, text=True
+    srv = subprocess.Popen(  # noqa: S603 -- fixed argv: node, this repo's rig, a port
+        [NODE, RIG, ROOT, str(PORT)], stdout=subprocess.PIPE, text=True
     )
     for _ in range(100):
         try:
@@ -211,8 +213,8 @@ with sync_playwright() as pw:
     expired = run("tapped 25 hours later", 25 * 3600_000, 0, pw, expect_refusal=True)
     print(f"{'PASS' if not expired else 'FAIL'} a 25-hour-old link is refused")
     # what the founder saw at 06:33: an old link. The page must say it plainly, never "unauthorized".
-    srv = subprocess.Popen(
-        ["node", RIG, ROOT, str(PORT)], stdout=subprocess.PIPE, text=True
+    srv = subprocess.Popen(  # noqa: S603 -- fixed argv: node, this repo's rig, a port
+        [NODE, RIG, ROOT, str(PORT)], stdout=subprocess.PIPE, text=True
     )
     for _ in range(100):
         try:
