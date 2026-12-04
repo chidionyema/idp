@@ -18,6 +18,12 @@ import modal
 MODEL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx"
 VOICES_BIN = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
 
+APP_NAME = os.environ.get("KOKORO_MODAL_APP") or "estate-kokoro-voice"
+SECRET_NAME = os.environ.get("KOKORO_MODAL_SECRET", "estate-kokoro-voice")
+
+# The container re-imports this file with none of the deploying shell's environment. The names
+# travel in the image so the function it rebuilds is the one that was deployed: a rehearsal
+# deployed with no secret must not come up asking for the live one.
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("kokoro-onnx>=0.4.7,<0.6", "fastapi[standard]>=0.115,<1", "numpy<3")
@@ -26,11 +32,10 @@ image = (
         f"python -c \"import urllib.request as u; u.urlretrieve('{MODEL}', '/models/kokoro.onnx')\"",
         f"python -c \"import urllib.request as u; u.urlretrieve('{VOICES_BIN}', '/models/voices.bin')\"",
     )
+    .env({"KOKORO_MODAL_APP": APP_NAME, "KOKORO_MODAL_SECRET": SECRET_NAME})
     .add_local_python_source("voice_core")
 )
 
-APP_NAME = os.environ.get("KOKORO_MODAL_APP") or "estate-kokoro-voice"
-SECRET_NAME = os.environ.get("KOKORO_MODAL_SECRET", "estate-kokoro-voice")
 
 app = modal.App(APP_NAME)
 
