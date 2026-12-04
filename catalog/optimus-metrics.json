@@ -598,6 +598,17 @@
       "description": "Conservative count of reachable main agent-sandbox (auto) landings joined by Greenlane-Head to a genuine Run receipt in the exact source commit (Git object or authenticated GitHub API); never a live inference or external effect claim (idp#8283/#8405)"
     },
     {
+      "name": "public_sites_edge.upstream_origin_escapes",
+      "measure": [
+        "node",
+        "platform/public-sites-edge/scripts/origin-escape-probe.mjs"
+      ],
+      "unit": "requests",
+      "better": "lower",
+      "owner": "claude-release-assurance",
+      "description": "Outbound requests from the public-sites edge (meridianlabs.cloud, concierge.mumchimp.com) whose origin is not a configured upstream, over 13 adversarial request paths x 2 public hosts driven through the real handleRequest. 16 against main f41403b0 (and deployed 1f749ac); 0 with idp#9048."
+    },
+    {
       "name": "friction.call_failure_rate_6h",
       "measure": [
         "python3",
@@ -620,7 +631,7 @@
       "unit": "count",
       "better": "higher",
       "owner": "estate",
-      "description": "How many of the 12 AC-X falsifiers of the verified fleet exchange pass (platform/estate-live-state/test/fleet-exchange.test.mjs, idp#7481): durable-before-ack, OIDC signature/issuer/audience/expiry/repository/main-branch, three distinct identities, no body-named identity, a wrong answer never verified, redelivery by the edge clock with one logical result, EXPIRED after 5 attempts, the App dispatcher, the exact audience, the founder Home. 12 means every rule bites; less means one was weakened."
+      "description": "How many of the 13 AC-X falsifiers of the verified fleet exchange pass (platform/estate-live-state/test/fleet-exchange.test.mjs, idp#7481): durable-before-ack, OIDC signature/issuer/audience/expiry/repository/main-branch, three distinct identities, no body-named identity, a wrong answer never verified, redelivery by the edge clock with one logical result, EXPIRED after 5 attempts, the App dispatcher, the exact audience, the founder Home, the delivery window outlasting the release proof wait (AC-X13). 13 means every rule bites; less means one was weakened."
     },
     {
       "name": "context.turn1_rule_tokens",
@@ -850,7 +861,7 @@
       "unit": "workflows",
       "better": "lower",
       "owner": "delivery",
-      "description": "Workflows that deploy with no rehearsal before admission (catalog/deploy-rehearsals.json `uncovered`). 4 at idp#9242 (mumchimp-store and three Cloudflare Workers rehearsed); target 0."
+      "description": "Workflows that deploy with no rehearsal before admission (catalog/deploy-rehearsals.json `uncovered`). 2 at idp#9256 (mumchimp-store and three Cloudflare Workers rehearsed, two dead OKE diagnostics withdrawn); target 0."
     },
     {
       "name": "founder_gate.falsifiers_declared",

@@ -93,8 +93,6 @@
   ],
   "uncovered": [
     ".github/workflows/concierge-deploy.yml",
-    ".github/workflows/deploy-models.yml",
-    ".github/workflows/webhook-diagnose-v2.yml",
-    ".github/workflows/webhook-diagnose.yml"
+    ".github/workflows/deploy-models.yml"
   ]
 }

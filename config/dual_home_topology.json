@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0.0-DUAL-HOME",
+  "zone": "meridianlabs.cloud",
+  "history_quarantine_enforced": true,
+  "components": [
+    {
+      "component_id": "founder-surface-aei-2300",
+      "ring": "Ring 3 (Private Sovereign Sanctum)",
+      "primary_home": "Lane 1: Cloudflare Pages (genesis-founder-surface.pages.dev)",
+      "secondary_home": "Lane 2: OCI Always-Free ARM A1 Axum Embedded Static Bundle (:4001)",
+      "failover_sla_ms": 50
+    },
+    {
+      "component_id": "mums-concierge-guardian",
+      "ring": "Ring 3 (Private Sovereign Sanctum)",
+      "primary_home": "Lane 1: Cloudflare Worker + D1 Zero-LLM Survival Responder (concierge.meridianlabs.cloud)",
+      "secondary_home": "Lane 2: OCI Always-Free ARM A1 bin/mum_sovereign_unified_gateway.py + genesis.db",
+      "failover_sla_ms": 40
+    },
+    {
+      "component_id": "lightspeed-ring1-promoter",
+      "ring": "Ring 1 (Proprietary OS & Protocol Spine)",
+      "primary_home": "Lane 1: Cloudflare Durable Object SQLite (lightspeed.meridianlabs.cloud)",
+      "secondary_home": "Lane 3: GitHub Actions workflow_dispatch Emergency Reconciler + OCI Mirror",
+      "failover_sla_ms": 200
+    },
+    {
+      "component_id": "verbatim-instruction-custody",
+      "ring": "Ring 1 (Proprietary OS & Protocol Spine)",
+      "primary_home": "Lane 1: Cloudflare D1 (genesis-custody-d1)",
+      "secondary_home": "Lane 2: OCI ARM /var/lib/genesis/genesis.db (otto_instructions + realtime_event_ring)",
+      "failover_sla_ms": 15
+    },
+    {
+      "component_id": "sovereign-router-pennyd",
+      "ring": "Ring 1 (Proprietary OS & Protocol Spine)",
+      "primary_home": "Lane 2: OCI Always-Free ARM A1 (llm.meridianlabs.cloud)",
+      "secondary_home": "Lane 1: Cloudflare Worker Multi-Vendor Circuit-Breaker Router (platform/brain-hub)",
+      "failover_sla_ms": 80
+    },
+    {
+      "component_id": "genesis-spore-panspermia-i8088",
+      "ring": "Ring 1 (Proprietary OS & Protocol Spine)",
+      "primary_home": "meridianlabs.cloud DNS TXT + Cloudflare R2",
+      "secondary_home": "GHCR OCI Registry + Telegram Pinned Message 3327",
+      "failover_sla_ms": 100
+    }
+  ]
+}
