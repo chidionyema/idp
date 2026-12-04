@@ -12,6 +12,8 @@ import { readFileSync } from "node:fs";
 import { isCloudLiveStateOrigin, metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
 import { registryBlind, registryEvents } from "./registry-lib.mjs";
 import { proveCloudSession } from "./prove-cloud-session.mjs";
+import { probeSyncs } from "./sync-probe-lib.mjs";
+import { SYNC_ENTITIES } from "../src/sync-entities.mjs";
 import { runDeliveryCertification } from "./certify-delivery-artery.mjs";
 
 const args = process.argv.slice(2);
@@ -49,6 +51,27 @@ const { code, out, err } = await post({ base, token: process.env.LIVE_STATE_INGE
 for (const l of out) console.log(l);
 for (const l of err) console.error(l);
 if (code !== 0) process.exit(code);
+
+// Every sync the estate runs is a heartbeat entity (idp#8165). Observe the ones that can be observed
+// from here and post a beat for each; the rest are printed with the reason and stay BLIND on the
+// founder surface, never green. A failed post is a failure of the sweep, like the metrics above.
+const syncProbe = await probeSyncs({ entities: SYNC_ENTITIES, token: process.env.GITHUB_TOKEN ?? "" });
+for (const r of syncProbe.report) console.log(`${r.id}  ${r.status}  (${r.detail})`);
+if (syncProbe.beats.length > 0) {
+  try {
+    const res = await fetch(`${base}/api/heartbeats`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${process.env.LIVE_STATE_INGEST_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify(syncProbe.beats),
+      signal: AbortSignal.timeout(15_000),
+    });
+    console.log(`sync beats  posted=${syncProbe.beats.length}  HTTP ${res.status}`);
+    if (!res.ok) process.exit(1);
+  } catch (e) {
+    console.error(`SWEEP FAIL  ${base}/api/heartbeats unreachable: ${e.message}`);
+    process.exit(1);
+  }
+}
 
 // On the real Cloudflare Edge deployment, also prove live remote AgentSessionDO admission,
 // authenticated WSS event push, mid-flight session.steer, interrupt, and resume (#8705).
