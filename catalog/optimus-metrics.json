@@ -530,6 +530,18 @@
       "description": "The number of executable proofs of the compulsory offline dream reflection and the Telegram VIP briefing that pass in tests/test_dream_reflect_vip.py: a lane without a dream cannot close, a proposal without a verified Tier 1/2 receipt is denied, a Tier-3-only claim is denied, an agent cannot self-apply its own proposal, a below-threshold proposal never pings the founder, a burst is coalesced, and the gate is a process exit code any harness can enforce. 0 before idp#8777 (the recovered suite could not import the plane: idp#3564); 17 with it."
     },
     {
+      "name": "legion.lane_census_matches_writer",
+      "measure": [
+        "python3",
+        "tests/test_lane_fitness_census.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when the lane-fitness auth census, run as the workflow runs it with the provider call stubbed, passes with an unset optional key and fails on a refused key; 0 when it fails on the unset key (6 of 6 scheduled runs, 29 Nov to 3 Dec, #8283); BLIND when the workflow script cannot be read. 0 before this change, 1 after."
+    },
+    {
       "name": "bootstrap.r2_scoped_measure_reads",
       "measure": [
         "python3",
