@@ -208,10 +208,16 @@ export class BatchGrantDO {
         ttl_seconds: ttlSeconds,
         revoked: false,
         revoked_at: null,
+        // The credential whose Face ID assertion minted this grant (set by the live-state worker
+        // after verifyFounderSeal); a grant without it was not minted by the founder.
+        sealed_by: body?.sealed_by ? String(body.sealed_by).slice(0, 256) : null,
         targets,
       };
       await txn.put(`grant:${grantId}`, record);
       await txn.put(challengeKey, grantId);
+      // idp#9221: the control-primitive freeze asks "did the founder approve THIS head of THIS
+      // pull request?" -- it knows the PR and its head, never the grant id.
+      for (const t of manifest.targets) await txn.put(`target:${t.pr}:${t.head}`, grantId);
       outcome = { status: 201, body: { ok: true, grant: record } };
     });
 
@@ -353,7 +359,13 @@ export class BatchGrantDO {
   }
 
   async status(url) {
-    const grantId = String(url.searchParams.get("grant_id") ?? "").trim();
+    let grantId = String(url.searchParams.get("grant_id") ?? "").trim();
+    const pr = Number(url.searchParams.get("pr"));
+    const head = String(url.searchParams.get("head") ?? "").trim();
+    if (!grantId && Number.isInteger(pr) && pr > 0 && HEX40.test(head)) {
+      grantId = String((await this.state.storage.get(`target:${pr}:${head}`)) ?? "");
+      if (!grantId) return json({ error: "NO_GRANT_FOR_TARGET", pr, head }, 404);
+    }
     if (!grantId) return json({ error: "GRANT_ID_REQUIRED" }, 422);
     const record = await this.state.storage.get(`grant:${grantId}`);
     if (!record) return json({ error: "GRANT_NOT_FOUND", grant_id: grantId }, 404);
