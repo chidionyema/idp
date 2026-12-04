@@ -1024,6 +1024,17 @@
       ]
     },
     {
+      "class": "simulated-surface-presented-as-operational",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9302: an \"AEI-2300 Founder Surface\" console for AI Studio (#9260) rendered ES256 custody enforced, 4/4 stranded bundles recovered, Optimus 3/3 and production live from button clicks with no request to any source; its bundle hashes were sha256(\"\") and sha256(\"foo\"), and its custody repo, key id, error codes and seal message exist nowhere in the estate"
+      ],
+      "gap": "a founder surface was accepted as a page that looks operational, with no rule that each value comes from a live source, so a mock-up could report a broken artery as repaired",
+      "compensating_action": "live.meridianlabs.cloud/aistudio reads only /api/heartbeats and reloads on /ws; a part with no source is BLIND and names the source that would light it; its test drives the page script and refuses hard-coded verdicts",
+      "falsifier": "platform/estate-live-state/test/aistudio-page.test.mjs: 'no verdict is hard-coded' and 'a blind or failing sync is never counted healthy'",
+      "owner": "governance"
+    },
+    {
       "class": "ledger-forgery-by-the-judged",
       "first_seen": "2026-11-14",
       "instances": [

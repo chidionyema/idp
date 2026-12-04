@@ -60,3 +60,19 @@ test("the token matches the release workflow's derivation (HMAC-SHA256 of the la
   const expected = createHmac("sha256", "read-token").update("estate-kokoro-voice:say:v1").digest("hex");
   assert.equal(await kokoroToken("read-token"), expected);
 });
+
+test("worker routes /voice/* through the passkey session: no session is 401, a read token reaches Kokoro", async () => {
+  const { default: worker } = await import("../src/index.mjs");
+  const ns = { idFromName: (n) => n, get: () => ({ fetch: async () => new Response("{}") }) };
+  const env = { LIVE_STATE: ns, LIVE_STATE_READ_TOKEN: "r-secret", KOKORO_VOICE_URL: "https://kokoro.invalid" };
+  const anon = await worker.fetch(new Request("https://x/voice/health"), env);
+  assert.equal(anon.status, 401);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const ok = await worker.fetch(new Request("https://x/voice/health", { headers: { authorization: "Bearer r-secret" } }), env);
+    assert.notEqual(ok.status, 401);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
