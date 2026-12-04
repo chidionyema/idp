@@ -48,21 +48,23 @@ def rehearsal_config(text: str, name: str) -> str:
     out: list[str] = []
     skipping = False
     depth = 0  # inside a multi-line `routes = [` array
+    top = True  # before the first table: only there do `name` and `workers_dev` belong to the worker
     for raw in text.splitlines():
         if depth:
             depth += raw.count("[") - raw.count("]")
             continue
         m = TABLE.match(raw)
         if m:
+            top = False
             skipping = m.group(1) in DROPPED
         if skipping:
             continue
         if not m and re.match(r"^(routes?)\s*=", raw):
             depth = max(raw.count("[") - raw.count("]"), 0)
             continue
-        if not m and re.match(r"^name\s*=", raw):
+        if top and re.match(r"^name\s*=", raw):
             raw = f'name = "{name}"'
-        elif not m and re.match(r"^workers_dev\s*=", raw):
+        elif top and re.match(r"^workers_dev\s*=", raw):
             raw = "workers_dev = true"
         out.append(raw)
     cfg = "\n".join(out) + "\n"

@@ -38,6 +38,12 @@ def test_the_real_configs_lose_every_route_and_cron_and_keep_their_objects(worke
         "[[durable_objects.bindings]]"
     )
     assert cfg.count("[[migrations]]") == src.count("[[migrations]]")
+    # Only the worker's own name changes: the bindings keep theirs (a rename gave every Durable
+    # Object binding one name and wrangler refused the config: submit-gate run 47332237804).
+    names = re.findall(r"^name\s*=\s*\"([^\"]+)\"", cfg, re.M)
+    src_names = re.findall(r"^name\s*=\s*\"([^\"]+)\"", src, re.M)
+    assert names[0] == f"{worker}-rehearsal" and names[1:] == src_names[1:]
+    assert len(names) == len(set(names))
 
 
 def test_the_array_forms_of_a_route_cannot_survive():
