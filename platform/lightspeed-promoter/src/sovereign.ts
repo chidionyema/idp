@@ -25,6 +25,9 @@
 // GH_DISPATCHER_APP_TOKEN, GH_PROMOTER_APP_TOKEN, LIGHTSPEED_RECEIPT_ES256_PRIV_JWK,
 // FOUNDER_WEBAUTHN_P256_PUB_JWK, TELEGRAM_BOT_TOKEN, TELEGRAM_FOUNDER_CHAT_ID.
 
+// The one JavaScript door to the Telegram Bot API (idp#9228); this file never names the API itself.
+import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
+
 export interface SovereignEnv {
   LIGHTSPEED_BRANCH_DO: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } };
   ALLOWED_TARGETS?: string;
@@ -528,7 +531,7 @@ export class LightspeedBranchDO {
     for (const e of expired) {
       this.sql.exec("UPDATE candidates SET state = 'REJECTED_GATE' WHERE candidate_id = ?", e.candidate_id);
       if (telegramReady(this.env)) {
-        await this.fetchImpl(`https://api.telegram.org/bot${this.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        await this.fetchImpl(telegramMethodUrl(String(this.env.TELEGRAM_BOT_TOKEN), "sendMessage"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
