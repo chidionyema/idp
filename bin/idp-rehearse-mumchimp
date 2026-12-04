@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Rehearse the Mumchimp Modal runtime at this checkout, under rehearsal names (idp#9198).
+# Called by bin/idp-deploy-rehearsal, which owns the probes: this script only deploys and prints
+#   origin web <url>
+#   origin api <url>
+# Same descriptor, same images, same vault carry as mumchimp-deploy.yml; only the names differ, so
+# the live app, volume and secret are never touched. The volume starts empty: Store.Api migrates
+# store.db on boot and /catalog answers from it.
+#   bin/idp-rehearse-mumchimp            deploy and print origins
+#   bin/idp-rehearse-mumchimp teardown   stop the rehearsal app (always run by the caller)
+# Env: MODAL_TOKEN_ID/SECRET, MUMCHIMP_STORE_PLATFORM (prospector checkout), OCI session for the vault.
+set -euo pipefail
+APP=mumchimp-store-rehearsal
+if [ "${1:-}" = teardown ]; then
+  # min_containers=1 keeps a rehearsal billing until it is stopped, so a failed stop is a failure.
+  if out=$(modal app stop "$APP" 2>&1); then
+    echo "ok      rehearse-mumchimp  $APP stopped"; exit 0
+  fi
+  case "$out" in
+    *"not found"*|*"No app"*|*"no app"*) echo "ok      rehearse-mumchimp  $APP was never deployed"; exit 0 ;;
+  esac
+  echo "FAIL    rehearse-mumchimp  modal app stop $APP: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; exit 1
+fi
+: "${MUMCHIMP_STORE_PLATFORM:?prospector checkout}"
+export MUMCHIMP_MODAL_APP=$APP MUMCHIMP_MODAL_VOLUME=mumchimp-store-rehearsal-data MUMCHIMP_MODAL_SECRET=mumchimp-store-api-env-rehearsal
+bin/idp-vault-to-modal prospector-store-api-env "$MUMCHIMP_MODAL_SECRET" \
+  --require Jwt__SigningKeyPem --require Store__InternalApiKey \
+  --require Store__EntitlementsApiKey --require Stripe__ApiKey \
+  --require Stripe__WebhookSecret --stripe-key Stripe__ApiKey \
+  --const Jwt__Issuer=store-api --const Jwt__Audience=store-web \
+  --const payments__active_provider=stripe --const Data__KeyRingPath=/data/keys \
+  --const Store__StorefrontUrl=https://mumchimp.com \
+  --const RateLimiting__PermitPerMinute=600 \
+  --const "Security__KnownNetworks=::/0,0.0.0.0/0" >&2
+modal deploy platform/prospector/modal/mumchimp_store.py >&2
+python3 - <<'PY'
+import modal
+for label, fn in (("web", "store_web"), ("api", "store_api")):
+    url = (modal.Function.from_name("mumchimp-store-rehearsal", fn).get_web_url() or "").rstrip("/")
+    print(f"origin {label} {url}")
+PY

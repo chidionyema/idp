@@ -46569,6 +46569,66 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/idp-deploy-rehearsal",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "Deploy rehearsal door: no deploy surface is admitted until its exact head ran and answered (idp#9198).",
+      "contract": {
+        "inputs": [
+          "--base",
+          "--head",
+          "--help",
+          "--json",
+          "--name-only",
+          "--optimus",
+          "--receipt",
+          "--receipts",
+          "--run-url"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/idp-rehearse-mumchimp",
+        "cap:workflow/gha-deploy-rehearsal"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-deploy-rehearsal",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/idp-dev",
       "schema_version": 1,
       "kind": "tool",
@@ -55961,6 +56021,62 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/idp-rehearse-mumchimp",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env bash",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-rehearse-mumchimp",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-deploy-rehearsal",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-vault-to-modal",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/idp-repo-root",
       "schema_version": 1,
       "kind": "tool",
@@ -59400,6 +59516,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/idp-rehearse-mumchimp",
         "cap:workflow/gha-mumchimp-deploy"
       ],
       "cost": {
@@ -67574,6 +67691,7 @@
         "uses": [
           "./.github/actions/estate-tools",
           "./.github/actions/security-scan",
+          "./.github/workflows/deploy-rehearsal.yml",
           "./.github/workflows/fast-gate.yml",
           "./.github/workflows/verifier.yml",
           "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
@@ -67651,6 +67769,10 @@
         {
           "id": "cap:tool/test-executes-gate",
           "edge": "invokes"
+        },
+        {
+          "id": "cap:workflow/gha-deploy-rehearsal",
+          "edge": "calls"
         },
         {
           "id": "cap:workflow/gha-fast-gate",
@@ -68003,6 +68125,72 @@
       "depends_on": [
         {
           "id": "cap:tool/idp-expert-manifest",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:workflow/gha-deploy-rehearsal",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "deploy-rehearsal -- the GitHub Actions workflow deploy-rehearsal.yml.",
+      "contract": {
+        "inputs": [
+          "workflow_call"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "./.github/actions/github-app-token",
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:workflow/gha-ci",
+        "cap:workflow/gha-submit-gate"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/deploy-rehearsal.yml",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-deploy-rehearsal",
           "edge": "invokes"
         }
       ],
@@ -72953,6 +73141,7 @@
         "cost_class": "free",
         "latency_class": "batch",
         "uses": [
+          "./.github/workflows/deploy-rehearsal.yml",
           "./.github/workflows/fast-gate.yml",
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
@@ -72986,6 +73175,10 @@
         {
           "id": "cap:tool/idp-ci-guarded-paths",
           "edge": "invokes"
+        },
+        {
+          "id": "cap:workflow/gha-deploy-rehearsal",
+          "edge": "calls"
         },
         {
           "id": "cap:workflow/gha-fast-gate",
