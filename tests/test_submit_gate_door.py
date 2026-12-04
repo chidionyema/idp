@@ -95,3 +95,81 @@ def test_the_proof_is_machine_written_for_the_exact_head_before_any_credential()
     assert "sed '/^BDD-PROOF$/,/^END-BDD-PROOF$/d'" in opener["run"], (
         "a moved head replaces, never stacks, the proof"
     )
+
+
+# --- every promoted head is proven (idp#9260) ---------------------------------------------------
+# 2026-12-04: the door read Proof-Command: from the head commit alone. A merge, refresh or fold
+# carries none, so the door ran no proof, promoted, and #9287 was born red twice in an hour with
+# an older head's proof -- one of those heads also broke a test nobody had run.
+
+RESOLVER = ROOT / "bin" / "submit-proof-command"
+
+
+def _repo(tmp_path: Path) -> Path:
+    import subprocess
+
+    def git(*a: str) -> str:
+        return subprocess.run(
+            ["git", *a], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    git("branch", "base")
+    return tmp_path
+
+
+def _commit(repo: Path, msg: str) -> str:
+    import subprocess
+
+    subprocess.run(
+        ["git", "commit", "-q", "--allow-empty", "-m", msg], cwd=repo, check=True
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _resolve(repo: Path, sha: str):
+    import subprocess
+
+    return subprocess.run(
+        ["bash", str(RESOLVER), sha, "base"], cwd=repo, capture_output=True, text=True
+    )
+
+
+def test_the_heads_own_proof_command_wins(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, "work\n\nProof-Command: echo old")
+    head = _commit(repo, "more\n\nProof-Command: echo new")
+    r = _resolve(repo, head)
+    assert r.returncode == 0 and r.stdout.strip() == "echo new", r.stderr
+
+
+def test_a_head_with_no_trailer_inherits_the_lanes_newest_proof(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, "work\n\nProof-Command: python3 -m pytest -q tests/test_x.py")
+    head = _commit(repo, "Merge branch 'main' into lane/x")
+    r = _resolve(repo, head)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "python3 -m pytest -q tests/test_x.py"
+    assert "inherited" in r.stderr
+
+
+def test_a_head_nothing_proves_is_not_promoted_and_the_repair_is_printed(tmp_path):
+    repo = _repo(tmp_path)
+    head = _commit(repo, "work with no proof")
+    r = _resolve(repo, head)
+    assert r.returncode == 1 and r.stdout == ""
+    assert "not promoted" in r.stderr and "repair" in r.stderr
+
+
+def test_the_door_reads_the_whole_range_and_never_promotes_unproven():
+    promote = _flow()["jobs"]["promote"]
+    checkout = promote["steps"][0]
+    assert checkout["with"]["fetch-depth"] == 0, "the lane's range must be in the checkout"
+    proof = next(s for s in promote["steps"] if s.get("id") == "proof")["run"]
+    assert "bin/submit-proof-command" in proof
+    assert "the PR carries no machine proof" not in proof, "an unproven head was promoted"
