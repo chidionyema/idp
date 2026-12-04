@@ -188,13 +188,16 @@ class TestItStillRefusesUnsafeWork:
             "again make the fix on main unreachable"
         )
 
-    def test_a_behind_branch_with_every_check_finished_green_is_refreshed(
-        self, landable
-    ):
-        """Behind, all green, nothing running: refreshing loses no evidence and lets it merge."""
-        assert (
-            landable.verdict(pr("CLEAN", GREEN, behind_by=4), REQUIRED)[0] == "UPDATE"
-        )
+    def test_a_behind_branch_with_every_check_finished_green_is_merged(self, landable):
+        """Behind by a few, all green, nothing running: merged, not refreshed (2026-12-04).
+
+        A refresh restarts a 30-60 min suite that main outruns while agents land, so a green
+        branch refreshed on every move never landed (#9191: green 4 times, refreshed 4 times)."""
+        assert landable.verdict(pr("CLEAN", GREEN, behind_by=4), REQUIRED)[0] == "MERGE"
+
+    def test_a_green_branch_far_behind_is_still_refreshed(self, landable):
+        v = landable.verdict(pr("CLEAN", GREEN, behind_by=11), REQUIRED)
+        assert v[0] == "UPDATE", v
 
     def test_a_green_clean_pull_request_still_merges(self, landable):
         assert landable.verdict(pr("CLEAN", GREEN), REQUIRED)[0] == "MERGE"
@@ -277,9 +280,16 @@ class TestALaneIsLeftToTheGreenlane:
         v = landable.verdict(pr("CLEAN", GREEN, headRefName="lane/x"), REQUIRED)
         assert v[0] == "MERGE", v
 
-    def test_a_behind_lane_is_refreshed_after_greenlane_v1_retirement(self, landable):
+    def test_a_green_behind_lane_merges_after_greenlane_v1_retirement(self, landable):
         v = landable.verdict(
             pr("BEHIND", GREEN, behind_by=3, headRefName="lane/x"), REQUIRED
+        )
+        assert v[0] == "MERGE", v
+
+    def test_a_red_behind_lane_is_refreshed(self, landable):
+        red = [("ci", "FAILURE"), ("bdd", "SUCCESS")]
+        v = landable.verdict(
+            pr("BEHIND", red, behind_by=3, headRefName="lane/x"), REQUIRED
         )
         assert v[0] == "UPDATE", v
 
@@ -342,12 +352,16 @@ class TestARedRefreshIsBudgeted:
         assert first[0] == "UPDATE", first
         assert second[0] == "SKIP" and "next tick" in second[1], second
 
-    def test_a_green_behind_branch_refreshes_even_when_the_red_budget_is_spent(
+    def test_a_green_far_behind_branch_refreshes_even_when_the_red_budget_is_spent(
         self, landable
     ):
         landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
-        v = landable.verdict(pr("BEHIND", GREEN, behind_by=3), REQUIRED)
+        v = landable.verdict(pr("BEHIND", GREEN, behind_by=30), REQUIRED)
         assert v[0] == "UPDATE", v
+
+    def test_a_branch_missing_a_required_check_is_not_merged_behind(self, landable):
+        v = landable.verdict(pr("BEHIND", [("ci", "SUCCESS")], behind_by=2), REQUIRED)
+        assert v[0] != "MERGE", v
 
     @pytest.mark.parametrize(
         "stuck", ["claim-gate", "deterministic-gate / control-primitive-freeze"]

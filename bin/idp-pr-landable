@@ -62,6 +62,14 @@ NOT_FIXED_BY_REFRESH = frozenset(
 RED_REFRESH_BUDGET = int(os.environ.get("LANDABLE_RED_REFRESH_BUDGET", "1"))
 _red_refreshes = 0
 
+# A GREEN branch that is behind is merged, not refreshed, while it is at most MERGE_BEHIND_MAX
+# commits behind. Measured 2026-12-04: with a 30-60 min suite on a starved pool and several agents
+# landing, a green branch refreshed on every move of main never caught up (#9191 green 4 times,
+# refreshed 4 times; 8 ticks, 21 refreshes, 1 landing). The merge is by estate-agents[bot], a
+# bypass actor on the up-to-date rule; GitHub still refuses a real conflict (DIRTY), and main's own
+# push CI re-proves the merged tree. Further behind than the bound, it is refreshed as before.
+MERGE_BEHIND_MAX = int(os.environ.get("LANDABLE_MERGE_BEHIND_MAX", "10"))
+
 
 def required_contexts(path=RULESET):
     """The contexts main actually requires, from the file that installs them."""
@@ -202,13 +210,20 @@ def verdict(pr, required):
                     f"refresh(es) are spent, so it waits for the next tick"
                 )
             _red_refreshes += 1
-        return "UPDATE", (
-            f"behind main by {behind_by} commit(s); refreshed now, so a check that is red only "
-            f"because main has moved on gets the fix it needs and lands next tick"
-            if behind_by
-            else "behind main; refresh now, land next tick"
-        )
-    if state not in ("CLEAN", "UNSTABLE", "BLOCKED"):
+        green_behind = not bad and not missing and 0 < behind_by <= MERGE_BEHIND_MAX
+        if not green_behind:
+            return "UPDATE", (
+                f"behind main by {behind_by} commit(s); refreshed now, so a check that is red only "
+                f"because main has moved on gets the fix it needs and lands next tick"
+                if behind_by
+                else "behind main; refresh now, land next tick"
+            )
+    if state not in ("CLEAN", "UNSTABLE", "BLOCKED") and not (
+        state == "BEHIND"
+        and not bad
+        and not missing
+        and 0 < behind_by <= MERGE_BEHIND_MAX
+    ):
         return "SKIP", f"state {state}"
     if not checks:
         return "SKIP", "no checks ran, so it is unproven rather than green"
