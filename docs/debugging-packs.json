@@ -3,6 +3,16 @@
   "version": 1,
   "packs": [
     {
+      "id": "DBG-087",
+      "title": "Drive custody shows ATTENTION or CUSTODY_EMPTY on /aistudio",
+      "symptom": "sync:aistudio-drive-operate is an anomaly: awaiting_operation above 0 (a bundle is a candidate nobody landed, needs a decision, fails, is unproven or unpackable), or CUSTODY_EMPTY, or UNCONFIGURED.",
+      "cause": "ATTENTION is the verdict doing its job: a landed artifact is not yet operational. CUSTODY_EMPTY means the fetch job read a custody with nothing in drive-custody/ (the Apps Script sync is not committing). UNCONFIGURED means the result file was missing, malformed or its counts did not add up.",
+      "falsifier": "platform/estate-live-state/test/drive-custody.test.mjs::a missing, malformed, forged or unbalanced result reads UNCONFIGURED, never healthy",
+      "remedy": "Read the per-artifact line in the judge job (`bin/drive-custody-operate`): CANDIDATE -> land its files with its proof_command; NEEDS_DECISION -> the paths it names are the decision; FAILING -> its detail is the first error; CUSTODY_EMPTY -> check the Apps Script executions for the 5-minute trigger and gemini-sync for a recent drive-custody commit.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion): landed is not operational until a measured verdict says so"
+    },
+    {
       "id": "DBG-029",
       "title": "A claim opens before the plan maps edge cases and second-order effects",
       "symptom": "Implementation starts from a goal and a list of subgoals, but no BDD scenario, edge case or knock-on effect was recorded. Failures are discovered after code exists and the work returns for another round.",
