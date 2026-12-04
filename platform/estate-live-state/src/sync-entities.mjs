@@ -131,7 +131,7 @@ export const SYNC_ENTITIES = Object.freeze(
       trigger: "every 15 minutes, no human step",
       home_status: "github-actions",
       probe: { kind: "none", self_beating: true, reason: "the drive-custody-operate workflow posts this beat itself (scripts/drive-custody.mjs); BLIND until it has run" },
-      sources: ["platform/estate-live-state/scripts/drive-custody.mjs", ".github/workflows/drive-custody-operate.yml", "bin/drive-custody-operate"],
+      sources: ["platform/estate-live-state/scripts/drive-custody.mjs", ".github/workflows/drive-custody-operate.yml", "bin/drive-custody-operate", "platform/estate-live-state/apps-script/drive-custody-sync.gs"],
       source_url: REPO + "platform/estate-live-state/scripts/drive-custody.mjs",
     }),
     sync({
