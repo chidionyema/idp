@@ -17,6 +17,7 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 600;
+export const MANIFEST_VALID_MS = 24 * 60 * 60 * 1000;
 const MAX_TARGETS = 5;
 
 const json = (body, status = 200) =>
@@ -159,7 +160,10 @@ export class BatchGrantDO {
     }
 
     const nowMs = this._nowMs();
-    if (requestedMs > nowMs + 60_000 || nowMs - requestedMs > MAX_TTL_SECONDS * 1000) {
+    // The link lives until the founder can tap it; the GRANT it mints still lives <= 600 s. A
+    // manifest pins exact {pr, head} targets, so a late tap approves exactly what was asked and a
+    // head that moved is not covered (idp#9211: a 10-minute link expired before he saw it).
+    if (requestedMs > nowMs + 60_000 || nowMs - requestedMs > MANIFEST_VALID_MS) {
       return json({ error: "MANIFEST_TIMESTAMP_OUT_OF_WINDOW" }, 403);
     }
 
@@ -208,13 +212,26 @@ export class BatchGrantDO {
         ttl_seconds: ttlSeconds,
         revoked: false,
         revoked_at: null,
+        // The credential whose Face ID assertion minted this grant (set by the live-state worker
+        // after verifyFounderSeal); a grant without it was not minted by the founder.
+        sealed_by: body?.sealed_by ? String(body.sealed_by).slice(0, 256) : null,
         targets,
       };
       await txn.put(`grant:${grantId}`, record);
       await txn.put(challengeKey, grantId);
+      // idp#9221: the control-primitive freeze asks "did the founder approve THIS head of THIS
+      // pull request?" -- it knows the PR and its head, never the grant id.
+      for (const t of manifest.targets) {
+        await txn.put(`target:${t.pr}:${t.head}`, grantId);
+        // Every grant for a PR, so the freeze can accept an approved head that main was merged into
+        // since (the merge bot moves heads; a moved head that changed no control primitive is the
+        // change the founder approved).
+        const list = (await txn.get(`pr:${t.pr}`)) ?? [];
+        if (!list.includes(grantId)) await txn.put(`pr:${t.pr}`, [...list, grantId].slice(-20));
+      }
       outcome = { status: 201, body: { ok: true, grant: record } };
     });
-
+    if (outcome?.status === 201 && outcome.body.grant.sealed_by) await this._announceSeal(outcome.body.grant);
     return json(outcome.body, outcome.status);
   }
 
@@ -352,8 +369,47 @@ export class BatchGrantDO {
     return json(outcome.body, outcome.status);
   }
 
+  /** idp#9221: the founder's tap re-runs the freeze on the heads it approved (repository_dispatch
+   *  founder-sealed, handled by founder-sealed.yml). Best effort: a failed wake leaves the grant
+   *  valid, and the next push or rerun of the PR finds it. */
+  async _announceSeal(grant) {
+    try {
+      const dispatch =
+        this.env?.__sealDispatch ??
+        (this.env?.FLEET_GH_APP_ID && this.env?.FLEET_GH_APP_PEM
+          ? (await import("../estate-live-state/src/github-dispatch.mjs")).githubDispatcher({
+              repo: this.env?.FLEET_REPO ?? "chidionyema/idp",
+              appId: this.env.FLEET_GH_APP_ID,
+              privateKeyPem: this.env.FLEET_GH_APP_PEM,
+            })
+          : null);
+      if (typeof dispatch !== "function") return;
+      for (const t of Object.values(grant.targets)) {
+        await dispatch("founder-sealed", { pr: t.pr, head: t.head, grant_id: grant.grant_id });
+      }
+    } catch (_) {
+      /* the grant stands; the wake is a convenience */
+    }
+  }
+
   async status(url) {
-    const grantId = String(url.searchParams.get("grant_id") ?? "").trim();
+    let grantId = String(url.searchParams.get("grant_id") ?? "").trim();
+    const pr = Number(url.searchParams.get("pr"));
+    const head = String(url.searchParams.get("head") ?? "").trim();
+    if (!grantId && Number.isInteger(pr) && pr > 0 && !head) {
+      const ids = (await this.state.storage.get(`pr:${pr}`)) ?? [];
+      const grants = [];
+      for (const id of ids) {
+        const rec = await this.state.storage.get(`grant:${id}`);
+        if (rec) grants.push(rec);
+      }
+      if (!grants.length) return json({ error: "NO_GRANT_FOR_PR", pr }, 404);
+      return json({ ok: true, grants }, 200);
+    }
+    if (!grantId && Number.isInteger(pr) && pr > 0 && HEX40.test(head)) {
+      grantId = String((await this.state.storage.get(`target:${pr}:${head}`)) ?? "");
+      if (!grantId) return json({ error: "NO_GRANT_FOR_TARGET", pr, head }, 404);
+    }
     if (!grantId) return json({ error: "GRANT_ID_REQUIRED" }, 422);
     const record = await this.state.storage.get(`grant:${grantId}`);
     if (!record) return json({ error: "GRANT_NOT_FOUND", grant_id: grantId }, 404);
