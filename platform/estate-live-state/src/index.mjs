@@ -5,7 +5,9 @@ import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
 import { SYNCS_PAGE } from "./syncs-page.mjs";
+import { AISTUDIO_PAGE } from "./aistudio-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
+import { handleVoice } from "./kokoro-voice.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
 import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
 import {
@@ -18,6 +20,7 @@ import {
   verifyPasskeyAssertion,
 } from "./passkey-auth.mjs";
 import { FleetExchangeDO } from "./fleet-exchange-do.mjs";
+import { ToolGatewayDO, handleToolGateway, runInstructionIntake } from "./tool-gateway.mjs";
 import { jwksCache, verifyGithubOidc } from "./oidc.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
@@ -30,7 +33,7 @@ import {
   superviseEstate,
 } from "./control-theory.mjs";
 
-export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO };
+export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO, ToolGatewayDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
@@ -186,6 +189,14 @@ export default {
         schema: SCHEMA,
         zone: env.DEPLOYMENT_ZONE ?? null,
         commit_sha: env.COMMIT_SHA ?? null,
+      });
+    }
+
+    // The fleet tool gateway (src/tool-gateway.mjs): one MCP endpoint for every agent.
+    if (pathname === "/v1/mcp" || pathname.startsWith("/v1/mcp/")) {
+      return handleToolGateway(request, env, {
+        identify: fleetIdentity,
+        authorizeIngest: (req) => authorize(req, env.LIVE_STATE_INGEST_TOKEN),
       });
     }
 
@@ -806,6 +817,12 @@ export default {
       return json({ mode, result }, 200, { "cache-control": "no-store" });
     }
 
+    // --- Kokoro voice for the founder surface (kokoro-voice.mjs): passkey session only ---
+    if (pathname === "/voice/say" || pathname === "/voice/health") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      return handleVoice(request, env, { authorized: auth.ok });
+    }
+
     // --- Universal Fleet Delivery Artery & 7-Test Certification (#7481, #8133, #9038) ---
     if (pathname.startsWith("/api/delivery/")) {
       const subPath = pathname.slice("/api".length);
@@ -842,6 +859,16 @@ export default {
     // --- Universal Founder Instruction Custody & Executable Given/When/Then (#8415, AEI) ---
     if (pathname === "/syncs" && request.method === "GET") {
       return new Response(SYNCS_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+        },
+      });
+    }
+    if (pathname === "/aistudio" && request.method === "GET") {
+      return new Response(AISTUDIO_PAGE, {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
@@ -897,6 +924,8 @@ export default {
 
   /** The edge's own clock (wrangler.toml [triggers]): redeliver lapsed fleet exchanges every minute. */
   async scheduled(_event, env, ctx) {
+    // Founder instructions written on GitHub by any agent surface enter the ledger within a minute.
+    if (env.TOOL_GATEWAY && env.LIVE_STATE) ctx.waitUntil(runInstructionIntake(env).catch(() => {}));
     if (!env.FLEET_EXCHANGE) return;
     const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
     ctx.waitUntil(xStub.fetch(new Request("https://fleet-exchange/tick", { method: "POST" })));
