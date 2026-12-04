@@ -150,6 +150,8 @@ LAUNCHERS = [
     # The completion notifier every harness calls (AGENTS.md "Silence is not completion").
     # It lived only in ~/.estate/bin, untracked, with one attempt and no outbox (idp#8619).
     "estate-notify-done",
+    # Its door to the Bot API (idp#9228): staged beside it, or the installed notifier cannot send.
+    "estate-fleet-telegram",
     # The founder's governance launchers (2026-10-29). They live in ~/.estate/bin so every
     # runtime -- pi, Claude Code, Codex -- calls the SAME bytes main carries: the policy is
     # shared, the adapters are thin.
