@@ -35453,10 +35453,6 @@
       "path": "bin/dof-gate",
       "depends_on": [
         {
-          "id": "cap:tool/idp-bootstrap-cloudflare",
-          "edge": "invokes"
-        },
-        {
           "id": "cap:tool/start",
           "edge": "invokes"
         }
@@ -43617,7 +43613,6 @@
         "window_s": 2592000
       },
       "consumers": [
-        "cap:tool/dof-gate",
         "cap:tool/idp-bootstrap-estate",
         "cap:tool/idp-estate-seed",
         "cap:tool/idp-oci-session",

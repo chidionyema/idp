@@ -41,7 +41,7 @@ on:
   # many jobs completing fired a pass. A pull request that goes green now waits for the next
   # ten-minute tick, which is the price of the refresh actually running at all.
   workflow_run:
-    workflows: [deploy-when-green]
+    workflows: [deploy-when-green, estate-live-state-release, ci, portal-app]
     types: [completed]
   workflow_dispatch:
 
@@ -100,8 +100,17 @@ jobs:
           MAX_PER_RUN: '6'
         run: |
           set -euo pipefail
-          gh pr list --base main --state open --limit 50 \
-            --json number,headRefName,isDraft,mergeStateStatus,labels,statusCheckRollup,baseRefName > open.json
+          for attempt in 1 2 3; do
+            if gh pr list --base main --state open --limit 50 \
+              --json number,headRefName,isDraft,mergeStateStatus,labels,statusCheckRollup,baseRefName,body > open.json; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "FAIL    merge-when-green  gh pr list failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 3))
+          done
 
           # behind_by, one compare call per pull request. `gh pr list` does not carry it, and it
           # is the only honest signal that a branch is behind main: GitHub reports UNSTABLE or
@@ -178,12 +187,12 @@ jobs:
                   continue
                 fi
                 # It can go stale between the read and this line. gh refuses on its own then, and
-                # the refusal is reported rather than failing the run: the next tick takes it.
-                if gh pr merge "$number" --squash --delete-branch; then
+                # the refusal is reported verbatim rather than failing the run: the next tick takes it.
+                if merge_out=$(gh pr merge "$number" --squash --delete-branch 2>&1); then
                   echo "ok      merge-when-green  landed #$number"
                   landed=$((landed + 1))
                 else
-                  echo "ok      merge-when-green  #$number went stale before the merge; next tick takes it"
+                  echo "ok      merge-when-green  #$number could not merge yet: $merge_out"
                 fi
                 ;;
               *) echo "ok      merge-when-green  #$number is not landable yet: $why" ;;
