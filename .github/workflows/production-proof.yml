@@ -1,0 +1,168 @@
+# Production proof (founder 2026-12-04 15:36: "No deployment obligation is settled without verified
+# operational effect"; 15:37: "Everything not built must be built"). After every release of a deploy
+# surface, and hourly (sustained: still answering and running a commit on main), a job that did not
+# deploy reads production itself: the commit it serves must be
+# the commit the release shipped, and every production probe must answer. The verdict is a commit
+# status production-proof/<surface> on that commit (what LightSpeed reads to settle a delivery), a
+# live-state event, and a Telegram line to the founder when production is not what was shipped.
+# bin/idp-deploy-rehearsal owns the rule; catalog/deploy-rehearsals.json names each surface's
+# production origins, identity and probes. One tool, one catalog: no second engine.
+name: production-proof
+on:
+  workflow_run:
+    workflows: [estate-live-state-release, lightspeed-promoter-release, public-sites-edge, mumchimp-deploy]
+    types: [completed]
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+concurrency:
+  group: production-proof-${{ github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      targets: ${{ steps.t.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: catalog/deploy-rehearsals.json
+          sparse-checkout-cone-mode: false
+      - id: t
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          # After a release: the surfaces that workflow deploys, at the commit it shipped, but only when
+          # a step named "Deploy ..." succeeded (estate-live-state deploys only when its own files changed) (a release that failed before deploying shipped nothing).
+          # Hourly and on dispatch: every surface, sustained: still answering, running a commit on main.
+          if [ "$EVENT" = workflow_run ]; then
+            deployed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+              --jq '[.jobs[].steps[]?|select((.name|test("^Deploy")) and .conclusion=="success")]|length')
+            if [ "${deployed:-0}" -gt 0 ]; then
+              jq -c --arg w "$RUN_PATH" --arg s "$RUN_SHA" \
+                '[.surfaces[]|select(.workflow==$w and .production)|{surface:.name,sha:$s,mode:"shipped"}]' \
+                catalog/deploy-rehearsals.json > targets.json
+            else
+              echo "skip    production-proof  run ${RUN_ID} ran no deploy step to success: nothing shipped"
+              echo '[]' > targets.json
+            fi
+          else
+            jq -c '[.surfaces[]|select(.production)|{surface:.name,sha:"",mode:"sustain"}]' catalog/deploy-rehearsals.json > targets.json
+          fi
+          echo "targets=$(cat targets.json)" >> "$GITHUB_OUTPUT"
+          jq -r '.[]|"plan    production-proof  \(.surface) \(.mode) \(.sha[0:12])"' targets.json
+
+  prove:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]' && needs.plan.outputs.targets != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Prove ${{ matrix.target.surface }} in production
+        id: prove
+        env:
+          SURFACE: ${{ matrix.target.surface }}
+          SHA: ${{ matrix.target.sha }}
+          MODE: ${{ matrix.target.mode }}
+        run: |
+          set -uo pipefail
+          # The zone is written once (LAW 46): read it where it lives, as deploy-rehearsal does.
+          ESTATE_ZONE=$(awk -F': *' '/^[[:space:]]*ESTATE_ZONE:/ {gsub(/["'\'' ]/, "", $2); print $2; exit}' clusters/oke/estate-config.yaml)
+          export ESTATE_ZONE
+          if [ "$MODE" = sustain ]; then
+            bin/idp-deploy-rehearsal prove "$SURFACE" --sustain --receipt "receipts/$SURFACE.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            bin/idp-deploy-rehearsal prove "$SURFACE" --sha "$SHA" --receipt "receipts/$SURFACE.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          rc=${PIPESTATUS[0]}
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Commit status production-proof/${{ matrix.target.surface }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SURFACE: ${{ matrix.target.surface }}
+          RC: ${{ steps.prove.outputs.rc }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # The status goes on the commit production was judged against: the shipped one, or, when
+          # sustained, the one production reports running. Nothing to mark when neither is known.
+          SHA=$(jq -r '.sha // empty' "receipts/$SURFACE.json")
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "skip    production-proof  $SURFACE: no commit to mark"; exit 0; }
+          case "$RC" in 0) state=success ;; 1) state=failure ;; *) state=error ;; esac
+          desc=$(jq -r '(.reason // "running the shipped commit and answering")[0:139]' "receipts/$SURFACE.json")
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/$SHA" -X POST -f state="$state" \
+            -f context="production-proof/$SURFACE" -f description="$desc" -f target_url="$RUN_URL" >/dev/null
+          echo "ok      production-proof  status $state on ${SHA:0:12} for $SURFACE"
+      - name: Tell the founder when production is not what was shipped
+        if: steps.prove.outputs.rc == '1'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SEED_HERMES_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_HOME_CHANNEL: ${{ secrets.SEED_HERMES_TELEGRAM_HOME_CHANNEL }}
+          SURFACE: ${{ matrix.target.surface }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          why=$(jq -r '.reason // "production proof failed"' "receipts/$SURFACE.json")
+          bin/estate-fleet-telegram send "Production proof FAILED: $SURFACE. $why. $RUN_URL"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v5.0.1
+        if: always()
+        with:
+          name: production-proof-${{ matrix.target.surface }}
+          path: receipts/
+          retention-days: 30
+
+  publish:
+    needs: prove
+    if: always() && needs.prove.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: production-proof-*
+          path: receipts
+          merge-multiple: true
+        continue-on-error: true
+      - name: Publish the proofs to the live state
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ESTATE_ZONE=$(awk -F': *' '/^[[:space:]]*ESTATE_ZONE:/ {gsub(/["'\'' ]/, "", $2); print $2; exit}' clusters/oke/estate-config.yaml)
+          [ -n "$ROOT" ] && [ -n "$ESTATE_ZONE" ] || { echo "BLIND   production-proof  no root or zone to publish"; exit 0; }
+          INGEST=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$INGEST"
+          mkdir -p receipts
+          bin/idp-deploy-rehearsal prove-events --receipts receipts --run-url "$RUN_URL" > events.json
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://live.$ESTATE_ZONE/append" \
+            -H "authorization: Bearer $INGEST" -H 'content-type: application/json' --data-binary @events.json)
+          [ "$code" = 200 ] || { echo "FAIL    production-proof  live-state /append HTTP $code"; exit 1; }
+          echo "ok      production-proof  published $(jq length events.json) proofs"
