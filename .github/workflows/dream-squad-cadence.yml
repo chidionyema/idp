@@ -1,3 +1,6 @@
+# button: Run the nightly dream suite
+# founder: runs tests/verify_dream_portfolio_8415.py every night at 03:17 UTC; red means one of
+#   its six acceptance suites broke on main (idp#8415, idp#9324).
 name: dream-squad-cadence
 on:
   schedule:

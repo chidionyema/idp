@@ -1,3 +1,7 @@
+# button: Certify a LightSpeed deployment
+# founder: after a deploy, three independent proofs (artifact identity, operational behaviour,
+#   independent effect) are checked against catalog/service-verification-contracts.json by
+#   bin/optimus_fitness_certifier.py; LightSpeed can never certify its own deployment.
 name: lightspeed-post-deploy-certify
 
 on:
