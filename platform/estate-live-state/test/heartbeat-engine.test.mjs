@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { createHash } from "node:crypto";
+
 import worker from "../src/index.mjs";
+import { COMPULSORY_CERT_TESTS } from "../src/delivery-artery.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 import {
   ESTATE_HEARTBEAT_ENTITIES,
@@ -14,6 +17,8 @@ import {
   normalizeHeartbeatInput,
   parseTempoAuthority,
   verifyAtomChain,
+  buildSettledReceiptIndex,
+  resolveSettledReceipt,
 } from "../src/heartbeat-engine.mjs";
 
 class MemoryStorage {
@@ -106,9 +111,14 @@ test("Tempo liveness + authority fold + Kimi SET-01 illumination law", async () 
   assert.equal(norm.atomCore.time.low_time_confidence, true);
 
   const a1 = await chainHeartbeatAtom(norm.atomCore, GENESIS_HASH, 1);
-  // Alive + valid 64-hex receipt -> Kimi SET-01 ILLUMINATED
+  // Alive + a receipt that resolves to a SETTLED ledger record for this entity -> ILLUMINATED.
+  // A hash-shaped receipt alone is not evidence (idp#9177 P7).
+  const ledger = buildSettledReceiptIndex([
+    { receipt_sha256: goodReceipt, certified: true, verdict: "CERTIFIED", providers_tested: ["edge:live.meridianlabs.cloud"] },
+  ]);
   assert.equal(computeLiveness(a1, t0 + 10_000), "alive");
-  assert.equal(computeIllumination("alive", a1), "ILLUMINATED");
+  assert.equal(computeIllumination("alive", a1, ledger), "ILLUMINATED");
+  assert.equal(computeIllumination("alive", a1), "PROVISIONAL", "no ledger: a hash shape lights nothing");
   assert.equal(foldEffectiveAuthority("alive", "U2", true), "U2");
 
   // Past 1x interval -> stale (violet), still U2 until dormant
@@ -129,6 +139,39 @@ test("Tempo liveness + authority fold + Kimi SET-01 illumination law", async () 
   const noRec = normalizeHeartbeatInput({ entity_id: "edge:live.meridianlabs.cloud", interval_s: 60 }, t0);
   const aNoRec = await chainHeartbeatAtom(noRec.atomCore, GENESIS_HASH, 1);
   assert.equal(computeIllumination("alive", aNoRec), "PROVISIONAL");
+});
+
+test("Kimi SET-01: missing, unrelated and unsettled receipts never light the bulb (idp#9177 P7)", async () => {
+  const t0 = 1_700_000_000_000;
+  const entity = "edge:live.meridianlabs.cloud";
+  const settledHere = "a".repeat(64);
+  const settledElsewhere = "b".repeat(64);
+  const unsettled = "c".repeat(64);
+  const missing = "d".repeat(64);
+  const ledger = buildSettledReceiptIndex([
+    { receipt_sha256: settledHere, certified: true, verdict: "CERTIFIED", providers_tested: [entity] },
+    { receipt_sha256: settledElsewhere, certified: true, verdict: "CERTIFIED", providers_tested: ["provider:other"] },
+    { receipt_sha256: unsettled, certified: false, verdict: "UNCERTIFIED", providers_tested: [entity] },
+  ]);
+  const atomWith = async (receipt) => {
+    const n = normalizeHeartbeatInput(
+      { entity_id: entity, interval_s: 60, authority: { granted: "U2", receipt_sha256: receipt } },
+      t0,
+    );
+    assert.equal(n.ok, true, n.error);
+    return chainHeartbeatAtom(n.atomCore, GENESIS_HASH, 1);
+  };
+  const expectations = [
+    [settledHere, "ILLUMINATED", "settled"],
+    [missing, "PROVISIONAL", "receipt_not_in_ledger"],
+    [settledElsewhere, "PROVISIONAL", "receipt_for_other_work"],
+    [unsettled, "PROVISIONAL", "receipt_not_settled"],
+  ];
+  for (const [receipt, light, why] of expectations) {
+    const atom = await atomWith(receipt);
+    assert.equal(computeIllumination("alive", atom, ledger), light, receipt.slice(0, 4));
+    assert.equal(resolveSettledReceipt(atom, ledger).why, why);
+  }
 });
 
 test("Tempo SHA-256 atom chain detects tampering fail-closed", async () => {
@@ -184,6 +227,32 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
   );
   assert.equal(badRes.status, 422);
 
+  // A settled, independently certified ledger record for the two entities' work (idp#9177 P7):
+  // the Lightbulb resolves each heartbeat's receipt against THIS, never against its hash shape.
+  const certRes = await worker.fetch(
+    new Request("https://live.meridianlabs.cloud/api/delivery/certifications", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${env.LIVE_STATE_INGEST_TOKEN}`,
+      },
+      body: JSON.stringify({
+        run_id: "heartbeat-ledger",
+        founder_interventions: 0,
+        providers_tested: ["edge:live.meridianlabs.cloud", "liveness:tempo-node"],
+        tests: Object.fromEntries(
+          COMPULSORY_CERT_TESTS.map((k) => [
+            k,
+            { passed: true, receipt_sha256: createHash("sha256").update(k).digest("hex"), detail: "ok" },
+          ]),
+        ),
+      }),
+    }),
+    env,
+  );
+  assert.equal(certRes.status, 201);
+  const settledReceipt = (await certRes.json()).certification.receipt_sha256;
+
   // Authenticated POST of two chained heartbeats
   const r1 = await worker.fetch(
     new Request("https://live.meridianlabs.cloud/api/heartbeats", {
@@ -197,7 +266,7 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
           entity_id: "edge:live.meridianlabs.cloud",
           tempo_kind: "heartbeat",
           source: "tempo-probe",
-          authority: { granted: "U2", receipt_sha256: "d".repeat(64), ed25519_verified: true },
+          authority: { granted: "U2", receipt_sha256: settledReceipt, ed25519_verified: true },
           capability: { http_status: 200, verdict: "OK" },
           cost: { latency_ms: 19 },
         },
@@ -205,7 +274,7 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
           entity_id: "liveness:tempo-node",
           tempo_kind: "presence",
           source: "tempo-node",
-          authority: { granted: "U2", receipt_sha256: "e".repeat(64), ed25519_verified: true },
+          authority: { granted: "U2", receipt_sha256: settledReceipt, ed25519_verified: true },
           capability: { verdict: "OK" },
         },
       ]),
@@ -241,7 +310,7 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
   const atomsBody = await atomsRes.json();
   assert.equal(atomsBody.atom_count, 1);
   assert.equal(atomsBody.chain_valid, true);
-  assert.equal(atomsBody.atoms[0].authority.receipt_sha256, "d".repeat(64));
+  assert.equal(atomsBody.atoms[0].authority.receipt_sha256, settledReceipt);
 
   // Verify One-Buffer mirror into /snapshot
   const snapRes = await worker.fetch(

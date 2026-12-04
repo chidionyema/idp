@@ -10,7 +10,8 @@
 //      - Skewed device_ts keeps the observation and marks low_time_confidence = true (F-TIME-2).
 //      - Append-only SHA-256 hash chain per entity (prev_hash -> atom_hash).
 //   2. Kimi Observatory SET-01 Illumination ("Lightbulb" law, REGISTER-KIMI-2026-11-30.md B5):
-//      - ILLUMINATED (bright white) ONLY when liveness === "alive" AND valid 64-hex receipt_sha256.
+//      - ILLUMINATED (bright white) ONLY when liveness === "alive" AND receipt_sha256 resolves to a
+//        SETTLED certification-ledger record naming this entity (idp#9177; shape alone is not proof).
 //      - PROVISIONAL (amber) when alive without a settled receipt or degraded.
 //      - STALE (violet), ANOMALY (red), BLIND (grey), PLANNED_SILENCE (slate).
 //   3. AEI-2300 Founder Surface Standard:
@@ -249,18 +250,57 @@ export function computeLiveness(atom, nowMs) {
   return "dormant";
 }
 
-export function computeIllumination(liveness, atom) {
+/**
+ * The settled-receipt index the Lightbulb resolves against: receipt_sha256 -> { settled, subjects }.
+ * Built from the DO's own certification ledger (delivery-artery `recordCertification`, which refuses
+ * self-certification), so there is one ledger of settled work, not a second one (idp#9177, P7).
+ */
+export const EMPTY_SETTLED_INDEX = Object.freeze(new Map());
+
+export function buildSettledReceiptIndex(certRecords = []) {
+  const index = new Map();
+  for (const record of certRecords || []) {
+    const receipt = record?.receipt_sha256;
+    if (typeof receipt !== "string" || !SHA256_RE.test(receipt)) continue;
+    const subjects = new Set(
+      [...(Array.isArray(record.providers_tested) ? record.providers_tested : []), record.target_url]
+        .filter((s) => typeof s === "string" && s.trim())
+        .map((s) => s.trim()),
+    );
+    const settled = record.certified === true && record.verdict === "CERTIFIED";
+    index.set(receipt.toLowerCase(), { settled, subjects, run_id: record.run_id ?? null });
+  }
+  return index;
+}
+
+/** Why a receipt does or does not light the bulb: resolved against the ledger, never by its shape. */
+export function resolveSettledReceipt(atom, settled = EMPTY_SETTLED_INDEX) {
+  const receipt = atom?.authority?.receipt_sha256;
+  if (typeof receipt !== "string" || !SHA256_RE.test(receipt)) return { ok: false, why: "no_receipt" };
+  const record = settled.get(receipt.toLowerCase());
+  if (!record) return { ok: false, why: "receipt_not_in_ledger" };
+  if (!record.settled) return { ok: false, why: "receipt_not_settled" };
+  const claimants = [
+    atom?.identity?.entity_id,
+    atom?.capability?.capability_id,
+    atom?.identity?.source_url,
+  ].filter((s) => typeof s === "string" && s);
+  if (!claimants.some((c) => record.subjects.has(c))) return { ok: false, why: "receipt_for_other_work" };
+  return { ok: true, why: "settled", run_id: record.run_id };
+}
+
+export function computeIllumination(liveness, atom, settled = EMPTY_SETTLED_INDEX) {
   if (liveness === "planned_offline" || liveness === "snoozed") return "PLANNED_SILENCE";
   if (liveness === "anomaly") return "ANOMALY";
   if (liveness === "stale") return "STALE";
   if (liveness === "dormant") return "BLIND";
-  // Kimi SET-01 Lightbulb law: bright white illumination ONLY with a verified 64-hex settled receipt
-  // and clean non-degraded verdict.
-  const receipt = atom?.authority?.receipt_sha256;
+  // Kimi SET-01 Lightbulb law: bright white ONLY when a healthy live entity's receipt resolves to a
+  // SETTLED ledger record for the work it claims. A hash-shaped string proves nothing: a missing,
+  // unrelated or unsettled receipt stays PROVISIONAL (idp#9177 P7; the shape-only check was the
+  // defect the founder's review found).
   const verdict = String(atom?.capability?.verdict || "OK").toUpperCase();
-  const hasReceipt = typeof receipt === "string" && SHA256_RE.test(receipt);
   const healthy = verdict === "OK" || verdict === "PASS" || verdict === "SETTLED";
-  if (liveness === "alive" && hasReceipt && healthy) return "ILLUMINATED";
+  if (liveness === "alive" && healthy && resolveSettledReceipt(atom, settled).ok) return "ILLUMINATED";
   return "PROVISIONAL";
 }
 
@@ -467,7 +507,11 @@ export async function verifyAtomChain(atoms) {
  * Fold canonical census + observed heartbeat atom histories into the live whole-estate
  * heartbeat & illumination view for the Founder Surface.
  */
-export async function evaluateHeartbeats(historyByEntity = {}, nowMs = Date.now()) {
+export async function evaluateHeartbeats(
+  historyByEntity = {},
+  nowMs = Date.now(),
+  settled = EMPTY_SETTLED_INDEX,
+) {
   const allIds = new Set([
     ...ESTATE_HEARTBEAT_ENTITIES.map((e) => e.entity_id),
     ...Object.keys(historyByEntity || {}),
@@ -505,7 +549,8 @@ export async function evaluateHeartbeats(historyByEntity = {}, nowMs = Date.now(
     const granted = latest?.authority?.granted || catalog?.authority_granted || "U0";
     const knownPrincipal = Boolean(catalog || latest);
     const effective = foldEffectiveAuthority(liveness, granted, knownPrincipal);
-    const illumination = latest ? computeIllumination(liveness, latest) : "BLIND";
+    const illumination = latest ? computeIllumination(liveness, latest, settled) : "BLIND";
+    const receipt_resolution = latest ? resolveSettledReceipt(latest, settled).why : "no_receipt";
     const ageMs = latest?.time?.ts !== undefined ? Math.max(0, nowMs - latest.time.ts) : null;
     const intervalS = latest?.time?.interval_s || catalog?.interval_s || 300;
     const ttlMs = intervalS * 1000 * STALE_FACTOR;
@@ -534,6 +579,7 @@ export async function evaluateHeartbeats(historyByEntity = {}, nowMs = Date.now(
       chain_valid: chainCheck.valid,
       ed25519_verified: Boolean(latest?.authority?.ed25519_verified),
       receipt_sha256: latest?.authority?.receipt_sha256 || null,
+      receipt_resolution,
       low_time_confidence: Boolean(latest?.time?.low_time_confidence),
       latency_ms: latest?.cost?.latency_ms ?? null,
       http_status: latest?.capability?.http_status ?? null,

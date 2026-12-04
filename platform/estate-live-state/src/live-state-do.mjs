@@ -3,6 +3,7 @@ import {
   GENESIS_HASH,
   MAX_ATOMS_PER_ENTITY,
   chainHeartbeatAtom,
+  buildSettledReceiptIndex,
   computeIllumination,
   computeLiveness,
   evaluateHeartbeats,
@@ -23,6 +24,7 @@ import {
   listObligations,
   getObligation,
   getDeliverySummary,
+  CERT_PREFIX,
 } from "./delivery-artery.mjs";
 
 const HEAD = "head";
@@ -352,6 +354,7 @@ export class EstateLiveStateDO {
 
     let head = 0;
     const receipts = [];
+    const settled = await this.settledReceipts();
     await this.state.storage.transaction(async (txn) => {
       head = (await txn.get(HEAD)) ?? 0;
       for (const atomCore of normalized) {
@@ -366,7 +369,7 @@ export class EstateLiveStateDO {
 
         // Mirror latest heartbeat into the ONE main live-state fold buffer (AEI-2300 One Buffer).
         const liveness = computeLiveness(chained, now);
-        const illumination = computeIllumination(liveness, chained);
+        const illumination = computeIllumination(liveness, chained, settled);
         const authority_effective = foldEffectiveAuthority(liveness, chained.authority.granted, true);
         const foldEvent = {
           seq: head,
@@ -409,13 +412,19 @@ export class EstateLiveStateDO {
     for (const [k, atoms] of stored.entries()) {
       historyByEntity[k.slice(HB_PREFIX.length)] = atoms;
     }
-    return evaluateHeartbeats(historyByEntity, now);
+    return evaluateHeartbeats(historyByEntity, now, await this.settledReceipts());
+  }
+
+  /** The certification ledger, indexed by receipt: what the Lightbulb resolves receipts against. */
+  async settledReceipts() {
+    const certs = await this.state.storage.list({ prefix: CERT_PREFIX });
+    return buildSettledReceiptIndex([...certs.values()]);
   }
 
   async getHeartbeatAtoms(entityId, now = Date.now()) {
     const atoms = (await this.state.storage.get(`${HB_PREFIX}${entityId}`)) || [];
     const chain = await verifyAtomChain(atoms);
-    const evaluated = await evaluateHeartbeats({ [entityId]: atoms }, now);
+    const evaluated = await evaluateHeartbeats({ [entityId]: atoms }, now, await this.settledReceipts());
     const summary = evaluated.entities.find((e) => e.entity_id === entityId) || null;
     return {
       entity_id: entityId,
