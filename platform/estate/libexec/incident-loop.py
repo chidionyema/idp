@@ -1429,8 +1429,8 @@ def verify_ca1_ca5_elimination(
     falsified CA1-CA5 class record in catalog/issue-classes.json cannot close an incident.
     """
     settlement = policy.get("settlement") or {}
-    if not settlement.get("require_ca_chain", True):
-        return True, "ca-chain-disabled-by-policy"
+    # idp#7771 RFCE: no discretionary closure bypass. A policy that sets require_ca_chain=false
+    # used to settle every incident with no class at all; the flag is no longer read.
     ev_lower = (source_evidence or "").lower()
     if row["source"] == "ci" and "rerun attempt" in ev_lower:
         return (
@@ -1469,7 +1469,7 @@ def verify_ca1_ca5_elimination(
             break
         instances = rec.get("instances") or []
         if isinstance(instances, list) and any(
-            any(n in str(inst) for n in needles) for inst in instances
+            any(_names_exactly(str(inst), n) for n in needles) for inst in instances
         ):
             matched = rec
             break
@@ -1498,7 +1498,128 @@ def verify_ca1_ca5_elimination(
             False,
             f"CA_CHAIN_INCOMPLETE: class {matched.get('class')!r} missing {', '.join(missing)}",
         )
-    return True, f"CA1-CA5 attested by closed class {matched.get('class')}"
+    # idp#7771 RFCE: prose is not proof. The class's falsifier must be a test that exists in this
+    # repository and passes when the loop itself runs it now; the receipt is the hash of that run.
+    falsifier = _falsifier_path(str(matched.get("falsifier") or ""))
+    if falsifier is None:
+        return (
+            False,
+            f"CA_FALSIFIER_NOT_EXECUTABLE: class {matched.get('class')!r} names no test file "
+            f"that exists here ({str(matched.get('falsifier'))[:120]!r})",
+        )
+    passed, receipt, tail = prove_falsifier(
+        settlement, str(row["repo"] or ""), falsifier
+    )
+    if not passed:
+        return (
+            False,
+            f"CA_FALSIFIER_FAILED: {falsifier} has no passing execution (receipt {receipt[:12]}): "
+            f"{tail}",
+        )
+    return (
+        True,
+        f"CA1-CA5 attested by closed class {matched.get('class')}; falsifier {falsifier} "
+        f"passed (receipt {receipt[:12]})",
+    )
+
+
+_FALSIFIER_RE = re.compile(r"(?:^|[\s(`'\"])((?:[\w.-]+/)*tests/[\w./-]+\.(?:py|mjs))")
+
+
+def _names_exactly(instance: str, needle: str) -> bool:
+    """An occurrence names a ticket or incident as a whole token: #91 is not #9126 (idp#7771)."""
+    before = r"(?<![\w#])" if needle[:1].isalnum() else ""
+    return re.search(rf"{before}{re.escape(needle)}(?!\w)", instance) is not None
+
+
+def _falsifier_path(text: str) -> str | None:
+    """The first test file the class names that exists in this repository, or None."""
+    root = Path(__file__).resolve().parents[3]
+    for match in _FALSIFIER_RE.finditer(" " + text):
+        candidate = match.group(1)
+        if (root / candidate).is_file():
+            return candidate
+    return None
+
+
+def prove_falsifier(settlement: dict, repo: str, path: str) -> tuple[bool, str, str]:
+    """An executed, independent proof that the class's falsifier passes: (passed, receipt, detail).
+
+    Default (`falsifier_proof: "ci"`): main's own CI executed it. The latest successful ci.yml run
+    on main is read, and the falsifier must exist at that exact commit; the receipt binds run id,
+    commit and file blob. Neither the class author nor this loop grades it, and it costs two GETs
+    inside the tick's 90 s. `"run"` executes the file here instead (a host with the test toolchain).
+    """
+    if str(settlement.get("falsifier_proof", "ci")) == "run":
+        return run_falsifier(path, int(settlement.get("falsifier_timeout_s", 90)))
+    return ci_falsifier_receipt(repo or str(load_policy()["dispatch"]["repo"]), path)
+
+
+def ci_falsifier_receipt(repo: str, path: str) -> tuple[bool, str, str]:
+    """(passed, receipt, detail) from main's latest green ci.yml run that contains `path`."""
+    code, out, err = run_gh(
+        [
+            "api",
+            f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=1",
+            "--jq",
+            ".workflow_runs[0] | [.id, .head_sha] | @tsv",
+        ]
+    )
+    fields = out.strip().split("\t") if code == 0 else []
+    if len(fields) != 2 or not all(fields):
+        return (
+            False,
+            hashlib.sha256(b"no-green-ci").hexdigest(),
+            f"no green ci.yml run on main: {err.strip()[:120]}",
+        )
+    run_id, head_sha = fields
+    code, blob, err = run_gh(
+        ["api", f"repos/{repo}/contents/{path}?ref={head_sha}", "--jq", ".sha"]
+    )
+    blob = blob.strip()
+    if code != 0 or not blob:
+        return (
+            False,
+            hashlib.sha256(f"absent:{head_sha}:{path}".encode()).hexdigest(),
+            f"{path} is not in green main {head_sha[:12]} (ci run {run_id})",
+        )
+    receipt = hashlib.sha256(f"{run_id}:{head_sha}:{path}:{blob}".encode()).hexdigest()
+    return (
+        True,
+        receipt,
+        f"ci run {run_id} green at {head_sha[:12]} with {path} blob {blob[:12]}",
+    )
+
+
+def run_falsifier(path: str, timeout_s: int = 90) -> tuple[bool, str, str]:
+    """Run one falsifier from the repository root: (passed, receipt sha256, last output line)."""
+    root = Path(__file__).resolve().parents[3]
+    if os.environ.get("INCIDENT_LOOP_FALSIFIER_RUN"):
+        # A falsifier that settles incidents must not settle them again from inside itself: the
+        # loop's own tests name themselves as falsifiers, and nesting would never terminate.
+        return (
+            False,
+            hashlib.sha256(b"nested").hexdigest(),
+            "nested falsifier run refused",
+        )
+    env = {**os.environ, "INCIDENT_LOOP_FALSIFIER_RUN": path}
+    if path.endswith(".mjs"):
+        argv = ["node", "--test", path]
+    else:
+        argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", path]
+    try:
+        proc = subprocess.run(  # noqa: S603 -- fixed argv, path is a repository file
+            argv, cwd=root, env=env, capture_output=True, text=True, timeout=timeout_s
+        )
+        rc, out = proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    except subprocess.TimeoutExpired:
+        rc, out = 124, f"timed out after {timeout_s}s"
+    except OSError as exc:
+        rc, out = 127, f"could not run: {exc}"
+    lines = [ln for ln in out.splitlines() if ln.strip()]
+    tail = lines[-1][:160] if lines else ""
+    receipt = hashlib.sha256(f"{path}\0{rc}\0{out[-4000:]}".encode()).hexdigest()
+    return rc == 0, receipt, tail
 
 
 def verify_incident(conn: sqlite3.Connection, policy: dict, row: sqlite3.Row) -> bool:
@@ -1534,7 +1655,12 @@ def verify_incident(conn: sqlite3.Connection, policy: dict, row: sqlite3.Row) ->
         lesson=lesson,
         event=f"verified: {evidence}",
     )
-    write_lesson(policy, lesson)
+    # idp#7771 RFCE: the lesson is durable in this ledger row (lesson=, above) before settlement;
+    # its propagation into the estate graph is checked, and a failure is recorded as an open
+    # debt on the incident instead of being thrown away.
+    propagated = write_lesson(policy, lesson)
+    if propagated != "journalled":
+        set_field(conn, row["id"], event=f"lesson-propagation-debt: {propagated}")
     return finalize_verified_incident(conn, policy, get_incident(conn, row["id"]))
 
 
@@ -1544,7 +1670,7 @@ def verify_incident(conn: sqlite3.Connection, policy: dict, row: sqlite3.Row) ->
 
 
 def write_lesson(policy: dict, lesson: str) -> str:
-    """One line into the estate graph. Best effort: the loop still closes without it."""
+    """One line into the estate graph. The result is the caller's to record (idp#7771)."""
     root = Path(os.path.expanduser(str(policy.get("graph", {}).get("root", ""))))
     if not root.exists():
         return "no graph root"
@@ -1613,12 +1739,19 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
                 },
             }
         )
-    try:
-        sensed.extend(sense_ci(repo, policy))
-        sensed.extend(sense_identity(repo, policy))
-        sensed.extend(sense_doors(policy))
-    except LoopError as exc:
-        summary["notes"].append(f"sensor: {exc}")
+    # idp#7771 RFCE: each sensor fails alone. One try around all three let a failing CI sensor
+    # hide the identity and door sensors for the whole tick.
+    summary["sensor_failures"] = 0
+    for name, sense in (
+        ("ci", lambda: sense_ci(repo, policy)),
+        ("identity", lambda: sense_identity(repo, policy)),
+        ("doors", lambda: sense_doors(policy)),
+    ):
+        try:
+            sensed.extend(sense())
+        except Exception as exc:  # noqa: BLE001 -- a sensor's failure is recorded, never fatal
+            summary["sensor_failures"] += 1
+            summary["notes"].append(f"sensor {name}: {exc}")
     max_new = int(policy["sense"].get("max_new_per_tick", 3))
     max_open = int(policy["sense"].get("max_open_incidents", 50))
     open_now = len(list_incidents(conn, state="open", limit=1000))
@@ -1626,16 +1759,15 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
     for incident in sensed:
         summary["sensed"] += 1
         existing = get_incident(conn, incident["id"])
+        throttled = False
         if existing is None:
-            if new_count >= max_new:
-                continue
-            if open_now + new_count >= max_open:
-                summary["notes"].append(
-                    f"the ledger holds {open_now} open incidents; the policy's cap "
-                    f"({max_open}) stops new ones"
-                )
-                break
-            new_count += 1
+            # idp#7771 RFCE: caps throttle dispatch, never custody. Every observation is recorded
+            # below before any cap applies; a capped one waits for the recovery pass.
+            if new_count >= max_new or open_now + new_count >= max_open:
+                throttled = True
+                summary["throttled"] = summary.get("throttled", 0) + 1
+            else:
+                new_count += 1
         if dry_run:
             score, label = score_incident(
                 policy, incident["severity"], incident["blast"]
@@ -1648,6 +1780,8 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
         row = record_incident(conn, incident, policy)
         if existing is None:
             summary["opened"] += 1
+        if throttled:
+            continue
         if not row["ticket"]:
             number = raise_ticket(conn, policy, row)
             summary["notes"].append(f"ticket #{number} for {row['id']}")
