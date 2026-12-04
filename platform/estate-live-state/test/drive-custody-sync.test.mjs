@@ -1,0 +1,133 @@
+// The Apps Script that moves Drive work into private custody, proven against a mocked Drive (idp#9317).
+// It runs in the founder's Google account, so what it does cannot be observed from the repo; these
+// tests hold what must be true of it: every file lands exactly once, the cursor moves on every run,
+// timestamp ties across a batch edge lose nothing, junk is excluded and agy-*, quarantine and root
+// files are included, a v1 install is migrated, and a window too big to scan halves instead of skipping.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const code = fs.readFileSync(new URL("../apps-script/drive-custody-sync.gs", import.meta.url), "utf8");
+
+function run({ breakList = false, files, startCursor = '2026-11-19T00:00:00.000Z', nowMs, maxRuns = 200, scanCost = 0, perItemMs = 0, initProps = null }) {
+  const props = initProps || { GITHUB_TOKEN: 't', SCHEMA: 'v2', LAST_SYNC_ISO: startCursor };
+  const committed = {}; const commits = []; let clock = nowMs; const states = [];
+  const folders = {};
+  const mkFolder = (id, name, parent) => (folders[id] = { id, name, parents: parent ? [parent] : ['root'] });
+  mkFolder('f1', 'agy-20261130'); mkFolder('f2', 'quarantine'); mkFolder('f3', 'node_modules');
+  const resp = (code, body) => ({ getResponseCode: () => code, getContentText: () => (typeof body === 'string' ? body : JSON.stringify(body)), getContent: () => Buffer.from(typeof body === 'string' ? body : 'c') });
+  const byId = Object.fromEntries(files.map((f) => [f.id, f]));
+  const fetches = [];
+  const fetchMock = (url) => {
+    fetches.push(url);
+    const u = new URL(url);
+    const m = /\/files\/([^/?]+)(\/export)?$/.exec(u.pathname);
+    if (m) return m[2] ? resp(200, '# doc ' + m[1]) : resp(200, 'x' + m[1]);
+    const q = u.searchParams.get('q') || '';
+    if (breakList) return resp(403, 'rateLimitExceeded');
+    if (q.includes("mimeType = 'application/vnd.google-apps.folder'")) return resp(200, { files: Object.values(folders).map((f) => ({ id: f.id, name: f.name, parents: f.parents })) });
+    const ge = /modifiedTime >= '([^']+)'/.exec(q)[1], lt = /modifiedTime < '([^']+)'/.exec(q)[1];
+    const hit = files.filter((f) => f.ms >= Date.parse(ge) && f.ms < Date.parse(lt)).sort((a, b) => a.ms - b.ms);
+    clock += scanCost + perItemMs * hit.length;
+    const start = Number(u.searchParams.get('pageToken') || 0), page = 300;
+    const rows = hit.slice(start, start + page).map((f) => ({ id: f.id, name: f.name, mimeType: f.mime || 'text/markdown', size: String(f.size || 10), modifiedTime: new Date(f.ms).toISOString(), parents: f.parent ? [f.parent] : ['root'] }));
+    return resp(200, start + page < hit.length ? { files: rows, nextPageToken: String(start + page) } : { files: rows });
+  };
+  const sandbox = {
+    console, Date: class extends Date { constructor(...a) { a.length ? super(...a) : super(clock); } static now() { return clock; } },
+    Logger: { log: () => {} },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    PropertiesService: { getScriptProperties: () => ({
+      getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); },
+      deleteProperty: (k) => { delete props[k]; }, getKeys: () => Object.keys(props) }) },
+    ScriptApp: { getOAuthToken: () => 'o' },
+    Utilities: { base64Encode: (x) => Buffer.from(x).toString('base64'), Charset: { UTF_8: 'utf8' } },
+    UrlFetchApp: { fetch: fetchMock },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(code + '\nglobalThis.__sync = syncDriveToGitHub; globalThis.__commit = (f) => { commitBatchToGitHub_ = f; };', sandbox);
+  sandbox.__commit((token, repo, branch, entries) => {
+    commits.push(entries.map((e) => e.path));
+    for (const e of entries) {
+      if (e.path === 'drive-custody/_sync-state.json') states.push(JSON.parse(Buffer.from(e.base64Content, 'base64').toString()));
+      else committed[e.path] = (committed[e.path] || 0) + 1;
+    }
+    return 'sha' + commits.length;
+  });
+  let cursors = [props.LAST_SYNC_ISO];
+  for (let r = 0; r < maxRuns; r++) {
+    clock += 5 * 60 * 1000;
+    sandbox.__sync();
+    cursors.push(props.LAST_SYNC_ISO);
+    if (states.length && states[states.length - 1].window_drained && states[states.length - 1].at_head && states[states.length - 1].committed === 0) break;
+  }
+  return { committed, commits, states, cursors, props, fetches };
+}
+
+const D = Date.parse("2026-11-19T00:00:00Z");
+const mk = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+
+test("a 500-file backlog with 60 timestamp ties lands exactly once and the cursor never moves backwards", () => {
+  const files = mk(500, (i) => ({ id: "a" + i, name: "doc" + i + ".md", ms: D + (i < 60 ? 3 * 86400000 : Math.floor(i * 1.9e6)), parent: i % 3 === 0 ? "f1" : null }));
+  const r = run({ files, nowMs: D + 12 * 86400000 });
+  assert.equal(Object.keys(r.committed).length, 500);
+  assert.ok(Object.values(r.committed).every((n) => n === 1), "each exactly once");
+  assert.ok(r.cursors.every((c, i) => i === 0 || c >= r.cursors[i - 1]), "cursor never moves backwards");
+  assert.ok(r.states.length > 0 && r.states.every((s) => s.schema === "v2"), "a drain-state file every run");
+});
+
+test("junk is excluded; agy-*, quarantine and root files are included under their folder path", () => {
+  const files = [
+    { id: "j1", name: "x.md", ms: D + 1e6, parent: "f3" }, { id: "j2", name: ".DS_Store", ms: D + 2e6 },
+    { id: "k1", name: "lane-census.md", ms: D + 3e6, parent: "f1" },
+    { id: "k2", name: "Gemini_3D_Estate_Audit", ms: D + 4e6, mime: "application/vnd.google-apps.document" },
+    { id: "q1", name: "recovered.py", ms: D + 5e6, parent: "f2" },
+  ];
+  const r = run({ files, nowMs: D + 2 * 86400000 });
+  assert.deepEqual(Object.keys(r.committed).sort(), ["drive-custody/_root/Gemini_3D_Estate_Audit.md", "drive-custody/agy-20261130/lane-census.md", "drive-custody/quarantine/recovered.py"]);
+});
+
+test("a v1 install is migrated: stale per-file marks are cleared, the cursor restarts, files v1 skipped now land", () => {
+  const files = [{ id: "m1", name: "agy.md", ms: D + 86400000, parent: "f1" }, { id: "m2", name: "receipt.md", ms: D + 2 * 86400000 }];
+  const v1 = { GITHUB_TOKEN: "t", LAST_SYNC_ISO: "2026-11-25T00:00:00.000Z", FILE_TS_m1: String(D + 86400000), FILE_TS_m2: String(D + 2 * 86400000) };
+  const r = run({ files, nowMs: D + 4 * 86400000, initProps: v1 });
+  assert.deepEqual(Object.keys(r.committed).sort(), ["drive-custody/_root/receipt.md", "drive-custody/agy-20261130/agy.md"]);
+  assert.equal(r.props.SCHEMA, "v2");
+});
+
+test("a window too big to enumerate inside the 150 s budget halves, and nothing is skipped", () => {
+  const files = mk(400, (i) => ({ id: "h" + i, name: "h" + i + ".md", ms: D + Math.floor(i * 1.2e6) }));
+  const r = run({ files, nowMs: D + 9 * 86400000, perItemMs: 4000, maxRuns: 400 });
+  assert.ok(r.states.some((s) => s.note === "window_halved"), "the window halved at least once");
+  assert.equal(Object.keys(r.committed).length, 400);
+  assert.ok(Object.values(r.committed).every((n) => n === 1));
+});
+
+test("the scan uses the Drive REST API and never the DriveApp iterator that stalled the first v2 run", () => {
+  assert.ok(!/DriveApp\.(searchFiles|getFileById|getFolderById)|\.getParents\(|\.getBlob\(/.test(code), "no DriveApp iteration");
+  const files = mk(700, (i) => ({ id: "r" + i, name: "r" + i + ".md", ms: D + 3600000 + i * 1000 }));
+  const r = run({ files, nowMs: D + 2 * 86400000 });
+  assert.equal(Object.keys(r.committed).length, 700, "700 files across 3 list pages all land");
+  assert.ok(r.fetches.some((u) => u.includes("pageToken=")), "paging exercised");
+});
+
+test("a Drive REST failure is written to the state file instead of failing silently", () => {
+  const files = [{ id: "e1", name: "e.md", ms: D + 1e6 }];
+  const r = run({ files, nowMs: D + 2 * 86400000, maxRuns: 1, breakList: true });
+  assert.equal(r.states[0].note, "drive_error");
+  assert.equal(Object.keys(r.committed).length, 0);
+});
+
+test("the script reads its token from a script property and never contains one", () => {
+  assert.ok(code.includes("getProperty('GITHUB_TOKEN')"));
+  assert.ok(!/gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/.test(code), "no token literal");
+});
+
+test("a file name containing a slash stays one path segment, not a nested directory", () => {
+  const files = [{ id: "s1", name: "IDP Slice 3 \u2014 platform/internet-plane (submit/internet-plane-v1)", ms: D + 1e6, mime: "application/vnd.google-apps.document" }];
+  const r = run({ files, nowMs: D + 2 * 86400000 });
+  const path = Object.keys(r.committed)[0];
+  assert.equal(path.split("/").length, 3, path);
+  assert.ok(path.startsWith("drive-custody/_root/IDP_Slice_3"), path);
+});

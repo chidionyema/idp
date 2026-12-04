@@ -3,6 +3,17 @@
   "note": "One record per failure class. A class may occur once; a second instance of an open class is a governance failure, not a new incident.",
   "classes": [
     {
+      "class": "custody-landed-without-a-verdict",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9317: nine post-19-Nov Drive artifacts (three bundles, four documents, a workspace stub, the AI Studio applet list) landed in gemini-sync drive-custody/ and nothing read them: no status, no proof, no owner. Measured afterwards, one bundle was ready to land, one needed a decision because it carried its own commit gate, and one failed its own verifier on main (founder: \"we need to get operational everything that lands\")"
+      ],
+      "gap": "custody was a folder, so landing work there ended the pipeline: no rule gave an artifact a verdict, and a bundle built on an old main could silently replace a control file if anyone applied it by hand",
+      "compensating_action": "bin/drive-custody-operate gives every artifact one measured status, never overwrites an existing file or touches a guarded path, and runs a bundle's proof only on a throwaway worktree; the drive-custody-operate workflow runs it every 15 minutes in a job with no secret and beats the counts on /aistudio",
+      "falsifier": "tests/test_drive_custody_operate.py and platform/estate-live-state/test/drive-custody.test.mjs; optimus estate.drive_custody_fails_open",
+      "owner": "delivery"
+    },
+    {
       "class": "ephemeral-credential-never-revoked",
       "first_seen": "2026-12-03",
       "instances": [
