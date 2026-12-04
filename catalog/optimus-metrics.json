@@ -598,6 +598,17 @@
       "description": "Conservative count of reachable main agent-sandbox (auto) landings joined by Greenlane-Head to a genuine Run receipt in the exact source commit (Git object or authenticated GitHub API); never a live inference or external effect claim (idp#8283/#8405)"
     },
     {
+      "name": "public_sites_edge.upstream_origin_escapes",
+      "measure": [
+        "node",
+        "platform/public-sites-edge/scripts/origin-escape-probe.mjs"
+      ],
+      "unit": "requests",
+      "better": "lower",
+      "owner": "claude-release-assurance",
+      "description": "Outbound requests from the public-sites edge (meridianlabs.cloud, concierge.mumchimp.com) whose origin is not a configured upstream, over 13 adversarial request paths x 2 public hosts driven through the real handleRequest. 16 against main f41403b0 (and deployed 1f749ac); 0 with idp#9048."
+    },
+    {
       "name": "friction.call_failure_rate_6h",
       "measure": [
         "python3",
@@ -766,6 +777,17 @@
       "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
     },
     {
+      "name": "estate.aistudio_custody_fails_open",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/aistudio-custody-check.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "how many broken AI Studio custody states (no app visible, nothing mirrored, one app missing, one app at a stale head) the custody grade wrongly reads green. 0 when every broken state is an anomaly; BLIND when the healthy case does not grade OK. The live per-app count is optimus.estate.aistudio_apps_behind, printed by the aistudio-apps-sync workflow."
+    },
+    {
       "name": "lane_where.false_gone_cases",
       "measure": [
         "python3",
@@ -839,6 +861,17 @@
       "better": "lower",
       "owner": "governance",
       "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
+    },
+    {
+      "name": "estate.syncs_uncovered",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/sync-coverage.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "how many sync-shaped mechanisms (bin scripts, workflows, CronJob manifests whose name says sync, mirror, backup, replic, relay, ingest or outbox) no registered sync entity or reviewed exclusion accounts for, so are invisible on the founder surface's /syncs page. 0 when every data sync is registered; BLIND when the scan cannot find the Bitwarden sync it must find. 17 before idp#8165, 0 after."
     },
     {
       "name": "estate.deploy_surfaces_unrehearsed",
