@@ -297,13 +297,32 @@ def events(cat: dict, receipts_dir: str | None, run_url: str) -> list[dict]:
                 "status": "DIRECT" if r["ok"] else "BLIND",
                 "ts": now,
                 "interval_s": 86_400,
-                "value": {
-                    "head": r["head"],
-                    "digest": r["digest"],
-                    "probes": r["probes"],
-                    "elapsed_s": r.get("elapsed_s"),
-                },
-                **({} if r["ok"] else {"reason": r.get("reason", "rehearsal failed")}),
+                # live-state's contract (fold.mjs eventProblem): BLIND carries no value. A failed
+                # rehearsal names its probes in the reason, or /append refuses the whole batch and
+                # the founder feed never hears of the failure (submit-gate run 47425636649: 422).
+                "value": (
+                    {
+                        "head": r["head"],
+                        "digest": r["digest"],
+                        "probes": r["probes"],
+                        "elapsed_s": r.get("elapsed_s"),
+                    }
+                    if r["ok"]
+                    else None
+                ),
+                **(
+                    {}
+                    if r["ok"]
+                    else {
+                        "reason": (
+                            f"{r.get('reason', 'rehearsal failed')} at {str(r['head'])[:12]}: "
+                            + "; ".join(
+                                f"{p.get('url', '?')} HTTP {p.get('status', '?')} {p.get('why', '')}".rstrip()
+                                for p in r.get("probes", [])
+                            )
+                        )[:900]
+                    }
+                ),
                 "evidence": run_url,
             }
         )

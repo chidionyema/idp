@@ -210,9 +210,16 @@ def test_events_put_every_unrehearsed_deploy_and_every_result_on_the_founder_fee
     (r,) = [e for e in ev if e["kind"] == "rehearsal"]
     assert (
         r["status"] == "BLIND"
-        and r["reason"] == "probe 404"
+        and r["reason"].startswith("probe 404 at aaaaaaaaaaaa")
         and r["subject"] == "mumchimp-store"
     )
+    # live-state refuses a BLIND event that carries a value (fold.mjs eventProblem), and one refused
+    # event refuses the batch: every event must pass the consumer's contract.
+    for e in ev:
+        if e["status"] == "BLIND":
+            assert e["value"] is None and e["reason"], e
+        else:
+            assert e["value"] is not None, e
 
 
 def test_rehearsal_never_writes_a_secret_and_never_names_the_live_app_or_volume():
