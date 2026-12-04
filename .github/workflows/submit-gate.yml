@@ -136,12 +136,48 @@ jobs:
   promote:
     needs: [gate, parity, rehearse]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
+      # idp#9198: every pull request was born red on fast-gate's bddproof, because the PR was
+      # opened with no BDD-PROOF and an agent pasted one afterwards; any head move made it stale
+      # again (#9202, #9209). The proof is now written by this job, before any credential exists
+      # in it, from the head commit's `Proof-Command:` trailer run on this exact checkout, and
+      # it travels with every promotion. The runner's own output is the evidence.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Run the head's declared proof on this exact commit
+        id: proof
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          cmd=$(git log -1 --format=%B "$SHA" | sed -n 's/^Proof-Command:[[:space:]]*//p' | tail -1)
+          if [ -z "$cmd" ]; then
+            echo "note    submit-gate  no Proof-Command: trailer on $SHA; the PR carries no machine proof"
+            exit 0
+          fi
+          python -m pip install --quiet pytest pyyaml
+          rc=0; out=$(bash -c "$cmd" 2>&1) || rc=$?
+          # grep finding no runner counts is an answer (summary empty), not a crash under bash -e.
+          summary=$(printf '%s\n' "$out" | grep -E '^# (tests|pass|fail) |[0-9]+ passed( in [0-9.]+s)?|test result: ok\.' | tail -4) || summary=""
+          printf '%s\n' "$out" | tail -20
+          if [ "$rc" -ne 0 ] || [ -z "$summary" ]; then
+            echo "FAIL    submit-gate  Proof-Command exited $rc on $SHA; not promoted"
+            exit 1
+          fi
+          { echo "block<<PROOF_EOF"
+            printf 'BDD-PROOF\nhead: %s\ncommand: %s\n%s\nproduced-by: submit-gate run %s\nEND-BDD-PROOF\n' \
+              "$SHA" "$cmd" "$summary" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "PROOF_EOF"; } >> "$GITHUB_OUTPUT"
+          echo "ok      submit-gate  proof ran on $SHA: $(printf '%s' "$summary" | tr '\n' ' ')"
       - name: Decode the App key
         id: pem
         env:
@@ -182,19 +218,27 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REF: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
+          PROOF: ${{ steps.proof.outputs.block }}
         run: |
           set -euo pipefail
           name="${REF#submit/}"
           owner="${GITHUB_REPOSITORY%%/*}"
-          open=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${owner}:lane/${name}" --jq 'length')
-          if [ "$open" != 0 ]; then
-            echo "lane/$name already has an open pull request; its head moved to $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${owner}:lane/${name}" --jq '.[0].number // empty')
+          if [ -n "$num" ]; then
+            echo "lane/$name already has #$num; its head moved to $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ -n "$PROOF" ]; then
+              # The head moved, so the old proof names a commit that is no longer the PR's head.
+              old=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq .body)
+              new=$(printf '%s\n' "$old" | sed '/^BDD-PROOF$/,/^END-BDD-PROOF$/d')
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/$num" -f body="$(printf '%s\n\n%s\n' "$new" "$PROOF")" >/dev/null
+              echo "ok      submit-gate  #$num proof replaced for $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           git fetch -q --depth=1 origin "$SHA"
           title=$(git log -1 --format=%s "$SHA")
           trailers=$(git log -1 --format=%B "$SHA" | grep -E '^(Claim|Agent): ' || true)
-          body=$(printf 'Opened by submit-gate after fast-gate and parity passed on %s.\n\n%s\n' "$SHA" "$trailers")
+          body=$(printf 'Opened by submit-gate after fast-gate and parity passed on %s.\n\n%s\n\n%s\n' "$SHA" "$trailers" "$PROOF")
           num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="lane/$name" -f base=main -f body="$body" --jq .number)
           echo "opened #$num for lane/$name" | tee -a "$GITHUB_STEP_SUMMARY"
 
