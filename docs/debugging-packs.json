@@ -154,6 +154,16 @@
       "law": "AGENTS.md section 8 (the machine is not a database -- never leave an uncommitted change sitting in a working tree across a branch switch) and section 3 (a file you cannot point to in a ref is not backed up)"
     },
     {
+      "id": "DBG-065",
+      "title": "A sync fails or is never observed and the founder has nowhere to see it",
+      "symptom": "a scheduled sync (Phoenix, the AI Studio mirror, the Bitwarden sync) has been red or silent for days and only a manual audit shows it; the founder surface has no view of syncs.",
+      "cause": "a sync reported only inside its own job, and no registry obliged a new sync to appear anywhere, so absence of a signal looked like health.",
+      "falsifier": "platform/estate-live-state/test/sync-visibility.test.mjs",
+      "remedy": "register the sync as an entity in platform/estate-live-state/src/sync-entities.mjs (or, if it moves no data, name it in NOT_A_SYNC with the reason); the sweep observes what it can and an unobserved sync stays BLIND on /syncs, never green.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-021",
       "title": "a git hook refuses a file as unparseable because the hook's PATH cannot see the interpreter",
       "symptom": "pre-push REFUSED: platform/lifeboat/src/brain.js is JavaScript and node is not installed, so it cannot be parsed",
@@ -533,6 +543,16 @@
       "remedy": "bin/idp-edge-cutover's vault_get() calls env.setdefault(\"OCI_CLI_PROFILE\", \"DEFAULT\") before subprocess.run, and bounds it with timeout=60. tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile holds it; never remove the pin to \"inherit the shell\".",
       "status": "diagnosed",
       "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)"
+    },
+    {
+      "id": "DBG-086",
+      "title": "AI Studio apps hold the work but the estate never took custody of it",
+      "symptom": "the founder says AI Studio has work that must be ingested; the app repos sit untouched since the last manual sweep and no surface shows which are ingested.",
+      "cause": "AI Studio writes each app to a private ais-* GitHub repo; no job enumerated those repos, mirrored their heads into private custody, or reported the gap, and a no-op workflow run counted as success.",
+      "falsifier": "platform/estate-live-state/test/aistudio-apps.test.mjs",
+      "remedy": "the aistudio-apps-sync workflow runs platform/estate-live-state/scripts/aistudio-apps.mjs with the estate App token: it mirrors each app head to refs/heads/aistudio/<id> of the private custody repo and posts sync:aistudio-app-custody; read the verdict on /syncs: OK, PENDING_INGEST, NO_APPS_VISIBLE or UNCONFIGURED.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
     },
     {
       "id": "DBG-034",
