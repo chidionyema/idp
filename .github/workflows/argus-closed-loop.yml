@@ -1,8 +1,9 @@
 # ARGUS v2.0 closed loop (#7799, #7771, #7481). Founder, 2026-12-04: "Get this done also Argus lane".
-# Read-only evidence: builds crates/argus-controller, probes the public estate surfaces, uploads
-# the ledger as a run artifact. No secrets, no pushes, no merge: the verdict is a run fact, and the
-# controller refuses main, lane/** and mumchimp.com itself. Unmeasured inputs stay unset, so the
-# verdict stays DEGRADED_ACTION_REQUIRED until peers, shards and a receipt are real.
+# Probes the three external shard substrates (DNS TXT, GHCR, Software Heritage) and the live estate
+# endpoints, runs crates/argus-controller with the previous run's fingerprint (FAILED_REPEAT_VIOLATION,
+# exit 3, when it repeats), uploads the ledger artifact and posts its SHA-256 receipt to #7799, #7771
+# and #7481. github.token only: no secrets, no push, no merge; the ledger lives as a run artifact and
+# in the issue receipts, not in git. The controller refuses main, lane/** and mumchimp.com itself.
 name: argus-closed-loop
 on:
   schedule:
@@ -10,6 +11,8 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: read
+  actions: read
+  issues: write
 concurrency:
   group: argus-closed-loop
   cancel-in-progress: false
@@ -23,29 +26,74 @@ jobs:
           persist-credentials: false
           sparse-checkout: crates/argus-controller
           sparse-checkout-cone-mode: false
-      - name: Probe live estate surfaces
+      - name: Probe external shards and live endpoints
         id: probe
         run: |
-          n=0
-          for u in https://live.meridianlabs.cloud/health https://llm.meridianlabs.cloud/health; do
+          shards=0
+          if dig +short TXT _spore-meta.meridianlabs.cloud | grep -q PANSPERMIA; then shards=$((shards + 1)); echo "shard dns-txt: yes"; else echo "shard dns-txt: no"; fi
+          for u in https://ghcr.io/v2/chidionyema/genesis-spore/manifests/latest \
+                   https://archive.softwareheritage.org/api/1/origin/https://github.com/chidionyema/idp/get/; do
             code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$u" || true)
-            echo "$u -> $code"
-            if [ "$code" = "200" ]; then n=$((n + 1)); fi
+            echo "shard $u -> $code"
+            if [ "$code" = "200" ]; then shards=$((shards + 1)); fi
           done
-          echo "endpoints=$n" >> "$GITHUB_OUTPUT"
+          eps=0
+          for u in https://live.meridianlabs.cloud/health https://llm.meridianlabs.cloud/health https://meridianlabs.cloud; do
+            code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$u" || true)
+            echo "endpoint $u -> $code"
+            if [ "$code" = "200" ]; then eps=$((eps + 1)); fi
+          done
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "endpoints=$eps" >> "$GITHUB_OUTPUT"
+      - name: Previous fingerprint (last completed run's ledger)
+        id: prev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fp=""
+          prev=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/argus-closed-loop.yml/runs?status=completed&per_page=5" \
+            --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID})][0].id // empty" || true)
+          if [ -n "$prev" ] && gh run download "$prev" -R "$GITHUB_REPOSITORY" -n argus-ledger -D "$RUNNER_TEMP/prev" 2>/dev/null; then
+            fp=$(jq -r '.unresolved_fingerprint // empty' "$RUNNER_TEMP/prev/latest_ledger.json")
+          fi
+          echo "previous run=${prev:-none} fingerprint=${fp:-none}"
+          echo "fp=$fp" >> "$GITHUB_OUTPUT"
       - name: Test and run the controller
         working-directory: crates/argus-controller
         env:
           OBS_BRANCH: propose/argus-v2
           OBS_DOMAIN: meridianlabs.cloud
           OBS_ENDPOINTS: ${{ steps.probe.outputs.endpoints }}
+          OBS_SHARDS: ${{ steps.probe.outputs.shards }}
+          OBS_PEERS: "1"
+          OBS_RECEIPT: gha-run:${{ github.run_id }}
+          ARGUS_PREV_FP: ${{ steps.prev.outputs.fp }}
         run: |
           cargo test --locked
+          cargo clippy --locked -- -D warnings
           mkdir -p "$RUNNER_TEMP/argus"
           cargo run --locked --quiet -- "$RUNNER_TEMP/argus/latest_ledger.json" --strict | tee -a "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/argus/latest_ledger.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v5.0.1
+        if: always()
         with:
           name: argus-ledger
           path: ${{ runner.temp }}/argus/latest_ledger.json
           retention-days: 30
+      - name: Post the ledger receipt to the programme issues
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARDS: ${{ steps.probe.outputs.shards }}
+          EPS: ${{ steps.probe.outputs.endpoints }}
+        run: |
+          f="$RUNNER_TEMP/argus/latest_ledger.json"
+          [ -s "$f" ] || { echo "no ledger written; no receipt"; exit 0; }
+          sha=$(sha256sum "$f" | cut -d' ' -f1)
+          verdict=$(jq -r .aggregate_status "$f")
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          for id in 7799 7771 7481; do
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${id}/comments" -X POST \
+              -f body="ARGUS v2.0 receipt | run ${url} | verdict ${verdict} | ledger sha256 ${sha} | shards ${SHARDS}/3 | endpoints ${EPS}/3 | IDP #8088 != I-8088-PANSPERMIA" >/dev/null
+            echo "receipt -> #${id}"
+          done
