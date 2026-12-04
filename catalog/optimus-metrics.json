@@ -97,6 +97,18 @@
       "description": "How many of the 26 required node falsifiers of platform/lightspeed-promoter fail or are not run. The reading is 26 minus the passing count, so a test that executes nothing reads 26, never 0."
     },
     {
+      "name": "delivery.queue_reaper_wrong_verdicts",
+      "measure": [
+        "python3",
+        "tests/test_queue_reaper.py",
+        "--optimus"
+      ],
+      "unit": "scenarios",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "of 6 queued-run verdicts (older lane duplicate, superseded main gate, superseded main reactor, started run, run queued over a day, retired workflow), how many bin/idp-queue-reaper gets wrong; cancelling a main gate, a branch's newest run or a started run is wrong. 0 is the target (idp#9243, DBG-061)."
+    },
+    {
       "name": "bootstrap.r2_scoped_warn_markers",
       "measure": [
         "bash",
