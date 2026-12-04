@@ -49,13 +49,29 @@ export function sealCovers(grant, pr, head) {
   return { ok: true, why: `founder Face ID grant ${grant.grant_id} approves PR #${pr} at ${head.slice(0, 12)}` };
 }
 
-/** True when `approved` is an ancestor of `head` and every control primitive is identical in both. */
-export function ancestorWithSamePrimitives(approved, head) {
+/** True when `approved` is an ancestor of `head` and the pull request's OWN control-primitive change
+ *  is byte-identical in both.
+ *
+ *  With `base` (the pull request's base, current main) the judged change is `base...tip`: what the
+ *  pull request itself changes. A refresh that merges main in (merge-when-green does it to every
+ *  behind pull request) brings main's own workflow changes into `approved..head`, and the old
+ *  whole-range comparison read those as an edit made after the founder's tap: every approval was
+ *  voided by the next refresh, and the pull request went red again with nothing left to approve
+ *  (the loop the founder named "chicken and egg", 2026-12-04). Without `base` the whole range is
+ *  compared, which only ever refuses more. */
+export function ancestorWithSamePrimitives(approved, head, base = "") {
   const git = (...a) => execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const names = (out) => out.split("\n").filter(Boolean).sort();
   try {
     try { git("cat-file", "-e", `${approved}^{commit}`); } catch { git("fetch", "-q", "--depth=200", "origin", approved); }
     git("merge-base", "--is-ancestor", approved, head);
-    return git("diff", "--name-only", approved, head, "--", ...PROTECTED).trim() === "";
+    if (!base || /^0+$/.test(base)) {
+      return git("diff", "--name-only", approved, head, "--", ...PROTECTED).trim() === "";
+    }
+    const own = (tip) => names(git("diff", "--name-only", `${base}...${tip}`, "--", ...PROTECTED));
+    const was = own(approved), is = own(head);
+    if (was.join("\n") !== is.join("\n")) return false;
+    return was.length === 0 || git("diff", "--name-only", approved, head, "--", ...was).trim() === "";
   } catch {
     return false;
   }
@@ -100,7 +116,7 @@ export async function main(env = process.env) {
     return 1;
   }
   if (!r.ok) { console.log(`BLIND   freeze  grant lookup HTTP ${r.status}`); return 2; }
-  const v = approvedHeadFor((await r.json()).grants ?? [], pr, prHead, ancestorWithSamePrimitives);
+  const v = approvedHeadFor((await r.json()).grants ?? [], pr, prHead, (a, h) => ancestorWithSamePrimitives(a, h, base));
   console.log(`${v.ok ? "ok    " : "FAIL  "}  freeze  ${hits.join(", ")}: ${v.why}`);
   if (!v.ok) sealNeeded();
   return v.ok ? 0 : 1;
