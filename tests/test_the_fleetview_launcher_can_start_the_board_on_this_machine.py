@@ -173,7 +173,9 @@ class TestTheSelfTestExecutesWhatItClaims:
                 "import importlib.util, pathlib, sys\n"
                 f"root = pathlib.Path({str(ROOT)!r})\n"
                 "sys.path.insert(0, str(root))\n"
-                f"src = pathlib.Path({str(SRC)!r})\n"
+                # idp#9153: the modules live in the fleetview_backend package since 2e364b4b9,
+                # exactly where bin/serve-fleetview's --self-test loads them.
+                f"src = pathlib.Path({str(SRC / 'fleetview_backend')!r})\n"
                 "for name in ('config_guard', 'routes', 'serve'):\n"
                 "    spec = importlib.util.spec_from_file_location('t_' + name, src / (name + '.py'))\n"
                 "    m = importlib.util.module_from_spec(spec)\n"
@@ -202,7 +204,9 @@ class TestAnUnsweptGraphIsNamedNotCrashed:
 
         monkeypatch.setenv("ESTATE_DB", str(db_path))
         spec = importlib.util.spec_from_file_location(
-            "fv_graph_under_test", SRC / "graph.py"
+            # idp#9153: graph.py moved into the fleetview_backend package (2e364b4b9, 2026-09-25).
+            "fv_graph_under_test",
+            SRC / "fleetview_backend" / "graph.py",
         )
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module

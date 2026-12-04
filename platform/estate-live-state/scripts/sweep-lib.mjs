@@ -134,3 +134,26 @@ export const tally = (events) => {
   const blind = events.filter((e) => e.status === "BLIND").length;
   return `sweep  metrics=${events.length}  direct=${events.length - blind}  blind=${blind}`;
 };
+
+export const CLOUD_LIVE_STATE_HOST = "live.meridianlabs.cloud";
+
+/**
+ * Exact origin check for the canonical Cloudflare Edge live-state deployment (CodeQL #833).
+ * Rejects prefix/userinfo/scheme/port spoofs such as https://live.meridianlabs.cloud.evil.example.
+ */
+export function isCloudLiveStateOrigin(base) {
+  if (typeof base !== "string" || base.trim().length === 0) return false;
+  let parsed;
+  try {
+    parsed = new URL(base);
+  } catch {
+    return false;
+  }
+  return (
+    parsed.protocol === "https:" &&
+    parsed.hostname === CLOUD_LIVE_STATE_HOST &&
+    (parsed.port === "" || parsed.port === "443") &&
+    parsed.username === "" &&
+    parsed.password === ""
+  );
+}

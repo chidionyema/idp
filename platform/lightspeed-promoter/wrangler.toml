@@ -1,0 +1,42 @@
+name = "lightspeed-promoter"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+# Production delivery authority replacing Greenlane (#8986).
+# Event-driven Cloudflare Edge Worker + single-writer Durable Object (no cron, no polling).
+
+[vars]
+MODE = "production"
+TARGET_BRANCH = "main"
+REPO = "chidionyema/idp"
+COMMIT_SHA = "dev-local"
+# docs/keys/founder.pub (public verification key, never a secret)
+FOUNDER_PUBLIC_KEY_PEM = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA2EjNXBPwj05UZjeI7CxTOpEzo9JH4Z0g8g8Z37H4Wp0=\n-----END PUBLIC KEY-----\n"
+
+[[routes]]
+pattern = "lightspeed.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[routes]]
+pattern = "submit.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[routes]]
+pattern = "beast.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[routes]]
+pattern = "mcp.meridianlabs.cloud/*"
+zone_name = "meridianlabs.cloud"
+
+[[durable_objects.bindings]]
+name = "PROMOTER"
+class_name = "PromoterDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PromoterDO"]
+
+# Secrets, by name only, never in this file:
+#   VERIFIER_KEY, WEBHOOK_SECRET, ADMIT_TOKEN, PROMOTE_TOKEN, GITHUB_TOKEN

@@ -1059,17 +1059,80 @@ def audit_p0_worker_liveness(
     return True, f"{state}: {witness}"
 
 
+def dispatch_cloud_sandbox(
+    conn: sqlite3.Connection,
+    policy: dict,
+    row: sqlite3.Row,
+    ticket: int | None,
+    task: str,
+) -> tuple[str, str]:
+    """Dispatch corrective work onto the cloud agent-sandbox workflow (#7379)."""
+    wf = str(policy.get("dispatch", {}).get("cloud_workflow") or "agent-sandbox.yml")
+    control_repo = str(policy.get("dispatch", {}).get("repo") or "chidionyema/idp")
+    argv = [
+        "workflow",
+        "run",
+        wf,
+        "--repo",
+        control_repo,
+        "-f",
+        "harness=auto",
+        "-f",
+        f"task={task[:4000]}",
+    ]
+    if ticket:
+        argv.extend(["-f", f"issue={ticket}"])
+    code, _out, err = run_gh(argv, timeout=30)
+    if code != 0:
+        set_field(
+            conn,
+            row["id"],
+            event=f"cloud-dispatch-failed:{code}:{(err or '').strip()[:120]}",
+        )
+        return "", ""
+    ref = f"workflow:{wf}#issue={ticket or row['id']}"
+    set_field(
+        conn,
+        row["id"],
+        dispatch_leg="cloud_sandbox",
+        dispatch_ref=ref,
+        dispatched_at=now_iso(),
+        event=f"dispatched to cloud workflow {wf} ({ref})",
+    )
+    return "cloud_sandbox", ref
+
+
 def dispatch_incident(
     conn: sqlite3.Connection, policy: dict, row: sqlite3.Row
 ) -> tuple[str, str]:
     """Take one incident and put it in front of something that can fix it."""
     if os.environ.get("ESTATE_INCIDENT_DISPATCH", "1") == "0":
-        # The cloud sensor (.github/workflows/incident-loop.yml, idp#8301) has no session bus
-        # and no worker queue: writing dispatch_leg=worker into a runner's throwaway queue
-        # would mark the incident handled while nothing holds it. The ticket is the owner.
-        return "", ""
+        row_id = row["id"] if "id" in row.keys() else ""
+        if conn is not None and row_id:
+            set_field(
+                conn,
+                row_id,
+                event="dispatch-disabled-refused: ESTATE_INCIDENT_DISPATCH=0 (#7379)",
+            )
+        raise LoopError(
+            "DISPATCH_DISABLED_REFUSED: ESTATE_INCIDENT_DISPATCH=0 disables corrective "
+            "dispatch and converts the feedback controller into an error-reporting system (idp#7379)"
+        )
     repo = row["repo"] or policy["dispatch"].get("repo", "chidionyema/idp")
     ticket = row["ticket"]
+    task = (
+        f"Incident {row['id']} ({row['label']}, score {row['score']:.0f}): {row['title']}\n"
+        f"issue: #{ticket}\nurl: {row['url']}\n"
+        f"severity: {row['severity']} / blast radius: {row['blast']}\n"
+        "Complete CA1-CA5 (instance fix, RED->GREEN falsifier, class gate, fleet broadcast, "
+        "catalog/issue-classes.json entry) and land through lane-submit / PR. "
+        "The loop closes the incident only when source recovery AND CA1-CA5 class elimination hold."
+    )
+    if (
+        os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+        or str(policy.get("dispatch", {}).get("mode", "")).lower() == "cloud"
+    ):
+        return dispatch_cloud_sandbox(conn, policy, row, ticket, task)
     code, sessions = _sb_list(repo)
     running = sum(
         1
@@ -1079,14 +1142,6 @@ def dispatch_incident(
     router_ok, route = router_probe(policy)
     bus = {"reachable": code == 0, "running": running, "router": router_ok}
     leg = dispatch_decision(policy, float(row["score"]), bus)
-    task = (
-        f"Incident {row['id']} ({row['label']}, score {row['score']:.0f}): {row['title']}\n"
-        f"issue: #{ticket}\nurl: {row['url']}\n"
-        f"severity: {row['severity']} / blast radius: {row['blast']}\n"
-        "Fix the error, land it through lane-submit (a session may not push; if the bus "
-        "session cannot push, hand the work to a worker on the queue), and say so on the "
-        "issue. The loop closes the incident with the lesson and the MTTR."
-    )
     if leg == "session":
         kind, ref = start_session(policy, repo, task, route)
         if kind:
@@ -1365,8 +1420,89 @@ def finalize_verified_incident(
     return True
 
 
+def verify_ca1_ca5_elimination(
+    policy: dict, row: sqlite3.Row, source_evidence: str
+) -> tuple[bool, str]:
+    """Enforce CA1-CA5 failure-class elimination before incident settlement (#7379).
+
+    A bare CI rerun, a door quiet window, or a closed ticket without a closed,
+    falsified CA1-CA5 class record in catalog/issue-classes.json cannot close an incident.
+    """
+    settlement = policy.get("settlement") or {}
+    if not settlement.get("require_ca_chain", True):
+        return True, "ca-chain-disabled-by-policy"
+    ev_lower = (source_evidence or "").lower()
+    if row["source"] == "ci" and "rerun attempt" in ev_lower:
+        return (
+            False,
+            "CA_REFUSED_BARE_RERUN: rerun attempt proves retry, not failure-class elimination",
+        )
+    if row["source"] == "door" and "no refusal of this shape for" in ev_lower:
+        return (
+            False,
+            "CA_REFUSED_QUIET_WINDOW: quiet period does not prove failure-class elimination",
+        )
+    ledger_cfg = str(settlement.get("class_ledger") or "catalog/issue-classes.json")
+    ledger_path = Path(ledger_cfg)
+    if not ledger_path.is_absolute():
+        ledger_path = Path(__file__).resolve().parents[3] / ledger_path
+    try:
+        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return False, f"CA_LEDGER_UNREADABLE: {exc}"
+    classes = ledger.get("classes")
+    if not isinstance(classes, list):
+        return False, "CA_LEDGER_MALFORMED: missing classes list"
+    detail = json.loads(row["detail"] or "{}")
+    wanted_class = str(detail.get("issue_class") or "").strip()
+    ticket = row["ticket"]
+    needles = {str(row["id"])}
+    if ticket:
+        needles.add(f"#{ticket}")
+        needles.add(f"idp#{ticket}")
+    matched = None
+    for rec in classes:
+        if not isinstance(rec, dict):
+            continue
+        if wanted_class and str(rec.get("class") or "").strip() == wanted_class:
+            matched = rec
+            break
+        instances = rec.get("instances") or []
+        if isinstance(instances, list) and any(
+            any(n in str(inst) for n in needles) for inst in instances
+        ):
+            matched = rec
+            break
+    if matched is None:
+        return (
+            False,
+            f"CA_LEDGER_MISSING: no class record matches incident {row['id']} (ticket #{ticket or '-'})",
+        )
+    if str(matched.get("status") or "").strip().lower() != "closed":
+        return (
+            False,
+            f"CA_CLASS_NOT_CLOSED: class {matched.get('class')!r} status is {matched.get('status')!r}",
+        )
+    missing = []
+    if not str(matched.get("gap") or "").strip():
+        missing.append("gap")
+    if not str(matched.get("compensating_action") or "").strip():
+        missing.append("compensating_action(CA3)")
+    if not str(matched.get("falsifier") or "").strip():
+        missing.append("falsifier(CA2)")
+    recurrence = matched.get("recurrence_checks")
+    if not isinstance(recurrence, list) or not recurrence:
+        missing.append("recurrence_checks(CA4/CA5)")
+    if missing:
+        return (
+            False,
+            f"CA_CHAIN_INCOMPLETE: class {matched.get('class')!r} missing {', '.join(missing)}",
+        )
+    return True, f"CA1-CA5 attested by closed class {matched.get('class')}"
+
+
 def verify_incident(conn: sqlite3.Connection, policy: dict, row: sqlite3.Row) -> bool:
-    """Source recovery first; remote closure must be independently attested."""
+    """Source recovery AND CA1-CA5 class elimination; remote closure independently attested."""
     if row["state"] == "closed":
         return False
     if row["state"] == "verified":
@@ -1379,10 +1515,14 @@ def verify_incident(conn: sqlite3.Connection, policy: dict, row: sqlite3.Row) ->
         resolved, evidence = ticket_resolved(row)
     if not resolved:
         return False
+    ca_ok, ca_evidence = verify_ca1_ca5_elimination(policy, row, evidence)
+    if not ca_ok:
+        set_field(conn, row["id"], event=f"settlement-refused: {ca_evidence}")
+        return False
     verified_at = now_iso()
     mttr = mttr_seconds(row["first_seen"], verified_at)
     lesson = (
-        f"{row['label']} incident {row['id']}: {row['title']} - {evidence}. "
+        f"{row['label']} incident {row['id']}: {row['title']} - {evidence} ({ca_evidence}). "
         f"Raised {row['first_seen']}, verified {verified_at}, MTTR {mttr}s."
     )
     set_field(

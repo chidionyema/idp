@@ -188,10 +188,21 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "meridian-battalion",
+ "meridian-control",
  "meridian-greenlane",
  "meridian-ledger",
  "meridian-legion",
  "serde_json",
+]
+
+[[package]]
+name = "meridian-control"
+version = "1.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -232,6 +243,10 @@ dependencies = [
  "serde_json",
  "sha2",
 ]
+
+[[package]]
+name = "mitp-consolidationd"
+version = "0.1.0"
 
 [[package]]
 name = "pkcs8"

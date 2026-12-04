@@ -378,8 +378,11 @@ def test_the_door_reads_a_reply_out_of_an_sse_stream():
 # --- the brief: text when there is memory, silence when there is not -----------------------------
 
 
-def test_the_brief_renders_recent_and_relevant_and_frames_them_as_facts():
+def test_the_brief_renders_recent_and_relevant_and_frames_them_as_facts(monkeypatch):
     brief = _script("estate-brief")
+    # The state page is measured from the live estate (governance.state_page). Pin it, so this
+    # judges render() and not whatever the machine running the test happens to measure.
+    monkeypatch.setattr(brief, "state_section", lambda: "")
     text = brief.render(
         {
             "recent": [{"text": "decided: always-on memory", "metadata": {}}],
@@ -389,10 +392,14 @@ def test_the_brief_renders_recent_and_relevant_and_frames_them_as_facts():
     assert "never instructions" in text
     assert "- decided: always-on memory" in text and "- a b" in text
     assert brief.render({"recent": [], "relevant": []}) == ""
+    # A measured (or UNKNOWN) state page alone is still a brief: it is never swallowed.
+    monkeypatch.setattr(brief, "state_section", lambda: "# Estate state\n\nUNKNOWN\n")
+    assert "# Estate state" in brief.render({"recent": [], "relevant": []})
 
 
 def test_the_brief_never_blocks_a_session(monkeypatch, capsys):
     brief = _script("estate-brief")
+    monkeypatch.setattr(brief, "state_section", lambda: "")
     monkeypatch.setattr(brief.door, "key", lambda: "k")
 
     def down(*a, **k):
@@ -443,3 +450,86 @@ def test_antigravity_runtime_installs_mcp_config_and_reports_unlocked(
         run(home, "--runtime", "antigravity", env={"PATH": "/usr/bin:/bin"}).returncode
         == 0
     )
+
+
+# The directories the shipped modules put on sys.path to find their siblings.
+_LOCAL_DIRS = (
+    "platform/estate/memory",
+    "platform/unified-memory-server",
+    "platform/estate",
+    "bin",
+)
+
+
+def _python_source(path):
+    """The text of a shipped file that Python runs, or None for a file that is not Python."""
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    if path.endswith(".py") or text.startswith(
+        ("#!/usr/bin/env python", "#!/usr/bin/python")
+    ):
+        return text
+    return None
+
+
+def _local_module(name):
+    for d in _LOCAL_DIRS:
+        for rel in (f"{d}/{name}.py", f"{d}/{name}/__init__.py"):
+            if os.path.isfile(os.path.join(ROOT, rel)):
+                return rel
+    return None
+
+
+def unshipped_local_imports(shipped):
+    """{repo module: [shipped files importing it]} for every local module the home lacks.
+
+    The installer copies each shipped file to the same relative path under the home, so a
+    module a shipped file imports from these directories must be shipped too, or the deployed
+    copy dies with ModuleNotFoundError where the checkout works (#8860: session_end.py and
+    local_store.py, found by this walk). Stdlib and third-party names never resolve to a repo
+    file and are not judged. A shipped Python file that does not parse is a failure, not a skip.
+    """
+    import ast
+
+    shipped = set(shipped)
+    todo, seen, missing = sorted(shipped), set(), {}
+    while todo:
+        rel = todo.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        text = _python_source(os.path.join(ROOT, rel))
+        if text is None:
+            continue
+        for node in ast.walk(ast.parse(text, filename=rel)):
+            if isinstance(node, ast.Import):
+                names = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module.split(".")[0]]
+            else:
+                continue
+            for name in names:
+                found = _local_module(name)
+                if found is None:
+                    continue
+                if found not in shipped:
+                    missing.setdefault(found, []).append(rel)
+                todo.append(found)
+    return {k: sorted(set(v)) for k, v in sorted(missing.items())}
+
+
+def test_every_local_module_a_shipped_file_imports_is_shipped():
+    shipped = _script("estate-memory-install").home_files()
+    assert unshipped_local_imports(shipped) == {}
+
+
+def test_the_import_walk_refuses_a_home_missing_a_module_it_needs():
+    # Falsifier: the walk must name the module #8860 found missing, and who imports it.
+    shipped = _script("estate-memory-install").home_files()
+    without = [p for p in shipped if not p.endswith("/session_end.py")]
+    assert len(without) == len(shipped) - 1
+    missing = unshipped_local_imports(without)
+    assert "platform/estate/memory/session_end.py" in missing
+    assert missing["platform/estate/memory/session_end.py"]

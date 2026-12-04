@@ -119,7 +119,16 @@ def home_files() -> list[str]:
         "bin/estate-plan",
         f"{memory}/door.py",
         f"{memory}/focus.py",
+        # The lesson feed the enforce hook imports (#8860): without it the deployed copy has no feed.
+        f"{memory}/fresh.py",
         f"{memory}/handback.py",
+        # door.py imports local_store, and local_store refuses to start without the estate's own
+        # write guard beside it (its second candidate root). Without both the copied brief dies
+        # with ModuleNotFoundError at SessionStart (#8860).
+        f"{memory}/local_store.py",
+        "platform/unified-memory-server/security_core.py",
+        # estate-brief imports session_end since #8634; the copied brief died without it.
+        f"{memory}/session_end.py",
         f"{memory}/plan.py",
         f"{memory}/runtimes.json",
         *links,

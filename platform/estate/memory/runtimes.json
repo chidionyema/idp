@@ -2,11 +2,13 @@
   "_": "The one source for estate memory in every agent runtime (#6156). bin/estate-memory-install renders this into each runtime's own config and --check reports drift. A new runtime is a new entry under runtimes, not a new integration.",
   "mcp_reads": "Whether a runtime can read an MCP server at all. pi cannot: its own docs say 'No MCP' -- there is no client to register one with, so the mcp entry below is dead config that reads like a working integration. 'reads': false tells the installer to leave that file alone and to remove the estate's own entry from it; a runtime with no MCP client gets its tools from the 'tools' links instead, which point at the same bridge every other runtime runs.",
   "door": {
-    "url": "https://mcp.mumchimp.com/estate/mcp",
+    "url": "https://mcp.meridianlabs.cloud/estate/mcp",
+    "url_env": "ESTATE_MEMORY_URL",
+    "authority": "cloud-primary",
     "header": "Authorization",
     "scheme": "Bearer",
     "key_env": "MCP_GATEWAY_KEY",
-    "vault_loader": "~/Documents/code/estate-secrets/scripts/secret-load",
+    "vault_loader_env": "ESTATE_VAULT_LOADER",
     "vault_entry": [
       "dev",
       "MCP_GATEWAY_KEY",
@@ -32,6 +34,10 @@
       {
         "event": "PreToolUse",
         "arg": "plan"
+      },
+      {
+        "event": "PreToolUse",
+        "arg": "fresh"
       },
       {
         "event": "Stop",

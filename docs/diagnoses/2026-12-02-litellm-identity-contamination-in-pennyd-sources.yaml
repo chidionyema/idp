@@ -1,0 +1,50 @@
+description: >
+  Agents repeatedly generated LiteLLM references (LITELLM_API_KEY, provider litellm,
+  llm.mumchimp.com) when configuring DSH and local Pennyd lanes despite Pennyd and
+  Meridian Router Edge (llm.meridianlabs.cloud) being the ratified routers (#8196, #8373).
+  Inspection of main (c52bbda26258) proved the contamination lives in active canonical
+  source files: estate-cloud.toml, configure_clients.py, launchd/install.sh,
+  platform/llm/kustomization.yaml, and platform/llm/httproute.yaml.
+hypotheses:
+  - name: H1
+    description: >
+      Active canonical routing, kustomization, and client-installer source files still
+      embed LiteLLM identities (LITELLM_API_KEY, secrets/litellm/, provider litellm,
+      litellm/glm, litellm.yaml, backendRefs litellm) with no regression gate rejecting them.
+    prior: 0.65
+  - name: H2
+    description: >
+      Canonical sources are already clean and agents invent LiteLLM names purely from
+      pretraining bias without reading repository files.
+    prior: 0.25
+  - name: H3
+    description: >
+      Only local workstation dot-files drift while cluster manifests and Pennyd deployment
+      configs are LiteLLM-free.
+    prior: 0.10
+evidence:
+  - name: >
+      platform/llm/pennyd/deploy/local/estate-cloud.toml declares base_url=llm.mumchimp.com/v1,
+      api_key_file=__PENNYD_HOME__/secrets/litellm/LITELLM_API_KEY, and key_env=LITELLM_API_KEY.
+    observed:
+      estate_cloud_toml_has_litellm: 1
+    likelihoods:
+      H1:
+        estate_cloud_toml_has_litellm: 0.99
+      H2:
+        estate_cloud_toml_has_litellm: 0.02
+      H3:
+        estate_cloud_toml_has_litellm: 0.05
+  - name: >
+      platform/llm/pennyd/deploy/local/configure_clients.py registers OpenCode under provider
+      litellm and model litellm/glm, and platform/llm/kustomization.yaml + httproute.yaml
+      still deploy and route to litellm.yaml / litellm:4000.
+    observed:
+      kustomize_and_installer_have_litellm: 1
+    likelihoods:
+      H1:
+        kustomize_and_installer_have_litellm: 0.99
+      H2:
+        kustomize_and_installer_have_litellm: 0.02
+      H3:
+        kustomize_and_installer_have_litellm: 0.02

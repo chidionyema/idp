@@ -1,0 +1,22 @@
+[
+  "tests/test_greenlane_lightspeed.py::F01StaleBase::test_no_bypass_parameter",
+  "tests/test_greenlane_lightspeed.py::F01StaleBase::test_stale_base_refused_by_default_fresh_base_promoted",
+  "tests/test_greenlane_lightspeed.py::F02FounderSeal::test_guarded_needs_valid_single_use_seal",
+  "tests/test_greenlane_lightspeed.py::F02FounderSeal::test_seal_replay_refused",
+  "tests/test_greenlane_lightspeed.py::F03NoSealMinting::test_plane_cannot_mint_a_seal_and_needs_a_key",
+  "tests/test_greenlane_lightspeed.py::F04SelfVerification::test_unpinned_or_non_hermetic_verifier_refused",
+  "tests/test_greenlane_lightspeed.py::F04SelfVerification::test_writer_cannot_verify_own_candidate_and_row_is_untouched",
+  "tests/test_greenlane_lightspeed.py::F05RoleSeparation::test_promoter_is_not_writer_or_the_recorded_verifier",
+  "tests/test_greenlane_lightspeed.py::F05RoleSeparation::test_tampered_certificate_refused",
+  "tests/test_greenlane_lightspeed.py::F05RoleSeparation::test_unverified_candidate_not_promotable",
+  "tests/test_greenlane_lightspeed.py::F06OracleFailsClosed::test_bisection_passes_good_and_fails_only_the_bad",
+  "tests/test_greenlane_lightspeed.py::F06OracleFailsClosed::test_crashing_oracle_fails_candidates_and_bisection_isolates_the_culprit",
+  "tests/test_greenlane_lightspeed.py::F06OracleFailsClosed::test_every_certified_candidate_was_tested_as_written",
+  "tests/test_greenlane_lightspeed.py::F06OracleFailsClosed::test_missing_candidate_is_skipped_not_a_crash",
+  "tests/test_greenlane_lightspeed.py::F07RedMainBackpressure::test_hygiene_refusals",
+  "tests/test_greenlane_lightspeed.py::F07RedMainBackpressure::test_idempotent_admission",
+  "tests/test_greenlane_lightspeed.py::F07RedMainBackpressure::test_red_main_admits_only_recovery_and_full_queue_throttles",
+  "tests/test_greenlane_lightspeed.py::F08Supervisor::test_deadlock_refused_and_recoverable_graph_accepted",
+  "tests/test_greenlane_lightspeed.py::Settlement::test_three_domains_required_and_alarm_never_freezes_main",
+  "tests/test_lightspeed_promoter_worker.py::LightspeedPromoterWorker::test_package_falsifiers_pass_under_node"
+]

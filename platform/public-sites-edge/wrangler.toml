@@ -1,0 +1,14 @@
+# Public Websites Cloudflare Edge Router (Meridian Intelligence + Mumchimp).
+# Routes and ESTATE_ZONE are bound dynamically at deploy time from clusters/*/estate-config.yaml
+# so no literal estate zone is hardcoded here (LAW 46 / bin/estate-zone-gate).
+name = "public-sites-edge"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+[vars]
+COMMIT_SHA = "dev-local"
+DEPLOYMENT_ZONE = "zone-b-cloudflare-edge"
+BRAND_ZONE = "mumchimp.com"
+MERIDIAN_ORIGINS = "https://meridian-intelligence-uk.vercel.app,https://merdian-intelligence.vercel.app,https://merian-intelligence.vercel.app"
+MUMCHIMP_CONCIERGE_ORIGIN = "https://chidionyema--mums-concierge-web-web.us-east.modal.run"

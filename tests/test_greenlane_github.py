@@ -359,7 +359,7 @@ def test_land_merges_nothing_when_the_vouch_is_refused():
     assert not [w for w in b.writes if w[0] == "PUT"]
 
 
-def test_main_requires_the_greenlane_vouch_and_the_engine_never_waits_on_it():
+def test_main_ruleset_does_not_require_retired_greenlane_vouch():
     import importlib.machinery
     import importlib.util
     import json
@@ -372,8 +372,10 @@ def test_main_requires_the_greenlane_vouch_and_the_engine_never_waits_on_it():
         for r in spec["rules"]
         if r["type"] == "required_status_checks"
     )
-    # pinned to the Actions app: the runner token that writes it, and nothing a person posts
-    assert {"context": "greenlane", "integration_id": 15368} in checks
+    # #8986 / #9012 retired Greenlane v1 in favour of LightSpeed; live GitHub ruleset
+    # 24071703 no longer requires 'greenlane', and leaving it here bricks merge-when-green.
+    assert all(c.get("context") != "greenlane" for c in checks)
+    assert {"context": "ci-success", "integration_id": 15368} in checks
     loader = importlib.machinery.SourceFileLoader(
         "idp_greenlane", str(ROOT / "bin/idp-greenlane")
     )
@@ -644,12 +646,13 @@ def test_a_refused_status_is_said_not_swallowed(monkeypatch, capsys):
 
 
 def test_the_tick_hands_report_the_runners_token():
-    """The wiring: greenlane.yml passes github.token as GREENLANE_STATUS_TOKEN, and the tick's
-    backend reads it. Either half missing puts the statuses back on the App token."""
+    """The backend half still holds: bin/idp-greenlane reads GREENLANE_STATUS_TOKEN. The workflow
+    half was retired with Greenlane v1 (#9012): greenlane.yml now writes no status at all, so it
+    must hold no write permission and no token -- asserted instead of the removed wiring."""
     wf = yaml.safe_load((ROOT / ".github/workflows/greenlane.yml").read_text())
+    assert wf["permissions"] == {"contents": "read"}
     envs = [s.get("env", {}) for j in wf["jobs"].values() for s in j.get("steps", [])]
-    assert any(e.get("GREENLANE_STATUS_TOKEN") == "${{ github.token }}" for e in envs)
-    assert wf["permissions"]["statuses"] == "write"
+    assert not any("GREENLANE_STATUS_TOKEN" in e for e in envs)
     assert (
         'os.environ.get("GREENLANE_STATUS_TOKEN"'
         in (ROOT / "bin/idp-greenlane").read_text()
@@ -896,13 +899,9 @@ def test_every_required_check_on_main_is_produced_by_a_workflow_that_runs_on_mai
             produced.setdefault(name, reaches_main)
             produced.setdefault(f"{name} / {name}", reaches_main)
 
-    # `greenlane` is no job: it is the check-run the engine vouches with on the sha the merge
-    # evaluates (GitHubBackend._land, 2026-10-17 -- a commit status is invisible to the
-    # ruleset's check-run requirement), and the ruleset judges it there.
-    produced["greenlane"] = (
-        "self._update_check_run(\n                merge_sha,"
-        in (ROOT / "greenlane/github.py").read_text()
-    )
+    # Greenlane v1 was retired in #8986 / #9012 (on: workflow_dispatch only), so it can no
+    # longer produce a check-run on PRs or main. Every entry in required-checks-main must be
+    # backed by an active workflow trigger.
     missing = [c for c in _ruleset_required_contexts() if not produced.get(c, False)]
     assert not missing, (
         f"required on main but no workflow that runs on main produces them: {missing}. "

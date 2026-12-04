@@ -102,21 +102,35 @@ test("content is readable without JavaScript", async () => {
   assert.match(html, /id="main"/, "main landmark needs an id for the skip link");
 });
 
-test("the logo lockup renders a mark, not just the word", async () => {
-  const html = await (await fetch(`${BASE}/`)).text();
-  // The mark is three primitives -- the ring, the meridian through it, and the bead where they
-  // meet -- drawn by components/Logo.tsx. A regression that drops it leaves the wordmark, which
-  // looks like a logo in a diff and does not in a header, so the test names the shapes: one
-  // lockup in the nav and one in the footer, each carrying a mark with a meridian in it.
-  assert.equal((html.match(/class="logo( |")/g) ?? []).length, 2, "expected the lockup in the header and the footer");
-  assert.equal((html.match(/<svg[^>]*class="logo-mark"/g) ?? []).length, 2, "missing the mark svg");
-  assert.equal((html.match(/<ellipse /g) ?? []).length, 2, "the mark is missing its meridian");
-
-  // The tab icon is the same drawing. It is generated here rather than fetched from a CDN, so
-  // the only defence against it silently vanishing is this fetch.
-  const favicon = await fetch(`${BASE}/favicon.svg`);
-  assert.equal(favicon.status, 200);
-  assert.match(await favicon.text(), /<ellipse /, "the favicon lost its meridian");
+test("Meridian Axis renders consistently in both lockups and public vector assets", async () => {
+  const html = await (await fetch(BASE + "/")).text();
+  const marks = [...html.matchAll(/<svg\b[^>]*class="logo-mark"[^>]*>[\s\S]*?<\/svg>/g)].map(m => m[0]);
+  assert.equal(marks.length, 2, "expected header and footer marks");
+  assert.equal((html.match(/aria-label="Meridian Intelligence — home"/g) ?? []).length, 2);
+  const geometry = (svg) => {
+    const shapes = [...svg.matchAll(/<(circle|ellipse|path)\b[^>]*>/g)];
+    return shapes.map(([tag, kind]) => [
+      kind,
+      ...["cx", "cy", "r", "rx", "ry", "d", "transform", "stroke-width"].map(attr =>
+        tag.match(new RegExp("\\b" + attr + '="([^"]*)"'))?.[1] ?? null),
+    ]);
+  };
+  for (const mark of marks) {
+    assert.match(mark, /viewBox="0 0 24 24"/);
+    assert.match(mark, /aria-hidden="true"/);
+    assert.match(mark, /transform="rotate\(36 12 12\)"/);
+    assert.match(mark, /d="M12 0\.9V23\.1"/);
+    assert.match(mark, /cy="3\.3" r="1\.45"/);
+    assert.equal(geometry(mark).length, 4);
+    assert.deepEqual(geometry(mark), geometry(marks[0]));
+  }
+  for (const path of ["/favicon.svg", "/brand/meridian-axis-light.svg", "/brand/meridian-axis-dark.svg", "/brand/meridian-axis-mono.svg"]) {
+    const res = await fetch(BASE + path);
+    assert.equal(res.status, 200, path);
+    const svg = await res.text();
+    assert.match(svg, /viewBox="0 0 24 24"/);
+    assert.deepEqual(geometry(svg), geometry(marks[0]), path + " geometry drift");
+  }
 });
 
 test("contact endpoint refuses malformed requests", async () => {

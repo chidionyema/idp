@@ -190,3 +190,126 @@ test("a spine that fails is a 502, never an empty list", async () => {
   assert.equal(res.status, 502);
   assert.equal(json.replies, undefined);
 });
+
+
+test("1-tap Telegram callback_query stores founder.approval + steers & resumes cloud AgentSessionDO + answers callback", async () => {
+  const rec = recorder();
+  const cqUpdate = {
+    update_id: 2042,
+    callback_query: {
+      id: "cq-9052-approve",
+      from: { id: CHAT },
+      data: "dec:dec-742178d2:approve",
+      message: {
+        message_id: 6832,
+        date: 1796280000,
+        chat: { id: CHAT },
+        text: "Approve PR #9052?\n\nsession: sess-8415-cloud\nref: dec-742178d2",
+      },
+    },
+  };
+  const { res, json } = await call(cqUpdate, { LIVE_STATE_URL: "https://spine.test///" }, rec);
+  assert.equal(res.status, 200);
+  assert.equal(json.kind, "callback");
+  assert.equal(json.stored, true);
+  assert.equal(json.steered, true);
+  assert.equal(json.resumed, true);
+  assert.equal(json.decision_id, "dec-742178d2");
+  assert.equal(json.option, "approve");
+  assert.equal(json.session_id, "sess-8415-cloud");
+
+  // Durable spine receives BOTH founder.reply and founder.approval (trailing slashes trimmed linearly)
+  const append = rec.calls.find((c) => c.url === "https://spine.test/append");
+  assert.ok(append, "expected /append call with normalized base URL");
+  assert.ok(Array.isArray(append.body) && append.body.length === 2);
+  assert.equal(append.body[0].kind, REPLY_KIND);
+  assert.equal(append.body[1].kind, "founder.approval");
+  assert.equal(append.body[1].subject, "dec-742178d2");
+  assert.equal(append.body[1].value.option, "approve");
+
+  // Model- and harness-agnostic cloud AgentSessionDO /steer matches real schema { message, actor }
+  const steer = rec.calls.find((c) => c.url === "https://spine.test/sessions/sess-8415-cloud/steer");
+  assert.ok(steer, "expected AgentSessionDO /steer call");
+  assert.equal(steer.headers.authorization, "Bearer ingest");
+  assert.equal(steer.body.actor, "founder");
+  assert.match(steer.body.message, /FOUNDER_DECISION option=approve decision_id=dec-742178d2/);
+  assert.equal(steer.body.source, "telegram-one-tap");
+
+  // Cloud AgentSessionDO /resume immediately wakes an INTERRUPTED session
+  const resume = rec.calls.find((c) => c.url === "https://spine.test/sessions/sess-8415-cloud/resume");
+  assert.ok(resume, "expected AgentSessionDO /resume call");
+  assert.equal(resume.headers.authorization, "Bearer ingest");
+  assert.equal(resume.body.reason, "founder-approval:approve");
+
+  // Instant Telegram answerCallbackQuery stops button spinner
+  const ans = rec.calls.find((c) => c.url.endsWith("/answerCallbackQuery"));
+  assert.ok(ans, "expected Telegram answerCallbackQuery");
+  assert.equal(ans.body.callback_query_id, "cq-9052-approve");
+  assert.match(ans.body.text, /resumed sess-8415-cloud/);
+});
+
+test("falsifier: stranger or mismatched-group callback_query is refused fail-closed (zero spine write, zero steer)", async () => {
+  for (const [fromId, chatId] of [
+    [999999, 999999],
+    [999999, CHAT],
+    [CHAT, 999999],
+  ]) {
+    const rec = recorder();
+    const cq = {
+      update_id: 2043,
+      callback_query: {
+        id: "cq-stranger",
+        from: { id: fromId },
+        data: "dec:dec-742178d2:approve",
+        message: {
+          message_id: 6832,
+          date: 1796280000,
+          chat: { id: chatId },
+          text: "session: sess-8415-cloud\nref: dec-742178d2",
+        },
+      },
+    };
+    const { res, json } = await call(cq, {}, rec);
+    assert.equal(res.status, 200);
+    assert.match(json.note, /not the founder/);
+    assert.equal(rec.calls.length, 0);
+  }
+});
+
+test("1-tap callback_query for local-only session (no cloud AgentSessionDO) still persists durable approval for any local harness", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+    if (String(url).includes("/sessions/")) return new Response("{}", { status: 404 });
+    return new Response("{}", { status: 200 });
+  };
+  const cqUpdate = {
+    update_id: 2044,
+    callback_query: {
+      id: "cq-local",
+      from: { id: CHAT },
+      data: "approve:sess-local-pi",
+      message: { message_id: 99, date: 1796280001, chat: { id: CHAT }, text: "ref: sess-local-pi" },
+    },
+  };
+  const { res, json } = await call(cqUpdate, {}, { calls, fetchImpl });
+  assert.equal(res.status, 200);
+  assert.equal(json.stored, true);
+  assert.equal(json.steered, false);
+  assert.equal(json.resumed, false);
+  assert.equal(json.session_id, "sess-local-pi");
+  const ans = calls.find((c) => c.url.endsWith("/answerCallbackQuery"));
+  assert.match(ans.body.text, /recorded for sess-local-pi/);
+});
+
+test("reply to a sovereign/otto decision message extracts dec-<hex> even without ref: line", async () => {
+  const decMsg = {
+    message_id: 6832,
+    from: { is_bot: true },
+    text: "dec-742178d2\nApprove PR #9052?\n\noptions:\n1. approve: Approve",
+  };
+  const { res, json } = await call(update({ text: "approve", parent: decMsg, id: 2045 }));
+  assert.equal(res.status, 200);
+  assert.equal(json.stored, true);
+  assert.equal(json.ref, "dec-742178d2");
+});

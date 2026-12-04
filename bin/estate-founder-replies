@@ -37,6 +37,7 @@ SESSIONS = HOME / ".estate/harness/cc/projects"
 READ_LABEL = (
     b"estate-notify-reply:read:v1"  # platform/lifeboat/src/replies.js READ_LABEL
 )
+REF_RE = re.compile(r"(?:^|\n)ref: ([A-Za-z0-9][A-Za-z0-9._:/-]{2,119})\s*$")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -100,6 +101,71 @@ def fetch(base: str, token: str, after: int) -> list[dict]:
     return body["replies"]
 
 
+def edge_ready(base: str) -> bool:
+    """True only when the deployed worker says its reply door is wired (/health `replies`)."""
+    try:
+        with urllib.request.urlopen(f"{base}/health", timeout=10) as resp:  # noqa: S310
+            return json.load(resp).get("replies") is True
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def telegram(token: str, method: str, payload: dict) -> dict:
+    req = urllib.request.Request(  # noqa: S310 - fixed https host
+        f"https://api.telegram.org/bot{token}/{method}",
+        data=json.dumps(payload).encode(),
+        headers={"content-type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
+            return json.load(resp)
+    except urllib.error.HTTPError as exc:
+        try:
+            return json.load(exc)
+        except ValueError:
+            return {"ok": False, "error_code": exc.code}
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise SystemExit(f"FAIL    telegram unreachable: {exc}") from exc
+
+
+def direct_fetch(token: str, chat: str, after: int) -> tuple[list[dict], int]:
+    """The founder's replies from getUpdates, and the highest update id seen (kept or not)."""
+    body = telegram(
+        token,
+        "getUpdates",
+        {"offset": after + 1, "timeout": 0, "allowed_updates": ["message"]},
+    )
+    if not body.get("ok"):
+        if body.get("error_code") == 409:
+            raise SystemExit(
+                "FAIL    the bot has a webhook (or another reader): the edge path owns it now"
+            )
+        raise SystemExit(f"FAIL    getUpdates refused: {body.get('description')}")
+    replies: list[dict] = []
+    top = after
+    for upd in body["result"]:
+        top = max(top, upd["update_id"])
+        msg = upd.get("message") or {}
+        text = msg.get("text")
+        if str((msg.get("chat") or {}).get("id")) != str(chat) or not isinstance(
+            text, str
+        ):
+            continue  # a stranger, or no text: never stored, never answered
+        parent = msg.get("reply_to_message") or {}
+        agent = (parent.get("from") or {}).get("is_bot") is True
+        m = REF_RE.search(parent.get("text") or "") if agent else None
+        replies.append(
+            {
+                "seq": upd["update_id"],
+                "ref": m.group(1) if m else None,
+                "text": text,
+                "message_id": msg.get("message_id"),
+                "update_id": upd["update_id"],
+            }
+        )
+    return replies, top
+
+
 def session_for(ref: str | None) -> str | None:
     """The Claude session id inside the ref, only when that session exists on this machine."""
     for sid in UUID.findall(ref or ""):
@@ -109,16 +175,14 @@ def session_for(ref: str | None) -> str | None:
 
 
 def resume(sid: str, text: str) -> int:
-    """Detached: the session answers in its own time; this pass never waits on it."""
+    """Detached: the session answers in its own time; this pass never waits on it.
+
+    The detached child is this script in --answer mode, so the session's answer travels back to
+    the founder on Telegram (keyed by the session id, so the founder's next reply routes again).
+    """
     log = (STATE / "resume.log").open("ab")
     proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-        [
-            shutil.which("claude") or str(HOME / ".local/bin/claude"),
-            "--resume",
-            sid,
-            "-p",
-            f"The founder replied on Telegram: {text}",
-        ],
+        [sys.executable, str(Path(__file__).resolve()), "--answer", sid, text],
         stdout=log,
         stderr=log,
         stdin=subprocess.DEVNULL,
@@ -127,10 +191,43 @@ def resume(sid: str, text: str) -> int:
     return proc.pid
 
 
+def answer(sid: str, text: str) -> int:
+    """Resume session `sid` with the founder's reply, then send what it said back to the founder."""
+    claude = shutil.which("claude") or str(HOME / ".local/bin/claude")
+    done = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [claude, "--resume", sid, "-p", f"The founder replied on Telegram: {text}"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=3300,
+        check=False,
+    )
+    said = (
+        done.stdout or ""
+    ).strip() or f"(session {sid} printed nothing; exit {done.returncode})"
+    notify = shutil.which("estate-notify-done") or str(
+        HOME / ".estate/bin/estate-notify-done"
+    )
+    sent = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [notify, "--text", said[:3500], "--key", sid],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    print(
+        f"answer  session={sid} claude_exit={done.returncode} notify_exit={sent.returncode}"
+    )
+    return sent.returncode
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--direct", action="store_true")
+    parser.add_argument("--answer", nargs=2, metavar=("SESSION", "TEXT"))
     args = parser.parse_args(argv)
+    if args.answer:
+        return answer(*args.answer)
     STATE.mkdir(parents=True, exist_ok=True)
     cursor_file, inbox = STATE / "cursor", STATE / "inbox.jsonl"
     after = int(cursor_file.read_text()) if cursor_file.exists() else 0
@@ -144,7 +241,19 @@ def main(argv: list[str]) -> int:
         raise SystemExit(
             "BLIND   no TELEGRAM_BOT_TOKEN: cannot derive the edge read bearer"
         )
-    replies = fetch(edge_url(values), token, after)
+    base = edge_url(values)
+    direct = args.direct or not edge_ready(base)
+    if direct:
+        chat = values.get("TELEGRAM_HOME_CHANNEL", "")
+        if not chat:
+            raise SystemExit("BLIND   no TELEGRAM_HOME_CHANNEL: whose reply is it?")
+        cursor_file = STATE / "cursor-direct"
+        after = int(cursor_file.read_text()) if cursor_file.exists() else 0
+        replies, top = direct_fetch(token, chat, after)
+        mode = "direct"
+    else:
+        replies, top = fetch(base, token, after), None
+        mode = "edge"
     for r in replies:
         sid = session_for(r.get("ref"))
         pid = resume(sid, r["text"]) if sid else None
@@ -160,9 +269,29 @@ def main(argv: list[str]) -> int:
             if sid
             else "kept in inbox (no local session)"
         )
-        print(f"ok      founder-reply seq={r['seq']} ref={r.get('ref')} {where}")
+        if direct:
+            to = r["ref"] or "the inbox (reply to a message to route it to its agent)"
+            telegram(
+                token,
+                "sendMessage",
+                {
+                    "chat_id": chat,
+                    "text": f"✓ delivered to {to}",
+                    "reply_parameters": {
+                        "message_id": r["message_id"],
+                        "allow_sending_without_reply": True,
+                    },
+                },
+            )
+        print(
+            f"ok      founder-reply[{mode}] seq={r['seq']} ref={r.get('ref')} {where}"
+        )
+    if top is not None and top > int(
+        cursor_file.read_text() if cursor_file.exists() else 0
+    ):
+        cursor_file.write_text(str(top))  # confirm the updates we ignored too
     if not replies:
-        print(f"ok      founder-replies  none after seq {after}")
+        print(f"ok      founder-replies[{mode}]  none after {after}")
     return 0
 
 

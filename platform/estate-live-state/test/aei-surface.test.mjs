@@ -1,0 +1,132 @@
+// Falsifiers for the Cloudflare Edge AEI-2300 founder surface at GET /.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import worker from "../src/index.mjs";
+import { AEI_PAGE } from "../src/aei-page.mjs";
+import { EstateLiveStateDO } from "../src/live-state-do.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const tokensPath = join(here, "..", "..", "..", "packages", "estate-ui-kit", "tokens.json");
+
+function rig(secrets = {}) {
+  const m = new Map();
+  const storage = {
+    async get(k) { return m.get(k); },
+    async put(k, v) { m.set(k, structuredClone(v)); },
+    async list({ prefix }) {
+      return new Map([...m].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)));
+    },
+    async transaction(fn) { return fn(storage); },
+    async getAlarm() { return null; },
+    async setAlarm() {},
+  };
+  const obj = new EstateLiveStateDO({ storage, getWebSockets: () => [], acceptWebSocket() {} }, {});
+  const env = {
+    LIVE_STATE: { idFromName: (n) => n, get: () => ({ fetch: (req) => obj.fetch(req) }) },
+    LIVE_STATE_READ_TOKEN: "read" in secrets ? secrets.read : "r-secret",
+    LIVE_STATE_INGEST_TOKEN: "ingest" in secrets ? secrets.ingest : "i-secret",
+    COMMIT_SHA: "abc123",
+    DEPLOYMENT_ZONE: "zone-b-cloudflare-edge",
+  };
+  const call = (path, { method = "GET", headers = {}, body } = {}) =>
+    worker.fetch(
+      new Request(`https://live.meridianlabs.cloud${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      env,
+    );
+  return { call, obj };
+}
+
+test("GET / serves AEI-2300 HTML with strict security headers and leaks zero private state", async () => {
+  const { call } = rig();
+  await call("/append", {
+    method: "POST",
+    headers: { authorization: "Bearer i-secret", "content-type": "application/json" },
+    body: { source: "sweep", kind: "optimus", subject: "secret_metric_xyz", status: "DIRECT", value: 42 },
+  });
+  const r = await call("/");
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("content-type"), "text/html; charset=utf-8");
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  assert.equal(r.headers.get("x-frame-options"), "DENY");
+  assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+  assert.match(r.headers.get("content-security-policy") || "", /frame-ancestors 'none'/);
+  const html = await r.text();
+  assert.ok(!html.includes("secret_metric_xyz"), "unauthenticated GET / must never leak DO subjects");
+  assert.ok(!html.includes("r-secret"), "unauthenticated GET / must never leak read secret");
+});
+
+test("POST /auth/session fails closed and exchanges read token for HttpOnly cookie that cannot write", async () => {
+  const { call } = rig();
+  assert.equal((await call("/auth/session", { method: "POST" })).status, 401);
+  assert.equal((await call("/auth/session", { method: "POST", headers: { authorization: "Bearer i-secret" } })).status, 401);
+  assert.equal((await rig({ read: undefined }).call("/auth/session", { method: "POST", headers: { authorization: "Bearer x" } })).status, 503);
+
+  const login = await call("/auth/session", { method: "POST", headers: { authorization: "Bearer r-secret" } });
+  assert.equal(login.status, 200);
+  const sc = login.headers.get("set-cookie") || "";
+  assert.match(sc, /^aei_session=[0-9a-f]{64};/);
+  assert.match(sc, /HttpOnly/);
+  assert.match(sc, /SameSite=Lax/);
+  assert.match(sc, /Max-Age=2592000/);
+  assert.match(sc, /Domain=\.meridianlabs\.cloud/);
+  assert.match(sc, /Secure/);
+  const cookiePair = sc.split(";")[0];
+
+  // Cookie authorizes read (/snapshot and /ws) but NEVER write (/append)
+  assert.equal((await call("/snapshot", { headers: { cookie: cookiePair } })).status, 200);
+  assert.equal((await call("/ws", { headers: { cookie: cookiePair } })).status, 426);
+  assert.equal((await call("/append", { method: "POST", headers: { cookie: cookiePair }, body: { source: "s", kind: "k", subject: "a", status: "DIRECT", value: 1 } })).status, 401);
+
+  // Tampered cookie is refused
+  assert.equal((await call("/snapshot", { headers: { cookie: "aei_session=0000" } })).status, 401);
+
+  // Logout clears cookie
+  const out = await call("/auth/logout", { method: "POST" });
+  assert.equal(out.status, 200);
+  assert.match(out.headers.get("set-cookie") || "", /Max-Age=0/);
+});
+
+test("AEI_PAGE matches packages/estate-ui-kit/tokens.json verbatim and has zero XSS/purity violations", () => {
+  const tokens = JSON.parse(readFileSync(tokensPath, "utf8"));
+  for (const mode of ["dark", "light"]) {
+    for (const [k, v] of Object.entries(tokens.color[mode])) {
+      assert.ok(AEI_PAGE.toLowerCase().includes(v.$value.toLowerCase()), `missing ${mode} token ${k} (${v.$value})`);
+    }
+  }
+  for (const [k, v] of Object.entries(tokens.type)) {
+    if (k.startsWith("$")) continue;
+    assert.ok(AEI_PAGE.includes(v.$value), `missing type step ${k} (${v.$value})`);
+  }
+  assert.ok(AEI_PAGE.includes("--tap-min:44px"), "must bind WCAG 44px tap target token");
+  assert.ok(/<h1\b/.test(AEI_PAGE), "must include semantic <h1>");
+  assert.ok(AEI_PAGE.includes('id="voiceBtn"'), "must include voice-first control");
+  assert.ok(!/onclick=.*\$\{/.test(AEI_PAGE), "zero inline onclick interpolations allowed");
+  assert.ok(!/style\s*=\s*"[^"]*(color|font-size)\s*:/.test(AEI_PAGE), "zero inline color/font-size styles allowed");
+  assert.ok(!/font-size\s*:\s*\d+px/.test(AEI_PAGE), "zero off-scale px font-size literals allowed");
+  assert.ok(!/rgba?\(/.test(AEI_PAGE), "zero raw rgba() colour literals allowed");
+  assert.ok(!/setInterval\s*\(/.test(AEI_PAGE), "zero setInterval polling allowed on edge UI");
+  assert.ok(!/127\.0\.0\.1|localhost|8799/.test(AEI_PAGE), "zero laptop loopback references allowed");
+  assert.ok(AEI_PAGE.includes('id="view-sessions"'), "must fold AgentSessionDO live sessions into the one surface");
+  const blanks = AEI_PAGE.match(/target="_blank"[^>]*>/g) || [];
+  for (const b of blanks) assert.ok(b.includes('rel="noopener noreferrer"'), `missing noopener: ${b}`);
+});
+
+test("single cloud surface invariant (AGENTS.md \u00a76): / and /pulse serve the one AEI-2300 UI and pulse-page.mjs is deleted", async () => {
+  const { call } = rig();
+  const rootRes = await call("/");
+  const pulseRes = await call("/pulse");
+  assert.equal(rootRes.status, 200);
+  assert.equal(pulseRes.status, 200);
+  assert.equal(await rootRes.text(), await pulseRes.text());
+  assert.equal(pulseRes.headers.get("x-frame-options"), "DENY");
+  assert.match(pulseRes.headers.get("content-security-policy") || "", /frame-ancestors 'none'/);
+  const legacyPulsePath = join(here, "..", "src", "pulse-page.mjs");
+  assert.throws(() => readFileSync(legacyPulsePath, "utf8"), /ENOENT/, "duplicate pulse-page.mjs must stay deleted");
+});

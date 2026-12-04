@@ -1265,3 +1265,174 @@ def test_auto_launch_timeout_is_600s_default_and_classified_as_agent_timeout(
         mod.auto_launch(reg, rec, "do task", tmp_path / "sess", env)
     assert seen_timeout["val"] == 615
     assert mod.launch_refusal_class(exc_info.value) == "AGENT_TIMEOUT"
+
+
+# ---- #7775 Slice A: shift-left SHIP-CONTRACT + auto backup failover -----------------
+
+
+def test_8925_unregistered_ship_contract_is_refused_before_inference(
+    repo, tmp_path, provider
+):
+    """Measured 2026-12-02 (run 46882033693, #8925): admit, agent, and firewall all
+    passed, then submit-lane failed in claim-gate on unregistered SHIP-CONTRACT
+    identifiers. Shift-left admission must refuse before any provider is probed."""
+    _, url = provider
+    mission = (
+        "[LEGION] enforce default-deny Rego admission\n"
+        "Scope: web/f1.txt\n\n"
+        "SHIP-CONTRACT\n"
+        'accept: GET https://raw.githubusercontent.com/chidionyema/idp/main/web/f1.txt expect 200 contains "1" within 30m\n'
+        "optimus: estate.admission_falsifier_cases_admitted baseline=UNKNOWN target=1\n"
+        "failure-classes: guard-fails-open-unnoticed\n"
+        "debug-pack: DBG-999\n"
+    )
+    r = admit(repo, tmp_path / "o", mission, url)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "SHIP_CONTRACT" in r.stdout
+    assert "estate.admission_falsifier_cases_admitted" in r.stdout
+    assert "guard-fails-open-unnoticed" in r.stdout
+    assert "DBG-999" in r.stdout
+    assert record(tmp_path / "o")["decision"] == "REFUSED_SHIP_CONTRACT"
+    assert _Provider.seen == [], (
+        "provider probed for a mission whose SHIP-CONTRACT claim-gate will refuse"
+    )
+
+
+def test_ship_contract_allows_new_registry_entries_when_catalog_files_are_in_scope(
+    repo, tmp_path, provider
+):
+    """A mission whose Scope explicitly modifies catalog/optimus-metrics.json,
+    catalog/issue-classes.json, or docs/debugging-packs.json is allowed to declare
+    the new entry it is about to register, without false refusal."""
+    (repo / "catalog").mkdir(parents=True)
+    (repo / "docs").mkdir(parents=True)
+    (repo / "catalog" / "optimus-metrics.json").write_text('{"metrics":[]}\n')
+    (repo / "catalog" / "issue-classes.json").write_text('{"classes":[]}\n')
+    (repo / "docs" / "debugging-packs.json").write_text('{"packs":[]}\n')
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "add catalogs")
+    _, url = provider
+    mission = (
+        "[LEGION] register new metric/class/pack\n"
+        "Scope: catalog/optimus-metrics.json catalog/issue-classes.json\n\n"
+        "SHIP-CONTRACT\n"
+        'accept: GET https://raw.githubusercontent.com/chidionyema/idp/main/catalog/optimus-metrics.json expect 200 contains "metrics" within 30m\n'
+        "optimus: estate.new_pending_metric baseline=UNKNOWN target=1\n"
+        "failure-classes: new-pending-class\n"
+        "debug-pack: DBG-001\n"
+    )
+    r = admit(repo, tmp_path / "o", mission, url, extra=("--skip-capacity",))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert record(tmp_path / "o")["decision"] == "ADMITTED"
+
+
+def test_ship_contract_with_registered_entries_is_admitted(repo, tmp_path, provider):
+    _, url = provider
+    mission = (
+        "[LEGION] registered ship contract positive control\n"
+        "Scope: web/f1.txt\n\n"
+        "SHIP-CONTRACT\n"
+        'accept: GET https://raw.githubusercontent.com/chidionyema/idp/main/web/f1.txt expect 200 contains "1" within 30m\n'
+        "optimus: estate.platform_dirs_never_applied baseline=UNKNOWN target=0\n"
+        "failure-classes: gate-blocks-its-own-repair\n"
+        "debug-pack: DBG-001\n"
+    )
+    r = admit(repo, tmp_path / "o", mission, url, extra=("--skip-capacity",))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert record(tmp_path / "o")["decision"] == "ADMITTED"
+
+
+def test_auto_failover_selects_distinct_provider_backup_and_recovers_on_timeout(
+    tmp_path, monkeypatch
+):
+    """Measured 2026-12-02 (run 46895650103, #8936): auto selected one provider with
+    ADMITTED_FALLBACK=0 and died after 601s with 0 files changed. With failover enabled,
+    auto must admit a distinct-provider FIT backup route and recover cleanly on timeout."""
+    mod = _auto_module()
+    reg = tmp_path / "providers"
+    reg.mkdir()
+    r1_file = reg / "openrouter.toml"
+    r1_file.write_text(
+        'id = "openrouter"\ndialect = "openai"\n'
+        'base_url = "https://openrouter.ai/api/v1"\n'
+        'request_path = "/chat/completions"\n'
+        '[auth]\nkind = "bearer"\nkey_env = "OPENROUTER_API_KEY"\n'
+        '[[models]]\nid = "m-free"\nclass = "free"\n'
+        "price_in_per_mtok = 0\nprice_out_per_mtok = 0\n"
+        "context_window = 131072\n",
+        encoding="utf-8",
+    )
+    r2_file = reg / "minimax.toml"
+    r2_file.write_text(
+        'id = "minimax"\ndialect = "openai"\n'
+        'base_url = "https://api.minimax.io/v1"\n'
+        'request_path = "/chat/completions"\n'
+        '[auth]\nkind = "bearer"\nkey_env = "MINIMAX_API_KEY"\n'
+        '[billing]\nkind = "subscription"\n'
+        '[[models]]\nid = "MiniMax-M3.1-Flash"\nclass = "paid"\n'
+        "price_in_per_mtok = 0.15\nprice_out_per_mtok = 0.60\n"
+        "context_window = 1000000\n",
+        encoding="utf-8",
+    )
+    env = {"OPENROUTER_API_KEY": "or-k", "MINIMAX_API_KEY": "mm-k"}
+    routes = mod.auto_candidates(reg, env)
+    assert len(routes) == 2
+
+    def _always_cap(route, _env):
+        return {
+            "provider": route["provider"],
+            "model": route["model"],
+            "verdict": "capacity",
+        }
+
+    primary, backup, probes = mod.auto_select_with_backup(
+        routes, env, probe_fn=_always_cap, failover=True
+    )
+    assert primary is not None and backup is not None
+    assert primary["provider"] != backup["provider"]
+    assert len(probes) == 2
+
+    # Now verify auto_launch fails over from primary timeout (0 files changed) to backup.
+    monkeypatch.setattr(mod, "auto_candidates", lambda _d, _e: routes)
+    monkeypatch.setattr(mod.subprocess, "check_output", lambda *a, **k: "abc123\n")
+    monkeypatch.setattr(mod, "verify_agent_scope", lambda paths: None)
+
+    models_tried = []
+
+    class _Proc:
+        def __init__(self, rc):
+            self.returncode = rc
+
+    def _run(argv, **kwargs):
+        if list(argv[:2]) in (["git", "diff"], ["git", "ls-files"]):
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+        m_idx = argv.index("--model") + 1
+        models_tried.append(argv[m_idx])
+        if len(models_tried) == 1:
+            raise subprocess.TimeoutExpired(cmd="pi", timeout=600)
+        return _Proc(0)
+
+    monkeypatch.setattr(mod.subprocess, "run", _run)
+    runner_tmp = tmp_path / "rt"
+    runner_tmp.mkdir()
+    rec = {
+        "decision": "ADMITTED",
+        "base": "abc123",
+        "paths": ["web/f1.txt"],
+        "route": primary,
+        "fallback_route": backup,
+    }
+    launch_env = {
+        "RUNNER_TEMP": str(runner_tmp),
+        "ADMITTED_KEY_ENV": primary["key_env"],
+        "LEGION_SELECTED_KEY": "or-k",
+        "ADMITTED_PROVIDER": primary["provider"],
+        "ADMITTED_MODEL": primary["model"],
+        "ADMITTED_FALLBACK_KEY_ENV": backup["key_env"],
+        "LEGION_FALLBACK_KEY": "mm-k",
+        "ADMITTED_FALLBACK_PROVIDER": backup["provider"],
+        "ADMITTED_FALLBACK_MODEL": backup["model"],
+    }
+    rc = mod.auto_launch(reg, rec, "do task", tmp_path / "sess", launch_env)
+    assert rc == 0
+    assert models_tried == [primary["model"], backup["model"]]

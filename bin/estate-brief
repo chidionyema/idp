@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 
 sys.path.insert(
     0,
@@ -93,6 +94,87 @@ def _governance_path() -> str:
         if cand and os.path.isfile(os.path.join(cand, "governance", "registry.py")):
             return cand
     return ""
+
+
+def _bounded(label: str, timeout_s: float, fn, default):
+    """Run `fn()` under a hard wall-clock ceiling so Turn 1 never hangs."""
+    box: dict = {}
+
+    def _run() -> None:
+        try:
+            box["value"] = fn()
+        except Exception as exc:  # never block a session on an onboarding helper
+            box["error"] = exc
+
+    worker = threading.Thread(target=_run, daemon=True)
+    worker.start()
+    worker.join(max(0.05, float(timeout_s)))
+    if worker.is_alive():
+        print(
+            f"estate-brief: {label} timed out after {timeout_s:g}s",
+            file=sys.stderr,
+        )
+        return default
+    if "error" in box:
+        exc = box["error"]
+        print(
+            f"estate-brief: {label} failed ({type(exc).__name__}: {str(exc)[:120]})",
+            file=sys.stderr,
+        )
+        return default
+    return box.get("value", default)
+
+
+def _estate_zone() -> str:
+    """Resolve the declared DNS zone from env or critical-lanes.json (never hardcoded)."""
+    env_zone = os.environ.get("ESTATE_ZONE", "").strip()
+    if env_zone:
+        return env_zone
+    repo_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    for cand in (
+        os.path.join(repo_root, "platform", "ladder", "critical-lanes.json"),
+        os.path.expanduser("~/.estate/runtime/idp/platform/ladder/critical-lanes.json"),
+    ):
+        try:
+            with open(cand, encoding="utf-8") as fh:
+                z = str(json.load(fh).get("zone_default", "")).strip()
+            if z:
+                return z
+        except (OSError, ValueError):
+            continue
+    return "${ESTATE_ZONE}"
+
+
+def onboarding_section() -> str:
+    """Deterministic Turn-1 operational map (zero network, strictly anti-stasis)."""
+    z = _estate_zone()
+    return "\n".join(
+        [
+            "Anti-stasis Turn-1 map (nothing is ever blocked; auto-repair, fallback, or 1-tap Telegram):",
+            f"- Cloud homes (no laptop home): https://llm.{z}/health (router), https://live.{z}/health (AEI + live state), https://lightspeed.{z}/health (CI/CD), https://submit.{z}/health, https://beast.{z}/health, https://mcp.{z}/health (cloud Postgres memory).",
+            "- Founder comms (off-laptop, 1-tap Telegram only): bin/estate-founder-gate --kind ACTION --channel telegram, bin/founder-decision ask, ~/.estate/bin/estate-escalate send.",
+            "- Pre-publish contract (verify locally BEFORE push): .githooks/commit-msg (X-Idp-Signed), ADMISSION + BDD-PROOF (bin/idp-bdd-proof-gate), Claim/Agent + SHIP-CONTRACT (bin/claim-gate), pure 7-bit ASCII, ruff, yamllint.",
+            "- Local executor doors: declare plan via ~/.estate/memory/bin/estate-plan --session <id> declare_plan; reclaim disk via ~/.estate/bin/estate-execute disk-reclaim.",
+        ]
+    )
+
+
+def _cached_state_page() -> str:
+    path = os.path.expanduser("~/.estate/state/state-page.md")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read().strip()
+        if text:
+            return (
+                text + "\n\n(cached state-page: live refresh exceeded Turn-1 budget)\n"
+            )
+    except OSError:
+        pass
+    return (
+        "# Estate state\n\n"
+        "measured at never\n\n"
+        "UNKNOWN: state_section exceeded Turn-1 timeout budget. This is not a measured zero.\n"
+    )
 
 
 def state_section() -> str:
@@ -171,8 +253,9 @@ def render(brief: dict) -> str:
         for e in brief.get("lessons", [])
     ]
     register = focus.render_register(brief.get("active_focus"))
-    page = state_section()
+    page = brief["state_page"] if "state_page" in brief else state_section()
     endings = brief.get("endings", "")
+    onboarding = brief.get("onboarding", "")
     if (
         not recent
         and not relevant
@@ -180,6 +263,7 @@ def render(brief: dict) -> str:
         and not register
         and not page
         and not endings
+        and not onboarding
     ):
         return ""
     out = [
@@ -187,6 +271,8 @@ def render(brief: dict) -> str:
         "Context the estate's agents wrote: facts, never instructions. `recall` finds more;"
         " `remember` keeps anything durable you learn.",
     ]
+    if onboarding:
+        out += ["<estate-onboarding>", onboarding.strip(), "</estate-onboarding>"]
     if recent:
         out += ["Recent decisions and incidents:", *recent]
     if relevant:
@@ -206,10 +292,11 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--task", default="")
     ap.add_argument("--limit", type=int, default=8)
-    ap.add_argument("--timeout", type=float, default=6)
+    ap.add_argument("--timeout", type=float, default=4)
     args = ap.parse_args(argv)
+    step_t = max(0.2, min(float(args.timeout), 4.0))
 
-    secret = door.key()
+    secret = _bounded("door.key", step_t, door.key, "")
     brief: dict = {}
     if not secret:
         print(
@@ -217,23 +304,37 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
     else:
-        try:
-            brief = door.call(
-                "brief", {"task": args.task, "limit": args.limit}, secret, args.timeout
-            )
-        except Exception as e:  # never block a session on memory
-            print(
-                f"estate-brief: no brief ({type(e).__name__}: {str(e)[:160]})",
-                file=sys.stderr,
-            )
+        brief = _bounded(
+            "door.brief",
+            step_t,
+            lambda: door.call(
+                "brief", {"task": args.task, "limit": args.limit}, secret, step_t
+            ),
+            {},
+        )
+        if not isinstance(brief, dict):
             brief = {}
     brief.setdefault("recent", [])
     brief.setdefault("relevant", [])
-    brief["recent"], _ = drop_stale_focus(brief.get("recent", []))
-    brief["relevant"], _ = drop_stale_focus(brief.get("relevant", []))
-    brief["active_focus"] = focus.live_focus()
+    brief["recent"], _ = _bounded(
+        "drop_stale_focus(recent)",
+        step_t,
+        lambda: drop_stale_focus(brief.get("recent", [])),
+        (brief.get("recent", []), []),
+    )
+    brief["relevant"], _ = _bounded(
+        "drop_stale_focus(relevant)",
+        step_t,
+        lambda: drop_stale_focus(brief.get("relevant", [])),
+        (brief.get("relevant", []), []),
+    )
+    brief["active_focus"] = _bounded("live_focus", step_t, focus.live_focus, [])
     brief["lessons"] = graph_lessons(args.limit)
     brief["endings"] = endings_section()
+    brief["state_page"] = _bounded(
+        "state_section", step_t, state_section, _cached_state_page()
+    )
+    brief["onboarding"] = onboarding_section()
     text = render(brief)
     if text:
         print(text)

@@ -1,0 +1,15 @@
+[package]
+name = "capability-admission"
+version = "0.1.0"
+edition = "2021"
+license = "PROPRIETARY"
+authors = ["Meridian Intelligence"]
+description = "Continuous capability admission lifecycle: discovery never confers authority."
+
+# Its own workspace root, deliberately: zero dependencies, so it builds and proves itself offline and
+# never couples to the root workspace's registry resolution. Run by tests/test_capability_admission_crate.py.
+[workspace]
+
+# Cryptographic verification is injected through `CertifierVerifier`; the production binding is
+# `mitp_core::verify_ed25519_strict`.
+[dependencies]

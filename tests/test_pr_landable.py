@@ -270,19 +270,18 @@ def test_a_truncated_compare_falls_back_to_the_plain_count():
 
 
 class TestALaneIsLeftToTheGreenlane:
-    """#6069 (2026-10-13): merge-when-green refreshed lane/backstage-release-immutable with
-    update-branch, moving the lane head under the Greenlane, which then landed the refreshed commit."""
+    """#8986 / #9012 retired Greenlane v1: ordinary lane/* PRs now refresh and merge via
+    merge-when-green once green, while Greenlane-stamped synthetic batch PRs remain skipped."""
 
-    def test_a_green_lane_is_not_merged(self, landable):
+    def test_a_green_lane_merges_after_greenlane_v1_retirement(self, landable):
         v = landable.verdict(pr("CLEAN", GREEN, headRefName="lane/x"), REQUIRED)
-        assert v[0] == "SKIP", v
+        assert v[0] == "MERGE", v
 
-    def test_a_behind_lane_is_not_refreshed(self, landable):
-        """update-branch moves the lane head; the Greenlane would read it as new work."""
+    def test_a_behind_lane_is_refreshed_after_greenlane_v1_retirement(self, landable):
         v = landable.verdict(
             pr("BEHIND", GREEN, behind_by=3, headRefName="lane/x"), REQUIRED
         )
-        assert v[0] == "SKIP", v
+        assert v[0] == "UPDATE", v
 
     @pytest.mark.parametrize(
         "stamp", ["Greenlane-Lane: lane/feat/x", "Greenlane-Batch: candidate abc"]
@@ -296,3 +295,13 @@ class TestALaneIsLeftToTheGreenlane:
         assert (
             landable.verdict(pr("CLEAN", GREEN, body="plain"), REQUIRED)[0] == "MERGE"
         )
+
+
+def test_ruleset_drops_retired_greenlane_check_after_lightspeed_cutover(landable):
+    """#8986 / #9012 retired greenlane.yml; leaving 'greenlane' in the static ruleset JSON
+    bricked merge-when-green on every PR ('required check(s) never ran: greenlane')."""
+    req = landable.required_contexts()
+    assert "greenlane" not in req
+    assert "ci-success" in req
+    checks = [(ctx, "SUCCESS") for ctx in sorted(req)]
+    assert landable.verdict(pr("CLEAN", checks, body="plain"), req)[0] == "MERGE"

@@ -98,7 +98,8 @@ def test_cloud_mode_never_claims_a_dispatch_nothing_holds(monkeypatch, policy):
         loop, "push_worker_task", lambda *a, **k: called.append(a) or ("worker", "1")
     )
     monkeypatch.setattr(loop, "_sb_list", lambda *a, **k: called.append(a) or (1, []))
-    assert loop.dispatch_incident(None, policy, {"repo": "r", "ticket": 1}) == ("", "")
+    with pytest.raises(loop.LoopError, match="DISPATCH_DISABLED_REFUSED"):
+        loop.dispatch_incident(None, policy, {"repo": "r", "ticket": 1})
     assert not called
 
 
@@ -112,7 +113,7 @@ def test_the_cloud_schedule_senses_every_estate_repo():
     assert on["schedule"], "the loop must run with no laptop and no person"
     job = flow["jobs"]["tick"]
     assert job["runs-on"] == "ubuntu-24.04", "cloud runner, not the Mac"
-    assert job["env"]["ESTATE_INCIDENT_DISPATCH"] == "0"
+    assert job["env"]["ESTATE_INCIDENT_DISPATCH"] == "1"
     text = WORKFLOW.read_text()
     assert "refs/incidents/state" in text, "the ledger must outlive the runner"
     assert "cloud_repos" in text, "the repo list has one source"

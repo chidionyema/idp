@@ -1,8 +1,32 @@
 import { SCHEMA } from "./fold.mjs";
 import { EstateLiveStateDO } from "./live-state-do.mjs";
+import { AgentSessionDO } from "./agent-session-do.mjs";
+import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
+import { AEI_PAGE } from "./aei-page.mjs";
+import { PASSKEY_PAGE } from "./passkey-page.mjs";
+import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
+import {
+  b64uEncode,
+  buildLogoutCookieHeaders,
+  buildSessionCookieHeader,
+  importP256Spki,
+  resolveSharedRpId,
+  SHARED_FOUNDER_DOMAIN,
+  verifyPasskeyAssertion,
+} from "./passkey-auth.mjs";
+import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
+import { projectFleetReactor } from "./fleet-reactor.mjs";
+import { projectGreaterBeast } from "./greater-beast.mjs";
+import {
+  deriveEstateStateFromSnapshot,
+  identifyLinearDynamics,
+  reconcileObservation,
+  simulateMpcHorizon,
+  superviseEstate,
+} from "./control-theory.mjs";
 
-export { EstateLiveStateDO };
+export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
@@ -10,9 +34,13 @@ export { EstateLiveStateDO };
 // LIVE_STATE_READ_TOKEN on /snapshot and /ws; test/registry.test.mjs proves nothing else leaks.
 export const PUBLIC_KINDS = Object.freeze(["capability", "capability-registry"]);
 const isPublic = (key) => PUBLIC_KINDS.includes(key.slice(0, key.indexOf(":")));
+export const WS_AUTH_PROTOCOL = "estate-bearer";
 
-const json = (body, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const SESSION_COOKIE = "aei_session";
+const SESSION_LABEL = "estate-live-state:aei-session:v1";
+
+const json = (body, status = 200, extraHeaders = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...extraHeaders } });
 
 /** Compare two secrets without leaking where they differ: hash both, then compare the digests. */
 async function sameSecret(given, wanted) {
@@ -28,33 +56,607 @@ async function sameSecret(given, wanted) {
   return diff === 0;
 }
 
-/** Fail closed: a missing secret refuses every caller, it never lets them in. */
-async function authorize(request, secret) {
-  if (typeof secret !== "string" || secret.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
-  const header = request.headers.get("authorization") ?? "";
-  const given = header.startsWith("Bearer ") ? header.slice(7) : "";
-  if (given.length === 0 || !(await sameSecret(given, secret))) return { ok: false, status: 401, error: "unauthorized" };
-  return { ok: true };
+/** Derive an HttpOnly session cookie value from the read secret using HMAC-SHA256. */
+async function deriveSessionCookie(secret) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(SESSION_LABEL));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+function readCookie(request, name) {
+  const raw = request.headers.get("cookie") ?? "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return "";
+}
+
+/** Extract bearer token from Authorization header, or Sec-WebSocket-Protocol (only for /ws). */
+function extractToken(request, allowWsSubprotocol = false) {
+  const header = request.headers.get("authorization") ?? "";
+  if (header.startsWith("Bearer ")) return { token: header.slice(7), viaProtocol: false };
+  if (allowWsSubprotocol) {
+    const raw = request.headers.get("sec-websocket-protocol") ?? "";
+    const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length >= 2 && parts[0] === WS_AUTH_PROTOCOL) {
+      return { token: parts[1], viaProtocol: true };
+    }
+  }
+  return { token: "", viaProtocol: false };
+}
+
+/** Fail closed: a missing secret refuses every caller, it never lets them in. */
+async function authorize(request, secret, { allowWsSubprotocol = false } = {}) {
+  if (typeof secret !== "string" || secret.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
+  const { token, viaProtocol } = extractToken(request, allowWsSubprotocol);
+  if (token.length === 0 || !(await sameSecret(token, secret))) return { ok: false, status: 401, error: "unauthorized" };
+  return { ok: true, viaProtocol };
+}
+
+/** Read routes accept exact Bearer token, /ws subprotocol, or (when no explicit auth header is sent) the derived HttpOnly session cookie. */
+async function authorizeRead(request, secret, { allowWsSubprotocol = false } = {}) {
+  if (typeof secret !== "string" || secret.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
+  if (request.headers.has("authorization") || (allowWsSubprotocol && request.headers.has("sec-websocket-protocol"))) {
+    return authorize(request, secret, { allowWsSubprotocol });
+  }
+  const cookieVal = readCookie(request, SESSION_COOKIE);
+  if (cookieVal.length === 0) return { ok: false, status: 401, error: "unauthorized" };
+  const expected = await deriveSessionCookie(secret);
+  if (!(await sameSecret(cookieVal, expected))) return { ok: false, status: 401, error: "unauthorized" };
+  return { ok: true, viaProtocol: false };
+}
+
+/** Authorize against any provisioned secret in `secrets` (fail closed if none provisioned). */
+async function authorizeAny(request, secrets, opts = {}) {
+  const valid = secrets.filter((s) => typeof s === "string" && s.length > 0);
+  if (valid.length === 0) return { ok: false, status: 503, error: "secret not provisioned" };
+  for (const s of valid) {
+    const res = await authorize(request, s, opts);
+    if (res.ok) return res;
+  }
+  return { ok: false, status: 401, error: "unauthorized" };
+}
+
+const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
 
     if (pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, schema: SCHEMA, zone: env.DEPLOYMENT_ZONE ?? null, commit_sha: env.COMMIT_SHA ?? null });
+      return json({
+        ok: true,
+        schema: SCHEMA,
+        zone: env.DEPLOYMENT_ZONE ?? null,
+        commit_sha: env.COMMIT_SHA ?? null,
+      });
+    }
+
+    if ((pathname === "/" || pathname === "/pulse") && request.method === "GET") {
+      return new Response(AEI_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+
+    if (pathname === "/login" && request.method === "GET") {
+      return new Response(PASSKEY_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+
+    if (pathname === "/auth/session" && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
+      return json({ ok: true }, 200, {
+        "cache-control": "no-store",
+        "set-cookie": buildSessionCookieHeader({ cookieName: SESSION_COOKIE, value: val, url }),
+      });
+    }
+
+    if (pathname === "/auth/session/verify" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status, { "cache-control": "no-store" });
+      return json(
+        { ok: true, subject: "founder@meridianlabs.cloud", scope: resolveSharedRpId(url.hostname) || SHARED_FOUNDER_DOMAIN },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/logout" && request.method === "POST") {
+      const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
+      for (const h of buildLogoutCookieHeaders({ cookieName: SESSION_COOKIE, url })) headers.append("set-cookie", h);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
     }
 
     const stub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
+    const sharedRpId = resolveSharedRpId(url.hostname);
+
+    // --- Native Face ID / Touch ID Passkey Auth (WebAuthn ES256 P-256, shared *.meridianlabs.cloud) ---
+    if (pathname === "/auth/passkey/status" && request.method === "GET") {
+      const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
+      return json(
+        { enrolled: credentials.length > 0, count: credentials.length, rp_id: sharedRpId },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/passkey/invite" && request.method === "POST") {
+      let auth = await authorizeAny(request, [env.LIVE_STATE_INGEST_TOKEN, env.LIVE_STATE_READ_TOKEN]);
+      if (!auth.ok && !request.headers.has("authorization")) {
+        auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      }
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      let body = {};
+      try { body = await request.json(); } catch { /* optional */ }
+      const invRes = await stub.fetch(
+        new Request("https://live-state/passkey/invite", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ label: body?.label ?? "Founder Apple Passkey" }),
+        }),
+      );
+      const inv = await invRes.json();
+      return json(
+        {
+          ok: true,
+          invite: inv.invite,
+          url: `${url.origin}/login#invite=${inv.invite}`,
+          expires_at: inv.expires_at,
+        },
+        201,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/passkey/challenge" && request.method === "POST") {
+      if (typeof env.LIVE_STATE_READ_TOKEN !== "string" || env.LIVE_STATE_READ_TOKEN.length === 0) {
+        return json({ error: "secret not provisioned" }, 503);
+      }
+      const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
+      if (credentials.length === 0) return json({ error: "no passkey enrolled" }, 404);
+      const chRes = await stub.fetch(
+        new Request("https://live-state/passkey/challenge", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "login" }),
+        }),
+      );
+      const ch = await chRes.json();
+      const rpIdForChallenge = credentials.some((c) => c.rpId === sharedRpId)
+        ? sharedRpId
+        : (credentials[0]?.rpId || sharedRpId);
+      return json(
+        {
+          challenge: ch.challenge,
+          rp_id: rpIdForChallenge,
+          allow_credentials: credentials.map((c) => c.credentialId),
+          expires_at: ch.expires_at,
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/passkey/verify" && request.method === "POST") {
+      if (typeof env.LIVE_STATE_READ_TOKEN !== "string" || env.LIVE_STATE_READ_TOKEN.length === 0) {
+        return json({ error: "secret not provisioned" }, 503);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const consumeRes = await stub.fetch(
+        new Request("https://live-state/passkey/consume", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ challenge: body?.challenge, kind: "login" }),
+        }),
+      );
+      if (!consumeRes.ok) {
+        const err = await consumeRes.json().catch(() => ({ error: "challenge invalid or expired" }));
+        return json({ error: err.error ?? "challenge invalid or expired" }, 401);
+      }
+      const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
+      const matched = credentials.find((c) => c.credentialId === body?.credentialId);
+      if (!matched) return json({ error: "credential not enrolled" }, 401);
+      const verified = await verifyPasskeyAssertion({
+        credential: matched,
+        assertion: body,
+        expectedChallenge: body.challenge,
+        expectedRpId: matched.rpId || sharedRpId,
+        expectedOrigin: url.origin,
+      });
+      if (!verified.ok) return json({ error: verified.error }, 401);
+      await stub.fetch(
+        new Request("https://live-state/passkey/sign-count", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ credentialId: matched.credentialId, signCount: verified.signCount }),
+        }),
+      );
+      const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
+      return json({ ok: true, method: "webauthn-passkey", rp_id: matched.rpId || sharedRpId }, 200, {
+        "cache-control": "no-store",
+        "set-cookie": buildSessionCookieHeader({ cookieName: SESSION_COOKIE, value: val, url }),
+      });
+    }
+
+    if (pathname === "/auth/passkey/register/options" && request.method === "POST") {
+      if (typeof env.LIVE_STATE_READ_TOKEN !== "string" || env.LIVE_STATE_READ_TOKEN.length === 0) {
+        return json({ error: "secret not provisioned" }, 503);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { /* empty body ok */ }
+      let authorized = false;
+      const readAuth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (readAuth.ok) {
+        authorized = true;
+      } else if (typeof body?.invite === "string" && body.invite.trim().length > 0) {
+        const chk = await stub.fetch(
+          new Request("https://live-state/passkey/invite/check", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ invite: body.invite.trim() }),
+          }),
+        );
+        authorized = chk.ok;
+      }
+      if (!authorized) return json({ error: "unauthorized" }, 401);
+      const chRes = await stub.fetch(
+        new Request("https://live-state/passkey/challenge", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "register" }),
+        }),
+      );
+      const ch = await chRes.json();
+      const userId = b64uEncode(new TextEncoder().encode("founder@meridianlabs.cloud"));
+      return json(
+        {
+          challenge: ch.challenge,
+          rp: { id: sharedRpId, name: "Meridian" },
+          user: { id: userId, name: "founder@meridianlabs.cloud", displayName: "Founder" },
+          expires_at: ch.expires_at,
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/passkey/register/verify" && request.method === "POST") {
+      if (typeof env.LIVE_STATE_READ_TOKEN !== "string" || env.LIVE_STATE_READ_TOKEN.length === 0) {
+        return json({ error: "secret not provisioned" }, 503);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const readAuth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      const invite = typeof body?.invite === "string" ? body.invite.trim() : "";
+      if (!readAuth.ok && !invite) return json({ error: "unauthorized" }, 401);
+      try {
+        await importP256Spki(body?.publicKeySpki);
+      } catch (e) {
+        return json({ error: `invalid P-256 SPKI public key: ${e.message}` }, 400);
+      }
+      if (!readAuth.ok) {
+        const invConsume = await stub.fetch(
+          new Request("https://live-state/passkey/invite/consume", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ invite }),
+          }),
+        );
+        if (!invConsume.ok) return json({ error: "invite invalid or expired" }, 401);
+      }
+      const consumeRes = await stub.fetch(
+        new Request("https://live-state/passkey/consume", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ challenge: body?.challenge, kind: "register" }),
+        }),
+      );
+      if (!consumeRes.ok) return json({ error: "registration challenge invalid or expired" }, 401);
+      const enrolled = await stub.fetch(
+        new Request("https://live-state/passkey/credentials", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            credentialId: body?.credentialId,
+            publicKeySpki: body?.publicKeySpki,
+            rpId: sharedRpId,
+            label: body?.label ?? "Founder Passkey",
+          }),
+        }),
+      );
+      if (!enrolled.ok) return enrolled;
+      const enrolledJson = await enrolled.json();
+      const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
+      return json(
+        { ...enrolledJson, rp_id: sharedRpId, session_issued: true },
+        201,
+        {
+          "cache-control": "no-store",
+          "set-cookie": buildSessionCookieHeader({ cookieName: SESSION_COOKIE, value: val, url }),
+        },
+      );
+    }
+
+    // --- The founder's seal: one Face ID tap approves one exact change (idp#9141) ---------
+    if (pathname === "/seal" && request.method === "GET") {
+      return new Response(SEAL_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy":
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+    // The assertion IS the authority here: no token can mint a founder grant, and the founder's
+    // signature only verifies over the exact manifest it was made for.
+    const founderMint = async (body) => {
+      if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
+      const { credentials = [] } = await (
+        await stub.fetch(new Request("https://live-state/passkey/credentials"))
+      ).json();
+      const sealed = await verifyFounderSeal({
+        manifest: body?.manifest,
+        assertion: body?.founder_assertion,
+        credentials,
+        url,
+      });
+      if (!sealed.ok) return json({ error: sealed.error }, sealed.status);
+      await stub.fetch(
+        new Request("https://live-state/passkey/sign-count", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ credentialId: sealed.credentialId, signCount: sealed.signCount }),
+        }),
+      );
+      const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
+      const fwd = new Headers({ "content-type": "application/json" });
+      if (env.BATCH_GRANT_BROKER_TOKEN) fwd.set("authorization", `Bearer ${env.BATCH_GRANT_BROKER_TOKEN}`);
+      const { founder_assertion: _a, ...rest } = body;
+      return gStub.fetch(
+        new Request("https://batch-grants/grant/mint", {
+          method: "POST",
+          headers: fwd,
+          body: JSON.stringify({ ...rest, sealed_by: sealed.credentialId }),
+        }),
+      );
+    };
+    if (pathname === "/seal/approve" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      return founderMint(body || {});
+    }
+
+    // --- Atomic Single-Use 1..5 PR Batch Approval Grants (#8068, #8336, D1) ---
+    const bgm = pathname.match(/^\/auth\/passkey\/grant\/(mint|consume|revoke|status)$/);
+    if (bgm) {
+      const action = bgm[1];
+      if (action === "status" && request.method === "GET") {
+        let auth = await authorizeAny(request, [
+          env.LIVE_STATE_READ_TOKEN,
+          env.LIVE_STATE_INGEST_TOKEN,
+          env.BATCH_GRANT_BROKER_TOKEN,
+        ]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
+        const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
+        const fwdHeaders = new Headers();
+        if (env.BATCH_GRANT_BROKER_TOKEN) {
+          fwdHeaders.set("authorization", `Bearer ${env.BATCH_GRANT_BROKER_TOKEN}`);
+        }
+        return gStub.fetch(
+          new Request(`https://batch-grants/grant/status${url.search}`, {
+            method: "GET",
+            headers: fwdHeaders,
+          }),
+        );
+      }
+      if ((action === "mint" || action === "consume" || action === "revoke") && request.method === "POST") {
+        const auth = await authorizeAny(request, [env.LIVE_STATE_INGEST_TOKEN, env.BATCH_GRANT_BROKER_TOKEN]);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        if (action === "mint") {
+          // idp#9141: a CI token used to be enough to mint a "founder" grant. It now carries the
+          // founder's Face ID assertion over this exact manifest, or nothing is minted.
+          let body;
+          try {
+            body = await request.json();
+          } catch {
+            return json({ error: "body is not JSON" }, 400);
+          }
+          return founderMint(body || {});
+        }
+        if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
+        const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
+        const fwdHeaders = new Headers({ "content-type": "application/json" });
+        if (env.BATCH_GRANT_BROKER_TOKEN) {
+          fwdHeaders.set("authorization", `Bearer ${env.BATCH_GRANT_BROKER_TOKEN}`);
+        }
+        return gStub.fetch(
+          new Request(`https://batch-grants/grant/${action}`, {
+            method: "POST",
+            headers: fwdHeaders,
+            body: await request.text(),
+          }),
+        );
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
 
     if (pathname === "/append" && request.method === "POST") {
       const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
       return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
     }
     if ((pathname === "/snapshot" && request.method === "GET") || pathname === "/ws") {
-      const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
-      return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: pathname === "/ws" });
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const res = await stub.fetch(request);
+      if (pathname === "/ws" && auth.viaProtocol && res.status === 101) {
+        const headers = new Headers(res.headers);
+        headers.set("sec-websocket-protocol", WS_AUTH_PROTOCOL);
+        return new Response(null, { status: 101, webSocket: res.webSocket, headers });
+      }
+      return res;
     }
+
+    if (
+      (pathname === "/api/atlas" ||
+        pathname === "/api/fleet" ||
+        pathname === "/api/specialists" ||
+        pathname === "/api/greater-beast") &&
+      request.method === "GET"
+    ) {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
+      const now = Date.now();
+      const payload =
+        pathname === "/api/atlas"
+          ? projectAtlasCatalog(snap, now)
+          : pathname === "/api/fleet"
+            ? projectFleetReactor(snap, now)
+            : pathname === "/api/greater-beast"
+              ? projectGreaterBeast(snap, now)
+              : projectSpecialistSurfaces(snap, now);
+      return json(payload, 200, { "cache-control": "no-store" });
+    }
+
+    // --- Cloud-Native Interactive Live Agent Sessions (#8705, #8061) ----------
+    if (pathname === "/sessions" && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (!env.AGENT_SESSIONS) return json({ error: "AGENT_SESSIONS binding not provisioned" }, 503);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const sessionId = String(body?.session_id ?? `sess-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`).trim();
+      if (!SESSION_ID_RE.test(sessionId)) return json({ error: "invalid session_id" }, 422);
+      const sStub = env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sessionId));
+      const created = await sStub.fetch(
+        new Request("https://agent-session/create", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...body, session_id: sessionId }),
+        }),
+      );
+      if (created.status === 201) {
+        const payload = await created.clone().json();
+        await stub.fetch(
+          new Request("https://live-state/append", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              source: "agent-session-do",
+              kind: "agent-session",
+              subject: sessionId,
+              ts: Date.now(),
+              status: "DIRECT",
+              value: {
+                agent: payload.session.agent,
+                model: payload.session.model,
+                authority: payload.session.authority,
+                status: payload.session.status,
+                mission: payload.session.mission.slice(0, 140),
+              },
+              evidence: `sessions/${sessionId}`,
+            }),
+          }),
+        );
+      }
+      return created;
+    }
+
+    const sm = pathname.match(/^\/sessions\/([^/]+)(?:\/(event|steer|interrupt|resume|ws))?$/);
+    if (sm) {
+      const [, sessionId, sub] = sm;
+      if (!SESSION_ID_RE.test(sessionId)) return json({ error: "invalid session_id" }, 422);
+      if (!env.AGENT_SESSIONS) return json({ error: "AGENT_SESSIONS binding not provisioned" }, 503);
+      const sStub = env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sessionId));
+
+      if (!sub && request.method === "GET") {
+        let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        return sStub.fetch(new Request("https://agent-session/state", { method: "GET" }));
+      }
+      if (sub === "ws") {
+        let auth = await authorizeAny(
+          request,
+          [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN],
+          { allowWsSubprotocol: true },
+        );
+        if (!auth.ok && !request.headers.has("authorization") && !request.headers.has("sec-websocket-protocol")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: true });
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await sStub.fetch(
+          new Request("https://agent-session/ws", { method: "GET", headers: request.headers }),
+        );
+        if (auth.viaProtocol && res.status === 101) {
+          const headers = new Headers(res.headers);
+          headers.set("sec-websocket-protocol", WS_AUTH_PROTOCOL);
+          return new Response(null, { status: 101, webSocket: res.webSocket, headers });
+        }
+        return res;
+      }
+      if (sub && request.method === "POST") {
+        const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        return sStub.fetch(
+          new Request(`https://agent-session/${sub}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: await request.text(),
+          }),
+        );
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
+
     if (pathname === "/registry.json" && request.method === "GET") {
       const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
       const subjects = Object.fromEntries(Object.entries(snap.subjects).filter(([k]) => isPublic(k)));
@@ -64,6 +666,92 @@ export default {
     if (pathname === "/registry" && request.method === "GET") {
       return new Response(REGISTRY_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
+
+    // --- Whole-Estate Control Theory Endpoints (#8847, #8415, #8184) ---------
+    if (pathname === "/control/state" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
+      const estimatedState = deriveEstateStateFromSnapshot(snap);
+      const decision = superviseEstate(estimatedState);
+      const digestBuf = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify({ seq: snap.seq, decision })),
+      );
+      const receipt_sha256 = [...new Uint8Array(digestBuf)]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      return json(
+        {
+          seq: snap.seq,
+          as_of: snap.as_of,
+          estimated_state: estimatedState,
+          decision,
+          receipt_sha256,
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/control/evaluate" && request.method === "POST") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const mode = String(body?.mode || "supervise");
+      let result;
+      if (mode === "supervise") {
+        result = superviseEstate(body?.state, body?.config);
+      } else if (mode === "mpc") {
+        result = simulateMpcHorizon(body || {});
+      } else if (mode === "reconcile") {
+        result = reconcileObservation(body || {});
+      } else if (mode === "sysid") {
+        result = identifyLinearDynamics(body?.samples);
+      } else {
+        return json({ error: `unknown control mode: ${mode}` }, 422);
+      }
+      return json({ mode, result }, 200, { "cache-control": "no-store" });
+    }
+
+    // --- Universal Fleet Delivery Artery & 7-Test Certification (#7481, #8133, #9038) ---
+    if (pathname.startsWith("/api/delivery/")) {
+      const subPath = pathname.slice("/api".length);
+      if (request.method === "GET") {
+        let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await stub.fetch(new Request(`https://live-state${subPath}${url.search}`, { method: "GET" }));
+        return new Response(res.body, {
+          status: res.status,
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      if (request.method === "POST") {
+        const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await stub.fetch(
+          new Request(`https://live-state${subPath}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: await request.text(),
+          }),
+        );
+        return new Response(res.body, {
+          status: res.status,
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
+
     return json({ error: "not found" }, 404);
   },
 };

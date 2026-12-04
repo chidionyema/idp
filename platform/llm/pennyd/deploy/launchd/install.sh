@@ -13,7 +13,7 @@ PORT="${PENNYD_PORT:-4200}"
 SUPERVISOR="$STAGE/supervise-$PORT.sh"
 SUPERVISOR_PID="$STAGE/supervisor-$PORT.pid"
 BASE_URL="http://127.0.0.1:$PORT"
-SOPS_BIN="${SOPS_BIN:-$HOME/.estate/litellm-local/sops}"
+SOPS_BIN="${SOPS_BIN:-$(command -v sops || echo /opt/homebrew/bin/sops)}"
 AGE_KEY="${SOPS_AGE_KEY_FILE:-$HOME/.config/prospector/age-key.txt}"
 MIRROR="${ESTATE_SECRETS_MIRROR:-$HOME/.estate/secrets/dev}"
 AUTHORING="${ESTATE_SECRETS:-$HOME/Documents/code/estate-secrets/secrets/dev}"
@@ -100,7 +100,7 @@ def write_private(path: Path, value: str) -> None:
     with os.fdopen(fd, "w") as fh:
         fh.write(value.rstrip("\n") + "\n")
 
-edge_key = decrypt("LITELLM_LAPTOP_KEY", "LITELLM_API_KEY")
+edge_key = decrypt("PENNYD_LAPTOP_KEY", "PENNYD_API_KEY")
 provider_keys = {
     "deepseek": decrypt("DEEPSEEK_API_KEY"),
     "gemini": decrypt("GEMINI_API_KEY"),
@@ -199,11 +199,11 @@ if zai:
 else:
     text = (root / "deploy" / "local" / "estate-cloud.toml").read_text()
     text = text.replace(
-        "__PENNYD_HOME__/secrets/litellm/LITELLM_API_KEY",
-        str(stage / "secrets" / "litellm" / "LITELLM_API_KEY"),
+        "__PENNYD_HOME__/secrets/pennyd/PENNYD_API_KEY",
+        str(stage / "secrets" / "pennyd" / "PENNYD_API_KEY"),
     )
     (providers / "estate-cloud.toml").write_text(text)
-    write_private(stage / "secrets" / "litellm" / "LITELLM_API_KEY", edge_key)
+    write_private(stage / "secrets" / "pennyd" / "PENNYD_API_KEY", edge_key)
     primary = "estate-cloud.toml"
 
 config = f'''bind = "127.0.0.1:{port}"

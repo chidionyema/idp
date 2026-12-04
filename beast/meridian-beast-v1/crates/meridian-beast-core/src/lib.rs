@@ -116,6 +116,9 @@ pub enum BeastDeny {
     CurrencyMismatch { expected: String, got: String },
     InsufficientEscrow { requested: i64, available: i64 },
     InvalidCost { cost: i64 },
+    UnknownReservation { reservation_id: String },
+    ReplaySettlementDetected { reservation_id: String },
+    DuplicateReservationDetected { reservation_id: String },
     Ring3EgressTaintBlocked,
     NoFitLaneInClass { billing_class: BillingClass },
     ProxyGreenUrlBlocked { url: String },
@@ -125,6 +128,41 @@ pub enum BeastDeny {
     PreDispatchRequired { detail: String },
     OutOfClosureMutation { path: String },
     OffSchemaWorkerOutput { detail: String },
+    UnknownResource { resource_id: String },
+    UncontrollableResource { resource_id: String },
+    ResourceNotOperational { resource_id: String, status: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ResourceStatus {
+    Operational,
+    BuiltUnprobed,
+    Uncontrollable,
+    Retired,
+    DeclaredNotFound,
+    Unreachable,
+    Unmeasured,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceCapability {
+    pub id: String,
+    pub resource_class: String,
+    pub status: ResourceStatus,
+    pub mobilisable: bool,
+    pub authority_scope: String,
+    pub actuator: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActuatorCommand {
+    pub resource_id: String,
+    pub resource_class: String,
+    pub actuator: String,
+    pub authority_scope: String,
+    pub instruction_id: String,
+    pub fencing_token: u64,
 }
 
 /// Autonomous sub-millisecond reflexes fired by the Beast with zero Founder intervention.
@@ -163,6 +201,10 @@ pub enum BeastReflex {
     DrainExternalSecretSilently {
         domain_id: String,
         env_var: String,
+    },
+    ActuatorDispatched {
+        domain_id: String,
+        command: ActuatorCommand,
     },
     RejectedFailClosed {
         domain_id: String,
@@ -215,6 +257,12 @@ pub enum BeastSignal {
         probe_url: String,
         actual_cost_minor_units: i64,
         rounds_passed: u8,
+    },
+    /// Mobilise an authorised, probed operational resource from topology R_t.
+    MobiliseResource {
+        domain_id: String,
+        resource_id: String,
+        instruction_id: String,
     },
 }
 
@@ -310,6 +358,76 @@ impl MerkleWal {
     pub fn head_hash(&self) -> &str {
         &self.head_hash
     }
+
+    pub fn last(&self) -> Option<&WalEntry> {
+        self.entries.last()
+    }
+
+    /// Persist a single WAL entry to a JSONL file and fsync it durably.
+    pub fn append_entry_to_file(entry: &WalEntry, path: &std::path::Path) -> Result<(), String> {
+        use std::io::Write;
+        let line = serde_json::to_string(entry).map_err(|e| format!("WAL_ENCODE:{e}"))?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| format!("WAL_OPEN:{e}"))?;
+        writeln!(file, "{line}").map_err(|e| format!("WAL_WRITE:{e}"))?;
+        file.sync_data().map_err(|e| format!("WAL_SYNC:{e}"))?;
+        Ok(())
+    }
+
+    /// Save the entire hash-chained WAL to disk atomically (truncate + write + fsync).
+    pub fn save_jsonl(&self, path: &std::path::Path) -> Result<(), String> {
+        use std::io::Write;
+        self.verify_full_chain()
+            .map_err(|seq| format!("WAL_CORRUPT_BEFORE_SAVE:{seq}"))?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(path)
+            .map_err(|e| format!("WAL_OPEN:{e}"))?;
+        for entry in &self.entries {
+            let line = serde_json::to_string(entry).map_err(|e| format!("WAL_ENCODE:{e}"))?;
+            writeln!(file, "{line}").map_err(|e| format!("WAL_WRITE:{e}"))?;
+        }
+        file.sync_data().map_err(|e| format!("WAL_SYNC:{e}"))?;
+        Ok(())
+    }
+
+    /// Reload a persisted JSONL WAL and fail closed on any parse, sequence, or hash mismatch.
+    pub fn load_jsonl(path: &std::path::Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = std::fs::read_to_string(path).map_err(|e| format!("WAL_READ:{e}"))?;
+        let mut entries = Vec::new();
+        for (idx, line) in raw.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let entry: WalEntry = serde_json::from_str(trimmed)
+                .map_err(|e| format!("WAL_PARSE_LINE_{}:{e}", idx + 1))?;
+            let expected_seq = (entries.len() as u64) + 1;
+            if entry.seq != expected_seq {
+                return Err(format!(
+                    "WAL_SEQ_MISMATCH:expected={expected_seq}:got={}",
+                    entry.seq
+                ));
+            }
+            entries.push(entry);
+        }
+        let head_hash = entries
+            .last()
+            .map(|e| e.hash.clone())
+            .unwrap_or_else(|| "0".repeat(64));
+        let wal = Self { entries, head_hash };
+        wal.verify_full_chain()
+            .map_err(|seq| format!("WAL_TAMPERED_AT_SEQ:{seq}"))?;
+        Ok(wal)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -337,6 +455,7 @@ pub struct DomainBulkhead {
     pub auto_remediations_spawned: u64,
     pub founder_interrupts: u64,
     reservations: BTreeMap<String, i64>,
+    settled_reservations: HashSet<String>,
     lanes: BTreeMap<String, LaneSlot>,
     consumed_marks: HashSet<String>,
 }
@@ -368,6 +487,7 @@ impl DomainBulkhead {
             auto_remediations_spawned: 0,
             founder_interrupts: 0,
             reservations: BTreeMap::new(),
+            settled_reservations: HashSet::new(),
             lanes: lane_map,
             consumed_marks: HashSet::new(),
         }
@@ -441,6 +561,7 @@ pub fn is_forbidden_note_or_blocker(paths: &[String], text: &str) -> Option<Stri
 pub struct BeastEngine {
     trusted_mark_issuers: HashSet<String>,
     pub domains: BTreeMap<String, DomainBulkhead>,
+    pub resources: BTreeMap<String, ResourceCapability>,
     pub wal: MerkleWal,
 }
 
@@ -456,7 +577,88 @@ impl BeastEngine {
                 .map(|s| s.to_ascii_lowercase())
                 .collect(),
             domains: dmap,
+            resources: BTreeMap::new(),
             wal: MerkleWal::default(),
+        }
+    }
+
+    pub fn register_resource(&mut self, cap: ResourceCapability) {
+        self.resources.insert(cap.id.clone(), cap);
+    }
+
+    pub fn mobilisable_resources(&self) -> Vec<&ResourceCapability> {
+        self.resources
+            .values()
+            .filter(|r| r.mobilisable && r.status == ResourceStatus::Operational)
+            .collect()
+    }
+
+    fn mediate_mobilisation(
+        &mut self,
+        domain_id: &str,
+        resource_id: &str,
+        instruction_id: &str,
+    ) -> BeastReflex {
+        let dom = match self.domains.get_mut(domain_id) {
+            Some(d) => d,
+            None => {
+                return BeastReflex::RejectedFailClosed {
+                    domain_id: domain_id.to_string(),
+                    deny: BeastDeny::UnknownDomain {
+                        domain_id: domain_id.to_string(),
+                    },
+                };
+            }
+        };
+        if dom.dof_level == DofLevel::L3FrozenBulkhead {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: domain_id.to_string(),
+                deny: BeastDeny::DomainBulkheadFrozenL3 {
+                    domain_id: domain_id.to_string(),
+                },
+            };
+        }
+        let res = match self.resources.get(resource_id) {
+            Some(r) => r,
+            None => {
+                return BeastReflex::RejectedFailClosed {
+                    domain_id: domain_id.to_string(),
+                    deny: BeastDeny::UnknownResource {
+                        resource_id: resource_id.to_string(),
+                    },
+                };
+            }
+        };
+        if matches!(res.status, ResourceStatus::Uncontrollable | ResourceStatus::Retired)
+            || !res.mobilisable
+        {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: domain_id.to_string(),
+                deny: BeastDeny::UncontrollableResource {
+                    resource_id: resource_id.to_string(),
+                },
+            };
+        }
+        if res.status != ResourceStatus::Operational {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: domain_id.to_string(),
+                deny: BeastDeny::ResourceNotOperational {
+                    resource_id: resource_id.to_string(),
+                    status: format!("{:?}", res.status),
+                },
+            };
+        }
+        dom.fencing_token = dom.fencing_token.saturating_add(1);
+        BeastReflex::ActuatorDispatched {
+            domain_id: domain_id.to_string(),
+            command: ActuatorCommand {
+                resource_id: res.id.clone(),
+                resource_class: res.resource_class.clone(),
+                actuator: res.actuator.clone(),
+                authority_scope: res.authority_scope.clone(),
+                instruction_id: instruction_id.to_string(),
+                fencing_token: dom.fencing_token,
+            },
         }
     }
 
@@ -604,6 +806,14 @@ impl BeastEngine {
                 );
                 (domain_id, format!("SETTLE:{instruction_id}"), r)
             }
+            BeastSignal::MobiliseResource {
+                domain_id,
+                resource_id,
+                instruction_id,
+            } => {
+                let r = self.mediate_mobilisation(&domain_id, &resource_id, &instruction_id);
+                (domain_id, format!("MOBILISE:{resource_id}:{instruction_id}"), r)
+            }
         };
 
         let r_tag = format!("{:?}", reflex);
@@ -722,6 +932,22 @@ impl BeastEngine {
                 },
             };
         }
+        if dom.settled_reservations.contains(instruction_id) {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: dom_id,
+                deny: BeastDeny::ReplaySettlementDetected {
+                    reservation_id: instruction_id.to_string(),
+                },
+            };
+        }
+        if dom.reservations.contains_key(instruction_id) {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: dom_id,
+                deny: BeastDeny::DuplicateReservationDetected {
+                    reservation_id: instruction_id.to_string(),
+                },
+            };
+        }
         let avail = dom.available_minor_units();
         if cost > avail {
             return BeastReflex::RejectedFailClosed {
@@ -826,14 +1052,33 @@ impl BeastEngine {
                 }
             }
         };
-        let reserved = dom.reservations.remove(reservation_id).unwrap_or(0);
+        if dom.settled_reservations.contains(reservation_id) {
+            return BeastReflex::RejectedFailClosed {
+                domain_id: domain_id.to_string(),
+                deny: BeastDeny::ReplaySettlementDetected {
+                    reservation_id: reservation_id.to_string(),
+                },
+            };
+        }
+        let reserved = match dom.reservations.get(reservation_id) {
+            Some(&amount) => amount,
+            None => {
+                return BeastReflex::RejectedFailClosed {
+                    domain_id: domain_id.to_string(),
+                    deny: BeastDeny::UnknownReservation {
+                        reservation_id: reservation_id.to_string(),
+                    },
+                };
+            }
+        };
         if actual_cost < 0 || actual_cost > reserved {
-            dom.reservations.insert(reservation_id.to_string(), reserved);
             return BeastReflex::RejectedFailClosed {
                 domain_id: domain_id.to_string(),
                 deny: BeastDeny::InvalidCost { cost: actual_cost },
             };
         }
+        dom.reservations.remove(reservation_id);
+        dom.settled_reservations.insert(reservation_id.to_string());
         dom.spent_minor_units = dom.spent_minor_units.saturating_add(actual_cost);
         dom.fencing_token = dom.fencing_token.saturating_add(1);
         dom.settled_yield_count = dom.settled_yield_count.saturating_add(1);

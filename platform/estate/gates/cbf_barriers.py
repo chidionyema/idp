@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import tempfile
@@ -74,6 +75,509 @@ ACCEPT_RE = re.compile(
     r"^GET (?P<url>https?://\S+) expect (?P<code>[1-5]\d\d)"
     r'(?: contains "(?P<needle>[^"]+)")? within (?P<mins>\d{1,4})m$'
 )
+PERSONAL_PATH_RE = re.compile(r"/Users/[A-Za-z0-9._-]+/")
+LOCAL_PORT_URL_RE = re.compile(r"https?://(?:127\.0\.0\.1|localhost):\d+")
+HARDCODED_MODEL_RE = re.compile(
+    r'["\'](?:deepseek-flash|deepseek-v4-pro|MiniMax-M3(?:\.1-Flash)?|MiniMax-M2\.7|glm-5\.3(?:-flash)?)["\']'
+)
+CBF5_CODE_SUFFIXES = (".py", ".ts", ".js", ".mjs", ".rs", ".sh")
+CBF5_EXEMPT_PREFIXES = ("tests/", "policy/", "catalog/", "docs/")
+
+DEFAULT_FOUNDER_CONFIG: dict[str, Any] = {
+    "schema": "founder_config_v1",
+    "schema_version": 1,
+    "disk_barrier": {
+        "ceiling_pct": 80.0,
+        "min_free_mb": 4096,
+        "enospc_hard_floor_mb": 2048,
+        "log_caps_bytes": {
+            "dsh_logs": 16 * 1024 * 1024,
+            "estate_logs": 64 * 1024 * 1024,
+        },
+    },
+    "lease_bounds": {
+        "default_max_turns": 6,
+        "hard_max_turns": 12,
+        "default_ttl_sec": 1200,
+        "max_delivery_minutes": 30,
+        "max_files_per_change": 5,
+    },
+}
+
+
+def load_founder_config(repo_root: Path) -> dict[str, Any]:
+    """Load canonical policy/founder-config.v1.json, falling back to safe defaults."""
+    cfg_path = repo_root / "policy" / "founder-config.v1.json"
+    if not cfg_path.is_file():
+        return dict(DEFAULT_FOUNDER_CONFIG)
+    try:
+        loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            return loaded
+    except (OSError, ValueError):
+        pass
+    return dict(DEFAULT_FOUNDER_CONFIG)
+
+
+def check_cbf5_no_hardcoded_policy(
+    added_lines_by_file: dict[str, list[str]],
+) -> BarrierReport:
+    """CBF-5: Build-time anti-hardcoding barrier enforcing Founder configurability."""
+    violations: list[Violation] = []
+    files_scanned = 0
+    for rel_path, lines in sorted(added_lines_by_file.items()):
+        norm = rel_path.strip("/")
+        if any(norm.startswith(pref) for pref in CBF5_EXEMPT_PREFIXES):
+            continue
+        if not norm.endswith(CBF5_CODE_SUFFIXES):
+            continue
+        files_scanned += 1
+        for idx, raw_line in enumerate(lines, 1):
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith(("#", "//", "/*", "*", '"""')):
+                continue
+            if PERSONAL_PATH_RE.search(stripped):
+                violations.append(
+                    Violation(
+                        "CBF-5",
+                        "CBF_HARDCODED_PERSONAL_PATH",
+                        f"{norm}:{idx}",
+                        "personal /Users/<name>/ path hardcoded in repo code; read Path.home() or env/policy instead",
+                    )
+                )
+            if LOCAL_PORT_URL_RE.search(stripped) and not any(
+                tok in stripped
+                for tok in (
+                    "os.environ",
+                    "process.env",
+                    "getenv",
+                    "default",
+                    "fallback",
+                )
+            ):
+                violations.append(
+                    Violation(
+                        "CBF-5",
+                        "CBF_HARDCODED_LOCAL_PORT",
+                        f"{norm}:{idx}",
+                        "literal loopback port URL hardcoded without env/policy indirection",
+                    )
+                )
+            if HARDCODED_MODEL_RE.search(stripped) and not any(
+                tok in stripped for tok in ("os.environ", "process.env", "getenv")
+            ):
+                violations.append(
+                    Violation(
+                        "CBF-5",
+                        "CBF_HARDCODED_MODEL_LITERAL",
+                        f"{norm}:{idx}",
+                        "vendor model ID hardcoded in code; read from provider TOML or policy/founder-config.v1.json",
+                    )
+                )
+
+    return BarrierReport(
+        barrier="CBF-5",
+        name="founder_configurability",
+        margin=float(-len(violations)),
+        unit="violations_inverted",
+        status="SAFE" if not violations else "BREACH",
+        violations=tuple(violations),
+        metrics={"files_scanned": files_scanned},
+    )
+
+
+RETIRED_ZONES = ("mumchimp.com",)
+WRANGLER_ROUTE_RE = re.compile(r'pattern\s*=\s*"([^"]+)"')
+
+
+def _collect_worker_owned_hosts(
+    repo_root: Path,
+    targets_path: Path,
+    zone: str,
+) -> tuple[set[str], list[str]]:
+    """Collect every hostname bound by a deployed Cloudflare Worker route or targets.json."""
+    owned: set[str] = set()
+    worker_dirs: list[str] = []
+    if targets_path.is_file():
+        targets = json.loads(targets_path.read_text(encoding="utf-8"))
+        for w in targets.get("cloudflare_workers") or []:
+            if not isinstance(w, dict):
+                continue
+            wdir = str(w.get("dir") or "").strip("/")
+            if wdir:
+                worker_dirs.append(wdir)
+                wrangler = repo_root / wdir / "wrangler.toml"
+                if wrangler.is_file():
+                    text = wrangler.read_text(encoding="utf-8", errors="replace")
+                    for pat in WRANGLER_ROUTE_RE.findall(text):
+                        host = pat.split("/", 1)[0].strip().lower()
+                        if host:
+                            owned.add(host)
+                    if wdir == "platform/lifeboat" and zone:
+                        owned.add(f"lifeboat-llm.{zone}".lower())
+                        owned.add(f"lifeboat.{zone}".lower())
+            for raw_url in [w.get("url")] + list(w.get("extra_urls") or []):
+                if raw_url:
+                    h = (urlsplit(str(raw_url)).hostname or "").lower()
+                    if h:
+                        owned.add(h)
+    return owned, worker_dirs
+
+
+def check_cbf6_zero_spof_and_route_truth(
+    repo_root: Path,
+    *,
+    lanes_path: Path | None = None,
+    targets_path: Path | None = None,
+    dof_registry_path: Path | None = None,
+    strict_dof_scope: bool = False,
+) -> BarrierReport:
+    """CBF-6: Zero-SPOF provider diversity, active Cloudflare route-truth, and DOF scope alignment."""
+    lanes_file = lanes_path or (
+        repo_root / "platform" / "ladder" / "critical-lanes.json"
+    )
+    targets_file = targets_path or (repo_root / "platform" / "deploy" / "targets.json")
+    dof_file = dof_registry_path or (repo_root / "catalog" / "dof-registry.json")
+
+    if not lanes_file.is_file() or not targets_file.is_file():
+        return BarrierReport(
+            barrier="CBF-6",
+            name="zero_spof_and_route_truth",
+            margin=-1.0,
+            unit="violations_inverted",
+            status="BLIND",
+            violations=(
+                Violation(
+                    "CBF-6",
+                    "CBF_ZERO_SPOF_CONFIG_MISSING",
+                    str(lanes_file),
+                    "critical-lanes.json or targets.json missing",
+                ),
+            ),
+            metrics={},
+        )
+
+    violations: list[Violation] = []
+    cfg = json.loads(lanes_file.read_text(encoding="utf-8"))
+    zone = str(cfg.get("zone_default") or "").strip().lower()
+    if not zone or zone in RETIRED_ZONES:
+        violations.append(
+            Violation(
+                "CBF-6",
+                "CBF_ZERO_SPOF_RETIRED_ZONE",
+                str(lanes_file),
+                f"zone_default {zone!r} is missing or retired",
+            )
+        )
+
+    owned_hosts, worker_dirs = _collect_worker_owned_hosts(
+        repo_root, targets_file, zone
+    )
+    services_checked = 0
+    active_cf_hosts: list[str] = []
+
+    for svc in cfg.get("services") or []:
+        svc_name = str(svc.get("service") or "<unnamed>")
+        services_checked += 1
+        legs = svc.get("legs") or []
+        cloud_providers = {
+            str(leg.get("provider") or "").strip().lower()
+            for leg in legs
+            if str(leg.get("role") or "").strip().lower() != "dr"
+            and str(leg.get("provider") or "").strip().lower() not in ("", "laptop")
+        }
+        if len(cloud_providers) < 2:
+            violations.append(
+                Violation(
+                    "CBF-6",
+                    "CBF_ZERO_SPOF_SINGLE_PROVIDER",
+                    svc_name,
+                    f"service {svc_name!r} has <2 independent cloud providers ({sorted(cloud_providers)})",
+                )
+            )
+        for leg in legs:
+            if str(leg.get("provider") or "").lower() != "cloudflare":
+                continue
+            if str(leg.get("state") or "active").lower() != "active":
+                continue
+            resolved_url = str(leg.get("url") or "").replace("{zone}", zone)
+            host = (urlsplit(resolved_url).hostname or "").lower()
+            if not host:
+                continue
+            active_cf_hosts.append(host)
+            if host not in owned_hosts:
+                violations.append(
+                    Violation(
+                        "CBF-6",
+                        "CBF_ROUTE_TRUTH_UNBOUND_HOST",
+                        f"{svc_name}:{host}",
+                        f"active Cloudflare door {host!r} has no deployed wrangler.toml route or targets.json binding",
+                    )
+                )
+
+    dof_repair_scope_gaps: list[str] = []
+    if dof_file.is_file():
+        dof = json.loads(dof_file.read_text(encoding="utf-8"))
+        door_scope = list(
+            ((dof.get("components") or {}).get("estate-doors") or {}).get("repairScope")
+            or []
+        )
+        for wdir in worker_dirs:
+            covered = any(
+                pat == wdir
+                or pat == f"{wdir}/**"
+                or pat.startswith(f"{wdir}/")
+                or pat == "platform/**"
+                for pat in door_scope
+            )
+            if not covered:
+                dof_repair_scope_gaps.append(wdir)
+                if strict_dof_scope:
+                    violations.append(
+                        Violation(
+                            "CBF-6",
+                            "CBF_DOF_REPAIR_SCOPE_DRIFT",
+                            f"estate-doors:{wdir}",
+                            f"worker directory {wdir!r} is missing from catalog/dof-registry.json estate-doors.repairScope",
+                        )
+                    )
+
+    return BarrierReport(
+        barrier="CBF-6",
+        name="zero_spof_and_route_truth",
+        margin=float(-len(violations)),
+        unit="violations_inverted",
+        status="SAFE" if not violations else "BREACH",
+        violations=tuple(violations),
+        metrics={
+            "zone": zone,
+            "services_checked": services_checked,
+            "active_cloudflare_hosts": sorted(set(active_cf_hosts)),
+            "owned_worker_hosts": sorted(owned_hosts),
+            "dof_repair_scope_gaps": dof_repair_scope_gaps,
+        },
+    )
+
+
+def evaluate_dynamic_cbf(
+    *,
+    disk_free_mb: float,
+    disk_delta_mb_per_min: float,
+    swap_used_mb: float,
+    swap_delta_mb_per_min: float,
+    load_1m: float,
+    active_heavy_sessions: int,
+    disk_floor_mb: float = 1500.0,
+    swap_ceiling_mb: float = 1500.0,
+    load_ceiling: float = 8.0,
+    max_heavy_sessions: int = 2,
+    gamma: float = 0.5,
+) -> dict[str, Any]:
+    """Continuous-time CBF forward invariance: h_dot(x, u) + gamma * h(x) >= 0.
+
+    Matches canonical Rust `meridian_control::evaluate_cbf` byte-for-byte.
+    """
+    nums = (
+        disk_free_mb,
+        disk_delta_mb_per_min,
+        swap_used_mb,
+        swap_delta_mb_per_min,
+        load_1m,
+        disk_floor_mb,
+        swap_ceiling_mb,
+        load_ceiling,
+        gamma,
+    )
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in nums) or (
+        gamma <= 0.0
+    ):
+        return {
+            "safe_for_local_heavy_work": False,
+            "h_disk": float("-inf"),
+            "cbf_disk_margin": float("-inf"),
+            "h_swap": float("-inf"),
+            "cbf_swap_margin": float("-inf"),
+            "required_reflex": "BLIND_NON_FINITE_OR_INVALID_CBF_INPUT",
+            "blind": True,
+        }
+
+    h_disk = float(disk_free_mb) - float(disk_floor_mb)
+    cbf_disk_margin = float(disk_delta_mb_per_min) + float(gamma) * h_disk
+    h_swap = float(swap_ceiling_mb) - float(swap_used_mb)
+    cbf_swap_margin = -float(swap_delta_mb_per_min) + float(gamma) * h_swap
+
+    safe = (
+        h_disk > 0.0
+        and cbf_disk_margin >= 0.0
+        and h_swap > 0.0
+        and cbf_swap_margin >= 0.0
+        and float(load_1m) <= float(load_ceiling)
+        and int(active_heavy_sessions) <= int(max_heavy_sessions)
+    )
+    if safe:
+        reflex = "NOMINAL_LOCAL_ALLOWED"
+    elif h_disk <= 0.0 or h_swap <= 0.0:
+        reflex = "BREACH_SHED_LOAD_RECLAIM_AND_OFFLOAD_CLOUD_CI"
+    else:
+        reflex = "PREEMPTIVE_CBF_OFFLOAD_TO_CLOUD_CI"
+
+    return {
+        "safe_for_local_heavy_work": safe,
+        "h_disk": h_disk,
+        "cbf_disk_margin": cbf_disk_margin,
+        "h_swap": h_swap,
+        "cbf_swap_margin": cbf_swap_margin,
+        "required_reflex": reflex,
+        "blind": False,
+    }
+
+
+def verify_lyapunov_progress(
+    prev_potential: float, curr_potential: float, min_drop: float
+) -> tuple[bool, float, str]:
+    """Lyapunov retry convergence: delta = V_{k+1} - V_k <= -min_drop."""
+    if (
+        not all(
+            isinstance(v, (int, float)) and math.isfinite(v)
+            for v in (prev_potential, curr_potential, min_drop)
+        )
+        or min_drop <= 0.0
+    ):
+        return (
+            False,
+            float("nan"),
+            "ERR_LYAPUNOV_BLIND_INPUT: potential and positive min_drop must be finite",
+        )
+    delta = float(curr_potential) - float(prev_potential)
+    if delta > -float(min_drop):
+        return (
+            False,
+            delta,
+            f"ERR_LYAPUNOV_NON_CONVERGENT: defect potential delta={delta:.3f} failed required drop <= -{min_drop:.3f}; halt retry and switch strategy",
+        )
+    return True, delta, "OK"
+
+
+def check_queue_stability(
+    arrival_rate_per_hr: float, certifier_service_rate_per_hr: float
+) -> tuple[bool, float, str]:
+    """Queueing stability: mu > 0 and rho = lambda / mu < 1.0."""
+    if (
+        not isinstance(arrival_rate_per_hr, (int, float))
+        or not isinstance(certifier_service_rate_per_hr, (int, float))
+        or not math.isfinite(arrival_rate_per_hr)
+        or not math.isfinite(certifier_service_rate_per_hr)
+        or arrival_rate_per_hr < 0.0
+    ):
+        return (
+            False,
+            float("nan"),
+            "ERR_QUEUE_BLIND_INPUT: arrival and service rates must be finite and non-negative",
+        )
+    if certifier_service_rate_per_hr <= 0.0:
+        return (
+            False,
+            float("inf"),
+            "ERR_QUEUE_CERTIFIER_STALLED: service rate mu <= 0; trip systemic admission backpressure",
+        )
+    rho = float(arrival_rate_per_hr) / float(certifier_service_rate_per_hr)
+    if rho >= 1.0:
+        return (
+            False,
+            rho,
+            f"ERR_QUEUE_UNSTABLE_BACKPRESSURE: utilization rho={rho:.2f} >= 1.0; park new feature lanes until certifier drains",
+        )
+    return True, rho, "OK"
+
+
+def check_cbf7_dynamic_stability(
+    *,
+    host_state: dict[str, Any],
+    lyapunov: tuple[float, float, float] | None = None,
+    queue_rates: tuple[float, float] | None = None,
+    gamma: float = 0.5,
+) -> BarrierReport:
+    """CBF-7: Dynamic forward invariance (h_dot + gamma*h >= 0), Lyapunov & queue stability."""
+    verdict = evaluate_dynamic_cbf(
+        disk_free_mb=host_state.get("disk_free_mb", float("nan")),
+        disk_delta_mb_per_min=host_state.get("disk_delta_mb_per_min", float("nan")),
+        swap_used_mb=host_state.get("swap_used_mb", float("nan")),
+        swap_delta_mb_per_min=host_state.get("swap_delta_mb_per_min", float("nan")),
+        load_1m=host_state.get("load_1m", float("nan")),
+        active_heavy_sessions=host_state.get("active_heavy_sessions", 0),
+        disk_floor_mb=host_state.get("disk_floor_mb", 1500.0),
+        swap_ceiling_mb=host_state.get("swap_ceiling_mb", 1500.0),
+        load_ceiling=host_state.get("load_ceiling", 8.0),
+        max_heavy_sessions=host_state.get("max_heavy_sessions", 2),
+        gamma=gamma,
+    )
+    if verdict["blind"]:
+        return BarrierReport(
+            barrier="CBF-7",
+            name="dynamic_stability",
+            margin=-1.0,
+            unit="cbf_margin",
+            status="BLIND",
+            violations=(
+                Violation(
+                    "CBF-7",
+                    "CBF_DYNAMIC_BLIND_INPUT",
+                    "host_state",
+                    verdict["required_reflex"],
+                ),
+            ),
+            metrics=verdict,
+        )
+
+    violations: list[Violation] = []
+    if not verdict["safe_for_local_heavy_work"]:
+        violations.append(
+            Violation(
+                "CBF-7",
+                "CBF_DYNAMIC_FORWARD_INVARIANCE_BREACH",
+                "host_dynamics",
+                f"reflex={verdict['required_reflex']} h_disk={verdict['h_disk']:.1f} "
+                f"cbf_disk_margin={verdict['cbf_disk_margin']:.1f} "
+                f"h_swap={verdict['h_swap']:.1f} cbf_swap_margin={verdict['cbf_swap_margin']:.1f}",
+            )
+        )
+
+    lyap_delta: float | None = None
+    if lyapunov is not None:
+        ok_lyap, lyap_delta, msg = verify_lyapunov_progress(*lyapunov)
+        if not ok_lyap:
+            violations.append(
+                Violation("CBF-7", "CBF_LYAPUNOV_NON_CONVERGENT", "retry_loop", msg)
+            )
+
+    queue_rho: float | None = None
+    if queue_rates is not None:
+        ok_q, queue_rho, msg = check_queue_stability(*queue_rates)
+        if not ok_q:
+            rule = (
+                "CBF_QUEUE_CERTIFIER_STALLED"
+                if "STALLED" in msg
+                else "CBF_QUEUE_UNSTABLE_BACKPRESSURE"
+            )
+            violations.append(Violation("CBF-7", rule, "delivery_queue", msg))
+
+    margin = min(float(verdict["cbf_disk_margin"]), float(verdict["cbf_swap_margin"]))
+    if violations and margin >= 0.0:
+        margin = float(-len(violations))
+
+    return BarrierReport(
+        barrier="CBF-7",
+        name="dynamic_stability",
+        margin=margin,
+        unit="mb_per_min_or_violations",
+        status="SAFE" if not violations else "BREACH",
+        violations=tuple(violations),
+        metrics={
+            **verdict,
+            "lyapunov_delta": lyap_delta,
+            "queue_rho": queue_rho,
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -943,6 +1447,220 @@ def run_selftest() -> tuple[bool, list[str]]:
         else:
             notes.append("OK   CBF-4 GREEN admitted direct non-proxy target probe")
 
+        # CBF-5 RED: hardcoded personal path + model literal in new code
+        r5_bad = check_cbf5_no_hardcoded_policy(
+            {
+                "platform/orchestrator/run.py": [
+                    'HOME_DIR = "/Users/alice/Documents/code/idp"',
+                    'MODEL = "deepseek-flash"',
+                ]
+            }
+        )
+        r5_rules = {v.rule for v in r5_bad.violations}
+        if (
+            r5_bad.status != "BREACH"
+            or "CBF_HARDCODED_PERSONAL_PATH" not in r5_rules
+            or "CBF_HARDCODED_MODEL_LITERAL" not in r5_rules
+        ):
+            ok = False
+            notes.append("FAIL CBF-5 RED did not refuse hardcoded path/model literals")
+        else:
+            notes.append("OK   CBF-5 RED refused hardcoded path and model literals")
+
+        # CBF-5 GREEN: config-driven code using policy/env
+        r5_good = check_cbf5_no_hardcoded_policy(
+            {
+                "platform/orchestrator/run.py": [
+                    'model = os.environ.get("ESTATE_MODEL", cfg["default_model"])',
+                    'root = Path.home() / "Documents" / "code" / "idp"',
+                ]
+            }
+        )
+        if r5_good.status != "SAFE":
+            ok = False
+            notes.append(
+                f"FAIL CBF-5 GREEN rejected config-driven code: {r5_good.violations}"
+            )
+        else:
+            notes.append("OK   CBF-5 GREEN admitted config-driven code")
+
+        # CBF-6 RED: single-provider SPOF + unbound phantom Cloudflare door + DOF scope drift
+        r6_root = root / "cbf6_repo"
+        (r6_root / "platform" / "ladder").mkdir(parents=True)
+        (r6_root / "platform" / "deploy").mkdir(parents=True)
+        (r6_root / "platform" / "estate-live-state").mkdir(parents=True)
+        (r6_root / "catalog").mkdir(parents=True)
+        (r6_root / "platform" / "estate-live-state" / "wrangler.toml").write_text(
+            'name = "estate-live-state"\n[[routes]]\npattern = "live.example.test/*"\n',
+            encoding="utf-8",
+        )
+        (r6_root / "platform" / "deploy" / "targets.json").write_text(
+            json.dumps(
+                {
+                    "cloudflare_workers": [
+                        {
+                            "name": "estate-live-state",
+                            "dir": "platform/estate-live-state",
+                            "url": "https://live.example.test",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        (r6_root / "catalog" / "dof-registry.json").write_text(
+            json.dumps(
+                {"components": {"estate-doors": {"repairScope": ["bin/idp-oke-*"]}}}
+            ),
+            encoding="utf-8",
+        )
+        (r6_root / "platform" / "ladder" / "critical-lanes.json").write_text(
+            json.dumps(
+                {
+                    "zone_default": "example.test",
+                    "services": [
+                        {
+                            "service": "estate-doors",
+                            "legs": [
+                                {
+                                    "name": "phantom",
+                                    "provider": "cloudflare",
+                                    "role": "primary",
+                                    "state": "active",
+                                    "url": "https://phantom.{zone}/health",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        r6_bad = check_cbf6_zero_spof_and_route_truth(r6_root, strict_dof_scope=True)
+        r6_rules = {v.rule for v in r6_bad.violations}
+        if (
+            r6_bad.status != "BREACH"
+            or "CBF_ZERO_SPOF_SINGLE_PROVIDER" not in r6_rules
+            or "CBF_ROUTE_TRUTH_UNBOUND_HOST" not in r6_rules
+            or "CBF_DOF_REPAIR_SCOPE_DRIFT" not in r6_rules
+        ):
+            ok = False
+            notes.append(
+                f"FAIL CBF-6 RED did not refuse SPOF/unbound/drift: {r6_rules}"
+            )
+        else:
+            notes.append(
+                "OK   CBF-6 RED refused SPOF, unbound 525 door, and DOF scope drift"
+            )
+
+        # CBF-6 GREEN: >=2 providers, every active CF host bound by wrangler.toml, DOF scope aligned
+        (r6_root / "catalog" / "dof-registry.json").write_text(
+            json.dumps(
+                {
+                    "components": {
+                        "estate-doors": {
+                            "repairScope": ["platform/estate-live-state/**"]
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        (r6_root / "platform" / "ladder" / "critical-lanes.json").write_text(
+            json.dumps(
+                {
+                    "zone_default": "example.test",
+                    "services": [
+                        {
+                            "service": "estate-doors",
+                            "legs": [
+                                {
+                                    "name": "live",
+                                    "provider": "cloudflare",
+                                    "role": "primary",
+                                    "state": "active",
+                                    "url": "https://live.{zone}/health",
+                                },
+                                {
+                                    "name": "github",
+                                    "provider": "github",
+                                    "role": "cross-provider",
+                                    "state": "active",
+                                    "url": "https://api.github.com/repos/example/idp",
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        r6_good = check_cbf6_zero_spof_and_route_truth(r6_root, strict_dof_scope=True)
+        if r6_good.status != "SAFE":
+            ok = False
+            notes.append(
+                f"FAIL CBF-6 GREEN rejected compliant topology: {r6_good.violations}"
+            )
+        else:
+            notes.append(
+                "OK   CBF-6 GREEN admitted multi-provider route-verified topology"
+            )
+
+        # CBF-7 RED: preemptive forward-invariance breach (h > 0, h_dot + gamma*h < 0),
+        # stagnant Lyapunov retry, and unstable queue rho >= 1.0
+        r7_bad = check_cbf7_dynamic_stability(
+            host_state={
+                "disk_free_mb": 2000.0,
+                "disk_delta_mb_per_min": -400.0,
+                "swap_used_mb": 300.0,
+                "swap_delta_mb_per_min": 0.0,
+                "load_1m": 3.0,
+                "active_heavy_sessions": 1,
+            },
+            lyapunov=(10.0, 9.5, 1.0),
+            queue_rates=(8.0, 8.0),
+            gamma=0.5,
+        )
+        r7_rules = {v.rule for v in r7_bad.violations}
+        if (
+            r7_bad.status != "BREACH"
+            or "CBF_DYNAMIC_FORWARD_INVARIANCE_BREACH" not in r7_rules
+            or "CBF_LYAPUNOV_NON_CONVERGENT" not in r7_rules
+            or "CBF_QUEUE_UNSTABLE_BACKPRESSURE" not in r7_rules
+        ):
+            ok = False
+            notes.append(
+                f"FAIL CBF-7 RED did not refuse dynamic/Lyapunov/queue breach: {r7_rules}"
+            )
+        else:
+            notes.append(
+                "OK   CBF-7 RED refused preemptive CBF, Lyapunov non-convergence, and queue rho>=1"
+            )
+
+        # CBF-7 GREEN: forward-invariant host, strict Lyapunov drop, stable queue rho < 1
+        r7_good = check_cbf7_dynamic_stability(
+            host_state={
+                "disk_free_mb": 5000.0,
+                "disk_delta_mb_per_min": -50.0,
+                "swap_used_mb": 200.0,
+                "swap_delta_mb_per_min": 10.0,
+                "load_1m": 2.5,
+                "active_heavy_sessions": 1,
+            },
+            lyapunov=(10.0, 7.0, 1.0),
+            queue_rates=(4.0, 8.0),
+            gamma=0.5,
+        )
+        if r7_good.status != "SAFE":
+            ok = False
+            notes.append(
+                f"FAIL CBF-7 GREEN rejected stable dynamics: {r7_good.violations}"
+            )
+        else:
+            notes.append(
+                "OK   CBF-7 GREEN admitted forward-invariant, Lyapunov-convergent, rho<1 dynamics"
+            )
+
     return ok, notes
 
 
@@ -1011,15 +1729,25 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
 
+        fcfg = load_founder_config(repo_root)
+        disk_cfg = fcfg.get("disk_barrier") or {}
+        log_caps = disk_cfg.get("log_caps_bytes") or {}
         sub_caps = {
-            home / ".dsh" / "logs": 16 * 1024 * 1024,
-            home / ".estate" / "logs": 64 * 1024 * 1024,
+            home / ".dsh" / "logs": int(log_caps.get("dsh_logs", 16 * 1024 * 1024)),
+            home / ".estate" / "logs": int(
+                log_caps.get("estate_logs", 64 * 1024 * 1024)
+            ),
         }
+        ceiling_pct = float(
+            args.ceiling_pct
+            if args.ceiling_pct is not None
+            else disk_cfg.get("ceiling_pct", 80.0)
+        )
         reports.append(
             check_cbf3_disk_quota(
                 Path("/System/Volumes/Data"),
-                ceiling_pct=args.ceiling_pct,
-                min_free_mb=4096,
+                ceiling_pct=ceiling_pct,
+                min_free_mb=int(disk_cfg.get("min_free_mb", 4096)),
                 subsystem_caps=sub_caps,
             )
         )
@@ -1032,6 +1760,8 @@ def main(argv: list[str] | None = None) -> int:
                     repo_root / "platform" / "deploy" / "targets.json",
                 )
             )
+
+        reports.append(check_cbf6_zero_spof_and_route_truth(repo_root))
 
         payload = {
             "barriers": [r.to_dict() for r in reports],

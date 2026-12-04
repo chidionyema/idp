@@ -177,7 +177,7 @@ def test_the_estate_issues_and_the_door_checks_without_refusing_yet():
     script = "\n".join(s.get("run", "") for s in ident["steps"])
     assert "bin/quad verify" in script
     assert "exit 1" not in script, "phase 1 reports; phase 2 refuses"
-    assert door["jobs"]["promote"]["needs"] == "gate", (
+    assert "identity" not in door["jobs"]["promote"]["needs"], (
         "identity does not gate promotion yet"
     )
 
@@ -190,4 +190,87 @@ def test_an_agent_asks_for_its_identity_over_the_rest_api_only():
     assert "/actions/workflows/quad-issue.yml/dispatches" in body and "ref=main" in body
     assert '"workflow",' not in body, (
         "gh workflow run needs GraphQL, which sandboxes cannot reach"
+    )
+
+
+def test_tampering_claim_or_agent_trailer_invalidates_signature(world):
+    """Founder falsification experiment 1: changing Claim/Agent trailers must break the Ed25519 signature."""
+    sha = _commit(world, "work\n\nClaim: chidionyema/idp#8336\nAgent: worker-a")
+    repo = world["repo"]
+    assert _verdict(world, sha)["verdict"] == "verified"
+    orig_msg = _run("git", "log", "-1", "--format=%B", sha, cwd=repo)
+    tampered = orig_msg.replace(
+        "Claim: chidionyema/idp#8336", "Claim: chidionyema/idp#9999"
+    ).replace("Agent: worker-a", "Agent: spoofed-agent")
+    _run("git", "commit", "-q", "--amend", "-m", tampered, cwd=repo)
+    head = _run("git", "rev-parse", "HEAD", cwd=repo).strip()
+    verdict = _verdict(world, head)
+    assert verdict["verdict"] == "forged", verdict
+
+
+def test_expired_certificate_with_historical_timestamp_is_refused_at_admission(world):
+    """Founder falsification experiment 2: an expired cert must be refused even when commit timestamp was in-window."""
+    from datetime import datetime, timedelta, timezone
+
+    sha = _commit(world, "historical commit")
+    repo = world["repo"]
+    message = _run("git", "log", "-1", "--format=%B", sha, cwd=repo)
+    tree = _run("git", "rev-parse", f"{sha}^{{tree}}", cwd=repo).strip()
+    parents = _run("git", "log", "-1", "--format=%P", sha, cwd=repo).strip().split()
+    when = _run("git", "log", "-1", "--format=%cI", sha, cwd=repo).strip()
+    issuer_pem = world["pub"]
+    future_now = datetime.now(timezone.utc) + timedelta(hours=48)
+    verdict = quad.verify_message(
+        message, tree, parents, when, issuer_pem, sha=sha, now=future_now
+    )
+    assert verdict["verdict"] == "expired", verdict
+
+
+def test_verify_enforce_exits_nonzero_on_unidentified_and_blind(world, tmp_path):
+    import sys
+
+    repo = world["repo"]
+    (repo / "unsigned.txt").write_text("unsigned\n")
+    _run("git", "add", "unsigned.txt", cwd=repo)
+    _run("git", "commit", "-q", "-m", "unsigned commit", cwd=repo)
+    head = _run("git", "rev-parse", "HEAD", cwd=repo).strip()
+
+    issuer_file = tmp_path / "issuer.pub.pem"
+    issuer_file.write_text(world["pub"])
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(QUAD),
+            "verify",
+            "--enforce",
+            head,
+            "--issuer",
+            str(issuer_file),
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1, (
+        f"rc={proc.returncode} out={proc.stdout} err={proc.stderr}"
+    )
+
+    blind = subprocess.run(
+        [
+            sys.executable,
+            str(QUAD),
+            "verify",
+            "--enforce",
+            head,
+            "--issuer",
+            str(tmp_path / "missing.pem"),
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert blind.returncode == 2, (
+        f"rc={blind.returncode} out={blind.stdout} err={blind.stderr}"
     )

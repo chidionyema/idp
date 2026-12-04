@@ -18,8 +18,24 @@ zone_name = "meridianlabs.cloud"
 name = "LIVE_STATE"
 class_name = "EstateLiveStateDO"
 
+[[durable_objects.bindings]]
+name = "AGENT_SESSIONS"
+class_name = "AgentSessionDO"
+
+[[durable_objects.bindings]]
+name = "BATCH_GRANTS"
+class_name = "BatchGrantDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["EstateLiveStateDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["AgentSessionDO"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["BatchGrantDO"]
 
 # Secrets, by name only, never in this file: LIVE_STATE_READ_TOKEN, LIVE_STATE_INGEST_TOKEN.

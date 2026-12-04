@@ -12,6 +12,7 @@ import worker, { PUBLIC_KINDS } from "../src/index.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 import { eventProblem } from "../src/fold.mjs";
 import { SUMMARY_MAX, recordsOf, registryBlind, registryBlindCount, registryEvents } from "../scripts/registry-lib.mjs";
+import { ATLAS_SCHEMA, BACKSTAGE_LITE_PROVENANCE, SPECIALISTS_SCHEMA, projectAtlasCatalog, projectSpecialistSurfaces } from "../src/atlas-catalog.mjs";
 
 const rec = (id, over = {}) => ({ id, kind: "tool", plane: "idp", owner: "o", path: `bin/${id}`, summary: "s", health: { state: "declared" }, ...over });
 const doc = (records) => Buffer.from(JSON.stringify({ generator: "g", counts: { tool: records.length }, records }));
@@ -96,6 +97,10 @@ test("/registry.json needs no token and shows only the registry kinds; /snapshot
   const html = await page.text();
   assert.match(html, /fetch\("\/registry\.json"/);
   assert.equal(/innerHTML/.test(html), false, "record values must be written as text, never markup");
+  assert.equal(/setInterval\s*\(/.test(html), false, "Atlas /registry must be event-driven with zero polling");
+  assert.equal(/127\.0\.0\.1|localhost/.test(html), false, "Atlas /registry must never reference localhost");
+  assert.match(html, /href="\/"/, "Atlas /registry must navigate back to AEI-2300 shell");
+  assert.match(html, /https:\/\/llm\.meridianlabs\.cloud\/health/, "Atlas /registry must link to cloud router authority");
 });
 
 test("the sweep CLI publishes the registry, and an unreadable one is a BLIND line, not a failure", () => {
@@ -120,4 +125,73 @@ test("registryBlindCount: BLIND subjects plus a missing summary; null for anythi
   assert.equal(registryBlindCount(v({ "capability-registry:main": {}, "capability:a": {} }, ["capability:a"])), 1);
   assert.equal(registryBlindCount(v({}, [])), 1, "nothing published is not 0");
   for (const bad of [null, {}, { schema: "x", subjects: {}, blind: [] }, v(null, []), v({}, null)]) assert.equal(registryBlindCount(bad), null);
+});
+
+test("projectAtlasCatalog: Backstage Lite cloud provenance, honest declared vs verified separation, zero polling", () => {
+  const now = 1_700_000_000_000;
+  const snap = {
+    schema: "estate-live-state.v1",
+    subjects: {
+      "capability-registry:main": { status: "DIRECT", ts: now - 60_000, evidence: { sha256: "abc123def456" }, value: { records: 3 } },
+      "capability:cap:verified": { status: "DIRECT", ts: now - 60_000, value: { kind: "service", plane: "cloud", health: "verified", owner: "idp", summary: "live" } },
+      "capability:cap:declared": { status: "DIRECT", ts: now - 60_000, value: { kind: "tool", plane: "idp", health: "declared", owner: "idp", summary: "decl" } },
+      "capability:cap:blind": { status: "BLIND", ts: now - 60_000, reason: "stale", value: { kind: "tool", plane: "idp", owner: "idp" } },
+    },
+  };
+  const atlas = projectAtlasCatalog(snap, now);
+  assert.equal(atlas.schema, ATLAS_SCHEMA);
+  assert.equal(atlas.transport.polling_interval_ms, 0);
+  assert.equal(atlas.provenance.recovered_legacy_lite.commit, BACKSTAGE_LITE_PROVENANCE.recovered_legacy_lite.commit);
+  assert.equal(atlas.registry.status, "DIRECT");
+  assert.equal(atlas.registry.total, 3);
+  assert.equal(atlas.registry.verified, 1);
+  assert.equal(atlas.registry.declared, 1);
+  assert.equal(atlas.registry.blind, 1);
+  assert.equal(atlas.by_plane.cloud, 1);
+  assert.equal(atlas.by_plane.idp, 2);
+
+  const empty = projectAtlasCatalog({ subjects: {} }, now);
+  assert.equal(empty.registry.status, "BLIND");
+});
+
+test("projectSpecialistSurfaces: Concierge purchases_enabled=false guard, Optimus counts, honest BLIND for unbridged surfaces", () => {
+  const now = 1_700_000_000_000;
+  const snap = {
+    subjects: {
+      "concierge:eval": { status: "DIRECT", ts: now - 10_000, value: { ok: true, passed: 50, total: 50, purchases_enabled: false } },
+      "concierge:money": { status: "DIRECT", ts: now - 10_000, value: { purchases_enabled: false, daily_spend_ceiling_gbp: 20 } },
+      "concierge:agent": { status: "DIRECT", ts: now - 10_000, value: { status: "ready" } },
+      "optimus:drift": { status: "DIRECT", ts: now - 5_000, value: 0 },
+      "optimus:broken": { status: "BLIND", ts: now - 5_000, reason: "timeout" },
+    },
+  };
+  const spec = projectSpecialistSurfaces(snap, now);
+  assert.equal(spec.schema, SPECIALISTS_SCHEMA);
+  assert.equal(spec.summary.total, 6);
+  assert.equal(spec.summary.direct, 2);
+  assert.equal(spec.summary.blind, 4);
+
+  const concierge = spec.surfaces.find((s) => s.id === "concierge");
+  assert.equal(concierge.status, "DIRECT");
+  assert.equal(concierge.embed_policy, "link-only");
+  assert.equal(concierge.telemetry.purchases_enabled, false);
+  assert.equal(concierge.telemetry.eval_passed, 50);
+  assert.match(concierge.effect_class, /purchases-disabled/);
+
+  const optimus = spec.surfaces.find((s) => s.id === "assurance");
+  assert.equal(optimus.status, "DIRECT");
+  assert.equal(optimus.telemetry.metrics_direct, 1);
+  assert.equal(optimus.telemetry.metrics_blind, 1);
+
+  for (const blindId of ["delivery", "science", "commerce", "broadcast"]) {
+    const s = spec.surfaces.find((x) => x.id === blindId);
+    assert.equal(s.status, "BLIND", `${blindId} must stay BLIND when no DO subject exists`);
+  }
+});
+
+test("registryEvents: a witness without a counts header still summarises its kinds (idp#9164)", () => {
+  const bytes = Buffer.from(JSON.stringify({ generator: "g", records: [rec("cap:a"), rec("cap:b", { kind: "layer" }), rec("cap:c")] }));
+  const summary = registryEvents(bytes, { now: 1000 }).at(-1);
+  assert.deepEqual(summary.value.counts, { layer: 1, tool: 2 });
+  assert.equal(summary.value.records, 3);
 });

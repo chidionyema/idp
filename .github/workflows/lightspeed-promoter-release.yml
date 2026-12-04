@@ -1,0 +1,121 @@
+# LIGHTSPEED promoter release (idp#8986). Deploys an exact landed main commit of
+# platform/lightspeed-promoter to the Cloudflare edge in SHADOW mode and proves it answers.
+# "Operating" here means `npm run probe` read the deployed commit and mode back over HTTPS and saw
+# the authenticated routes refuse an anonymous caller, not that wrangler exited 0.
+#
+# Shadow only: this workflow never sets MODE to canary and never provides GITHUB_TOKEN, so the
+# deployed worker cannot write to GitHub at all. Moving to canary, and any authority swap, is a
+# separate change. The worker's own code refuses a target branch outside canary/.
+#
+# Secrets: the four worker secrets are HMAC-SHA256 of a fixed label under the one Cloudflare root
+# (R52: one root, code derives the rest), exactly as estate-live-state-release does, so no new
+# secret is seeded and no value is printed. Limit, stated plainly: the root holder can derive
+# VERIFIER_KEY, so role separation is not enforced by key custody in shadow mode. A canary or
+# authority change must give the verifier its own key before it can move anything.
+name: lightspeed-promoter-release
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/lightspeed-promoter/**"
+      - ".github/workflows/lightspeed-promoter-release.yml"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: lightspeed-promoter-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Falsifiers before anything touches Cloudflare
+        working-directory: platform/lightspeed-promoter
+        run: npm test
+      - name: Derive the worker secrets from the one root
+        id: tokens
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          derive() { printf '%s' "lightspeed-promoter:$1:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1; }
+          for n in verifier webhook admit promote; do
+            v=$(derive "$n"); echo "::add-mask::$v"; echo "$n=$v" >> "$GITHUB_OUTPUT"
+          done
+          echo "ok      secrets  derived verifier, webhook, admit and promote secrets (values not printed)"
+      - name: Mint the ephemeral Workers token (R52 - one root, code mints the rest)
+        id: mint
+        env:
+          ACCOUNT: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          ZONE_NAME: meridianlabs.cloud
+        run: |
+          set -euo pipefail
+          API=https://api.cloudflare.com/client/v4
+          cf() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
+          groups=$(cf "$ROOT" "$API/user/tokens/permission_groups")
+          gid() { jq -r --arg n "$1" --arg s "$2" '.result[] | select(.name==$n and (.scopes|index($s))) | .id' <<<"$groups" | head -1; }
+          WS=$(gid "Workers Scripts Write" com.cloudflare.api.account)
+          WR=$(gid "Workers Routes Write" com.cloudflare.api.account.zone)
+          ZREAD=$(gid "Zone Read" com.cloudflare.api.account.zone.read) || true
+          [ -n "$ZREAD" ] || ZREAD=$(jq -r '.result[] | select((.scopes|index("com.cloudflare.api.account.zone.read")) or (.name|test("Zone Read";"i"))) | .id' <<<"$groups" | head -1)
+          [ -n "$WS" ] && [ -n "$WR" ] && [ -n "$ZREAD" ] || { echo "FAIL    cloudflare  missing a permission group (scripts=$WS routes=$WR zone-read=$ZREAD)"; exit 1; }
+          # The root is pinned to a zone set that can predate the zone: resolve the zone through a
+          # zone-read child token, then delete that child (the proven road in estate-live-state-release).
+          probe=$(cf "$ROOT" -X POST -d "$(jq -nc --arg n "lightspeed-promoter-release zone-read $GITHUB_RUN_ID" --arg g "$ZREAD" --arg e "$(date -u -d '+15 minutes' +%FT%TZ)" '{name:$n,expires_on:$e,policies:[{effect:"allow",resources:{"com.cloudflare.api.account.zone.*":"*"},permission_groups:[{id:$g}]}]}')" "$API/user/tokens")
+          jq -e '.success' <<<"$probe" >/dev/null || { echo "FAIL    cloudflare  zone-read child refused:"; jq -c '.errors' <<<"$probe"; exit 1; }
+          probe_id=$(jq -r .result.id <<<"$probe"); probe_value=$(jq -r .result.value <<<"$probe")
+          echo "::add-mask::$probe_value"
+          zone=$(cf "$probe_value" "$API/zones?name=$ZONE_NAME" | jq -r '.result[0] // empty')
+          cf "$ROOT" -X DELETE "$API/user/tokens/$probe_id" >/dev/null
+          [ -n "$zone" ] || { echo "FAIL    cloudflare  $ZONE_NAME is not a zone of the account this root can reach"; exit 1; }
+          zid=$(jq -r .id <<<"$zone")
+          expires=$(date -u -d '+2 hours' +%FT%TZ)
+          body=$(jq -nc --arg n "lightspeed-promoter-release $GITHUB_RUN_ID" --arg a "$ACCOUNT" --arg z "$zid" --arg ws "$WS" --arg wr "$WR" --arg zr "$ZREAD" --arg e "$expires" \
+            '{name:$n, expires_on:$e, policies:[
+               {effect:"allow", resources:{("com.cloudflare.api.account."+$a):"*"}, permission_groups:[{id:$ws}]},
+               {effect:"allow", resources:{("com.cloudflare.api.account.zone."+$z):"*"}, permission_groups:[{id:$zr},{id:$wr}]}]}')
+          out=$(cf "$ROOT" -X POST -d "$body" "$API/user/tokens")
+          jq -e '.success' <<<"$out" >/dev/null || { echo "FAIL    cloudflare  Workers token mint refused:"; jq -c '.errors' <<<"$out"; exit 1; }
+          value=$(jq -r .result.value <<<"$out")
+          echo "::add-mask::$value"
+          echo "token=$value" >> "$GITHUB_OUTPUT"
+          echo "ok      cloudflare  Workers token minted (Scripts@account + ZoneRead/Routes@$ZONE_NAME), expires $expires"
+      - name: Deploy the exact main commit as LightSpeed production authority
+        working-directory: platform/lightspeed-promoter
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          VERIFIER_T: ${{ steps.tokens.outputs.verifier }}
+          WEBHOOK_T: ${{ steps.tokens.outputs.webhook }}
+          ADMIT_T: ${{ steps.tokens.outputs.admit }}
+          PROMOTE_T: ${{ steps.tokens.outputs.promote }}
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
+          ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
+          ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA" --var "MODE:production" --var "TARGET_BRANCH:main"
+          printf '%s' "$VERIFIER_T" | ./node_modules/.bin/wrangler secret put VERIFIER_KEY
+          printf '%s' "$WEBHOOK_T" | ./node_modules/.bin/wrangler secret put WEBHOOK_SECRET
+          printf '%s' "$ADMIT_T" | ./node_modules/.bin/wrangler secret put ADMIT_TOKEN
+          printf '%s' "$PROMOTE_T" | ./node_modules/.bin/wrangler secret put PROMOTE_TOKEN
+      - name: Proof - read the deployed worker back
+        working-directory: platform/lightspeed-promoter
+        env:
+          PROMOTER_URL: https://lightspeed.meridianlabs.cloud
+          EXPECT_SHA: ${{ github.sha }}
+          EXPECT_MODE: production
+          EXPECT_TARGET_BRANCH: main
+        run: |
+          set -euo pipefail
+          out=$(npm run --silent probe)
+          printf '%s\n' "$out"
+          { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

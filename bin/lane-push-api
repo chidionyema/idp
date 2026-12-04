@@ -42,13 +42,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 CLAIM_RE = re.compile(r"^CLAIM agent=(\S+) paths=(\S+) heartbeat=(\S+)", re.MULTILINE)
 CLAIM_LINE_RE = re.compile(r"^Claim:\s*\S+#\d+\s*$", re.MULTILINE)
 AGENT_LINE_RE = re.compile(r"^Agent:\s*\S+\s*$", re.MULTILINE)
+TRAILER_LINE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:\s+\S")
 TRAILER_RE = re.compile(r"^Language-Exception:\s*(\S+)\s*--\s*\S.*$", re.MULTILINE)
-KEYED_CATALOGS = ("catalog/issue-classes.json", "catalog/optimus-metrics.json")
+KEYED_CATALOGS = (
+    "catalog/issue-classes.json",
+    "catalog/optimus-metrics.json",
+    "docs/debugging-packs.json",
+)
 
 
 class Refused(Exception):
@@ -72,7 +78,18 @@ def stamped(message: str, claim: str, agent: str) -> str:
         extra += f"Claim: {claim}\n"
     if not AGENT_LINE_RE.search(text):
         extra += f"Agent: {agent}\n"
-    return text + ("\n" + extra if extra else "")
+    if not extra:
+        return text
+    # Join git's final trailer block when the message already ends in one. A blank line here made
+    # Claim:/Agent: a block of their own, and the Greenlane squash keeps only the final block
+    # (%(trailers:only,unfold)), so Genesis-Resolves was dropped from the candidate trusted DoF
+    # judges (measured 2026-11-30, lane/8856-doors-stage 3c5c09ef5).
+    paras = text.rstrip("\n").split("\n\n")
+    if len(paras) > 1 and all(
+        TRAILER_LINE_RE.match(ln) for ln in paras[-1].splitlines()
+    ):
+        return text + extra
+    return text + "\n" + extra
 
 
 def git_blob_sha(data: bytes) -> str:
@@ -141,6 +158,18 @@ def three_way(
 # --------------------------------------------------------------------------- GitHub glue
 
 
+# A dropped connection is not an answer from GitHub. Measured 2026-11-30: of 10 runs of this door in
+# one session, 2 died BLIND on `EOF` from api.github.com mid-push (one reading the claim comments,
+# one writing a blob), and each cost a full re-run of every rule. Only a transport failure is
+# retried (EOF, reset, timeout, a gateway 502/503/504), at most ATTEMPTS times; a 4xx answer is
+# GitHub's verdict and is never retried. A retried write is safe: blobs, trees and commits are content-addressed, the ref
+# update is never forced, and a doubled heartbeat comment is still one claim.
+TRANSIENT = re.compile(
+    r"\bEOF\b|connection reset|TLS handshake timeout|i/o timeout|HTTP 50[234]\b", re.I
+)
+ATTEMPTS = 3
+
+
 class Api:
     def __init__(self, repo: str):
         self.repo = repo
@@ -154,16 +183,21 @@ class Api:
         cmd.append(path)
         if body is not None:
             cmd += ["--input", "-"]
-        done = subprocess.run(  # noqa: S603, S607
-            cmd,
-            input=json.dumps(body).encode() if body is not None else None,
-            capture_output=True,
-            timeout=90,
-            check=False,
-        )
-        if done.returncode:
-            raise Blind(f"gh api {path}: {done.stderr.decode()[:300]}")
-        return done.stdout if raw else json.loads(done.stdout)
+        for attempt in range(1, ATTEMPTS + 1):
+            done = subprocess.run(  # noqa: S603, S607
+                cmd,
+                input=json.dumps(body).encode() if body is not None else None,
+                capture_output=True,
+                timeout=90,
+                check=False,
+            )
+            if not done.returncode:
+                return done.stdout if raw else json.loads(done.stdout)
+            err = done.stderr.decode()
+            if attempt == ATTEMPTS or not TRANSIENT.search(err):
+                break
+            time.sleep(2**attempt)
+        raise Blind(f"gh api {path}: {err[:300]}")
 
     def r(self, tail: str, **kw):
         return self.call(f"repos/{self.repo}/{tail}", **kw)

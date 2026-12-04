@@ -50,6 +50,7 @@ jobs:
           echo "ok      tokens  derived read and ingest tokens (values not printed)"
       - name: Mint the ephemeral Workers token (R52 - one root, code mints the rest)
         id: mint
+        if: github.event_name != 'schedule'
         env:
           ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
           ACCOUNT: ${{ secrets.SEED_R2_ACCOUNT_ID }}
@@ -58,6 +59,13 @@ jobs:
           set -euo pipefail
           API=https://api.cloudflare.com/client/v4
           cf() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
+          # Reap expired/leaked ephemeral release tokens before minting (Cloudflare 50-token cap, R5).
+          cutoff=$(date -u -d '-10 minutes' +%FT%TZ)
+          reaped=0
+          for tid in $(cf "$ROOT" "$API/user/tokens?per_page=100" | jq -r --arg c "$cutoff" '.result[]? | select(.status=="expired" or (((.name // "") | test("^(estate-live-state-release|lightspeed-promoter-release|router-edge-release|bytesync-web-deploy|founder-passkey-deploy) ")) and ((.issued_on // "1970-01-01T00:00:00Z") < $c))) | .id'); do
+            cf "$ROOT" -X DELETE "$API/user/tokens/$tid" >/dev/null && reaped=$((reaped + 1)) || true
+          done
+          echo "ok      cloudflare  reaped $reaped expired/ephemeral release token(s)"
           groups=$(cf "$ROOT" "$API/user/tokens/permission_groups")
           gid() { jq -r --arg n "$1" --arg s "$2" '.result[] | select(.name==$n and (.scopes|index($s))) | .id' <<<"$groups" | head -1; }
           WS=$(gid "Workers Scripts Write" com.cloudflare.api.account)
@@ -83,8 +91,10 @@ jobs:
           out=$(cf "$ROOT" -X POST -d "$body" "$API/user/tokens")
           jq -e '.success' <<<"$out" >/dev/null || { echo "FAIL    cloudflare  Workers token mint refused:"; jq -c '.errors' <<<"$out"; exit 1; }
           value=$(jq -r .result.value <<<"$out")
+          minted_id=$(jq -r .result.id <<<"$out")
           echo "::add-mask::$value"
           echo "token=$value" >> "$GITHUB_OUTPUT"
+          echo "id=$minted_id" >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  Workers token minted (Scripts@account + ZoneRead/Routes@$ZONE_NAME), expires $expires"
 
       - name: Deploy the exact main commit (only when the worker's own files changed)
@@ -102,10 +112,20 @@ jobs:
           ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA"
           printf '%s' "$READ_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_READ_TOKEN
           printf '%s' "$INGEST_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_INGEST_TOKEN
+      - name: Delete ephemeral Workers token (R5 - zero token leak)
+        if: always() && steps.mint.outputs.id != ''
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          MINT_ID: ${{ steps.mint.outputs.id }}
+        run: |
+          set -euo pipefail
+          curl -sS -X DELETE -H "Authorization: Bearer $ROOT" "https://api.cloudflare.com/client/v4/user/tokens/$MINT_ID" | jq -e '.success' >/dev/null
+          echo "ok      cloudflare  ephemeral Workers token deleted"
       - name: Sweep every Optimus metric into the live state (the first producer)
         env:
           LIVE_STATE_URL: https://live.meridianlabs.cloud
           LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+          LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
         run: node platform/estate-live-state/scripts/sweep.mjs
       - name: Proof - read the snapshot back from the deployed worker
         working-directory: platform/estate-live-state

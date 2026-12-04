@@ -5,6 +5,7 @@ members = [
     "crates/meridian-muster",
     "crates/meridian-flow",
     "crates/meridian-army",
+    "crates/meridian-chronos",
 ]
 resolver = "2"
 

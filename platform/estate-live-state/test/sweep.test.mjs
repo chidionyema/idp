@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BATCH, eventFor, metricsOf, parseMeasure, post, runMeasure, sweep, tally } from "../scripts/sweep-lib.mjs";
+import { BATCH, eventFor, isCloudLiveStateOrigin, metricsOf, parseMeasure, post, runMeasure, sweep, tally } from "../scripts/sweep-lib.mjs";
 
 const M = (name, over = {}) => ({ name, measure: ["x", name], unit: "files", better: "lower", owner: "o", ...over });
 const res = (over = {}) => ({ code: 0, stdout: "", stderr: "", timedOut: false, ms: 5, ...over });
@@ -160,4 +160,32 @@ test("the CLI: --dry-run measures and prints, a bad catalogue exits 1, no token 
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /^SWEEP FAIL/);
   assert.equal(run("--catalog", join(dir, "missing.json")).status, 1);
+});
+
+test("isCloudLiveStateOrigin enforces exact https://live.meridianlabs.cloud origin and rejects spoofs (CodeQL #833)", () => {
+  for (const good of [
+    "https://live.meridianlabs.cloud",
+    "https://live.meridianlabs.cloud/",
+    "https://live.meridianlabs.cloud:443",
+    "https://live.meridianlabs.cloud/append",
+  ]) {
+    assert.equal(isCloudLiveStateOrigin(good), true, good);
+  }
+  for (const bad of [
+    "",
+    null,
+    undefined,
+    "not-a-url",
+    "http://live.meridianlabs.cloud",
+    "https://live.meridianlabs.cloud.evil.example",
+    "https://live.meridianlabs.cloud@evil.example",
+    "https://user:pass@live.meridianlabs.cloud",
+    "https://live.meridianlabs.cloud:8443",
+    "https://evil.meridianlabs.cloud",
+    "http://127.0.0.1:8787",
+  ]) {
+    assert.equal(isCloudLiveStateOrigin(bad), false, String(bad));
+  }
+  const sweepSource = readFileSync(script, "utf8");
+  assert.doesNotMatch(sweepSource, /base\.startsWith\(/, "sweep.mjs must not use startsWith URL substring matching");
 });

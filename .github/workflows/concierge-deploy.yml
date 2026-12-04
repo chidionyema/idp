@@ -313,9 +313,17 @@ jobs:
           OCI_CLUSTER_NAME: ${{ vars.OCI_CLUSTER_NAME || 'estate' }}
         run: |
           set -euo pipefail
-          cl=$(bin/idp-cloud cluster list)
-          cid=$(printf '%s\n' "$cl" | awk -v n="$OCI_CLUSTER_NAME" '$1==n{print $2; exit}')
-          [ -n "$cid" ] || { echo "FAIL    concierge-deploy  no ACTIVE cluster named $OCI_CLUSTER_NAME"; exit 1; }
+          # ADR 0048: OKE is retired. Check existing Modal secrets first so deploys never call retired OKE
+          # and never rotate away an existing card-key.
+          existing="$(modal secret list 2>/dev/null || true)"
+          case "$existing" in *human-twilio*) have_twilio=1 ;; *) have_twilio=0 ;; esac
+          case "$existing" in *card-key*) have_card=1 ;; *) have_card=0 ;; esac
+          if [ "$have_twilio" = 1 ] && [ "$have_card" = 1 ]; then
+            echo "keep    modal   human-twilio and card-key already present in Modal (ADR 0048 zero-OKE)"
+            exit 0
+          fi
+          echo "FAIL    concierge-deploy  OKE is retired (ADR 0048) and Modal lacks human-twilio ($have_twilio) or card-key ($have_card)"
+          exit 1
           KUBECONFIG=$(mktemp); export KUBECONFIG
           trap 'rm -f "$KUBECONFIG"' EXIT
           bin/idp-cloud cluster kubeconfig "$cid" --file "$KUBECONFIG"
@@ -501,6 +509,8 @@ jobs:
       # `human-twilio` and is not touched.
       - name: cut the endpoint over to its own Modal URL
         if: ${{ inputs.dry_run != true }}
+        env:
+          CF_ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
         run: |
           set -euo pipefail
           # Read the URL back from the platform that issued it, with the API that actually carries it.
@@ -524,7 +534,13 @@ jobs:
           case "$URL" in https://*) ;; *) echo "FAIL    concierge-deploy  Modal returned a non-HTTPS url: $URL"; exit 1;; esac
           # wss:// for the /ws/live-call bridge, derived from the https host that Modal actually issued.
           WSS="wss://${URL#https://}"
-          modal secret create concierge-tunnel PUBLIC_SERVER_URL="$URL" PUBLIC_WSS_URL="$WSS" --force >/dev/null
+          aes_args=()
+          if [ -n "${CF_ROOT:-}" ]; then
+            aes_ingest=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$CF_ROOT" -r | cut -d' ' -f1)
+            echo "::add-mask::$aes_ingest"
+            aes_args=(LIVE_STATE_URL="https://live.meridianlabs.cloud" LIVE_STATE_INGEST_TOKEN="$aes_ingest")
+          fi
+          modal secret create concierge-tunnel PUBLIC_SERVER_URL="$URL" PUBLIC_WSS_URL="$WSS" "${aes_args[@]}" --force >/dev/null
           # A secret is read when a container starts, so redeploy: the warm container
           # (min_containers=1) is replaced by one that sees the URL.
           modal deploy code/ephemeral/webapp.py >/dev/null
@@ -540,11 +556,30 @@ jobs:
       # edge-tts, the offline voice, transcription -- inside the always-on container she is served by,
       # so it costs no second container. Twilio-signed like the webhook it sits beside. THIS REPO IS
       # PUBLIC: the words are made up and only timings and engine names come back, by design.
-      - name: self-check the live endpoint (intent, voice, transcription)
+      - name: self-check the live endpoint (realtime eval -> AES, surface UI, and signed selfcheck)
         if: ${{ inputs.dry_run != true }}
         run: |
           set -euo pipefail
           URL=$(python -c 'import modal; print(modal.Function.from_name("mums-concierge-web", "web").get_web_url() or "")')
+          # 1. Prove cloud Concierge UI (/concierge/surface) + 50-task realtime eval -> AES (live.meridianlabs.cloud)
+          python - "$URL" <<'PY'
+          import json, sys, urllib.request
+          base = sys.argv[1].rstrip("/")
+          with urllib.request.urlopen(f"{base}/concierge/surface", timeout=60) as r:
+              html = r.read().decode("utf-8", errors="replace")
+              assert r.status == 200 and "Mum's Concierge" in html, f"/concierge/surface bad status={r.status}"
+              print(f"ok      surface {base}/concierge/surface HTTP 200 ({len(html)} bytes)")
+          with urllib.request.urlopen(f"{base}/concierge/eval", timeout=60) as r:
+              data = json.loads(r.read().decode("utf-8"))
+              ev, aes = data["eval"], data["aes"]
+              print(f"ok      eval    {ev['verdict']} {ev['passed']}/{ev['total']} sha256={ev['receipt_sha256'][:16]} aes={aes.get('status')} seq={aes.get('seq')}")
+              assert ev["verdict"] == "PASS" and ev["passed"] == 50, f"eval failed: {ev}"
+              assert aes.get("ok") is True and aes.get("status") == "DIRECT", f"AES publish failed: {aes}"
+          PY
+          if [ ! -s "$RUNNER_TEMP/twilio-auth-token" ]; then
+            echo "note    skipping Twilio-signed /health/selfcheck (human-twilio kept in Modal under ADR 0048; token not exported to runner)"
+            exit 0
+          fi
           python - "$URL" "$RUNNER_TEMP/twilio-auth-token" <<'PY'
           import base64, hashlib, hmac, json, sys, urllib.error, urllib.parse, urllib.request
           base, token_file = sys.argv[1].rstrip("/"), sys.argv[2]

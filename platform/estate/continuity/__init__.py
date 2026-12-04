@@ -9,6 +9,7 @@ same fencing-token pattern ticket_fences already proves.
 
 from .fields import (  # noqa: F401
     CheckpointRejected,
+    ConservationViolation,
     DuplicateEffect,
     FencedWriteError,
     InvalidTransition,
@@ -20,6 +21,7 @@ from .fields import (  # noqa: F401
 from .model import (  # noqa: F401
     MISSION_STATES,
     NO_PROGRESS_BOUND_S,
+    TERMINAL_STATES,
     TRANSITIONS,
 )
 from .records import (  # noqa: F401
@@ -38,6 +40,7 @@ __all__ = [
     "ATTEMPT_FIELDS",
     "CHECKPOINT_FIELDS",
     "CheckpointRejected",
+    "ConservationViolation",
     "DuplicateEffect",
     "EFFECT_FIELDS",
     "FAILURE_CLASS_FIELDS",
@@ -50,6 +53,7 @@ __all__ = [
     "RecordRejected",
     "STALE_ATTEMPT_STATES",
     "StaleFenceError",
+    "TERMINAL_STATES",
     "TRANSITIONS",
     "UnknownField",
     "canonical",

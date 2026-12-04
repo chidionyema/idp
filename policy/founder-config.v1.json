@@ -1,0 +1,72 @@
+{
+  "schema": "founder_config_v1",
+  "schema_version": 1,
+  "owner": "founder",
+  "description": "Single canonical Founder-configurable operational policy for barriers, leases, billing isolation, DOF, settlement, realtime synapse, and non-destructive corpus mining. Zero hardcoded personal paths, literal DNS zones, or secret values.",
+  "disk_barrier": {
+    "ceiling_pct": 80.0,
+    "min_free_mb": 4096,
+    "enospc_hard_floor_mb": 2048,
+    "log_caps_bytes": {
+      "dsh_logs": 16777216,
+      "estate_logs": 67108864
+    },
+    "ring_buffer_max_file_bytes": 262144,
+    "ring_buffer_keep_startups": 10
+  },
+  "lease_bounds": {
+    "default_max_turns": 6,
+    "hard_max_turns": 12,
+    "default_ttl_sec": 1200,
+    "max_delivery_minutes": 30,
+    "max_files_per_change": 5,
+    "allow_governed_unleased_fleet": true
+  },
+  "billing_isolation": {
+    "forbid_cross_class_fallbacks": true,
+    "subscription_providers": [
+      "minimax",
+      "zai"
+    ],
+    "metered_providers": [
+      "anthropic",
+      "deepseek",
+      "gemini"
+    ],
+    "free_floor_providers": [
+      "groq",
+      "ollama",
+      "openrouter"
+    ]
+  },
+  "dof_controls": {
+    "zone_env": "ESTATE_ZONE",
+    "fail_closed_on_525": true,
+    "require_two_cloud_homes": true
+  },
+  "settlement_controls": {
+    "refuse_proxy_green_urls": true,
+    "require_non_proxy_contains_needle": true,
+    "holdout_control_arm_ratio": 0.25,
+    "max_false_green_rate": 0.0
+  },
+  "realtime_synapse": {
+    "nats_url_env": "ESTATE_NATS_URL",
+    "live_state_url_env": "ESTATE_LIVE_STATE_URL",
+    "batch_window_ms": 100,
+    "steer_subject_template": "session.{session_id}.inbox"
+  },
+  "mining_programme": {
+    "non_destructive_originals": true,
+    "custody_issue": "chidionyema/idp#8086",
+    "layers": [
+      "preservation",
+      "lexical",
+      "grammatical",
+      "semantic",
+      "mathematical",
+      "topological",
+      "generative"
+    ]
+  }
+}

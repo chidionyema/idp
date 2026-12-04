@@ -276,6 +276,13 @@ def enforce(monkeypatch, tmp_path):
     monkeypatch.setattr(
         mod, "git_root_if_idp", lambda p: "/repo" if p.startswith("/repo/") else None
     )
+    # dof_verdict reads the open `[lane] ... down` incidents live from GitHub. Unpinned, every
+    # test here failed `Refused by the DoF repair lock` whenever any service anywhere was down
+    # (lane-tests 46335950952, 9 failures, #8856 open). The DoF lock has its own tests
+    # (tests/test_enforce_dof_*); these judge the brief, plan and focus gates.
+    monkeypatch.setattr(
+        mod, "dof_verdict", lambda p: (True, "L0: pinned by the fixture")
+    )
     return mod
 
 
@@ -511,7 +518,13 @@ def test_the_installer_writes_the_enforcement_hooks_once(tmp_path):
     assert run().returncode == 0
     hooks = json.loads((cfg / "settings.json").read_text())["hooks"]
     pre = [g for g in hooks["PreToolUse"] if "estate-memory-enforce" in json.dumps(g)]
-    assert len(pre) == 1 and pre[0]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit"
+    # One group per PreToolUse entry the manifest declares (pre, plan, fresh), never duplicated.
+    manifest = json.loads(
+        open(os.path.join(ROOT, "platform/estate/memory/runtimes.json")).read()
+    )
+    want = [s for s in manifest["enforce"]["hooks"] if s["event"] == "PreToolUse"]
+    assert [g.get("matcher") for g in pre] == [s.get("matcher") for s in want]
+    assert pre[0]["matcher"] == "Edit|Write|MultiEdit|NotebookEdit"
     assert any(
         "keep-me" in json.dumps(g) for g in hooks["PreToolUse"]
     )  # others untouched

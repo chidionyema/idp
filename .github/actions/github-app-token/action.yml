@@ -59,6 +59,7 @@ runs:
       with:
         app-id: ${{ inputs.seed_app_id }}
         private-key: ${{ steps.pem.outputs.key }}
+        owner: ${{ github.repository_owner }}
 
     # main's copy of the tool, whatever branch the caller checked out (image-update-pr runs on
     # flux/image-updates, a branch forked from an old main).

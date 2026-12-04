@@ -35,6 +35,10 @@ class CheckpointRejected(RecordRejected):
     """A checkpoint failed reconstruction validation."""
 
 
+class ConservationViolation(RecordRejected):
+    """The obligation conservation balance U_{t+1} = U_t + N_t - S_t - C_t was breached."""
+
+
 MISSION_FIELDS = (
     "mission_id",
     "parent_mission_id",

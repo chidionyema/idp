@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { approvalPayload, verifyAssertion, checkFromFiles, decodeB64url } from '../bin/idp-passkey-verify.mjs';
+import { approvalPayload, verifyAssertion, checkFromFiles, verifyAndConsumeBatchGrant, decodeB64url } from '../bin/idp-passkey-verify.mjs';
 
 const sha = x => createHash('sha256').update(x).digest();
 const enc = x => Buffer.from(x).toString('base64url');
@@ -150,4 +150,125 @@ test('P17 CLI always exits nonzero even with authentic assertion because anti-re
     ],{encoding:'utf8',timeout:15000});
     assert.notEqual(result.status,0);
   } finally{rmSync(folder,{recursive:true,force:true});}
+});
+
+test('P18..P20 verifyAndConsumeBatchGrant admits once, revokes immediately on replay, and refuses unverified head/enrollment before broker call', async () => {
+  const consumed = new Set();
+  let calls = 0;
+  const fakeFetch = async (_url, init) => {
+    calls += 1;
+    const req = JSON.parse(init.body);
+    const key = `${req.grant_id}:${req.pr}:${req.head}`;
+    if (consumed.has(key)) {
+      return new Response(JSON.stringify({ error: 'GRANT_ALREADY_CONSUMED' }), { status: 403 });
+    }
+    consumed.add(key);
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        consumed: true,
+        revoked_immediately: true,
+        receipt_sha256: '9'.repeat(64),
+        revoked_at: '2026-11-16T20:30:01.000Z',
+      }),
+      { status: 200 },
+    );
+  };
+
+  const assertion = sample();
+
+  // P20: wrong enrollmentCommit or mismatched liveGithubHead fails closed BEFORE calling broker
+  await assert.rejects(
+    verifyAndConsumeBatchGrant({
+      keyring: baseKeyring,
+      manifest: baseManifest,
+      assertions: [assertion],
+      pr: 8175,
+      head: head('c'),
+      liveGithubHead: head('c'),
+      expectedEnrollmentCommit: head('f'),
+      grantId: 'bg-test1',
+      brokerUrl: 'https://passkey.meridianlabs.cloud',
+      fetchImpl: fakeFetch,
+      nowMs: now,
+    }),
+    /enrollment commit/,
+  );
+  await assert.rejects(
+    verifyAndConsumeBatchGrant({
+      keyring: baseKeyring,
+      manifest: baseManifest,
+      assertions: [assertion],
+      pr: 8175,
+      head: head('c'),
+      liveGithubHead: head('9'),
+      expectedEnrollmentCommit: head('e'),
+      grantId: 'bg-test1',
+      brokerUrl: 'https://passkey.meridianlabs.cloud',
+      fetchImpl: fakeFetch,
+      nowMs: now,
+    }),
+    /live GitHub head/,
+  );
+  assert.equal(calls, 0, 'failed pre-checks must never call broker');
+
+  // P18: valid single-use admission succeeds and revokes immediately
+  const admitted = await verifyAndConsumeBatchGrant({
+    keyring: baseKeyring,
+    manifest: baseManifest,
+    assertions: [assertion],
+    pr: 8175,
+    head: head('c'),
+    liveGithubHead: head('c'),
+    expectedEnrollmentCommit: head('e'),
+    grantId: 'bg-test1',
+    brokerUrl: 'https://passkey.meridianlabs.cloud',
+    brokerToken: 'secret',
+    agentQuadId: 'quad-1',
+    fetchImpl: fakeFetch,
+    nowMs: now,
+  });
+  assert.equal(admitted.verdict, 'ADMITTED_AND_REVOKED');
+  assert.equal(admitted.admissionPermitted, true);
+  assert.equal(admitted.challengeConsumed, true);
+  assert.equal(admitted.revokedImmediately, true);
+  assert.equal(admitted.enrolledKeyProvenance, 'VERIFIED_TRUSTED_MAIN');
+  assert.equal(admitted.independentGitHubHeadsChecked, true);
+
+  // P19: immediate replay of exact same grant & PR is refused fail-closed
+  await assert.rejects(
+    verifyAndConsumeBatchGrant({
+      keyring: baseKeyring,
+      manifest: baseManifest,
+      assertions: [assertion],
+      pr: 8175,
+      head: head('c'),
+      liveGithubHead: head('c'),
+      expectedEnrollmentCommit: head('e'),
+      grantId: 'bg-test1',
+      brokerUrl: 'https://passkey.meridianlabs.cloud',
+      brokerToken: 'secret',
+      agentQuadId: 'quad-1',
+      fetchImpl: fakeFetch,
+      nowMs: now,
+    }),
+    /GRANT_ALREADY_CONSUMED/,
+  );
+});
+
+test('P21 shared parent domain RP ID accepts valid HTTPS subdomains and refuses lookalikes', () => {
+  const sharedKeyring = {
+    ...baseKeyring,
+    rpId: 'meridianlabs.cloud',
+    origin: 'https://passkey.meridianlabs.cloud',
+  };
+  const ok = check({ keyring: sharedKeyring });
+  assert.equal(ok.signatureVerified, true);
+
+  const lookalikeKeyring = {
+    ...baseKeyring,
+    rpId: 'meridianlabs.cloud',
+    origin: 'https://evil-meridianlabs.cloud',
+  };
+  assert.throws(() => check({ keyring: lookalikeKeyring }), /origin mismatch/);
 });

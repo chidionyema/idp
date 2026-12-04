@@ -194,7 +194,10 @@ def cut_release(src: Path, main_sha: str, tree: str) -> Path:
     meta = {
         "sha": main_sha,
         "tree": tree,
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        # Microseconds, not seconds: prune_releases sorts on this, and seven releases made in one
+        # second tied, so the current one could fall outside the five kept (6 == 5, twice on
+        # lane-tests 2026-12-01, idp#8945).
+        "created_at": now_iso(),
     }
     (tmp / ".release.json").write_text(json.dumps(meta))
     (tmp / ".release.json").chmod(0o444)
