@@ -13,6 +13,13 @@ import {
   getObligation,
   getDeliverySummary,
 } from "./delivery-artery.mjs";
+import {
+  intakeInstruction,
+  clarifyInstruction,
+  verifyScenario,
+  reportSurfaceCoverage,
+  getInstructionCustodySummary,
+} from "./instruction-custody.mjs";
 
 const HEAD = "head";
 const PREFIX = "k:";
@@ -50,6 +57,97 @@ export class EstateLiveStateDO {
     if (pathname === "/passkey/invite/check" && request.method === "POST") return this.passkeyInviteCheck(request);
     if (pathname === "/passkey/invite/consume" && request.method === "POST") return this.passkeyInviteConsume(request);
     if (pathname.startsWith("/delivery/")) return this.handleDelivery(request);
+    if (pathname.startsWith("/instructions/")) return this.handleInstructions(request);
+    return json({ error: "not found" }, 404);
+  }
+
+  async _mirrorInstructionSummary() {
+    const summary = await getInstructionCustodySummary(this.state.storage, Date.now());
+    const ev = {
+      source: "instruction-custody",
+      kind: "instruction-custody",
+      subject: "summary",
+      ts: Date.now(),
+      interval_s: 3600,
+      status: "DIRECT",
+      value: {
+        verdict: summary.verdict,
+        estate_wide_certified: summary.estate_wide_certified,
+        instructions_total: summary.instructions_total,
+        instructions_verified: summary.instructions_verified,
+        instructions_needing_clarification: summary.instructions_needing_clarification,
+        scenarios_total: summary.scenarios_total,
+        scenarios_verified: summary.scenarios_verified,
+        missing_production_checks: summary.missing_production_checks,
+        surfaces_enforced: summary.surfaces_enforced,
+        surfaces_total: summary.surfaces_total,
+        unresolved_source_coverage: summary.unresolved_source_coverage,
+      },
+      evidence: `instructions:${summary.instructions_total}:verified:${summary.scenarios_verified}/${summary.scenarios_total}`,
+    };
+    await this.state.storage.transaction(async (txn) => {
+      const head = ((await txn.get(HEAD)) ?? 0) + 1;
+      await txn.put(`${PREFIX}${keyOf(ev)}`, { ...ev, seq: head });
+      await txn.put(HEAD, head);
+    });
+    await this.broadcast("event");
+  }
+
+  async handleInstructions(request) {
+    const { pathname } = new URL(request.url);
+    const method = request.method;
+    const readJson = async () => {
+      try {
+        return { ok: true, body: await request.json() };
+      } catch {
+        return { ok: false, res: json({ error: "body is not JSON" }, 400) };
+      }
+    };
+
+    if (pathname === "/instructions/summary" && method === "GET") {
+      return json(await getInstructionCustodySummary(this.state.storage, Date.now()), 200);
+    }
+    if (pathname === "/instructions/intake" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await intakeInstruction(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/coverage" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await reportSurfaceCoverage(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    const clarifyMatch = pathname.match(/^\/instructions\/([^/]+)\/clarify$/);
+    if (clarifyMatch && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await clarifyInstruction(
+        this.state.storage,
+        decodeURIComponent(clarifyMatch[1]),
+        parsed.body,
+        Date.now(),
+      );
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    const verifyMatch = pathname.match(/^\/instructions\/([^/]+)\/scenarios\/([^/]+)\/verify$/);
+    if (verifyMatch && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await verifyScenario(
+        this.state.storage,
+        decodeURIComponent(verifyMatch[1]),
+        decodeURIComponent(verifyMatch[2]),
+        parsed.body,
+        Date.now(),
+      );
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
     return json({ error: "not found" }, 404);
   }
 

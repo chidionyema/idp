@@ -3,6 +3,7 @@ import { EstateLiveStateDO } from "./live-state-do.mjs";
 import { AgentSessionDO } from "./agent-session-do.mjs";
 import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
+import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
 import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
@@ -721,6 +722,49 @@ export default {
 
     // --- Universal Fleet Delivery Artery & 7-Test Certification (#7481, #8133, #9038) ---
     if (pathname.startsWith("/api/delivery/")) {
+      const subPath = pathname.slice("/api".length);
+      if (request.method === "GET") {
+        let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+        if (!auth.ok && !request.headers.has("authorization")) {
+          auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        }
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await stub.fetch(new Request(`https://live-state${subPath}${url.search}`, { method: "GET" }));
+        return new Response(res.body, {
+          status: res.status,
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      if (request.method === "POST") {
+        const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const res = await stub.fetch(
+          new Request(`https://live-state${subPath}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: await request.text(),
+          }),
+        );
+        return new Response(res.body, {
+          status: res.status,
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
+
+    // --- Universal Founder Instruction Custody & Executable Given/When/Then (#8415, AEI) ---
+    if (pathname === "/instructions" && request.method === "GET") {
+      return new Response(INSTRUCTIONS_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+        },
+      });
+    }
+    if (pathname.startsWith("/api/instructions/")) {
       const subPath = pathname.slice("/api".length);
       if (request.method === "GET") {
         let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
