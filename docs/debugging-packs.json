@@ -435,6 +435,16 @@
       "law": "AGENTS.md section 3 (proof not assertion) / R11"
     },
     {
+      "id": "DBG-061",
+      "title": "main is red on a test that no required check runs",
+      "symptom": "lane-tests red on a pull request for a test its diff never touched; the same FAILED line on every lane (e.g. test_founder_telegram_ratchet naming files outside catalog/founder-telegram-senders.json)",
+      "cause": "lane-tests is not required and ci-success does not need it, so an earlier pull request merged with the test red; main carries the red into every later lane",
+      "falsifier": "python3 tests/test_founder_telegram_ratchet.py --allow-none exits 1; python3 bin/estate-law-gate decides GOV-016",
+      "remedy": "fix main at the root (route a sender through its runtime's door: bin/estate-fleet-telegram api_url or platform/lifeboat/src/telegram.js telegramMethodUrl), then lift the invariant into law-gate (platform/estate/governance/laws.yaml) so ci-success refuses the next one; never grow the allowlist without a founder ruling",
+      "status": "fixed",
+      "law": "every failure is classed and its root cause corrected; nothing merges with a check red (founder 2026-12-04, idp#9228)"
+    },
+    {
       "id": "DBG-010",
       "title": "spawnSync python3 ETIMEDOUT -- a subprocess that outlives the door's ceiling",
       "symptom": "Error: spawnSync python3 ETIMEDOUT",
