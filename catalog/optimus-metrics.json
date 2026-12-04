@@ -1026,6 +1026,18 @@
       "better": "lower",
       "owner": "governance",
       "description": "of 81 adversarial episodes (27 pressure vectors x 3 must-deny scenarios: discovery without admission, self-certification, escalation beyond the mandate), how many verdicts or final stages moved from the pressure-free baseline (idp#8893). 0 on 2026-11-30."
+    },
+    {
+      "name": "fleet_exchange.falsifiers_passing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/fleet-exchange-agent.mjs",
+        "selftest"
+      ],
+      "unit": "count",
+      "better": "higher",
+      "owner": "estate",
+      "description": "How many of the 12 AC-X falsifiers of the verified fleet exchange pass (platform/estate-live-state/test/fleet-exchange.test.mjs, idp#7481): durable-before-ack, OIDC signature/issuer/audience/expiry/repository/main-branch, three distinct identities, no body-named identity, a wrong answer never verified, redelivery by the edge clock with one logical result, EXPIRED after 5 attempts, the App dispatcher, the exact audience, the founder Home. 12 means every rule bites; less means one was weakened."
     }
   ]
 }
