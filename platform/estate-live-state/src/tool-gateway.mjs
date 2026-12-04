@@ -302,6 +302,30 @@ export const TOOLS = Object.freeze([
     },
   },
   {
+    name: "instructions.intake",
+    tier: TIER.MUTATE,
+    description: "Put a founder instruction into the estate's instruction ledger verbatim (any agent surface). Requires idempotency_key; the ledger is read back and the verbatim hash compared.",
+    inputSchema: {
+      type: "object",
+      required: ["verbatim_text", "surface", "idempotency_key"],
+      properties: {
+        verbatim_text: { type: "string", description: "the founder's words, exactly as given" },
+        surface: { type: "string", description: "where he said it: telegram, voice, chatgpt, gemini, pi, ..." },
+        provider: { type: "string" },
+        said_at: { type: "string", description: "ISO time he said it" },
+        idempotency_key: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    target: () => "ledger",
+    async execute(a, ctx) {
+      return ledgerIntake(ctx.env, { verbatim: needText(a, "verbatim_text", MAX_BODY), surface: needText(a, "surface", 64), provider: a.provider, said_at: a.said_at, actor: ctx.principal, session: ctx.key });
+    },
+    async readback(_a, out, ctx) {
+      return ledgerReadback(ctx.env, out);
+    },
+  },
+  {
     name: "gateway.receipt.read",
     tier: TIER.READ,
     description: "Read a receipt this gateway issued, with its place in the hash chain.",
@@ -370,7 +394,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   } catch (e) {
     return { error: [-32602, e.message] };
   }
-  if (target !== "gateway" && !target.startsWith(scope.prefix)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
+  if (target !== "gateway" && target !== "ledger" && !target.startsWith(scope.prefix)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
 
   const gh = githubClient(env, nowMs);
   if (tool.journal === false) {
@@ -395,7 +419,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   if (begin.state === "replay") return { result: toolResult(begin.receipt, true) };
   if (begin.state !== "acquired") return { error: [-32009, begin.error ?? "journal refused the call"] };
 
-  const ctx = { gh, journal, principal: caller.principal, key };
+  const ctx = { gh, journal, principal: caller.principal, key, env };
   let done;
   try {
     done = await tool.execute(effective, ctx);
@@ -720,10 +744,33 @@ export class ToolGatewayDO {
       return reply({ status: "APPROVED", request: done });
     }
 
+    if (url.pathname === "/intake/cursor") {
+      if (request.method === "POST") {
+        await s.put("intake:cursor", body.since);
+        return reply({ ok: true });
+      }
+      return reply({ since: (await s.get("intake:cursor")) ?? null });
+    }
+
+    if (url.pathname === "/intake/seen") {
+      if (request.method === "POST") {
+        await s.put(`seen:${body.id}`, { instruction_id: body.instruction_id, receipt_id: body.receipt_id, at: body.at });
+        await this.bump({ instructions_taken: body.instruction_id ? 1 : 0 });
+        return reply({ ok: true });
+      }
+      return reply({ seen: Boolean(await s.get(`seen:${url.searchParams.get("id")}`)) });
+    }
+
+    if (url.pathname === "/intake/status") {
+      await s.put("intake:status", body);
+      return reply({ ok: true });
+    }
+
     if (url.pathname === "/stats") {
       const st = (await s.get("stats")) ?? {};
       const head = (await s.get("head")) ?? { seq: 0, hash: GENESIS_HASH };
-      return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, gaps: st.gaps ?? 0, head_seq: head.seq, head_hash: head.hash });
+      const intake = (await s.get("intake:status")) ?? null;
+      return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, gaps: st.gaps ?? 0, instructions_taken: st.instructions_taken ?? 0, head_seq: head.seq, head_hash: head.hash, intake_last: intake ? { at: new Date(intake.at).toISOString(), ok: intake.ok, taken: intake.taken ?? 0, error: intake.error ?? null } : null });
     }
 
     return reply({ error: "not found" }, 404);
@@ -863,4 +910,123 @@ async function handleEnroll(request, env, identify, pathname, nowMs) {
     return r.request ? json({ ok: true, status: r.request.status }) : json({ ok: false, error: r.error }, 409);
   }
   return json({ ok: false, error: "method not allowed" }, 405);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The instruction ledger door (idp#9172 custody, reached from every agent surface).
+//
+// Two ways in, one ledger (the live-state Durable Object's instruction custody):
+//   - the MCP tool instructions.intake, for any agent holding a grant or an OIDC identity;
+//   - a GitHub comment, for any surface that can write one (and this is every surface that has
+//     GitHub at all): a block
+//         FOUNDER-INSTRUCTION
+//         surface: <where he said it>
+//         said_at: <ISO time>
+//         ---
+//         <his words, verbatim>
+//         END-FOUNDER-INSTRUCTION
+//     posted by the repository's owner, a member, a collaborator or a bot. The edge's own clock
+//     (every minute) reads new comments, puts each block into the ledger, and answers on the same
+//     issue with an INSTRUCTION-RECEIPT comment made through this gateway's own
+//     github.issue.comment tool, so the receipt itself is journalled, read back and hash-chained.
+
+export const INTAKE_BLOCK_RE = /^FOUNDER-INSTRUCTION[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n([\s\S]*?)\r?\nEND-FOUNDER-INSTRUCTION[ \t]*$/m;
+const INTAKE_TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const INTAKE_PRINCIPAL = "edge:instruction-intake";
+const INTAKE_REPO = "chidionyema/idp";
+const INTAKE_BATCH = 10;
+
+export function parseInstructionBlock(text) {
+  const m = String(text ?? "").match(INTAKE_BLOCK_RE);
+  if (!m) return null;
+  const head = {};
+  for (const line of m[1].split(/\r?\n/)) {
+    const kv = line.match(/^([a-z_]+):\s*(.*)$/);
+    if (kv) head[kv[1]] = kv[2].trim();
+  }
+  const verbatim = m[2];
+  if (verbatim.trim().length < 4) return null;
+  return { surface: (head.surface || "unknown").slice(0, 64), provider: (head.provider || "unknown").slice(0, 64), said_at: head.said_at || null, verbatim };
+}
+
+function ledgerStub(env) {
+  if (!env?.LIVE_STATE) throw new Error("LIVE_STATE binding not provisioned: no instruction ledger");
+  return env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
+}
+
+async function ledgerIntake(env, { verbatim, surface, provider, said_at, actor, session }) {
+  const r = await ledgerStub(env).fetch(new Request("https://live-state/instructions/intake", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ verbatim_text: verbatim, surface, provider: provider || "unknown", issuer: "founder", actor: String(actor).slice(0, 64), session_id: String(session ?? "").slice(0, 96), said_at: said_at ?? null }),
+  }));
+  const d = await r.json();
+  if (r.status >= 300 || !d.instruction) throw new ToolInputError(`ledger refused the instruction: ${d.error ?? r.status}${d.detail ? ` (${JSON.stringify(d.detail).slice(0, 200)})` : ""}`);
+  const i = d.instruction;
+  return {
+    output: { instruction_id: i.instruction_id ?? i.id, verbatim_sha256: i.verbatim_sha256, status: i.status, scenarios: (i.scenarios ?? []).length, deduplicated: d.deduplicated === true, ledger_url: "https://live.meridianlabs.cloud/instructions" },
+  };
+}
+
+async function ledgerReadback(env, out) {
+  const r = await ledgerStub(env).fetch(new Request("https://live-state/instructions/summary", { method: "GET" }));
+  const d = await r.json();
+  const found = [...(d.recent_instructions ?? []), ...(d.instructions ?? [])].find((x) => (x.instruction_id ?? x.id) === out.instruction_id);
+  const same = Boolean(found) && found.verbatim_sha256 === out.verbatim_sha256;
+  return { verified: same, state: { instruction_id: found ? (found.instruction_id ?? found.id) : null, verbatim_sha256: found?.verbatim_sha256 ?? null, status: found?.status ?? null }, summary: `ledger summary read back: ${same ? "instruction present, verbatim hash matches" : "instruction MISSING or hash differs"}` };
+}
+
+/** One tick of the GitHub intake: new FOUNDER-INSTRUCTION comments into the ledger, each answered with a receipt. */
+export async function runInstructionIntake(env, nowMs = Date.now()) {
+  if (!env?.TOOL_GATEWAY || !env?.LIVE_STATE) return { ok: false, skipped: "bindings not provisioned" };
+  const journal = journalClient(env);
+  const gh = githubClient(env, nowMs);
+  const cursor = (await journal("GET", "/intake/cursor")).since ?? new Date(nowMs - 48 * 3600 * 1000).toISOString(); // first tick: the last two days, so nothing said before the deploy is lost
+  let comments;
+  try {
+    comments = await gh.call(INTAKE_REPO, READ, "GET", `/repos/${INTAKE_REPO}/issues/comments?since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=50`);
+  } catch (e) {
+    await journal("POST", "/intake/status", { at: nowMs, ok: false, error: String(e.message).slice(0, 300) });
+    return { ok: false, error: e.message };
+  }
+  const results = [];
+  let newest = cursor;
+  for (const c of comments ?? []) {
+    if (c.updated_at && c.updated_at > newest) newest = c.updated_at;
+    if (results.length >= INTAKE_BATCH) break;
+    const block = parseInstructionBlock(c.body);
+    if (!block) continue;
+    if (!(INTAKE_TRUSTED.has(c.author_association) || c.user?.type === "Bot")) continue;
+    if ((await journal("GET", `/intake/seen?id=${c.id}`)).seen) continue;
+    const issue = Number(String(c.issue_url ?? "").split("/").pop());
+    let receiptText;
+    let entry;
+    try {
+      entry = (await ledgerIntake(env, { ...block, actor: INTAKE_PRINCIPAL, session: `github-comment-${c.id}` })).output;
+      receiptText = [
+        "INSTRUCTION-RECEIPT",
+        `instruction: ${entry.instruction_id}`,
+        `verbatim_sha256: ${entry.verbatim_sha256}`,
+        `status: ${entry.status}${entry.deduplicated ? " (already in the ledger)" : ""}`,
+        `scenarios: ${entry.scenarios}`,
+        `source: ${c.html_url}`,
+        `surface: ${block.surface}`,
+        `ledger: ${entry.ledger_url}`,
+        "END-INSTRUCTION-RECEIPT",
+      ].join("\n");
+    } catch (e) {
+      receiptText = `INSTRUCTION-REFUSED\nsource: ${c.html_url}\nreason: ${String(e.message).slice(0, 300)}\nEND-INSTRUCTION-REFUSED`;
+    }
+    const caller = { kind: "edge", principal: INTAKE_PRINCIPAL };
+    const scope = { tools: ["github.issue.comment"], prefix: INTAKE_REPO, tier: TIER.MUTATE };
+    const posted = Number.isInteger(issue) && issue > 0
+      ? await callTool({ name: "github.issue.comment", arguments: { repo: INTAKE_REPO, issue, body: receiptText, idempotency_key: `intake-${c.id}` } }, caller, scope, env, new Request("https://tool-gateway/"), nowMs)
+      : { error: [-32602, "comment has no issue"] };
+    const receipt = posted.result?.structuredContent?.receipt ?? null;
+    await journal("POST", "/intake/seen", { id: c.id, instruction_id: entry?.instruction_id ?? null, receipt_id: receipt?.receipt_id ?? null, at: nowMs });
+    results.push({ comment: c.id, instruction_id: entry?.instruction_id ?? null, receipt_status: receipt?.status ?? `ERROR ${posted.error?.[1] ?? ""}`.trim() });
+  }
+  await journal("POST", "/intake/cursor", { since: newest });
+  await journal("POST", "/intake/status", { at: nowMs, ok: true, taken: results.length });
+  return { ok: true, taken: results };
 }
