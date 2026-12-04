@@ -139,11 +139,16 @@ jobs:
             --const RateLimiting__PermitPerMinute=600 \
             --const "Security__KnownNetworks=::/0,0.0.0.0/0"
 
+      # platform/prospector/modal/mumchimp_store.py is the runtime: it reuses prospector's helpers and
+      # gives both images the Python Modal starts them with (run 47283207541: "unable to determine
+      # the version of Python installed in the Image provided for the store_api Function").
       - name: Deploy Store.Api + Store.Web on Modal and verify live HTTPS 200
         if: ${{ inputs.dry_run != true }}
+        env:
+          MUMCHIMP_STORE_PLATFORM: prospector/store_platform
         run: |
           set -euo pipefail
-          modal deploy prospector/store_platform/deploy/modal/modal_app.py
+          modal deploy platform/prospector/modal/mumchimp_store.py
           python3 - <<'PY'
           import modal, sys, urllib.request
           api_url = modal.Function.from_name("mumchimp-store", "store_api").get_web_url()
