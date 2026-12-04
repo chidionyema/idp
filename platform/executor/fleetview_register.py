@@ -44,12 +44,16 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+# idp#9153: two faults in one path. parents[1] of platform/executor/ is platform/, not the
+# repository, and mutations.py moved into the fleetview_backend package (2e364b4b9). The relay
+# could not load the module it exists to call.
 _MUTATIONS_MODULE = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "backstage"
     / "plugins"
     / "fleetview-backend"
     / "src"
+    / "fleetview_backend"
     / "mutations.py"
 )
 

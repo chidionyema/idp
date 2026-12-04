@@ -31,8 +31,18 @@ def _cargo() -> str:
     pytest.skip("cargo is not installed on this machine")
 
 
-def _run(args: list[str], tmp_path: Path) -> subprocess.CompletedProcess:
-    env = {**os.environ, "CARGO_TARGET_DIR": str(tmp_path / "target")}
+# ONE target directory for the whole module. Each test used to build the workspace cold in its own
+# tmp_path (three full builds of the engine), and in lane-tests -- serial, two cores, no cache -- a
+# lane that touched catalog/estate-capability-registry.json (every lane that adds a bin/ tool)
+# selected this file and ran past the job's 25-minute ceiling: lane/cf-token-reaper-9114, run
+# 47161783686, cancelled at 19% with no failing test (idp#9114). One shared build is the same proof.
+@pytest.fixture(scope="module")
+def engine_target(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("engine-build")
+
+
+def _run(args: list[str], build_root: Path) -> subprocess.CompletedProcess:
+    env = {**os.environ, "CARGO_TARGET_DIR": str(build_root / "target")}
     return subprocess.run(
         [_cargo(), *args],
         cwd=ENGINE,
@@ -47,10 +57,10 @@ def _run(args: list[str], tmp_path: Path) -> subprocess.CompletedProcess:
 @pytest.mark.skipif(
     not (ENGINE / "Cargo.toml").exists(), reason="engine workspace not landed"
 )
-def test_engine_workspace_tests_pass(tmp_path: Path) -> None:
+def test_engine_workspace_tests_pass(engine_target: Path) -> None:
     # Cargo.lock lands with the last member; once it exists the build must not drift from it.
     flags = ["--locked"] if (ENGINE / "Cargo.lock").exists() else []
-    done = _run(["test", "--workspace", *flags], tmp_path)
+    done = _run(["test", "--workspace", *flags], engine_target)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     assert "test result: ok" in done.stdout
 
@@ -59,8 +69,8 @@ def test_engine_workspace_tests_pass(tmp_path: Path) -> None:
     not (ENGINE / "crates" / "meridian-army" / "src" / "main.rs").exists(),
     reason="army binary not landed",
 )
-def test_army_prints_unified_sentinel(tmp_path: Path) -> None:
-    done = _run(["run", "-q", "--locked", "-p", "meridian-army"], tmp_path)
+def test_army_prints_unified_sentinel(engine_target: Path) -> None:
+    done = _run(["run", "-q", "--locked", "-p", "meridian-army"], engine_target)
     assert done.returncode == 0, done.stderr[-3000:]
     assert done.stdout.strip() == SENTINEL
 
@@ -79,10 +89,10 @@ def _live(args: list[str], target: Path) -> subprocess.CompletedProcess:
 
 
 @pytest.fixture(scope="module")
-def live_target(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    base = tmp_path_factory.mktemp("engine-live")
-    (base / "target").mkdir()
-    return base / "target"
+def live_target(engine_target: Path) -> Path:
+    # The same build as every other test here: _live passes target.parent to _run.
+    (engine_target / "target").mkdir(exist_ok=True)
+    return engine_target / "target"
 
 
 def _decide(intent: str, registry: Path, live_target: Path) -> dict:

@@ -59,10 +59,23 @@ def repo(tmp_path):
     return work
 
 
+def _helper(name: str) -> str:
+    """A shell function exactly as bin/idp-ci defines it. The rung region now reaches rungs that
+    call `touched` (router-edge, registry), and running it without the helper failed with
+    'touched: command not found' (idp#9130) -- the harness must carry what the rung calls."""
+    text = IDP_CI.read_text()
+    start = text.index(f"\n{name}() {{\n") + 1
+    end = text.index("\n}\n", start) + 3
+    return text[start:end]
+
+
 def _run(repo: Path, base: str | None) -> subprocess.CompletedProcess:
-    script = ('IDP=%s\nRUFF=(%s)\nsay() { echo "$*"; }\nfail=0\n%s\nexit $fail\n') % (
+    script = (
+        'IDP=%s\nRUFF=(%s)\nsay() { echo "$*"; }\nfail=0\n%s\n%s\nexit $fail\n'
+    ) % (
         str(repo),
         str(RUFF),
+        _helper("touched"),
         _rung(),
     )
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(repo.parent)}
