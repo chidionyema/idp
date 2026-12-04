@@ -114,6 +114,16 @@
       "law": "LAW 46, and AGENTS.md section 10 (never grade a proxy)"
     },
     {
+      "id": "DBG-060",
+      "title": "A failure in the estate has no class, or the same class fails twice",
+      "symptom": "an incident titled 'UNCLASSIFIED <workflow> failed on <branch>' or 'class <name>: N failing workflow run(s) -- RECURRENT'; or optimus.incidents.failures_without_a_class > 0",
+      "cause": "UNCLASSIFIED = no pattern in catalog/failure-signatures.json matches the failed job's log (the incident's detail.log_tail holds the lines it was judged by); RECURRENT = the class's root cause is not corrected, so every new run hits it again",
+      "falsifier": "tests/test_every_failure_is_classed.py (17 cases); optimus.incidents.failures_without_a_class=0",
+      "remedy": "UNCLASSIFIED: add one signature naming the class and its root cause; the next tick supersedes the incident as reclassified. RECURRENT: land the root-cause fix with a falsifier and record the class in catalog/issue-classes.json; the class incident settles only after 6 h absent from every failed run and a passing falsifier",
+      "status": "fixed",
+      "law": "every failure is classed and its root cause corrected; a class may occur once (founder 2026-12-04, idp#9197)"
+    },
+    {
       "id": "DBG-045",
       "title": "Cloudflare refuses a mint with 12144: no more than 50 tokens",
       "symptom": "a release fails at its mint step with {\"code\":12144,\"message\":\"Quota limit exceeded. You can create no more than 50 tokens\"}",
@@ -483,6 +493,16 @@
       "remedy": "share one module-scoped build dir; if a file is genuinely slow, regenerate tests/slow-files.txt with bin/idp-slow-tests from a --durations=0 log",
       "status": "fixed",
       "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
+    },
+    {
+      "id": "DBG-059",
+      "title": "A change adds a host-side Mac agent path",
+      "symptom": "tests/test_the_mac_is_a_thin_client.py fails naming a file that references /Library/Estate, LaunchAgents or launchctl",
+      "cause": "new code makes the founder's Mac a home for estate machinery (a launchd agent, a host daemon, a local gate), which the infrastructure law forbids and which drove the 2026-12-04 swap deadlock",
+      "falsifier": "tests/test_the_mac_is_a_thin_client.py",
+      "remedy": "move the function to its home (the Cloudflare edge for surfaces and state, GitHub Actions for jobs) and drop the Mac path; when a file stops touching the Mac, remove it from catalog/darwin-host-paths.json",
+      "status": "fixed",
+      "law": "AGENTS.md Infrastructure strategy (no device is a home)"
     },
     {
       "id": "DBG-002",
