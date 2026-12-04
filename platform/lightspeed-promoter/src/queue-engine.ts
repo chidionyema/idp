@@ -1,0 +1,374 @@
+// The LightSpeed queue engine: greenlane/engine.py's serial gated trunk (bors 2013; Uber's
+// SubmitQueue, EuroSys'19), ported so it runs inside LightspeedBranchDO, a single-threaded
+// SQLite Durable Object, instead of racing GitHub Actions cron ticks over a git ref
+// (2026-10-17 batch-formation race, idp#6520 judge starvation).
+//
+// Invariants, proven by test/queue-engine.test.ts under a seeded chaos simulation:
+//   I1  main only ever moves to a sha whose required checks all passed at that exact sha.
+//   I2  nothing but the engine moves main (the backend refuses everyone else).
+//   I3  no hand-raised pull request survives a tick: it is closed and its branch kept as a lane.
+//   I4  no work is lost: a lane that cannot land keeps its branch and carries a reason.
+//   I5  a lane that is green on its own lands within a bounded number of batches, whatever the
+//       other lanes do (bisection isolates a red lane instead of blocking the batch).
+//
+// Ported rules, each with its measured reason in engine.py: batches of DEFAULT_BATCH, a red
+// batch bisected and its halves served first; a lone red lane retried DEFAULT_RETRIES times and
+// sent to the BACK of the line (2026-11-06); a suspect runs alone (2026-11-06); CONFLICT only
+// for a lane that does not apply to MAIN, a batch-order collision stays PENDING (2026-10-05);
+// a CONFLICT lane re-judged on each new main up to REJUDGE_LIMIT; main moving or a member
+// changing voids a candidate; no verdict after DEFAULT_TIMEOUT minutes is red; a refused land
+// is red; a final lane held RETIRE_AFTER_MIN is retired and only a new head revives it.
+// Not ported here (they stay in engine.py until their own falsifiers are ported): adaptive batch
+// sizing, the cross-main breaker, learned holds, Ferrari preflight, post-landing verification.
+
+export const PENDING = "pending";
+export const TESTING = "testing";
+export const LANDED = "landed";
+export const RED = "red";
+export const CONFLICT = "conflict";
+export type Status = typeof PENDING | typeof TESTING | typeof LANDED | typeof RED | typeof CONFLICT;
+
+export const DEFAULT_BATCH = 8;
+export const DEFAULT_RETRIES = 2;
+export const DEFAULT_TIMEOUT = 90; // minutes
+export const REJUDGE_LIMIT = 8;
+export const RETIRE_AFTER_MIN = 1440;
+export const HISTORY_KEEP = 200;
+
+export interface Lane {
+  name: string;
+  head: string;
+  status: Status;
+  reason: string;
+  attempts: number;
+  seq: number;
+  judgedOn: string; // main sha a verdict is void against once main moves; "" = final
+  rejudged: number;
+  arrived: number;
+}
+
+export type Member = [lane: string, head: string, rebased: string];
+
+export interface Batch {
+  id: string;
+  base: string;
+  tip: string;
+  members: Member[];
+  started: number;
+}
+
+export interface State {
+  lanes: Record<string, Lane>;
+  batch: Batch | null;
+  queued: string[][];
+  seq: number;
+  landed: number;
+  candidates: number;
+  conflicts: number;
+  retired: Record<string, string>;
+  history: { batch: string; outcome: string; action: string; size: number }[];
+}
+
+export const emptyState = (): State => ({
+  lanes: {},
+  batch: null,
+  queued: [],
+  seq: 0,
+  landed: 0,
+  candidates: 0,
+  conflicts: 0,
+  retired: {},
+  history: [],
+});
+
+export type Verdict = "green" | "red" | "pending";
+
+export interface Backend {
+  now(): number; // minutes
+  main(): string;
+  lanes(): Record<string, string>; // lane name -> head sha
+  rebase(head: string, onto: string, lane: string): string | null; // null: does not apply
+  pushCandidate(id: string, tip: string): void; // refs/lightspeed/candidates/<id>
+  checks(tip: string): [Verdict, string];
+  land(members: Member[], tip: string): void; // CAS main from the batch base to tip; throws if refused
+  report(lane: string, head: string, status: Status, reason: string): void;
+  mainRed(sha: string): boolean;
+  foreignPrs(): { number: number; lane: string }[];
+  relane(pr: { number: number; lane: string }): void; // close it, keep the branch as a lane
+  unclaimed(head: string, base: string): string; // "" when the lane lands on a live claim
+}
+
+export interface EngineOptions {
+  batchSize?: number;
+  retries?: number;
+  timeout?: number;
+}
+
+export class Engine {
+  b: Backend;
+  s: State;
+  batchSize: number;
+  retries: number;
+  timeout: number;
+  log: string[] = [];
+
+  constructor(backend: Backend, state: State, opts: EngineOptions = {}) {
+    this.b = backend;
+    this.s = state;
+    this.batchSize = opts.batchSize ?? DEFAULT_BATCH;
+    this.retries = opts.retries ?? DEFAULT_RETRIES;
+    this.timeout = opts.timeout ?? DEFAULT_TIMEOUT;
+  }
+
+  // One tick: observe, judge, act. Safe to run again at any moment; the Durable Object runs it
+  // from its alarm and from a check-completion event, never two at once (single-threaded).
+  tick(): State {
+    for (const pr of this.b.foreignPrs()) {
+      this.b.relane(pr);
+      this.log.push(`refused hand-raised PR #${pr.number} -> lane ${pr.lane}`);
+    }
+    this.observeLanes();
+    this.retireStaleLanes();
+    if (this.s.batch) this.judgeBatch();
+    if (!this.s.batch) this.startBatch();
+    return this.s;
+  }
+
+  static final(lane: Lane): boolean {
+    if (lane.status === RED) return !lane.judgedOn;
+    if (lane.status === CONFLICT) return lane.rejudged >= REJUDGE_LIMIT;
+    return false;
+  }
+
+  private newLane(name: string, head: string): Lane {
+    this.s.seq += 1;
+    return {
+      name,
+      head,
+      status: PENDING,
+      reason: "",
+      attempts: 0,
+      seq: this.s.seq,
+      judgedOn: "",
+      rejudged: 0,
+      arrived: this.b.now(),
+    };
+  }
+
+  observeLanes(): void {
+    const heads = this.b.lanes();
+    for (const [name, head] of Object.entries(heads)) {
+      if (this.s.retired[name] === head) continue;
+      if (name in this.s.retired) delete this.s.retired[name]; // a different head is a new claim
+      const lane = this.s.lanes[name];
+      if (!lane || lane.head !== head) {
+        this.b.report(name, head, TESTING, "queued: the lane has not judged it yet");
+        this.s.lanes[name] = this.newLane(name, head);
+      }
+    }
+    for (const name of Object.keys(this.s.lanes)) {
+      if (!(name in heads)) delete this.s.lanes[name]; // branch gone: nothing to prove
+    }
+    this.s.queued = this.s.queued.map((g) => g.filter((n) => n in this.s.lanes)).filter((g) => g.length);
+    const main = this.b.main();
+    let mainGreen: boolean | null = null;
+    for (const lane of Object.values(this.s.lanes)) {
+      if (lane.judgedOn === main) continue;
+      if (!lane.judgedOn && lane.status !== CONFLICT) continue;
+      if (lane.status === RED) {
+        if (mainGreen === null) mainGreen = !this.b.mainRed(main);
+        if (!mainGreen) continue;
+      } else if (lane.status === CONFLICT) {
+        if (lane.rejudged >= REJUDGE_LIMIT) continue; // I4: parked with its reason
+      } else {
+        continue;
+      }
+      lane.status = PENDING;
+      lane.reason = "main moved; retrying";
+      lane.attempts = 0;
+    }
+  }
+
+  retireStaleLanes(): void {
+    const now = this.b.now();
+    for (const name of Object.keys(this.s.lanes)) {
+      const lane = this.s.lanes[name];
+      if (now - lane.arrived < RETIRE_AFTER_MIN || !Engine.final(lane)) continue;
+      const reason = `refused: retired after ${Math.round((now - lane.arrived) / 1440)} days, final: ${lane.reason || "no reason recorded"}`;
+      this.s.retired[name] = lane.head;
+      this.b.report(name, lane.head, RED, reason);
+      delete this.s.lanes[name];
+      this.log.push(`retired ${name}: ${reason}`);
+    }
+  }
+
+  // The verdict on a candidate. A method so a falsifier can replace it and prove I1 can fail.
+  verdict(tip: string): [Verdict, string] {
+    return this.b.checks(tip);
+  }
+
+  // How a red batch is divided. A method so a falsifier can replace it and prove I5 can fail.
+  split(members: Member[]): string[][] {
+    const half = Math.floor(members.length / 2);
+    return [members.slice(0, half).map((m) => m[0]), members.slice(half).map((m) => m[0])];
+  }
+
+  private record(b: Batch, outcome: string, action = ""): void {
+    this.s.history.push({ batch: b.id, outcome, action, size: b.members.length });
+    if (this.s.history.length > HISTORY_KEEP) this.s.history.splice(0, this.s.history.length - HISTORY_KEEP);
+  }
+
+  private requeue(names: string[]): void {
+    for (const n of names) {
+      const l = this.s.lanes[n];
+      if (l && l.status === TESTING) {
+        l.status = PENDING;
+        l.rejudged = 0;
+      }
+    }
+    if (names.length) this.s.queued.unshift(names);
+  }
+
+  judgeBatch(): void {
+    const b = this.s.batch;
+    if (!b) return;
+    const live = b.members.filter((m) => this.s.lanes[m[0]]?.head === m[1]);
+    if (this.b.main() !== b.base) {
+      this.log.push(`batch ${b.id}: main moved under it; requeued`);
+      this.record(b, "main-moved");
+      this.requeue(live.map((m) => m[0]));
+      this.s.batch = null;
+      return;
+    }
+    if (live.length !== b.members.length) {
+      this.log.push(`batch ${b.id}: member changed under test; requeued`);
+      this.record(b, "member-changed");
+      this.requeue(live.map((m) => m[0]));
+      this.s.batch = null;
+      return;
+    }
+    let [verdict, reason] = this.verdict(b.tip);
+    let outcome = "red";
+    if (verdict === "pending") {
+      if (this.b.now() - b.started <= this.timeout) return;
+      verdict = "red";
+      reason = `no verdict after ${this.timeout} min`;
+      outcome = "timeout";
+    }
+    if (verdict === "green") {
+      try {
+        this.b.land(b.members, b.tip);
+      } catch (e) {
+        verdict = "red";
+        reason = `land refused: ${(e as Error).message}`;
+        outcome = "land-refused";
+      }
+    }
+    if (verdict === "green") {
+      for (const [name, head] of b.members) {
+        const lane = this.s.lanes[name];
+        lane.status = LANDED;
+        lane.reason = `landed in ${b.id}`;
+        this.b.report(name, head, LANDED, lane.reason);
+        this.s.landed += 1;
+      }
+      this.log.push(`batch ${b.id}: landed ${b.members.length} lane(s) -> main ${b.tip}`);
+      this.record(b, "landed");
+      this.s.batch = null;
+      return;
+    }
+    if (b.members.length === 1) {
+      const [name, head] = b.members[0];
+      const lane = this.s.lanes[name];
+      lane.attempts += 1;
+      if (lane.attempts <= this.retries) {
+        // A retry goes to the back of the line (engine.py, measured 2026-11-06).
+        this.s.seq = Math.max(this.s.seq, ...Object.values(this.s.lanes).map((l) => l.seq)) + 1;
+        lane.seq = this.s.seq;
+        lane.status = PENDING;
+        lane.reason = `retry after: ${reason}`;
+        this.b.report(name, head, TESTING, `retry ${lane.attempts}/${this.retries} queued after red in ${b.id}: ${reason}`);
+        this.record(b, outcome, "retried");
+      } else {
+        lane.status = RED;
+        lane.reason = reason;
+        if (this.b.mainRed(b.base)) lane.judgedOn = b.base; // re-judged on a green main (#5618)
+        this.b.report(name, head, RED, lane.reason);
+        this.record(b, outcome, "parked");
+      }
+    } else {
+      const halves = this.split(b.members);
+      this.s.queued.unshift(...halves);
+      for (const n of halves.flat()) this.s.lanes[n].status = PENDING;
+      this.log.push(`batch ${b.id}: red, bisected into ${halves.map((h) => h.length).join("+")}`);
+      this.record(b, outcome, "bisected");
+    }
+    this.s.batch = null;
+  }
+
+  private held(lane: Lane, base: string): boolean {
+    const why = this.b.unclaimed(lane.head, base);
+    if (!why) return false;
+    if (lane.reason !== why) {
+      lane.reason = why;
+      this.b.report(lane.name, lane.head, RED, why);
+    }
+    return true;
+  }
+
+  startBatch(): void {
+    const base = this.b.main();
+    let names: string[] = [];
+    if (this.s.queued.length) {
+      names = this.s.queued.shift() as string[]; // bisection halves were admitted with their batch
+    } else {
+      const pend = Object.values(this.s.lanes)
+        .filter((l) => l.status === PENDING)
+        .sort((x, y) => x.seq - y.seq);
+      for (const l of pend) {
+        if (names.length === this.batchSize) break;
+        if (l.attempts && names.length) continue; // a suspect runs alone
+        if (!this.held(l, base)) {
+          names.push(l.name);
+          if (l.attempts) break;
+        }
+      }
+    }
+    names = names.filter((n) => this.s.lanes[n]?.status === PENDING);
+    if (!names.length) return;
+    let tip = base;
+    const members: Member[] = [];
+    for (const n of names) {
+      const lane = this.s.lanes[n];
+      if (this.b.rebase(lane.head, base, n) === null) {
+        // Does not apply to MAIN: the only thing CONFLICT may mean.
+        lane.rejudged += 1;
+        lane.status = CONFLICT;
+        lane.reason = `does not rebase onto main ${base.slice(0, 12)}`;
+        lane.judgedOn = base;
+        this.b.report(n, lane.head, CONFLICT, lane.reason);
+        this.s.conflicts += 1;
+        continue;
+      }
+      const next = this.b.rebase(lane.head, tip, n);
+      if (next === null) {
+        // Applies to main, not after a batch-mate: a batch-order collision, not a conflict.
+        this.log.push(`batch: ${n} applies to main ${base.slice(0, 12)} but not after ${tip.slice(0, 12)}; own batch`);
+        continue;
+      }
+      members.push([n, lane.head, next]);
+      tip = next;
+    }
+    if (!members.length) return;
+    this.s.candidates += 1;
+    const id = `b${this.s.candidates}`;
+    this.b.pushCandidate(id, tip);
+    for (const [n, head] of members) {
+      this.s.lanes[n].status = TESTING;
+      this.s.lanes[n].reason = `testing in ${id}`;
+      this.b.report(n, head, TESTING, `testing in ${id} at ${tip.slice(0, 12)}`);
+    }
+    this.s.batch = { id, base, tip, members, started: this.b.now() };
+    this.log.push(`batch ${id}: ${members.length} lane(s) on ${base.slice(0, 12)} -> candidate ${tip.slice(0, 12)}`);
+  }
+}
