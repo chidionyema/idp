@@ -1,4 +1,5 @@
 """Otto: Sovereign Continuity, Obligation Conservation, and Independent Settlement."""
+
 from __future__ import annotations
 
 import time
@@ -6,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional, Tuple
 
-from .lattice import CrystalLattice, EpistemicTier, LatticeVerdict, content_digest
+from .lattice import CrystalLattice, content_digest
 from .actor import TransitionReceipt
 
 
@@ -64,13 +65,15 @@ class ExternalVerifier:
                 "code": "ERR_TARGET_UNHEALTHY",
                 "reason": f"Observed HTTP {observed_http_status} != 200",
             }
-        proof_hash = content_digest({
-            "verifier": self.verifier_id,
-            "obligation_id": obligation.obligation_id,
-            "target_uri": obligation.target_uri,
-            "deployed_sha": deployed_sha,
-            "sources": unique_sources,
-        })
+        proof_hash = content_digest(
+            {
+                "verifier": self.verifier_id,
+                "obligation_id": obligation.obligation_id,
+                "target_uri": obligation.target_uri,
+                "deployed_sha": deployed_sha,
+                "sources": unique_sources,
+            }
+        )
         return True, {
             "code": "OK",
             "verifier_id": self.verifier_id,
@@ -88,7 +91,9 @@ class OttoCustodian:
         self.obligations: Dict[str, Obligation] = {}
         self.cid_failure_counts: Dict[str, int] = {}
 
-    def accept_intent(self, obligation_id: str, intent_text: str, beneficiary: str, target_uri: str) -> Obligation:
+    def accept_intent(
+        self, obligation_id: str, intent_text: str, beneficiary: str, target_uri: str
+    ) -> Obligation:
         if obligation_id in self.obligations:
             raise ValueError(f"Duplicate obligation_id: {obligation_id}")
         ob = Obligation(
@@ -100,7 +105,9 @@ class OttoCustodian:
         self.obligations[obligation_id] = ob
         return ob
 
-    def record_execution_flow(self, obligation_id: str, receipt: TransitionReceipt) -> Obligation:
+    def record_execution_flow(
+        self, obligation_id: str, receipt: TransitionReceipt
+    ) -> Obligation:
         """Records BEAST execution as FLOW (operational_yield remains strictly 0)."""
         ob = self.obligations[obligation_id]
         ob.morphism_cid = receipt.morphism_cid
@@ -111,7 +118,9 @@ class OttoCustodian:
             ob.operational_yield = 0  # FLOW is NEVER operational yield
         else:
             ob.state = ObligationState.BLIND_BLOCKED
-            self.cid_failure_counts[receipt.morphism_cid] = self.cid_failure_counts.get(receipt.morphism_cid, 0) + 1
+            self.cid_failure_counts[receipt.morphism_cid] = (
+                self.cid_failure_counts.get(receipt.morphism_cid, 0) + 1
+            )
         return ob
 
     def settle_with_independent_verifier(
@@ -124,8 +133,13 @@ class OttoCustodian:
     ) -> Tuple[bool, Dict[str, str]]:
         ob = self.obligations[obligation_id]
         if ob.state != ObligationState.VERIFYING:
-            return False, {"code": "ERR_INVALID_LIFECYCLE_TRANSITION", "state": ob.state.value}
-        ok, attestation = verifier.attest_operational(ob, observed_http_status, deployed_sha, witness_sources)
+            return False, {
+                "code": "ERR_INVALID_LIFECYCLE_TRANSITION",
+                "state": ob.state.value,
+            }
+        ok, attestation = verifier.attest_operational(
+            ob, observed_http_status, deployed_sha, witness_sources
+        )
         ob.updated_ms = int(time.time() * 1000)
         if not ok:
             ob.state = ObligationState.BLIND_BLOCKED

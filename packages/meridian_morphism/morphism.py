@@ -1,4 +1,5 @@
 """Command Code Atoms & Enriched Monoidal Algebra of Composition."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -7,7 +8,6 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 from .lattice import (
     AuthorityLevel,
     BudgetEnvelope,
-    EffectFootprint,
     EpistemicTier,
     LatticeCoordinate,
     TypeSchema,
@@ -25,27 +25,34 @@ class CompositionError(ValueError):
 @dataclass(frozen=True)
 class CommandCodeAtom:
     """Smallest meaningful unit of reusable, proof-bearing executable thought."""
+
     name: str
     version: str
     aspect: str
     coordinate: LatticeCoordinate
     kernel: MorphismFn = field(repr=False, compare=False)
     precondition: PredicateFn = field(default=lambda _: True, repr=False, compare=False)
-    postcondition: PredicateFn = field(default=lambda _: True, repr=False, compare=False)
-    inverse_kernel: Optional[MorphismFn] = field(default=None, repr=False, compare=False)
+    postcondition: PredicateFn = field(
+        default=lambda _: True, repr=False, compare=False
+    )
+    inverse_kernel: Optional[MorphismFn] = field(
+        default=None, repr=False, compare=False
+    )
     provenance: Tuple[str, ...] = field(default_factory=tuple)
     metadata: Tuple[Tuple[str, Any], ...] = field(default_factory=tuple)
 
     @property
     def cid(self) -> str:
-        return content_digest({
-            "name": self.name,
-            "version": self.version,
-            "aspect": self.aspect,
-            "coordinate": self.coordinate.to_dict(),
-            "provenance": list(self.provenance),
-            "metadata": dict(self.metadata),
-        })
+        return content_digest(
+            {
+                "name": self.name,
+                "version": self.version,
+                "aspect": self.aspect,
+                "coordinate": self.coordinate.to_dict(),
+                "provenance": list(self.provenance),
+                "metadata": dict(self.metadata),
+            }
+        )
 
     def execute_pure(self, state: Mapping[str, Any]) -> Tuple[str, Dict[str, Any]]:
         """Execute atom with mandatory pre/post and schema validation. Returns (status, out_payload)."""
@@ -53,7 +60,10 @@ class CommandCodeAtom:
         if not ok_in:
             return "REFUSE", {"code": "ERR_TYPE_MISMATCH", "detail": err_in}
         if not self.precondition(state):
-            return "ABSTAIN", {"code": "ERR_PRECONDITION_UNSATISFIED", "atom": self.name}
+            return "ABSTAIN", {
+                "code": "ERR_PRECONDITION_UNSATISFIED",
+                "atom": self.name,
+            }
         status, out = self.kernel(state)
         if status != "ALLOW":
             return status, out
@@ -72,12 +82,15 @@ class CommandCodeAtom:
             "aspect": self.aspect,
             "coordinate": self.coordinate.to_dict(),
             "provenance": list(self.provenance),
-            "reversible": self.inverse_kernel is not None and self.coordinate.effect.reversible,
+            "reversible": self.inverse_kernel is not None
+            and self.coordinate.effect.reversible,
             "metadata": dict(self.metadata),
         }
 
 
-def compose_seq(t1: CommandCodeAtom, t2: CommandCodeAtom, name: Optional[str] = None) -> CommandCodeAtom:
+def compose_seq(
+    t1: CommandCodeAtom, t2: CommandCodeAtom, name: Optional[str] = None
+) -> CommandCodeAtom:
     """Sequential composition (t2 o t1) with static type and budget conservation checks."""
     if not t2.coordinate.input_schema.subsumes(t1.coordinate.output_schema):
         raise CompositionError(
@@ -93,7 +106,9 @@ def compose_seq(t1: CommandCodeAtom, t2: CommandCodeAtom, name: Optional[str] = 
         output_schema=t2.coordinate.output_schema,
         authority=AuthorityLevel(max(t1.coordinate.authority, t2.coordinate.authority)),
         effect=t1.coordinate.effect.union(t2.coordinate.effect),
-        epistemic_min=EpistemicTier(max(t1.coordinate.epistemic_min, t2.coordinate.epistemic_min)),
+        epistemic_min=EpistemicTier(
+            max(t1.coordinate.epistemic_min, t2.coordinate.epistemic_min)
+        ),
         budget=budget,
     )
 
@@ -105,11 +120,13 @@ def compose_seq(t1: CommandCodeAtom, t2: CommandCodeAtom, name: Optional[str] = 
 
     inv = None
     if t1.inverse_kernel and t2.inverse_kernel:
+
         def seq_inv(state: Mapping[str, Any]) -> Tuple[str, Dict[str, Any]]:
             s2, mid = t2.inverse_kernel(state)
             if s2 != "ALLOW":
                 return s2, mid
             return t1.inverse_kernel(mid)
+
         inv = seq_inv
 
     return CommandCodeAtom(
@@ -126,7 +143,9 @@ def compose_seq(t1: CommandCodeAtom, t2: CommandCodeAtom, name: Optional[str] = 
     )
 
 
-def compose_par(t1: CommandCodeAtom, t2: CommandCodeAtom, name: Optional[str] = None) -> CommandCodeAtom:
+def compose_par(
+    t1: CommandCodeAtom, t2: CommandCodeAtom, name: Optional[str] = None
+) -> CommandCodeAtom:
     """Parallel tensor composition (t1 (x) t2) enforcing Bernstein write/read disjointness."""
     if not t1.coordinate.effect.bernstein_disjoint(t2.coordinate.effect):
         raise CompositionError(
@@ -139,20 +158,26 @@ def compose_par(t1: CommandCodeAtom, t2: CommandCodeAtom, name: Optional[str] = 
 
     in_schema = TypeSchema(
         name=f"par_in({t1.name},{t2.name})",
-        required_keys=t1.coordinate.input_schema.required_keys | t2.coordinate.input_schema.required_keys,
-        optional_keys=t1.coordinate.input_schema.optional_keys | t2.coordinate.input_schema.optional_keys,
+        required_keys=t1.coordinate.input_schema.required_keys
+        | t2.coordinate.input_schema.required_keys,
+        optional_keys=t1.coordinate.input_schema.optional_keys
+        | t2.coordinate.input_schema.optional_keys,
     )
     out_schema = TypeSchema(
         name=f"par_out({t1.name},{t2.name})",
-        required_keys=t1.coordinate.output_schema.required_keys | t2.coordinate.output_schema.required_keys,
-        optional_keys=t1.coordinate.output_schema.optional_keys | t2.coordinate.output_schema.optional_keys,
+        required_keys=t1.coordinate.output_schema.required_keys
+        | t2.coordinate.output_schema.required_keys,
+        optional_keys=t1.coordinate.output_schema.optional_keys
+        | t2.coordinate.output_schema.optional_keys,
     )
     coord = LatticeCoordinate(
         input_schema=in_schema,
         output_schema=out_schema,
         authority=AuthorityLevel(max(t1.coordinate.authority, t2.coordinate.authority)),
         effect=t1.coordinate.effect.union(t2.coordinate.effect),
-        epistemic_min=EpistemicTier(max(t1.coordinate.epistemic_min, t2.coordinate.epistemic_min)),
+        epistemic_min=EpistemicTier(
+            max(t1.coordinate.epistemic_min, t2.coordinate.epistemic_min)
+        ),
         budget=budget,
     )
 
@@ -188,26 +213,39 @@ def compose_branch(
     name: Optional[str] = None,
 ) -> CommandCodeAtom:
     """Deterministic guarded branch (t_true (+)g t_false)."""
-    budget_chosen = t_true.coordinate.budget if t_true.coordinate.budget.max_usd_micros >= t_false.coordinate.budget.max_usd_micros else t_false.coordinate.budget
+    budget_chosen = (
+        t_true.coordinate.budget
+        if t_true.coordinate.budget.max_usd_micros
+        >= t_false.coordinate.budget.max_usd_micros
+        else t_false.coordinate.budget
+    )
     in_schema = TypeSchema(
         name=f"branch_in({t_true.name},{t_false.name})",
-        required_keys=t_true.coordinate.input_schema.required_keys | t_false.coordinate.input_schema.required_keys,
+        required_keys=t_true.coordinate.input_schema.required_keys
+        | t_false.coordinate.input_schema.required_keys,
     )
     out_schema = TypeSchema(
         name=f"branch_out({t_true.name},{t_false.name})",
-        required_keys=t_true.coordinate.output_schema.required_keys & t_false.coordinate.output_schema.required_keys,
+        required_keys=t_true.coordinate.output_schema.required_keys
+        & t_false.coordinate.output_schema.required_keys,
     )
     coord = LatticeCoordinate(
         input_schema=in_schema,
         output_schema=out_schema,
-        authority=AuthorityLevel(max(t_true.coordinate.authority, t_false.coordinate.authority)),
+        authority=AuthorityLevel(
+            max(t_true.coordinate.authority, t_false.coordinate.authority)
+        ),
         effect=t_true.coordinate.effect.union(t_false.coordinate.effect),
-        epistemic_min=EpistemicTier(max(t_true.coordinate.epistemic_min, t_false.coordinate.epistemic_min)),
+        epistemic_min=EpistemicTier(
+            max(t_true.coordinate.epistemic_min, t_false.coordinate.epistemic_min)
+        ),
         budget=budget_chosen,
     )
 
     def branch_kernel(state: Mapping[str, Any]) -> Tuple[str, Dict[str, Any]]:
-        return t_true.execute_pure(state) if guard(state) else t_false.execute_pure(state)
+        return (
+            t_true.execute_pure(state) if guard(state) else t_false.execute_pure(state)
+        )
 
     return CommandCodeAtom(
         name=name or f"branch({t_true.name},{t_false.name})",
@@ -233,11 +271,16 @@ def compose_fallback(
         input_schema=fast.coordinate.input_schema,
         output_schema=TypeSchema(
             name=f"fallback_out({fast.name},{deep.name})",
-            required_keys=fast.coordinate.output_schema.required_keys & deep.coordinate.output_schema.required_keys,
+            required_keys=fast.coordinate.output_schema.required_keys
+            & deep.coordinate.output_schema.required_keys,
         ),
-        authority=AuthorityLevel(max(fast.coordinate.authority, deep.coordinate.authority)),
+        authority=AuthorityLevel(
+            max(fast.coordinate.authority, deep.coordinate.authority)
+        ),
         effect=fast.coordinate.effect.union(deep.coordinate.effect),
-        epistemic_min=EpistemicTier(max(fast.coordinate.epistemic_min, deep.coordinate.epistemic_min)),
+        epistemic_min=EpistemicTier(
+            max(fast.coordinate.epistemic_min, deep.coordinate.epistemic_min)
+        ),
         budget=budget,
     )
 
@@ -324,8 +367,13 @@ def refines(candidate: CommandCodeAtom, base: CommandCodeAtom) -> Tuple[bool, st
         return False, "ERR_REFINEMENT_OUTPUT_WEAKENED"
     if candidate.coordinate.authority > base.coordinate.authority:
         return False, "ERR_REFINEMENT_AUTHORITY_INCREASED"
-    if not candidate.coordinate.effect.write_set.issubset(base.coordinate.effect.write_set):
+    if not candidate.coordinate.effect.write_set.issubset(
+        base.coordinate.effect.write_set
+    ):
         return False, "ERR_REFINEMENT_WRITE_SCOPE_EXPANDED"
-    if candidate.coordinate.budget.max_usd_micros > base.coordinate.budget.max_usd_micros:
+    if (
+        candidate.coordinate.budget.max_usd_micros
+        > base.coordinate.budget.max_usd_micros
+    ):
         return False, "ERR_REFINEMENT_BUDGET_INCREASED"
     return True, "OK"
