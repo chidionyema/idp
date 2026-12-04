@@ -935,6 +935,7 @@ const INTAKE_TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const INTAKE_PRINCIPAL = "edge:instruction-intake";
 const INTAKE_REPO = "chidionyema/idp";
 const INTAKE_BATCH = 10;
+const INTAKE_PAGES = 5;
 
 export function parseInstructionBlock(text) {
   const m = String(text ?? "").match(INTAKE_BLOCK_RE);
@@ -982,9 +983,16 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
   const journal = journalClient(env);
   const gh = githubClient(env, nowMs);
   const cursor = (await journal("GET", "/intake/cursor")).since ?? new Date(nowMs - 48 * 3600 * 1000).toISOString(); // first tick: the last two days, so nothing said before the deploy is lost
-  let comments;
+  // Up to INTAKE_PAGES pages of 100 per tick: a busy repository writes hundreds of comments a day
+  // (1,000+ in 48 h measured 2026-12-04), and one page of 50 a minute left founder prompts queued
+  // behind the backlog for over 20 minutes.
+  let comments = [];
   try {
-    comments = await gh.call(INTAKE_REPO, READ, "GET", `/repos/${INTAKE_REPO}/issues/comments?since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=50`);
+    for (let page = 1; page <= INTAKE_PAGES; page++) {
+      const batch = await gh.call(INTAKE_REPO, READ, "GET", `/repos/${INTAKE_REPO}/issues/comments?since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100&page=${page}`);
+      comments = comments.concat(batch ?? []);
+      if (!Array.isArray(batch) || batch.length < 100) break;
+    }
   } catch (e) {
     await journal("POST", "/intake/status", { at: nowMs, ok: false, error: String(e.message).slice(0, 300) });
     return { ok: false, error: e.message };
