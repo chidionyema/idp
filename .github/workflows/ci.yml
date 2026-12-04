@@ -678,7 +678,6 @@ jobs:
     needs: [fast-gate]
     permissions:
       contents: read
-      id-token: write
     uses: ./.github/workflows/deploy-rehearsal.yml
     secrets: inherit
 

@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write   # the OCI session the vault carry reads with
 
 jobs:
   plan:
@@ -62,15 +61,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Modal and OCI CLIs
-        run: python -m pip install --quiet 'modal==1.5.5' -r .github/requirements/oci-cli.txt
-      - name: OCI session token from the GitHub OIDC token
-        uses: gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40 # v2
-        with:
-          oidc_client_identifier: ${{ secrets.OIDC_CLIENT_IDENTIFIER }}
-          domain_base_url: ${{ vars.DOMAIN_BASE_URL }}
-          oci_tenancy: ${{ secrets.OCI_TENANCY_OCID }}
-          oci_region: ${{ vars.OCI_REGION }}
+      # No vault here: the OCI identity answers only main's OIDC subject (run 47293636245, 401 on a
+      # submit/ branch). A rehearsal mounts the live secret read-only and never writes one.
+      - name: Modal CLI
+        run: python -m pip install --quiet 'modal==1.5.5'
       - id: app
         if: matrix.surface == 'mumchimp-store'
         uses: ./.github/actions/github-app-token
@@ -93,8 +87,6 @@ jobs:
           persist-credentials: false
       - name: Rehearse ${{ matrix.surface }} at this head
         env:
-          OCI_CLI_AUTH: security_token
-          OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
           MUMCHIMP_STORE_PLATFORM: prospector/store_platform
           SURFACE: ${{ matrix.surface }}
         run: |
