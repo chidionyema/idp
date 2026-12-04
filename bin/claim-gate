@@ -103,10 +103,11 @@ PROOF = re.compile(r"^Proof:\s*(?P<ids>[^\n]+?)\s*$", re.M)
 # the measurement; and this gate refuses a change whose evidence is missing, unknown, or silent.
 TRUTH_CONTRACT_REL = "catalog/truth-contract.json"
 TRUTH_SNAPSHOT_REL = "catalog/truth-verdicts.json"
-# A measurement older than this is not evidence about now. Seven days: the instrument runs every
-# fifteen minutes on the laptop and every fifteen minutes on a runner, so a week-old snapshot
-# means the instrument stopped, not that the estate is quiet.
-TRUTH_MAX_AGE = timedelta(days=7)
+# A measurement older than this is not evidence about now. The instrument runs every fifteen
+# minutes, and a lane carries its own fresh snapshot (bin/idp-estate-truth --write-snapshot), so
+# two hours covers the push-to-CI latency and nothing more. Founder audit 2026-12-04: the bound
+# was seven days, which let a week-old measurement stand as evidence against a time law of minutes.
+TRUTH_MAX_AGE = timedelta(hours=2)
 TRUTH_OK = "MEASURED_OK"
 TRUTH_FAIL = "MEASURED_FAIL"
 TRUTH_UNKNOWN = "UNKNOWN"
@@ -174,9 +175,14 @@ def truth_problems(
         )
     elif now - when > TRUTH_MAX_AGE:
         problems.append(
-            "the truth snapshot is %d days old (%s): a stale measurement is not evidence about "
-            "now. Run bin/idp-estate-truth --write-snapshot %s and land it."
-            % ((now - when).days, generated, TRUTH_SNAPSHOT_REL)
+            "the truth snapshot is %d minutes old (%s, limit %d): a stale measurement is not "
+            "evidence about now. Run bin/idp-estate-truth --write-snapshot %s and land it."
+            % (
+                (now - when).total_seconds() // 60,
+                generated,
+                TRUTH_MAX_AGE.total_seconds() // 60,
+                TRUTH_SNAPSHOT_REL,
+            )
         )
     named = set()
     for match in PROOF.finditer(text):
