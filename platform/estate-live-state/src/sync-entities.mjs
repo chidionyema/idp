@@ -35,7 +35,7 @@ function sync({ id, interval_s, from, to, data, mechanism, trigger, home_status,
   };
 }
 
-const edge = (label, path, require) => ({ kind: "edge_health", label, path, require });
+const edge = (label, path, require, delivery) => ({ kind: "edge_health", label, path, require, delivery });
 const workflow = (repo, file, max_age_s) => ({ kind: "github_workflow", repo, workflow: file, max_age_s });
 const none = (reason) => ({ kind: "none", reason });
 
@@ -85,9 +85,13 @@ export const SYNC_ENTITIES = Object.freeze(
       to: "the trusted submit lane, through the Cloudflare edge intake",
       data: "AI Studio turns and Drive revisions",
       mechanism: "estate-lifeboat /api/ingest/stream and /api/ingest/drive-webhook (ADR 2026-11-16)",
-      trigger: "event driven; this probe grades whether the door is open and armed, not when a turn last arrived",
+      trigger: "event driven; green needs the door armed AND a delivery committed within 7 days, so an open door with no bytes is red",
       home_status: "edge",
-      probe: edge("lifeboat-llm", "/health", { status: "afloat", ingest: true }),
+      probe: edge("lifeboat-llm", "/health", { status: "afloat", ingest: true }, {
+        repo: "chidionyema/idp",
+        refs: ["submit/aistudio-auto-intake", "lane/aistudio-auto-intake"],
+        max_age_s: 604_800,
+      }),
       sources: ["platform/lifeboat/src/aistudio.js"],
       source_url: REPO + "platform/lifeboat/src/aistudio.js",
     }),

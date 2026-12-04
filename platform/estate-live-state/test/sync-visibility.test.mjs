@@ -157,25 +157,58 @@ test("the token is sent only when provided and never appears in the report", asy
   assert.equal(seen.authorization, undefined);
 });
 
-// ---- the AI Studio edge intake: the door being open and armed is what is graded -------------------
+// ---- the AI Studio edge intake: green needs the door armed AND bytes delivered -------------------
 const edgeEnt = SYNC_ENTITIES.find((e) => e.entity_id === "sync:aistudio-edge-intake");
 const EDGE_BASE = "https://live.example.test";
+const DAY = 86_400_000;
+const commitsAt = (ms, sha = "abc1234def") => [{ sha, commit: { committer: { date: new Date(ms).toISOString() } } }];
+/** One fetch that answers the edge health URL and the GitHub commit reads, each as given. */
+function edgeFetch({ health = reply(200, { status: "afloat", ingest: true, door: true }), refs = {} } = {}) {
+  const asked = [];
+  const fn = async (u) => {
+    asked.push(String(u));
+    if (String(u).startsWith("https://lifeboat-llm.")) return health();
+    const ref = decodeURIComponent(String(u).match(/sha=([^&]+)/)?.[1] ?? "");
+    return refs[ref] ? refs[ref]() : reply(404, {})();
+  };
+  fn.asked = asked;
+  return fn;
+}
 const edgeProbe = (fetchFn, base = EDGE_BASE) => probeSyncs({ entities: [edgeEnt], fetchFn, now: NOW, base });
-test("the AI Studio edge intake is an entity on the edge, probed by health", () => {
+test("the AI Studio edge intake is an entity on the edge, probed by health AND delivery", () => {
   assert.ok(edgeEnt, "sync:aistudio-edge-intake exists");
   assert.equal(edgeEnt.sync.home_status, "edge");
   assert.equal(edgeEnt.sync.probe.kind, "edge_health");
+  assert.ok(edgeEnt.sync.probe.delivery.refs.length > 0 && edgeEnt.sync.probe.delivery.max_age_s > 0, "delivery freshness is required, not optional");
 });
 test("the edge host is the live-state host with its first label swapped, no zone typed", () => {
   assert.equal(edgeUrl("https://live.example.test", "lifeboat-llm", "/health"), "https://lifeboat-llm.example.test/health");
   assert.equal(edgeUrl("not a url", "x", "/h"), null);
   assert.equal(edgeUrl("http://localhost:8787", "x", "/h"), null);
 });
-test("an armed edge answer is one OK beat naming the host it asked", async () => {
-  let asked;
-  const r = await edgeProbe(async (u) => { asked = u; return reply(200, { status: "afloat", ingest: true, door: true })(); });
-  assert.equal(asked, "https://lifeboat-llm.example.test/health");
+test("an armed door with a fresh delivery is one OK beat carrying the delivery commit", async () => {
+  const f = edgeFetch({ refs: { "submit/aistudio-auto-intake": reply(200, commitsAt(NOW - 2 * 3600_000, "feedface00")) } });
+  const r = await edgeProbe(f);
+  assert.ok(f.asked.some((u) => u === "https://lifeboat-llm.example.test/health"));
   assert.equal(r.beats.length, 1); assert.equal(r.beats[0].verdict, "OK"); assert.equal(r.beats[0].tempo_kind, "heartbeat");
+  assert.equal(r.beats[0].metrics.last_delivery_sha, "feedface00");
+});
+test("an armed door with NO delivery on any intake ref is STALE_NO_DELIVERY, never green (the 15-day silence)", async () => {
+  const r = await edgeProbe(edgeFetch());
+  assert.equal(r.beats.length, 1); assert.equal(r.beats[0].verdict, "STALE_NO_DELIVERY"); assert.equal(r.beats[0].tempo_kind, "anomaly");
+  assert.equal(r.beats[0].metrics.last_delivery_at, null);
+  assert.match(r.report[0].detail, /no delivery on record/);
+});
+test("an armed door whose last delivery is older than the window is STALE_NO_DELIVERY", async () => {
+  const r = await edgeProbe(edgeFetch({ refs: { "lane/aistudio-auto-intake": reply(200, commitsAt(NOW - 15 * DAY)) } }));
+  assert.equal(r.beats[0].verdict, "STALE_NO_DELIVERY"); assert.ok(r.beats[0].metrics.delivery_age_s > edgeEnt.sync.probe.delivery.max_age_s);
+});
+test("the newest delivery across the intake refs is the one judged", async () => {
+  const r = await edgeProbe(edgeFetch({ refs: {
+    "submit/aistudio-auto-intake": reply(200, commitsAt(NOW - 20 * DAY, "old")),
+    "lane/aistudio-auto-intake": reply(200, commitsAt(NOW - 3600_000, "new")),
+  } }));
+  assert.equal(r.beats[0].verdict, "OK"); assert.equal(r.beats[0].metrics.last_delivery_sha, "new");
 });
 for (const [name, status, body] of [
   ["answers but the intake secret is absent", 200, { status: "afloat", ingest: false }],
@@ -183,17 +216,19 @@ for (const [name, status, body] of [
   ["answers HTTP 503", 503, { status: "afloat", ingest: true }],
   ["answers HTTP 200 with a body that is not the contract", 200, { hello: "world" }],
 ]) {
-  test(`the edge ${name}: FAIL as an anomaly, never green`, async () => {
-    const r = await edgeProbe(reply(status, body));
+  test(`the edge ${name}: FAIL as an anomaly even with a fresh delivery`, async () => {
+    const r = await edgeProbe(edgeFetch({ health: reply(status, body), refs: { "submit/aistudio-auto-intake": reply(200, commitsAt(NOW - 60_000)) } }));
     assert.equal(r.beats.length, 1); assert.equal(r.beats[0].verdict, "FAIL"); assert.equal(r.beats[0].tempo_kind, "anomaly");
     assert.equal(gradeEdgeHealth({ httpStatus: status, body, require: edgeEnt.sync.probe.require }).exit_code, 1);
   });
 }
-test("an edge that cannot be reached, or has no origin to derive from, is BLIND with the reason", async () => {
-  const down = await edgeProbe(async () => { throw new Error("ECONNRESET"); });
+test("an edge or a delivery read that cannot be made is BLIND with the reason, never green", async () => {
+  const down = await edgeProbe(async (u) => { if (String(u).startsWith("https://lifeboat-llm.")) throw new Error("ECONNRESET"); return reply(404, {})(); });
   assert.equal(down.beats.length, 0); assert.equal(down.report[0].status, "BLIND"); assert.match(down.report[0].detail, /unreachable/);
-  const noBase = await edgeProbe(reply(200, { status: "afloat", ingest: true }), "");
+  const noBase = await edgeProbe(edgeFetch(), "");
   assert.equal(noBase.beats.length, 0); assert.match(noBase.report[0].detail, /no live-state origin/);
+  const ghDown = await edgeProbe(edgeFetch({ refs: { "submit/aistudio-auto-intake": reply(500, {}), "lane/aistudio-auto-intake": reply(500, {}) } }));
+  assert.equal(ghDown.beats.length, 0); assert.match(ghDown.report[0].detail, /HTTP 500 reading delivery/);
 });
 
 // ---- the beat is accepted by the real engine and the verdict survives ----------------------------

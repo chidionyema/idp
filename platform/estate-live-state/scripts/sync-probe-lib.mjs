@@ -95,13 +95,50 @@ export function edgeUrl(base, label, path) {
   }
 }
 
-/** Grade an edge health answer against what the door must say. A door that answers but is not armed is a FAIL. */
-export function gradeEdgeHealth({ httpStatus, body, require }) {
+/**
+ * Grade an edge door. GREEN needs BOTH: the door answers armed, AND bytes were delivered within the
+ * allowed age. A door that answers /health but has received nothing is STALE_NO_DELIVERY, an anomaly:
+ * /health alone would have read green through fifteen days of total silence.
+ */
+export function gradeEdgeHealth({ httpStatus, body, require, delivery = null, maxAgeS = null, now = Date.now() }) {
   const metrics = { http_status: httpStatus, ...Object.fromEntries(Object.keys(require).map((k) => [k, body?.[k] ?? null])) };
   const armed = httpStatus === 200 && body && Object.entries(require).every(([k, v]) => body[k] === v);
-  return armed
-    ? { observable: true, tempo_kind: "heartbeat", verdict: "OK", exit_code: 0, metrics }
-    : { observable: true, tempo_kind: "anomaly", verdict: "FAIL", exit_code: 1, metrics };
+  if (!armed) return { observable: true, tempo_kind: "anomaly", verdict: "FAIL", exit_code: 1, metrics };
+  if (maxAgeS === null) return { observable: true, tempo_kind: "heartbeat", verdict: "OK", exit_code: 0, metrics };
+  metrics.last_delivery_at = delivery ? new Date(delivery.at).toISOString() : null;
+  metrics.last_delivery_sha = delivery?.sha ?? null;
+  metrics.last_delivery_ref = delivery?.ref ?? null;
+  metrics.delivery_age_s = delivery ? Math.max(0, Math.round((now - delivery.at) / 1000)) : null;
+  if (!delivery || metrics.delivery_age_s > maxAgeS) {
+    return { observable: true, tempo_kind: "anomaly", verdict: "STALE_NO_DELIVERY", exit_code: 1, metrics };
+  }
+  return { observable: true, tempo_kind: "heartbeat", verdict: "OK", exit_code: 0, metrics };
+}
+
+/** Newest commit on any of the intake refs: the proof that bytes landed, which /health can never give. */
+async function readDelivery({ delivery, fetchFn, token }) {
+  const headers = { accept: "application/vnd.github+json", "user-agent": "estate-sync-probe" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  let newest = null;
+  for (const ref of delivery.refs) {
+    let res;
+    try {
+      res = await fetchFn(`${API}/repos/${delivery.repo}/commits?sha=${encodeURIComponent(ref)}&per_page=1`, { headers, signal: AbortSignal.timeout(15_000) });
+    } catch (e) {
+      return { ok: false, reason: `GitHub unreachable while reading delivery: ${e.message}` };
+    }
+    if (res.status === 404 || res.status === 409) continue; // the ref does not exist: nothing was delivered on it
+    if (!res.ok) return { ok: false, reason: `GitHub answered HTTP ${res.status} reading delivery on ${ref}` };
+    let body;
+    try {
+      body = await res.json();
+    } catch {
+      return { ok: false, reason: `GitHub delivery answer for ${ref} was not JSON` };
+    }
+    const at = Date.parse(body?.[0]?.commit?.committer?.date ?? "");
+    if (Number.isFinite(at) && (newest === null || at > newest.at)) newest = { at, sha: body[0].sha ?? null, ref };
+  }
+  return { ok: true, newest };
 }
 
 async function readEdge({ probe, base, fetchFn }) {
@@ -138,9 +175,22 @@ export async function probeSyncs({ entities, fetchFn = fetch, now = Date.now(), 
         report.push({ id: entity.entity_id, status: "BLIND", detail: edgeRead.reason });
         continue;
       }
-      const edgeGrade = gradeEdgeHealth({ httpStatus: edgeRead.httpStatus, body: edgeRead.body, require: probe.require });
+      let delivered = null;
+      if (probe.delivery) {
+        const dRead = await readDelivery({ delivery: probe.delivery, fetchFn, token });
+        if (!dRead.ok) {
+          report.push({ id: entity.entity_id, status: "BLIND", detail: dRead.reason });
+          continue;
+        }
+        delivered = dRead.newest;
+      }
+      const edgeGrade = gradeEdgeHealth({
+        httpStatus: edgeRead.httpStatus, body: edgeRead.body, require: probe.require,
+        delivery: delivered, maxAgeS: probe.delivery ? probe.delivery.max_age_s : null, now,
+      });
       beats.push(beatFor(entity, edgeGrade, now));
-      report.push({ id: entity.entity_id, status: edgeGrade.verdict, detail: `edge answered HTTP ${edgeRead.httpStatus}` });
+      const seen = edgeGrade.metrics.last_delivery_at ? `last delivery ${edgeGrade.metrics.last_delivery_at}` : "no delivery on record";
+      report.push({ id: entity.entity_id, status: edgeGrade.verdict, detail: `edge answered HTTP ${edgeRead.httpStatus}; ${seen}` });
       continue;
     }
     if (probe.kind !== "github_workflow") {
