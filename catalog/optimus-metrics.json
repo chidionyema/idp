@@ -803,6 +803,18 @@
       "description": "Percent of agent sessions started in the last 24 hours whose first tool call was refused by a hook or a permission gate (measured 2026-11-28 over 1,924 sessions: 69.3% hit the plan gate). BLIND under 10 sessions, never 0."
     },
     {
+      "name": "incidents.failures_without_a_class",
+      "measure": [
+        "python3",
+        "tests/test_every_failure_is_classed.py",
+        "--optimus"
+      ],
+      "unit": "failures",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
+    },
+    {
       "name": "founder_gate.falsifiers_declared",
       "measure": [
         "python3",

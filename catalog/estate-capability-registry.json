@@ -12080,6 +12080,7 @@
           "--label",
           "--lane",
           "--limit",
+          "--paginate",
           "--repo",
           "--root",
           "--runner",
@@ -12088,9 +12089,8 @@
           "--source",
           "--state",
           "--task",
-          "--title",
-          "--url",
-          "--worktree"
+          "--test",
+          "--title"
         ],
         "outputs": [
           "stdout",
