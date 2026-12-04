@@ -82,3 +82,46 @@ test("no secret is present in the job that runs bundle code", () => {
   const beat = wf.split("\n  beat:")[1];
   assert.ok(!/drive-custody-operate --custody|python/.test(beat), "the job that holds the live-state secret runs no bundle code");
 });
+
+import { gradeSync, SYNC_STALE_MS } from "../scripts/drive-custody.mjs";
+
+const NOW = Date.parse("2026-12-04T21:40:00Z");
+const ledger = (o = {}) => ({ cursor_before: "2026-11-25T00:00:00.000Z", cursor_after: "2026-11-26T00:00:00.000Z", window_hours: 24, committed: 12, scanned_in_window: 300, window_drained: false, at_head: false, backlog_remaining_in_window: 5, run_at: "2026-12-04T21:38:00.000Z", schema: "v2", ...o });
+
+test("the sync: a fresh run that moved the cursor is DRAINING with its lag and backlog on the surface", () => {
+  const g = gradeSync(ledger(), NOW);
+  assert.equal(g.verdict, "DRAINING");
+  assert.equal(g.tempo_kind, "beat");
+  assert.equal(g.metrics.lag_hours, Math.round(((NOW - Date.parse("2026-11-26T00:00:00.000Z")) / 3600000) * 10) / 10);
+  assert.equal(g.metrics.backlog_remaining, 5);
+  assert.equal(g.metrics.run_age_min, 2);
+});
+
+test("the sync: drained to the head reads AT_HEAD", () => {
+  assert.equal(gradeSync(ledger({ window_drained: true, at_head: true, cursor_after: "2026-12-04T21:33:00.000Z" }), NOW).verdict, "AT_HEAD");
+});
+
+test("the sync: a ledger older than 15 minutes is STALLED, whatever it says", () => {
+  const g = gradeSync(ledger({ window_drained: true, at_head: true, run_at: new Date(NOW - SYNC_STALE_MS - 1000).toISOString() }), NOW);
+  assert.equal(g.verdict, "STALLED");
+  assert.equal(g.tempo_kind, "anomaly");
+});
+
+test("the sync: a Drive error, an unscannable window and a run that moved nothing are each named anomalies", () => {
+  assert.equal(gradeSync(ledger({ note: "drive_error", error: "Drive REST 403" }), NOW).verdict, "DRIVE_ERROR");
+  assert.equal(gradeSync(ledger({ note: "window_halved" }), NOW).verdict, "CANNOT_SCAN_WINDOW");
+  assert.equal(gradeSync(ledger({ committed: 0, cursor_after: "2026-11-25T00:00:00.000Z" }), NOW).verdict, "NO_PROGRESS");
+});
+
+test("the sync: a missing, forged or unparseable ledger is UNCONFIGURED, never healthy", () => {
+  for (const bad of [null, undefined, "x", {}, { run_at: "nope", cursor_after: "nope" }, ledger({ run_at: "garbage" })]) {
+    const g = gradeSync(bad, NOW);
+    assert.equal(g.verdict, "UNCONFIGURED");
+    assert.equal(g.tempo_kind, "anomaly");
+  }
+});
+
+test("the sync is a registered entity the /aistudio page lists", () => {
+  assert.ok(SYNC_ENTITIES.some((e) => e.entity_id === "sync:aistudio-drive-sync"));
+  assert.match("sync:aistudio-drive-sync", /^sync:(ge)?aistudio/);
+});
