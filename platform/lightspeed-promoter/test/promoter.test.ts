@@ -10,6 +10,9 @@ import {
   canonicalJson,
   certificateSig,
   isGuardedPath,
+  normalizePath,
+  parseExtraGuarded,
+  changedPaths,
   sealPayload,
 } from "../src/core.ts";
 import { Engine, type EngineConfig, type State, type Store } from "../src/engine.ts";
@@ -96,7 +99,7 @@ test("F01b canonicalJson sorts keys and refuses non-ASCII (Python would escape i
 
 test("F02 guarded paths are the Python plane's set", () => {
   for (const p of ["bin/x", ".github/workflows/a.yml", "policy/p.json", "platform/lifeboat/s.js", "rulesets/r.json", "AGENTS.md"]) assert.ok(isGuardedPath(p), p);
-  for (const p of ["docs/a.md", "platform/lightspeed-promoter/src/core.ts", "tests/t.py"]) assert.ok(!isGuardedPath(p), p);
+  for (const p of ["docs/a.md", "tests/t.py", "platform/concierge/x.ts"]) assert.ok(!isGuardedPath(p), p);
 });
 
 test("F03 shadow: a good candidate would promote and nothing is written to GitHub", async () => {
@@ -285,4 +288,40 @@ test("F18 production mode refuses CAS 422 race on main without mutating state to
   const r = await eng.promote("c-1", "promoter-1");
   assert.ok(!r.ok && r.code === "FC_CAS_REJECTED_422", JSON.stringify(r));
   assert.equal(store.getCandidate("c-1")?.state, "REFUSED");
+});
+
+
+// -- the guarded-path floor (idp#8986, design v2 and both wrangler.toml reviews, 2026-12-04) ------
+test("the floor: actions, every gate script, Lightspeed itself, governance and the cage are guarded", () => {
+  for (const p of [".github/actions/setup/action.yml", ".github/CODEOWNERS", "bin/idp-pr-landable",
+    "bin/pr-parity-checks", "bin/verify_three_proofs.py", "platform/lightspeed-promoter/src/core.ts",
+    "platform/lightspeed-promoter/wrangler.toml", "platform/estate/governance/x.rego", "cage/i8096/a",
+    "GENESIS_SPORE.dna"]) assert.ok(isGuardedPath(p), p);
+});
+
+test("one canonical spelling: ./ and // cannot dodge the floor", () => {
+  assert.equal(normalizePath("./bin//x"), "bin/x");
+  for (const p of ["./bin/x", "bin//x", ".//.github/workflows/a.yml"]) assert.ok(isGuardedPath(p), p);
+});
+
+test("a path that cannot be normalised is guarded (unknown input is a refusal, never a pass)", () => {
+  for (const p of ["../bin/x", "docs/../bin/x", "/etc/passwd", "docs\\a.md", "docs/a\0.md", ""]) {
+    assert.equal(normalizePath(p), null, JSON.stringify(p));
+    assert.ok(isGuardedPath(p), JSON.stringify(p));
+  }
+});
+
+test("configuration can add guarded prefixes, never remove one", () => {
+  const extra = parseExtraGuarded("platform/concierge, ../evil ,docs/keys/");
+  assert.deepEqual(extra, ["platform/concierge/", "docs/keys/"]);
+  assert.ok(isGuardedPath("platform/concierge/x.ts", extra));
+  // a narrower list in configuration has no way to shrink the floor
+  assert.ok(isGuardedPath("policy/p.json", parseExtraGuarded("docs/")));
+  assert.ok(isGuardedPath("bin/x", []));
+});
+
+test("a rename touches both names: moving a gate out of bin/ still needs the seal", () => {
+  const paths = changedPaths([{ filename: "tools/gate.py", previous_filename: "bin/gate.py" }, { filename: "docs/a.md" }]);
+  assert.deepEqual(paths, ["bin/gate.py", "docs/a.md", "tools/gate.py"]);
+  assert.ok(paths.some((p) => isGuardedPath(p)));
 });

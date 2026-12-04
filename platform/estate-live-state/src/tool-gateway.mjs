@@ -23,6 +23,7 @@
 // recorded once as a capability gap (deduplicated by name) and answered with a structured error.
 
 import { canonicalJson, sha256Hex } from "./instruction-custody.mjs";
+import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
 
 export const GATEWAY_SCHEMA = "estate-tool-gateway.v1";
@@ -338,6 +339,8 @@ export const TOOLS = Object.freeze([
       return { output: r.receipt };
     },
   },
+  // Presence core (src/presence.mjs): memory and voice-turn state for every inhabitant.
+  ...PRESENCE_TOOLS,
 ]);
 
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
@@ -394,15 +397,15 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   } catch (e) {
     return { error: [-32602, e.message] };
   }
-  if (target !== "gateway" && target !== "ledger" && !target.startsWith(scope.prefix)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
+  if (target !== "gateway" && target !== "ledger" && target !== "presence" && !target.startsWith(scope.prefix)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
 
   const gh = githubClient(env, nowMs);
   if (tool.journal === false) {
     try {
-      const { output } = await tool.execute(args, { gh, journal, principal: caller.principal });
+      const { output } = await tool.execute(args, { gh, journal, principal: caller.principal, env });
       return { result: { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output, isError: false } };
     } catch (e) {
-      return { error: [e instanceof ToolInputError ? -32602 : -32010, e.message] };
+      return { error: [e instanceof ToolInputError || e?.inputError ? -32602 : -32010, e.message] };
     }
   }
 
@@ -425,7 +428,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
     done = await tool.execute(effective, ctx);
   } catch (e) {
     await journal("POST", "/abort", { principal: caller.principal, key });
-    return { error: [e instanceof ToolInputError ? -32602 : -32010, e.message] };
+    return { error: [e instanceof ToolInputError || e?.inputError ? -32602 : -32010, e.message] };
   }
   let readback;
   try {
@@ -545,6 +548,7 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
       grant_key: (await grantKey(env)) ? "provisioned" : "BLIND",
       github_app: env.FLEET_GH_APP_ID && env.FLEET_GH_APP_PEM ? "provisioned" : "BLIND",
       journal: stats,
+      presence: await presenceStats(env),
     });
   }
 

@@ -4,13 +4,13 @@
   "packs": [
     {
       "id": "DBG-087",
-      "title": "Drive custody shows ATTENTION or CUSTODY_EMPTY on /aistudio",
-      "symptom": "sync:aistudio-drive-operate is an anomaly: awaiting_operation above 0 (a bundle is a candidate nobody landed, needs a decision, fails, is unproven or unpackable), or CUSTODY_EMPTY, or UNCONFIGURED.",
-      "cause": "ATTENTION is the verdict doing its job: a landed artifact is not yet operational. CUSTODY_EMPTY means the fetch job read a custody with nothing in drive-custody/ (the Apps Script sync is not committing). UNCONFIGURED means the result file was missing, malformed or its counts did not add up.",
-      "falsifier": "platform/estate-live-state/test/drive-custody.test.mjs::a missing, malformed, forged or unbalanced result reads UNCONFIGURED, never healthy",
-      "remedy": "Read the per-artifact line in the judge job (`bin/drive-custody-operate`): CANDIDATE -> land its files with its proof_command; NEEDS_DECISION -> the paths it names are the decision; FAILING -> its detail is the first error; CUSTODY_EMPTY -> check the Apps Script executions for the 5-minute trigger and gemini-sync for a recent drive-custody commit.",
+      "title": "lane-fitness is red on every schedule because an optional lane key is unset",
+      "symptom": "lane-fitness ends `ESCALATE/1 founder secret boundary: deepseek unconfigured or refused` on every scheduled run, so no fresh fitness certification exists.",
+      "cause": "the lane auth census treated an UNSET key as fatal, while the writer and admission treat an unset optional key as a notice when at least one route is FIT.",
+      "falsifier": "tests/test_lane_fitness_census.py::test_census",
+      "remedy": "the census fails only on a refused key (401/403) or when no lane answers 200; an unset key is named as a notice and the per-lane result is written to the job summary.",
       "status": "fixed",
-      "law": "AGENTS.md law 2 (proof, not assertion): landed is not operational until a measured verdict says so"
+      "law": "AGENTS.md law 2 (proof, not assertion)"
     },
     {
       "id": "DBG-029",
