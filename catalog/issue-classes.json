@@ -506,6 +506,18 @@
       "owner": "governance"
     },
     {
+      "class": "aistudio-app-source-never-ingested",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "19 AI Studio app repos (ais-*) were last written on 2026-11-19 and none had a custody mirror or a place on the founder surface; the Drive outbox workflow ran every five minutes and finished success while its unconfigured job did nothing (idp#9260)"
+      ],
+      "gap": "AI Studio writes each app to a private GitHub repo, but nothing in the estate observed those repos or took custody of their heads, and a workflow that succeeds by doing nothing read as healthy",
+      "compensating_action": "the aistudio-apps-sync workflow mirrors every app head into private custody and posts sync:aistudio-app-custody; the grade is OK only when every visible app is mirrored at its head, and NO_APPS_VISIBLE, PENDING_INGEST and UNCONFIGURED are anomalies on /syncs",
+      "falsifier": "node platform/estate-live-state/scripts/aistudio-custody-check.mjs prints optimus.estate.aistudio_custody_fails_open=0, and platform/estate-live-state/test/aistudio-apps.test.mjs fails if any broken state grades OK",
+      "owner": "delivery",
+      "status": "fixed"
+    },
+    {
       "class": "lane-push-blind-on-a-dropped-connection",
       "first_seen": "2026-11-30",
       "instances": [
@@ -661,6 +673,19 @@
       "compensating_action": "bin/idp-ci pr-tests rung: offline-gate (judged by the required ci-success) runs the tests that read the PR's diff on every PR and queue run",
       "falsifier": "on main, a diff to .github/workflows/greenlane.yml failed the rung (collection error in the stale test); on the fixed tree it passes",
       "owner": "claude-forge"
+    },
+    {
+      "class": "estate-sync-invisible-to-founder",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "Operation Phoenix failed 13 of 13 daily runs and fleet-3day-sync-verify failed on its only run, both unseen until a manual audit on 2026-12-04 (idp#7760, idp#8165)",
+        "the Bitwarden sync (bin/estate-bws-sync, a laptop daemon) and the in-cluster human-vault bridge had no surface at all: the founder could not tell whether secrets were syncing"
+      ],
+      "gap": "each sync reported (or failed) only inside its own job, so a sync could fail for weeks, or never be observed, with no place the founder looks showing it, and a new sync had no obligation to register anywhere",
+      "compensating_action": "every sync is a canonical heartbeat entity (platform/estate-live-state/src/sync-entities.mjs) shown on /syncs: BLIND until observed, an anomaly beat when its last run failed or is overdue; test/sync-visibility.test.mjs and optimus.estate.syncs_uncovered refuse a sync-shaped mechanism that no entity or reviewed exclusion covers",
+      "falsifier": "node platform/estate-live-state/scripts/sync-coverage.mjs prints optimus.estate.syncs_uncovered=17 before this change (every mechanism unregistered) and 0 with it; adding bin/zz-new-data-sync makes it 1",
+      "owner": "delivery",
+      "status": "fixed"
     },
     {
       "class": "empty-cli-stdout-misread-as-blind",
