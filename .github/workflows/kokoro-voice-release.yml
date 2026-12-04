@@ -1,0 +1,81 @@
+# founder: Kokoro is the founder surface's voice (2026-12-04: "I want kokoro voice not this crappy
+#   robot voice"). This deploys platform/kokoro-voice to Modal (scale-to-zero, inside the free
+#   credit) and proves it SPEAKS: a real clause comes back as a WAV, not just a 200.
+# Token (R52): KOKORO_VOICE_TOKEN = HMAC-SHA256(read token, "estate-kokoro-voice:say:v1"), the read
+#   token itself derived from the one Cloudflare root exactly as estate-live-state-release.yml does.
+#   The edge (src/kokoro-voice.mjs) derives the same value from its LIVE_STATE_READ_TOKEN, so no new
+#   secret is seeded and no value is printed.
+name: kokoro-voice-release
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/kokoro-voice/**"
+      - ".github/workflows/kokoro-voice-release.yml"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: kokoro-voice-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.SEED_MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.SEED_MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Tests before anything touches Modal
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pytest
+          python -m pytest -q tests/test_kokoro_voice_core.py
+      - name: Derive the voice token from the one root
+        id: token
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   kokoro  no SEED_CLOUDFLARE_ROOT_TOKEN"; exit 2; }
+          read_t=$(printf '%s' "estate-live-state:read:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          voice_t=$(printf '%s' "estate-kokoro-voice:say:v1" | openssl dgst -sha256 -hmac "$read_t" -r | cut -d' ' -f1)
+          echo "::add-mask::$read_t"; echo "::add-mask::$voice_t"
+          echo "voice=$voice_t" >> "$GITHUB_OUTPUT"
+      - name: Deploy to Modal
+        working-directory: platform/kokoro-voice
+        env:
+          VOICE_T: ${{ steps.token.outputs.voice }}
+        run: |
+          set -euo pipefail
+          [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ] || { echo "BLIND   kokoro  no Modal root (SEED_MODAL_TOKEN_*)"; exit 2; }
+          python -m pip install --quiet 'modal==1.5.5'
+          modal secret create estate-kokoro-voice "KOKORO_VOICE_TOKEN=$VOICE_T" --force >/dev/null
+          modal deploy modal_app.py | tee /tmp/deploy.log
+      - name: Prove it speaks (a real clause, a real WAV)
+        env:
+          VOICE_T: ${{ steps.token.outputs.voice }}
+          URL: https://chidionyema--estate-kokoro-voice.modal.run
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 60 -H "Authorization: Bearer $VOICE_T" "$URL/health" || true)
+            [ "$code" = "200" ] && break; sleep 10
+          done
+          [ "$code" = "200" ] || { echo "FAIL    kokoro  /health answered $code"; cat /tmp/h.json || true; exit 1; }
+          curl -sS --max-time 60 -o /tmp/say.wav -H "Authorization: Bearer $VOICE_T" -H 'content-type: application/json' \
+            -d '{"text":"Meridian voice check. Kokoro is live.","voice":"af_heart"}' "$URL/say"
+          python3 - <<'PY'
+          import os, wave
+          w = wave.open("/tmp/say.wav")
+          secs = w.getnframes() / w.getframerate()
+          assert w.getframerate() == 24000 and w.getnchannels() == 1 and secs > 1.0, secs
+          print(f"ok      kokoro  spoke {secs:.2f}s of 24kHz audio at {os.environ['URL']}")
+          PY
