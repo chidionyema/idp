@@ -174,3 +174,99 @@ def test_an_edge_error_fails_loudly_and_keeps_the_cursor(tmp_path):
         edge.close()
     assert proc.returncode != 0 and "502" in str(proc.stderr + proc.stdout)
     assert not (h / ".estate/founder-replies/cursor").exists()
+
+
+def test_codex_session_and_1tap_approval_resume_agnostically(tmp_path):
+    h = home(tmp_path, with_session=False)
+    codex_dir = h / ".codex/sessions/2026/12/03"
+    codex_dir.mkdir(parents=True)
+    (codex_dir / f"rollout-{SID}.jsonl").write_text("{}\n")
+    fake_codex = h / "bin/codex"
+    fake_codex.write_text(f'#!/bin/sh\necho "$@" >> "{h}/codex-calls"\n')
+    fake_codex.chmod(fake_codex.stat().st_mode | stat.S_IXUSR)
+
+    edge = FakeEdge(
+        [
+            {
+                "seq": 9,
+                "kind": "callback",
+                "ref": f"codex:{SID}:t2",
+                "option": "approve",
+                "decision_id": "dec-742178d2",
+                "text": "FOUNDER_DECISION option=approve decision_id=dec-742178d2",
+            }
+        ]
+    )
+    try:
+        proc = run(h, edge.url)
+    finally:
+        edge.close()
+    assert proc.returncode == 0, proc.stderr
+    assert "resumed codex session" in proc.stdout
+    p = h / "codex-calls"
+    for _ in range(50):
+        if p.exists():
+            break
+        import time
+
+        time.sleep(0.1)
+    assert p.exists()
+    assert (
+        f"exec resume {SID} The founder replied on Telegram: FOUNDER_DECISION option=approve"
+        in p.read_text()
+    )
+    wake = h / f".estate/founder-replies/sessions/{SID}.jsonl"
+    assert wake.exists()
+    row = json.loads(wake.read_text().splitlines()[-1])
+    assert row["harness"] == "codex" and row["session"] == SID
+
+
+def test_antigravity_session_writes_durable_wake_and_custom_cmd_override_works(
+    tmp_path,
+):
+    h = home(tmp_path, with_session=False)
+    ag_dir = h / f".gemini/antigravity-cli/brain/{SID}"
+    ag_dir.mkdir(parents=True)
+    custom_bin = h / "bin/custom-harness"
+    custom_bin.write_text(f'#!/bin/sh\necho "$@" >> "{h}/custom-calls"\n')
+    custom_bin.chmod(custom_bin.stat().st_mode | stat.S_IXUSR)
+
+    edge = FakeEdge(
+        [
+            {
+                "seq": 12,
+                "kind": "callback",
+                "ref": f"antigravity:{SID}",
+                "text": "FOUNDER_DECISION option=approve decision_id=dec-99999999",
+            }
+        ]
+    )
+    try:
+        env = {
+            **os.environ,
+            "HOME": str(h),
+            "FOUNDER_REPLIES_URL": edge.url,
+            "PATH": f"{h}/bin:{os.environ['PATH']}",
+            "ESTATE_HARNESS_RESUME_CMD": "custom-harness --harness {harness} --session {session} --prompt {prompt}",
+        }
+        proc = subprocess.run(  # noqa: S603
+            [sys.executable, str(SCRIPT)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    finally:
+        edge.close()
+    assert proc.returncode == 0, proc.stderr
+    p = h / "custom-calls"
+    for _ in range(50):
+        if p.exists():
+            break
+        import time
+
+        time.sleep(0.1)
+    assert p.exists()
+    assert f"--harness antigravity --session {SID}" in p.read_text()
+    wake = h / f".estate/founder-replies/sessions/{SID}.jsonl"
+    assert wake.exists()
