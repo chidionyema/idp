@@ -5,8 +5,29 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import worker from "../src/index.mjs";
-import { AEI_PAGE } from "../src/aei-page.mjs";
+import { AEI_PAGE, projectResearchDreams } from "../src/aei-page.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
+
+test("Research and Dreams projection fails closed and separates simulated evidence", () => {
+  const now=1800000000000;
+  const rec={status:"DIRECT",ts:now-1000,interval_s:60,evidence:"run:1",value:{agent:"A",verbatimText:"PRIVATE"}};
+  const snap={subjects:{"dream:d":rec,"triad:r":{...rec,value:{mode:"synthetic"}},"dream.founder_visible_ack:c":{...rec,ts:now+1},"research:x":{...rec,evidence:""},"memory:m":{...rec,ts:now-121000},"secret:x":rec}};
+  assert.equal(projectResearchDreams(null,true,true,now).connected,false);
+  assert.equal(projectResearchDreams(snap,false,true,now).connected,false);
+  assert.equal(projectResearchDreams(snap,true,false,now).connected,false);
+  const p=projectResearchDreams(snap,true,true,now);
+  assert.equal(p.groups.dreams[0].status,"OBSERVED RECORD");
+  assert.equal(p.groups.simulations[0].status,"SIMULATED / NON-PRODUCTION");
+  assert.equal(p.groups.coaching[0].status,"BLIND / STALE");
+  assert.equal(p.groups.research[0].status,"UNVERIFIED RECORD");
+  assert.equal(p.groups.memory[0].status,"BLIND / STALE");
+  assert.ok(!JSON.stringify(p).includes("PRIVATE"));
+  assert.equal(Object.values(p.groups).flat().length,5);
+  assert.equal(p.groups.cadence.length,0);
+  assert.ok(AEI_PAGE.includes('id="view-research"'));
+  assert.ok(AEI_PAGE.includes('id="homeResearch"'));
+  assert.ok(!AEI_PAGE.includes('/coach/inject'));
+});
 
 const here = dirname(fileURLToPath(import.meta.url));
 const tokensPath = join(here, "..", "..", "..", "packages", "estate-ui-kit", "tokens.json");
