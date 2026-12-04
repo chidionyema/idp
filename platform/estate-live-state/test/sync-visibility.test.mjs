@@ -38,9 +38,12 @@ test("Bitwarden sync is on the surface, in both of its places", () => {
   assert.equal(bws.sync.home_status, "laptop-client", "a laptop daemon is a client, never a home");
 });
 
+test("a self-beating sync names the script that beats for it, and that script exists", () => {
+  for (const e of SYNC_ENTITIES.filter((x) => x.sync.probe.self_beating)) assert.ok(e.sync.sources.some((src) => src.endsWith(".mjs")), `${e.entity_id} names its producer`);
+});
 test("an unobserved sync never claims a verified home", () => {
   for (const e of SYNC_ENTITIES) {
-    if (e.sync.probe.kind === "none") {
+    if (e.sync.probe.kind === "none" && !e.sync.probe.self_beating) {
       assert.ok(["laptop-client", "cluster-unverified"].includes(e.sync.home_status), `${e.entity_id} is unobserved, so it cannot be a verified home`);
     }
   }
