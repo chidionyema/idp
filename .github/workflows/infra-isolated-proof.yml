@@ -1,0 +1,42 @@
+name: Infrastructure discovery isolated proof
+on:
+  push:
+    branches: ["wip/8746-infra-exact-proof"]
+permissions:
+  contents: read
+jobs:
+  exact-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 00a339daba7f4d4cf470f91c9040bad2c748af4a
+          persist-credentials: false
+      - name: Execute all discovery tests without installing dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "00a339daba7f4d4cf470f91c9040bad2c748af4a"
+          git rev-parse HEAD^{tree}
+          python3 - <<'PY'
+          import runpy, inspect
+          from unittest.mock import patch
+          suite = runpy.run_path("tests/estate/test_estate_discovery.py")
+          class MonkeyPatch:
+              def __init__(self): self.patches = []
+              def setattr(self, obj, attr, val):
+                  p = patch.object(obj, attr, val); p.start(); self.patches.append(p)
+              def undo(self):
+                  for p in reversed(self.patches): p.stop()
+          passed = 0
+          for name, fn in sorted(suite.items()):
+              if not name.startswith("test_"): continue
+              mp = MonkeyPatch()
+              try:
+                  fn(**({"monkeypatch": mp} if "monkeypatch" in inspect.signature(fn).parameters else {}))
+                  passed += 1
+                  print("PASS", name)
+              finally: mp.undo()
+          assert passed == 11, passed
+          print("PASS", passed, "discovery tests")
+          PY
