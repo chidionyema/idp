@@ -48,24 +48,33 @@ def _load():
     return module
 
 
-def test_module_declares_string_annotations() -> None:
-    """`from __future__ import annotations` is what lets python3.9 import this module.
+def test_module_annotations_are_evaluable_on_python_3_9() -> None:
+    """jev.py must import on python 3.9 (the laptop's /usr/bin/python3) AND under datasette.
 
-    Checked structurally, not by running 3.9: CI's interpreter is 3.12, where the missing
-    future import is invisible. The next test runs the real system python anyway.
+    This test used to demand `from __future__ import annotations`, which contradicts the module's
+    own documented decision: datasette execs plugins into a module it never registers, so under
+    PEP 563 `@dataclass` resolves `cls.__module__` to None and the estate MCP crashloops
+    (tests/test_mcp_plugins_load_like_datasette.py). The invariant both need: no PEP 604
+    `X | Y` annotation and no future import -- Optional/Union only. Checked structurally.
     """
     tree = ast.parse(JEV.read_text(encoding="utf-8"))
     futures = [
-        node
-        for node in tree.body
-        if isinstance(node, ast.ImportFrom) and node.module == "__future__"
+        n
+        for n in tree.body
+        if isinstance(n, ast.ImportFrom) and n.module == "__future__"
     ]
-    assert any(
-        alias.name == "annotations" for node in futures for alias in node.names
-    ), (
-        "mcp/plugins/jev.py must start with `from __future__ import annotations`: without it "
-        "the module raises TypeError on import under python 3.9 (the laptop's only python3)"
+    assert not futures, (
+        "jev.py must not use `from __future__ import annotations` (datasette exec)"
     )
+    pep604 = [
+        f"line {node.lineno}"
+        for node in ast.walk(tree)
+        for ann in (getattr(node, "annotation", None), getattr(node, "returns", None))
+        if ann is not None
+        for sub in ast.walk(ann)
+        if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr)
+    ]
+    assert not pep604, f"PEP 604 annotations python 3.9 cannot evaluate: {pep604}"
 
 
 @pytest.mark.skipif(
