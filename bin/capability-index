@@ -3250,12 +3250,13 @@ def snapshot(ctx: Context) -> dict:
     records.extend(repo.values())
     records.sort(key=lambda r: r["id"])
     enrich_completeness(ctx, records)
-    counts = Counter(r["kind"] for r in records)
+    # idp#9164: no `counts` header. It is derived from `records` (`status` and the live-state
+    # reader count them), and as a committed line it was what two lanes that each added a
+    # capability of the same kind both rewrote, so GitHub's line merge refused the second PR.
     return {
         "schema_version": SCHEMA_VERSION,
         "generator": "bin/capability-index emit",
         "source": "repository only (bin/, platform/estate/intents, platform/, clusters/)",
-        "counts": dict(sorted(counts.items())),
         "records": records,
     }
 

@@ -34,29 +34,10 @@ WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 # Jobs in ci.yml that `ci-success` does not judge, directly or through another job's verdict.
 # Each reason says what a red verdict here refuses today; for four of the five that is nothing.
+# 2026-12-03 (idp#9130): ci-success now judges every key of its `needs`, and verifier,
+# offline-gate, messaging-demo and migrate-domain were added to that list, so they are judged and
+# left this map. What remains is genuinely outside the gate.
 EXEMPT = {
-    "verifier": (
-        "runs verifier.yml on every pull request. Not in ci-success's needs, not one of the eight "
-        "contexts the ruleset requires on main (read 2026-10-12: bdd, ci-success, "
-        "fast-gate / fast-gate, guarded-paths, test, portal-app, executes-gate, "
-        "feature-request-plan), and no judged job reads its verdict. It is also masked, not just "
-        "unenforced: bdd-suites needs verifier and skips when it fails, and bdd passes a skipped "
-        "bdd-suites (its own comment, 2026-09-04), so a red verifier reaches ci-success as green."
-    ),
-    "offline-gate": (
-        "runs bin/idp-ci on the push to main and the merge queue. Same position as verifier: not "
-        "judged, not required by name, read by nothing. Wiring it would also make ci-success wait "
-        "on this job's ~586s on every push (its own comment, 2026-09-04), a timing trade this "
-        "change does not take."
-    ),
-    "messaging-demo": (
-        "runs the messaging demos on the push to main and the merge queue. Same position: not "
-        "judged by ci-success, not required by name, read by nothing."
-    ),
-    "migrate-domain": (
-        "runs the domain-migration tool check on the push to main and the merge queue. Same "
-        "position: not judged by ci-success, not required by name, read by nothing."
-    ),
     "estate-graph-sync": (
         "a notification, not a gate: its dispatch step carries `continue-on-error: true` and it "
         "runs on the push to main only."
@@ -86,6 +67,11 @@ def _judged_in_loop():
     for step in _jobs()["ci-success"].get("steps", []):
         match = re.search(r"for job in ([^;]+); do", step.get("run") or "")
         if match:
+            # ci-success now iterates every key of `needs` (`$(echo "$NEEDS_JSON" | jq -r
+            # 'keys[]')`), so the loop judges exactly its needs list -- read that, not the shell
+            # text, which the old parser split into '"$NEEDS_JSON"' and failed on (idp#9130).
+            if "NEEDS_JSON" in match.group(1) and "keys[]" in match.group(1):
+                return _needs_of(_jobs()["ci-success"])
             return match.group(1).split()
     raise AssertionError(
         "ci-success no longer contains a `for job in ...; do` loop, so this test cannot tell "
@@ -174,21 +160,19 @@ def test_a_pull_request_skips_the_scan_and_a_skip_is_still_a_pass():
 
 def test_a_dependency_counts_only_when_a_judged_job_reads_its_result_by_name():
     """Both directions of the mechanism, because they look identical from outside and are
-    opposite in effect.
-
-    Judged: `bdd-suites` is never named in ci-success's loop, and it is judged anyway -- `bdd` is
-    in the loop and reads `needs.bdd-suites.result`, so a red suite set is a red gate.
-
-    Not judged: `verifier` is likewise reachable and is *masked* -- bdd-suites needs it, a failed
-    verifier skips the suites, and bdd passes a skipped suite by its own rule. The verdict is
-    dropped at that hand-off, which is why `verifier` stays in EXEMPT and why adding it to
-    ci-success's needs would change nothing on its own."""
+    opposite in effect. Since 2026-12-03 ci-success's loop judges every key of its `needs`
+    (idp#9130), so bdd-suites and verifier are judged directly; the indirect route -- a judged job
+    reading another's verdict by name -- must still count, and bdd still reads bdd-suites."""
     judged = _judged()
-    assert "bdd-suites" in judged and "bdd-suites" not in _judged_in_loop()
+    loop = set(_judged_in_loop())
+    assert {"bdd-suites", "verifier"} <= loop <= judged
+    assert loop == set(_needs_of(_jobs()["ci-success"]))
     assert "needs.bdd-suites.result" in _runner_text(_jobs()["bdd"])
-
-    assert "verifier" not in judged, (
-        "if verifier has become judged, remove it from EXEMPT and say what changed -- today its "
-        "red verdict is dropped by bdd's skip-is-a-pass rule, not carried to the gate"
-    )
-    assert "verifier" in _needs_of(_jobs()["bdd-suites"])
+    # A job reachable only through a judged job's `needs` is NOT judged unless that job reads its
+    # result by name: every judged job here is either in the loop or read by name.
+    for job in judged - loop:
+        assert any(
+            f"needs.{job}.result" in _runner_text(_jobs()[j])
+            for j in loop
+            if j in _jobs()
+        ), job

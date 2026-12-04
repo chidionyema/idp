@@ -2128,16 +2128,29 @@ def seal_mutation(ledger_id: str, tests: str = "", claim: str = "") -> dict:
     )
 
 
-def admit_mutation(ledger_id: str, attestation: Optional[dict] = None) -> dict:
+def admit_mutation(
+    ledger_id: str,
+    attestation: Optional[dict] = None,
+    cluster_state_hash: Optional[str] = None,
+) -> dict:
     """Admit an attested bundle, push its branch, and open its PR. Never writes live, never merges.
 
     ADR 0025: the agent never touches git -- the gateway (this door) builds the commit, pushes
     the branch and opens the pull request, then Greenlane Row 3 proves it again before anything
     lands. pr_required is always True: this verb never merges. Delivery is fail-soft; a failure
     is reported in `delivery_error` and the admission still stands.
+
+    A bundle with a manifest domain is admitted only while its world-model grading (MUM-288,
+    idp#9153) is SAFE, unexpired, and `cluster_state_hash` equals the hash verify_mutation
+    graded it against (`world_model.computed_against.cluster_state_hash` in its verdict).
     """
     return _verifier_call(
-        {"verb": "admit_mutation", "ledger_id": ledger_id, "attestation": attestation}
+        {
+            "verb": "admit_mutation",
+            "ledger_id": ledger_id,
+            "attestation": attestation,
+            "cluster_state_hash": cluster_state_hash,
+        }
     )
 
 
