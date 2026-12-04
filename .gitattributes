@@ -8,3 +8,4 @@
 # them by identity; the same key changed differently on both sides is still a conflict.
 catalog/issue-classes.json merge=estate-catalog
 catalog/optimus-metrics.json merge=estate-catalog
+docs/debugging-packs.json merge=estate-catalog

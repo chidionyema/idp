@@ -3,74 +3,24 @@
   "version": 1,
   "packs": [
     {
-      "id": "DBG-001",
-      "title": "vault_get demanded JSON and turned a present credential into a false absence",
-      "symptom": "BLIND the vault holds no cloudflare-api-token",
-      "cause": "vault_get() parsed the vault reader's stdout as JSON and returned \"\" when the entry was a bare value. The credential was present the whole time; the reader turned it into a BLIND, and a BLIND dressed as an absence sends the next agent to mint a duplicate.",
-      "falsifier": "tests/test_edge_cutover.py::test_vault_get_returns_a_bare_value_not_only_json",
-      "remedy": "Return the banner-stripped raw stdout when no field is asked for or the entry is not JSON (matching bin/idp-otto-homes:vault_get).",
+      "id": "DBG-029",
+      "title": "A claim opens before the plan maps edge cases and second-order effects",
+      "symptom": "Implementation starts from a goal and a list of subgoals, but no BDD scenario, edge case or knock-on effect was recorded. Failures are discovered after code exists and the work returns for another round.",
+      "cause": "claim-open accepted paths and ownership without validating the referenced plan. Planning was advisory at the point where execution became real.",
+      "falsifier": "tests/test_claim_open_worktree.py::test_claim_open_requires_a_complete_plan_and_returns_its_digest",
+      "remedy": "claim-open loads the session plan, requires its instruction_id to match, requires BDD/edge cases/second-order effects for every subgoal, and refuses before posting the claim.",
       "status": "fixed",
-      "law": "AGENTS.md section 3 (proof not assertion) / R11"
+      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
     },
     {
-      "id": "DBG-002",
-      "title": "bin/idp-cloud secret get hangs without a pinned OCI profile",
-      "symptom": "exit 142 (SIGALRM) at 40s, or exit 124 at the 100s executor ceiling",
-      "cause": "Without OCI_CLI_PROFILE the backend sources bin/idp-oci-whoami and probes for a live session on every read; the probe waits. 11.5s pinned vs >=40s unpinned, measured.",
-      "falsifier": "tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile",
-      "remedy": "bin/idp-edge-cutover's vault_get() calls env.setdefault(\"OCI_CLI_PROFILE\", \"DEFAULT\") before subprocess.run, and bounds it with timeout=60. tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile holds it; never remove the pin to \"inherit the shell\".",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)"
-    },
-    {
-      "id": "DBG-003",
-      "title": "__file__ trusted, so a copied script resolved the repository root to /private",
-      "symptom": "FileNotFoundError: /private/bin/idp-cloud",
-      "cause": "IDP = Path(__file__).resolve().parent.parent. Copied to /tmp/cut.py, that is /private, and every later path was wrong. A wrong path that raises a FileNotFoundError about an unrelated file is the most expensive kind of wrong: it names nothing.",
-      "falsifier": "tests/test_edge_cutover.py::test_idp_root_names_itself_when_it_is_not_in_a_checkout",
-      "remedy": "Probe for bin/idp-cloud and platform/lifeboat/wrangler.toml; when neither exists, exit loudly naming that the script is not inside an idp checkout.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3a (a gap must never look like a fact)"
-    },
-    {
-      "id": "DBG-004",
-      "title": "stale focus cache refused every write as unclaimed while the claim was live",
-      "symptom": "REFUSED: no live claim covers <path>",
-      "cause": "~/.estate/memory/focus-register.json held a stale claim (FOCUS_TTL_S=300, LAPSE_S=2h01). The gate failed CLOSED on a cache it could not refresh, and the root cause was the cache, not the claim or the regex.",
-      "falsifier": "tests/test_claim_gate.py",
-      "remedy": "Delete ~/.estate/memory/focus-register.json and let focus re-derive from the GitHub claim; never edit the regex first.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R1 (a gate answering from a stale cache fails open or shut for the wrong reason)"
-    },
-    {
-      "id": "DBG-005",
-      "title": "tests addressed lanes and roles by list index, so inserting a lane broke a correct chooser",
-      "symptom": "9 assertions failing in platform/lifeboat/test/lifeboat.test.mjs against code that was working",
-      "cause": "LANES[0] was written when groq was the first lane. Adding minimax and deepseek above it silently changed what LANES[0] meant, so the tests graded a different lane than the one their names described. A test that grades a proxy (AGENTS.md section 10) goes red on a correct change and green on an incorrect one.",
-      "falsifier": "platform/lifeboat/test/lifeboat.test.mjs",
-      "remedy": "platform/lifeboat/test/lifeboat.test.mjs addresses lanes through the `L(name)` helper (LANES.find by name). Never write LANES[0] / LANES[1] in a test: chooseOrder() reorders the list, so a position silently changes meaning when a lane is inserted. tests/test_debugging_packs_fire.py greps the file for any surviving \\bLANES[\\d] outside a comment.",
-      "status": "fixed",
-      "law": "AGENTS.md section 10 (never grade a proxy -- grade the thing itself)"
-    },
-    {
-      "id": "DBG-006",
-      "title": "the Cloudflare bootstrap preflight failed closed on the dashboard, in the configuration that needs no browser",
-      "symptom": "FAIL    console              https://dash.cloudflare.com/profile/api-tokens answers 403",
-      "cause": "The preflight required a 2xx from the Cloudflare dashboard before the scope's real checks ran. Cloudflare answers 403 to a caller with no session -- that is the dashboard WORKING. Road a (R52) drives no browser at all because CLOUDFLARE_ROOT_TOKEN is in the environment, so the dashboard's answer was irrelevant to the road being taken, and a 403 from a page nobody would open masked the real question for the whole run.",
-      "falsifier": "bin/idp-bootstrap-cloudflare",
-      "remedy": "bin/idp-bootstrap-cloudflare's --preflight gates the console check on the road: road a (CLOUDFLARE_ROOT_TOKEN set) says the dashboard is not consulted; road b accepts 200|301|302|303|403. tests/test_debugging_packs_fire.py::test_dbg_006 holds both halves.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own correct work) / R1 (fails closed on the wrong signal)"
-    },
-    {
-      "id": "DBG-007",
-      "title": "a D1 binding written with a placeholder id is a deploy that fails later, on somebody else's laptop",
-      "symptom": "wrangler deploy fails after jq-resolved binding; [[d1_databases]] absent from the committed file",
-      "cause": "database_id cannot be known before the database is created. Committing a placeholder moves the failure from the cutover door (which can explain it) to an arbitrary deploy (which cannot). Held by two falsifiers: the toml must carry no placeholder binding (DBG-014), and the door must write the real id only after it resolves one (this pack).",
-      "falsifier": "tests/test_edge_cutover.py::test_d1_binding_is_written_only_after_a_real_database_id_resolves",
-      "remedy": "bin/idp-edge-cutover --bind-d1 appends the block only once a real id resolves; the absence of the block IS the honest state.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3 (an unproven value must not be written as if proven)"
+      "id": "DBG-036",
+      "title": "A door reported a missing tool it had never looked for, and every gate downstream inherited the blindness",
+      "symptom": "`FAIL claim-open: FileNotFoundError: [Errno 2] No such file or directory: 'gh'`, then `FAIL claim-gate ... FileNotFoundError: 'gh'`, then `bdd-proof-gate: BLIND, cannot read a pull request: [Errno 2] No such file or directory: 'gh'`. `command -v gh` returned nothing and the whole session concluded `gh` was not installed on the machine.",
+      "cause": "MEASURED: `ls -la /Users/roseonyema/.local/bin/gh` -> the binary exists and is executable. It was on no PATH the executor inherited, because /opt/homebrew does not exist on this host and the interactive shell puts ~/.local/bin on PATH while the executor does not. Every door called `shutil.which('gh')`, got None, and reported the tool ABSENT rather than unreachable. `platform/estate/memory/focus.py::_gh` returns None on a missing binary and its caller treats that as 'there are no claims', so the focus register stopped rebuilding and the write gate began refusing correct work. One unlooked-for PATH produced four different symptoms across four doors.",
+      "falsifier": "tests/test_debug_packs_door.py::test_a_missing_catalogue_is_blind_not_none and ::test_an_unparseable_catalogue_is_blind_not_none -- both assert exit 2 and the word BLIND, so a door in this repo that answers 'none' or 'ok' when it could not read its input goes red.",
+      "remedy": "Do not conclude a tool is missing from `command -v` alone when the process is not your interactive shell: search ~/.local/bin, ~/bin, /opt/local/bin and the nvm bin dir before believing it. `export PATH=\"$HOME/.local/bin:$PATH\"` in the door's own process restores claim-open and claim-gate to working. The durable fix is for every door that shells out to resolve its binary through one shared helper that searches the known install roots and, when it still cannot find it, exits BLIND (2) naming the searched paths -- never 'not found'.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3a (a door must never report 'no match' when it could not look) and section 9 R1 (a gate that cannot judge must fail closed with a verdict, not report the permissive answer)"
     },
     {
       "id": "DBG-008",
@@ -84,235 +34,14 @@
       "law": "AGENTS.md section 13 (a row that cannot be measured says so, never PASS)"
     },
     {
-      "id": "DBG-009",
-      "title": "fs_guard refuses the estate's own intents, so the estate's doors are taxed as if they were agents",
-      "symptom": "REFUSED: RAW_WRITE_REDIRECT_BANNED  /  REFUSED: RAW_READ_BANNED",
-      "cause": "check_command_allowed judges the command text, and 34 steps across 22 estate intents use shell redirects that must move into Python. The guard is right about the pattern and wrong about the caller: an estate-authored step has been through a claim and a lane.",
-      "falsifier": "tests/test_edge_cutover.py",
-      "remedy": "Move the write or read INTO the script (python), never around the guard. The refusal text names the class; track it against idp#7681 rather than fixing one instance. platform/estate/governance/fs_guard.py is the guard.",
-      "status": "external",
-      "external_ref": "idp#7681",
-      "law": "AGENTS.md section 9 R14"
-    },
-    {
-      "id": "DBG-010",
-      "title": "spawnSync python3 ETIMEDOUT -- a subprocess that outlives the door's ceiling",
-      "symptom": "Error: spawnSync python3 ETIMEDOUT",
-      "cause": "A python3 helper subprocess exceeded the bounded wait the caller gave it (the executor's 100s ceiling or a step timeout). The spawn is refused, not crashed: ETIMEDOUT is the parent's bound firing on a child that has not returned.",
-      "falsifier": "platform/estate/bin/estate-execute",
-      "remedy": "Do not raise the bound. Move the work to a door that reports progress (lane-submit / the session plane) or bound the child's own work (pin OCI_CLI_PROFILE, page the API, cache). The bound is the diagnosis, not the fault.",
-      "status": "diagnosed",
-      "law": "AGENTS.md section 9 P7 (every loop has a budget and a breaker) / R5"
-    },
-    {
-      "id": "DBG-011",
-      "title": "the local gate ran on the laptop while the laptop was serving the founder",
-      "symptom": "run: exec-... exceeded the 100s ceiling and was SIGTERMed (bin/idp-ci)",
-      "cause": "bin/idp-ci is deterministic work with no laptop affinity, and it was being run on the founder's Mac under load. On Darwin this is now guarded: free disk < 10 GB or load > 16 shunts it to `gh workflow run ci.yml`.",
-      "falsifier": "tests/test_thin_client.py#rule 2: no clone into temp storage",
-      "remedy": "platform/estate/governance/thin_client.py, enforced in platform/estate/bin/estate-execute for every step.",
+      "id": "DBG-041",
+      "title": "Greenlane refused a lane for formatting alone and handed the fix back, so each format miss cost an owner turn",
+      "symptom": "greenlane commit status failure: 'pre-CI ruff format: <files>' on lane/rust-ctrl001-kernel-and-gate 079acce9 and lane/ctrl001-s11-bounded-verification 25ba38f9, both pushed through the git-data API",
+      "cause": "MEASURED: an API push never runs .githooks/pre-commit, and Greenlane's source_assess knew the pinned ruff 0.15.18 and the exact files but only refused. The repair existed (bin/idp-ruff-format) and nothing at the refusal point applied it.",
+      "falsifier": "tests/test_greenlane_autoformat.py runs the real pinned ruff and real git: an unformatted lane comes back formatted as one fast-forward Greenlane-Autoformat commit; python3 tests/greenlane_autoformat_repair.py prints optimus.greenlane.format_refusal_repaired=1 and 0 with the engine hook removed.",
+      "remedy": "greenlane/engine.py calls the backend's format_fix when the pre-CI refusal starts with FORMAT_REFUSAL; GitHubBackend.format_fix formats in an isolated worktree with the pinned ruff, keeps the claim trailers, never fixes its own fix twice, and refuses unchanged when the pinned ruff is absent.",
       "status": "fixed",
-      "law": "AGENTS.md section 9 P2 (deterministic work at the earliest cheap layer, not on the founder's machine)"
-    },
-    {
-      "id": "DBG-012",
-      "title": "a git worktree per attempt is the ENOSPC loop, and nothing refused it",
-      "symptom": "ENOSPC / free disk falling by GB per hour; 0 worktrees is the founder's budget",
-      "cause": "A worktree is a full checkout with node_modules. A retrying agent that adds one per attempt filled 5 GB in under two hours (AGENTS.md section 9 R5). Nothing in the door refused it.",
-      "falsifier": "tests/test_thin_client.py#rule 1: no worktrees",
-      "remedy": "platform/estate/governance/thin_client.py refuses `git worktree add` and a clone into /tmp or $TMPDIR on Darwin outside CI; branch in the one checkout and push to lane/<name>.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R5 and P7"
-    },
-    {
-      "id": "DBG-013",
-      "title": "the zone came from a second source, so a door and its config could drift apart",
-      "symptom": "a door resolving a zone different from the one clusters/*/estate-config.yaml declares",
-      "cause": "LAW 46 declares the zone exactly once. My first falsifier assumed the door read $ESTATE_ZONE and went red against a door that correctly read the config file -- a test that asserts a second opinion is a test that manufactures drift.",
-      "falsifier": "tests/test_edge_cutover.py#the zone comes from the ONE file that defines it, never from the environment",
-      "remedy": "bin/idp-edge-cutover zone() reads clusters/*/estate-config.yaml, ignores the environment, and exits 2 naming the absence when no config declares it.",
-      "status": "fixed",
-      "law": "LAW 46, and AGENTS.md section 10 (never grade a proxy)"
-    },
-    {
-      "id": "DBG-014",
-      "title": "wrangler.toml must carry no placeholder binding and no literal zone",
-      "symptom": "a committed wrangler.toml with database_id = \"REPLACE_ME\" or route/zone_name literals",
-      "cause": "A committed placeholder is a deploy that parses and fails later, and a literal zone in the file is a second copy of the value clusters/*/estate-config.yaml owns (LAW 46). Both are absences that are the design, so both are tested as such.",
-      "falsifier": "tests/test_edge_cutover.py::test_wrangler_toml_keeps_the_route_out_and_says_why",
-      "remedy": "bin/idp-edge-cutover --d1 resolves or creates the database, then appends the [[d1_databases]] block with the real id; wrangler.toml documents the absence and names the door that fills it.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3 (a green deploy is not a working route)"
-    },
-    {
-      "id": "DBG-015",
-      "title": "the cutover could place the wrong thing and still look complete",
-      "symptom": "the door exits 0 while the route serves lanes the estate never routes to, or a brain route with no state keys",
-      "cause": "A deploy that succeeds is not a deploy that is correct. The edge must serve the estate's actual routing defaults (minimax, deepseek) and the brain must carry the three state keys the founder surface reads and writes, or `status: live` would be a lie about an empty store.",
-      "falsifier": "tests/test_edge_cutover.py#the file's DECLARED absences are the design",
-      "remedy": "Asserted directly: the frontier lanes are in PROVIDER_SECRETS and the schema carries founder_instructions, active_claims and fencing_tokens.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3 (built and correct are different facts)"
-    },
-    {
-      "id": "DBG-016",
-      "title": "a falsifier that is a document is not a falsifier",
-      "symptom": "a door committed non-executable, or a copy that does not parse",
-      "cause": "Every gate in this estate is a script. One that lost its executable bit, or was committed with a syntax error, fails silently in the direction of looking present. The gate has to prove it can run before anything else is believed about it.",
-      "falsifier": "tests/test_edge_cutover.py#the door exists and is runnable",
-      "remedy": "test_the_door_is_committed_and_executable and test_the_door_parses_as_python, run on every CI.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 P1 (a gate that cannot fail is not a gate)"
-    },
-    {
-      "id": "DBG-017",
-      "title": "the guard that protects the fleet taxed the fleet, so its own tests prove it silent",
-      "symptom": "correct work refused (THIN CLIENT) inside CI or on the Linux runner, where a worktree IS the isolation primitive",
-      "cause": "A guard written for the founder's laptop is a defect everywhere else. The guard is only correct if it is silent where its own premise does not hold, and the narrow platform pivot is the easiest thing to get wrong and the hardest to notice, because it fails by over-refusing.",
-      "falsifier": "tests/test_thin_client.py#the platform pivot",
-      "remedy": "thin_client.applies() returns False under GITHUB_ACTIONS and on non-Darwin; test_does_nothing_in_ci and test_does_nothing_on_linux hold it there.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts taxes every agent)"
-    },
-    {
-      "id": "DBG-018",
-      "title": "the pack index itself can rot into a comforting fiction",
-      "symptom": "docs/debugging-packs.json names a falsifier that was deleted, renamed, or never existed",
-      "cause": "An index of defects is only worth the mechanism behind it. Prose drifts; a path to a real test does not, because the filesystem answers. A pack whose falsifier is gone looks like coverage and is none -- the silent-gap failure of AGENTS.md section 3a.",
-      "falsifier": "tests/test_debugging_packs.py",
-      "remedy": "test_every_pack_falsifier_really_exists (filesystem), test_no_two_packs_claim_the_same_falsifier, test_every_cutover_falsifier_is_claimed_by_a_pack, and test_no_pack_carries_a_secret_value.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3a (a silent gap must never look like coverage)"
-    },
-    {
-      "id": "DBG-019",
-      "title": "llm.<zone> answers HTTP 530 / Cloudflare 1033 because the route points at a host that is gone",
-      "symptom": "curl -I https://llm.mumchimp.com/v1/models -> HTTP/2 530 (error 1033, Argo Tunnel error), or 502 from an origin that no longer exists",
-      "cause": "The DNS record for llm.<zone> is a proxied CNAME aimed at a tunnel or origin that was decommissioned (the OKE substrate, idp#7787). Cloudflare keeps serving the DNS record and has nothing to forward to, so the edge answers 530 and the route looks like a Cloudflare problem while it is a dead origin. The fix is to move the hostname's SERVE path to the edge (a Worker route on llm.<zone>/*), not to repair the dead origin.",
-      "falsifier": "tests/test_edge_cutover.py::the file's DECLARED absences are the design",
-      "remedy": "Run `bin/idp-edge-cutover --all`, which binds D1, applies platform/lifeboat/schema/brain.sql, sets the provider secrets from the vault and deploys the estate-lifeboat Worker on route llm.<zone>/*. The zone name comes from clusters/*/estate-config.yaml, never from $ESTATE_ZONE.",
-      "status": "fixed",
-      "law": "AGENTS.md section 2 (merge and let the platform converge, do not hand-apply) / section 3 (a green deploy is not a working route)"
-    },
-    {
-      "id": "DBG-020",
-      "title": "a gate names a remedy the estate never shipped, so every commit is refused",
-      "symptom": "REFUSE: no passing research-first receipt in the last 4 hours. / bash: bin/research-first: No such file or directory",
-      "cause": "The gate half and the door half of a capability were committed separately and only the gate half landed (.githooks/commit-msg has refused commits since 2026-10-30 while bin/research-first was never committed). The guard is not wrong about what it wants; the estate is wrong to ship a refusal whose remedy does not exist. This is R14 and it taxes every agent, because the refusal arrives at the last step of a commit that was otherwise complete.",
-      "falsifier": "tests/test_research_first.py::test_the_gate_named_in_the_hook_is_satisfied_by_a_real_receipt",
-      "remedy": "Run `bin/research-first start --task \"<the task>\"`, note one internal finding with `--source path:line` and one external with `--source <url>`, then `bin/research-first done`. tests/test_research_first.py runs the hook's own predicate against the door's output, so the two cannot drift apart again.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) / section 3 (a rule nobody can satisfy is not enforcement)"
-    },
-    {
-      "id": "DBG-021",
-      "title": "a git hook refuses a file as unparseable because the hook's PATH cannot see the interpreter",
-      "symptom": "pre-push REFUSED: platform/lifeboat/src/brain.js is JavaScript and node is not installed, so it cannot be parsed",
-      "cause": "A git hook runs with a PATH that does not carry a version manager's shims (nvm lives under ~/.nvm and is exported by the interactive shell, which a hook never sources). `command -v node` then answers 'absent' while node is installed and answering, so the hook refuses the estate's own correct file. It is R14 with a PATH-shaped disguise: the guard is right that an unparsed file must not land, and wrong about whether it could parse it.",
-      "falsifier": "tests/test_pre_push_resolves_node.py::test_a_stripped_path_still_finds_node",
-      "remedy": "Resolve the interpreter before declaring it absent: the hook checks PATH, then ~/.nvm/versions/node/*/bin/node, /usr/local/bin/node and /opt/homebrew/bin/node, and fails only after all of them. The same resolution covers the TypeScript branch. Reproduce with `env -i HOME=\"$HOME\" PATH=\"/usr/bin:/bin\" bash -c '\"'\"'command -v node'\"'\"'`, which answers nothing while node is installed.",
-      "status": "fixed",
-      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
-    },
-    {
-      "id": "DBG-022",
-      "title": "A machine bound that was declared but never enforced",
-      "symptom": "The estate has MIN_FREE_GB=10 and MAX_LOAD=16 written in thin_client.py, the lawbook names R5 (loops have no budgets) and R10 (agents retry instead of diagnosing), and yet work keeps being submitted at load 522 on 4 cores until a 3-line python probe cannot finish in 100 s.",
-      "cause": "Every layer DECLARED the bound and no layer ENFORCED it. thin_client only judged bin/idp-ci, so every other heavy command (pytest, cargo build, docker build, npm ci) ran unbounded; and estate-execute asked the guard for an opinion it was free to ignore. A declared bound with no refusal point is documentation.",
-      "falsifier": "tests/test_machine_boundary.py::test_a_heavy_command_is_refused_when_the_host_is_over_its_bound",
-      "remedy": "platform/estate/governance/thin_client.py now refuses ANY heavy command (pytest/cargo/docker/npm/pip/wrangler/tofu/helm/make/idp-ci) when the host is over the bound, via one shared _overloaded() so the bin/idp-ci shunt and the heavy-work refusal can never disagree. platform/estate/bin/estate-execute already calls verdict() immediately before subprocess.run, so the refusal is on the real path.",
-      "status": "fixed",
-      "law": "section 9 R5 (loops have no budgets) + R10 (agents retry instead of diagnosing) + section 12 (machine decides)"
-    },
-    {
-      "id": "DBG-023",
-      "title": "The gate that failed open: a guard whose own failure mode is to allow",
-      "symptom": "A guard answers with its permissive path when it could not judge: 'spawnSync python3 ETIMEDOUT -> proceeding', or protocol_gate logging budget_error_failopen and calling _allow_out. The agent is then left to decide what 'the gate could not run' means, and the estate records a pass nobody measured.",
-      "cause": "The guard's error path was the permissive path. This is R1 at its purest: a gate that cannot fail is not a gate, and a gate that cannot RUN has not passed. BLIND was silently promoted to PASS.",
-      "falsifier": "tests/test_protocol_gate_fails_closed.py::test_no_except_handler_can_allow_the_turn",
-      "remedy": "The guard's failure is a VERDICT, and the verdict on 'I could not judge this' is DENY. The receipt is the proof. Both protocol_gate.py copies now call _deny_out naming the unmeasured budget, and bin/gate-can-fail refuses to trust any gate that has not been shown to reject a known-bad fixture.",
-      "status": "fixed",
-      "law": "section 9 R1 (a gate that cannot fail is not a gate) + R2 (no gate has a falsifier) + section 3 (proof, not assertion)"
-    },
-    {
-      "id": "DBG-024",
-      "title": "A gate that never ran, certified as a gate that can fail",
-      "symptom": "bin/gate-can-fail's own self-test passed the 'cannot run' case as a PASS. /bin/sh -c /nonexistent/binary exits 127, which read as a rejection.",
-      "cause": "subprocess uses a shell, so a missing binary is exit 127, never OSError. Any non-zero code was treated as 'the gate rejected the known-bad input', so BLIND was promoted to a pass inside the very door built to detect that.",
-      "falsifier": "tests/test_gate_can_fail.py::test_a_gate_that_cannot_run_is_never_a_pass",
-      "remedy": "126 (not executable) and 127 (not found) are now BLIND on both the bad and the good side, handled before the rejection branch. Found by the door's own self-test, not by a reviewer.",
-      "status": "fixed",
-      "law": "section 9 R1 + section 3 (a test that executes nothing is not a test)"
-    },
-    {
-      "id": "DBG-025",
-      "title": "The swarm: five agents report one failure and nothing moves",
-      "symptom": "An agent meets a failure, cannot fix it quickly, writes a note or a durable record saying the thing is down or blocked, and starts other work. A second agent hits the same failure and writes its own note. The founder reads the same complaint several times while the failure itself is untouched, and each agent looks busy.",
-      "cause": "Reporting was modelled as progress. Nothing in the path made an OPEN failure bind the next agent: the session-start and edit-time hooks checked memory, focus and the DoF lease, but never asked whether a failure was already open and unresolved. Recording was a side effect an agent could take and then leave, so the cost of leaving fell on the founder's reading time rather than on the agent.",
-      "falsifier": "tests/test_pin_open.py::test_the_same_issue_cannot_be_logged_twice",
-      "remedy": "Run `bin/pin-open` before starting work; it exits 3 PINNED with the open entry. Record a failure once with `bin/pin-open open <issue> --err <error> --do <step>`; a duplicate is refused exit 4. Close it only with evidence: `bin/pin-open resolve <id> --proof <command and output>`. The edit-time hook `bin/estate-memory-enforce pre` refuses the first durable edit of a pinned session, and a step needing a human reaches the founder on TELEGRAM_HOME_CHANNEL only.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3 (proof, not assertion) and section 9 R9 (fixes and rulings stay in one session)"
-    },
-    {
-      "id": "DBG-026",
-      "title": "The claim writer, merge gate and context broker drift apart",
-      "symptom": "A claim is accepted by one path and rejected by another, or one consumer silently ignores fields the writer emits. Agents spend turns rediscovering the grammar and the same issue changes meaning by entry point.",
-      "cause": "The CLAIM grammar was copied as separate regular expressions in the writer, merge gate and broker. Copies do not fail when one grows a new mandatory field, so instruction and plan bindings could exist in one path and vanish in another.",
-      "falsifier": "tests/test_estate_context_claims.py::test_the_broker_and_gate_share_one_claim_parser",
-      "remedy": "Use platform/estate/context/claim_contract.py as the only parser and formatter. The gate and broker import it directly; the test proves both resolve the same source file.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
-    },
-    {
-      "id": "DBG-027",
-      "title": "A claim exists without an instruction or plan digest",
-      "symptom": "The founder can see a live claim but cannot answer which instruction it serves or which plan it executes. The work is owned by nobody in the instruction ledger and no proof can close it.",
-      "cause": "The old claim accepted only agent, paths and heartbeat. Ownership without provenance was treated as sufficient, so a claim could not be joined back to the prompt that authorised it.",
-      "falsifier": "tests/test_claim_contract.py::test_a_claim_requires_an_instruction_and_plan_digest",
-      "remedy": "The shared parser requires agent, instruction, plan, paths and heartbeat, validates the INS-* id and requires a 64-character SHA-256 plan digest.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
-    },
-    {
-      "id": "DBG-028",
-      "title": "A commit points at a different instruction or plan from its claim",
-      "symptom": "The issue claims one instruction and plan, while the commit lands under a different id or digest. Reviewers read two incompatible accounts of the same work.",
-      "cause": "Claim comments and commit trailers were independent strings with no cross-check, so a plan revision or hand-edited trailer could leave the records inconsistent.",
-      "falsifier": "tests/test_claim_gate.py::test_claim_plan_must_match_the_commit_trailer",
-      "remedy": "claim-gate requires Instruction: and Plan: trailers and compares both to the newest CLAIM comment. Any mismatch refuses the lane.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
-    },
-    {
-      "id": "DBG-029",
-      "title": "A claim opens before the plan maps edge cases and second-order effects",
-      "symptom": "Implementation starts from a goal and a list of subgoals, but no BDD scenario, edge case or knock-on effect was recorded. Failures are discovered after code exists and the work returns for another round.",
-      "cause": "claim-open accepted paths and ownership without validating the referenced plan. Planning was advisory at the point where execution became real.",
-      "falsifier": "tests/test_claim_open_worktree.py::test_claim_open_requires_a_complete_plan_and_returns_its_digest",
-      "remedy": "claim-open loads the session plan, requires its instruction_id to match, requires BDD/edge cases/second-order effects for every subgoal, and refuses before posting the claim.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
-    },
-    {
-      "id": "DBG-030",
-      "title": "An instruction is marked verified without the complete proof chain",
-      "symptom": "The founder board says verified although there is no stored plan, no claim or no evidence. The green state is an assertion attached to a prompt.",
-      "cause": "The instruction state machine checked evidence only, and the previous check could also be bypassed by inconsistent records. The finite combinations were never enumerated or tested.",
-      "falsifier": "tests/test_instruction_claim_failure_matrix.py::test_verified_state_is_exhaustive_over_plan_claim_and_evidence",
-      "remedy": "verification_problems enumerates plan, claim and evidence. The matrix test exercises all eight combinations and verified is permitted only when all three are present.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b and section 9 R2 (a gate must be able to fail)"
-    },
-    {
-      "id": "DBG-031",
-      "title": "The installed prompt collector cannot import its own runtime modules",
-      "symptom": "founder-prompt-collector exits with ModuleNotFoundError: plan or governance.optimus, so the prompt ledger appears stable because nothing new was collected.",
-      "cause": "The collector assumed its installed root (~/.estate) carried the checkout layout. plan.py existed there without the required governance/optimus.py, and discovery accepted the first partial match.",
-      "falsifier": "tests/test_founder_prompt_collector.py::test_installed_collector_resolves_modules_from_the_runtime_tree",
-      "remedy": "Resolve only a runtime root containing both platform/estate/memory/plan.py and platform/estate/governance/optimus.py; use IDP_ROOT, the checkout, the estate runtime and the Documents checkout in that order. Tests copy the collector into an installed-shaped tree.",
-      "status": "fixed",
-      "law": "AGENTS.md section 3b and section 9 R1 (a gate that cannot run has not passed)"
+      "law": "AGENTS.md law 6 (one of each layer: the estate's pinned ruff and bin/idp-ruff-format stay the only formatter; Greenlane applies it, it does not add a second one)"
     },
     {
       "id": "DBG-032",
@@ -321,58 +50,8 @@
       "cause": "Prompt imports need a deterministic identity and an idempotent write. Session-scoped imports also need to avoid scanning unrelated history on every claim.",
       "falsifier": "tests/test_instruction_tracker.py::test_import_prompts_is_machine_owned_and_idempotent",
       "remedy": "Imported instructions use INS-P-<source-hash>, deduplicate by source id and digest, and support --session so claim-open refreshes only the current session.",
-      "status": "fixed",
+      "status": "diagnosed",
       "law": "AGENTS.md section 3b (same-session prompt capture) and section 9 R2"
-    },
-    {
-      "id": "DBG-033",
-      "title": "A `git reset --hard` in a shared checkout destroyed work that existed only in the working tree",
-      "symptom": "Every file I had edited this session was gone: `ls bin/idp-edge-cutover` -> No such file or directory, `git ls-files` -> nothing, and `git fsck --lost-found --dangling` -> nothing. The work was not recoverable from any ref, object, or the runtime copy.",
-      "cause": "In ~/Documents/code/idp several agents share ONE checkout. A peer switched branches (lane/reactive-wakeup, then dd192c189, then 2331fda40) and then I ran `git reset --hard 6f84fec05` -- both discard every uncommitted, untracked file from the working tree. Before resetting I had checked `git log <range> -- <path>` and read an empty result as 'not yet committed', but an empty range log is also what a file with NO history at all prints, so it never proved the file was safe. Five scripts and seven tests were lost this way; they were never committed because a lane push had been refused earlier and I kept fixing in-tree instead of committing.",
-      "falsifier": "bin/debug-packs --check now REFUSES (exit 4) any pack whose `falsifier` test path exists in no ref of this repository, because a pack pointing at a vanished test is a pack that cannot fire. Run `bin/debug-packs --check` -- it names DBG-001 today, whose test_edge_cutover.py this same incident destroyed.",
-      "remedy": "Before any `git reset --hard` or `git checkout -B` in a shared checkout, prove EVERY touched path is recoverable: `git cat-file -e <ref>:<path>` for each one, not a `git log` on a range. Commit before you reset. If a path fails, copy it to /tmp first -- /tmp is the one place a peer's branch switch cannot reach.",
-      "status": "fixed",
-      "law": "AGENTS.md section 8 (the machine is not a database -- never leave an uncommitted change sitting in a working tree across a branch switch) and section 3 (a file you cannot point to in a ref is not backed up)"
-    },
-    {
-      "id": "DBG-034",
-      "title": "A lane forked from another agent's unlanded branch cannot be attributed to one instruction",
-      "symptom": "`git push` -> EXIT=1, `FAIL claim-gate the change names 3 instruction ids (INS-00007, INS-00008, INS-P-2F79EC700EA9): one lane carries one instruction`, although my own single commit carried exactly one `Instruction: INS-00007` trailer.",
-      "cause": "The pre-push claim gate judges the WHOLE range `origin/main..HEAD`, not the one commit being pushed, so a lane branched on top of a peer's in-flight branch carries their commits and their instruction ids. MEASURED CORRECTION, same day: the instruction-id check is NOT in origin/main's gate (716 lines, no `instruction` concept) and not on my own lane either -- it exists only on the unlanded branch lane/estate-delivery-laws. So this refusal is real where that gate runs and is the correct behaviour there, but it is not a defect in the gate the estate currently ships. The durable fact is about lanes, not about the gate: a deliverable lane must fork from origin/main.",
-      "falsifier": "tests/test_lane_forks_from_main.py builds a throwaway repo with a fork lane carrying another agent's commit plus mine, runs the gate present in the tree, and requires that a single-instruction lane is never refused FOR naming several instructions. It is honest about its limit: where the gate under test has no instruction check, it cannot fire, and it says so instead of passing as proof.",
-      "remedy": "Fork the lane from `origin/main` and carry only your own commits: `git checkout -B <lane> origin/main`, then `git checkout <your-commit> -- <your exact paths>` and commit with an explicit pathspec. Never branch a deliverable lane off a peer's unlanded branch.",
-      "status": "external",
-      "law": "AGENTS.md section 5 (one owner, one lane) and section 3 (do not describe a gate the estate does not run as if it were shipped)"
-    },
-    {
-      "id": "DBG-035",
-      "title": "The claim door wrote a claim format its own gate could not parse, and the gate reported it as absent",
-      "symptom": "`FAIL claim-gate chidionyema/idp#7899 has no CLAIM comment` -- while `gh api repos/chidionyema/idp/issues/7899/comments` showed a well-formed claim covering exactly my files. The gate said 'absent' about a comment it merely failed to parse.",
-      "cause": "MEASURED on origin/main: CLAIM = re.compile(r'^CLAIM\\s+agent=(?P<agent>\\S+)\\s+(?:model=\\S+\\s+)?paths=(?P<paths>\\S+)\\s+heartbeat=(?P<hb>\\S+)\\s*$', re.M). A newer bin/claim-open on an unlanded branch emits `CLAIM agent=<a> instruction=<INS> plan=<sha> paths=<p> heartbeat=<t>`. Because `instruction=` and `plan=` sit between `agent=` and `paths=`, the regex does not match, `claims` is empty, and the `if not claims:` branch reports 'has no CLAIM comment'. The gate has no `malformed` tracking at all (grep for it on origin/main: zero), so a parse failure is indistinguishable from an absence. Same class as the poisoning defect: a silent gap presented as a fact.",
-      "falsifier": "tests/test_claim_parse_never_reports_absence.py reads the CLAIM regex OUT OF the shipped bin/claim-gate and feeds it the instruction=/plan= comment shape, asserting it does not match and that an empty match therefore takes the 'has no CLAIM comment' branch. It also asserts the legacy shape DOES match, so it cannot pass by refusing everything. It grades the shipped regex, not an inlined copy.",
-      "remedy": "The gate must separate three outcomes and never collapse them: parsed, parsed-but-malformed (name the field), and no claim at all. Accept the extended key order in CLAIM, and make `if not claims:` fire only when no comment contains a CLAIM line. Interim workaround used and reported this session: post the claim in the shape main's gate parses (issue #7899 comment 6785856667) and record the gap rather than claiming it fixed.",
-      "status": "diagnosed",
-      "law": "AGENTS.md section 3a (a silent gap must never look like a fact) and section 9 R1 (a gate that cannot judge must refuse with a verdict, never report the permissive answer)"
-    },
-    {
-      "id": "DBG-036",
-      "title": "A door reported a missing tool it had never looked for, and every gate downstream inherited the blindness",
-      "symptom": "`FAIL claim-open: FileNotFoundError: [Errno 2] No such file or directory: 'gh'`, then `FAIL claim-gate ... FileNotFoundError: 'gh'`, then `bdd-proof-gate: BLIND, cannot read a pull request: [Errno 2] No such file or directory: 'gh'`. `command -v gh` returned nothing and the whole session concluded `gh` was not installed on the machine.",
-      "cause": "MEASURED: `ls -la /Users/roseonyema/.local/bin/gh` -> the binary exists and is executable. It was on no PATH the executor inherited, because /opt/homebrew does not exist on this host and the interactive shell puts ~/.local/bin on PATH while the executor does not. Every door called `shutil.which('gh')`, got None, and reported the tool ABSENT rather than unreachable. `platform/estate/memory/focus.py::_gh` returns None on a missing binary and its caller treats that as 'there are no claims', so the focus register stopped rebuilding and the write gate began refusing correct work. One unlooked-for PATH produced four different symptoms across four doors.",
-      "falsifier": "tests/test_debug_packs_door.py::test_a_missing_catalogue_is_blind_not_none and ::test_an_unparseable_catalogue_is_blind_not_none -- both assert exit 2 and the word BLIND, so a door in this repo that answers 'none' or 'ok' when it could not read its input goes red.",
-      "remedy": "Do not conclude a tool is missing from `command -v` alone when the process is not your interactive shell: search ~/.local/bin, ~/bin, /opt/local/bin and the nvm bin dir before believing it. `export PATH=\"$HOME/.local/bin:$PATH\"` in the door's own process restores claim-open and claim-gate to working. The durable fix is for every door that shells out to resolve its binary through one shared helper that searches the known install roots and, when it still cannot find it, exits BLIND (2) naming the searched paths -- never 'not found'.",
-      "status": "diagnosed",
-      "law": "AGENTS.md section 3a (a door must never report 'no match' when it could not look) and section 9 R1 (a gate that cannot judge must fail closed with a verdict, not report the permissive answer)"
-    },
-    {
-      "id": "DBG-037",
-      "title": "Re-appending claim trailers after a peer rewrote the branch silently dropped the Language-Exception trailers, and only the push caught it",
-      "symptom": "Commit `0778cc43b` passed every local hook and printed `ok language-gate: 1 new Python file(s), each with a Language-Exception`. After a peer's amend moved the branch, the recovery commit carried all four claim trailers and looked correct -- but the pre-push rung printed `FAIL language-gate: 1 new Python file(s) with no documented reason bin/debug-packs`. The trailers were not in the message at all.",
-      "cause": "MEASURED: the recovery step rebuilt the commit message with `git log -1 --format=%B | grep -vE '^(Claim|Agent|Instruction|Plan|X-Idp-Signed):'` and then re-appended ONLY the four claim trailers. The filter had been written for the claim trailers, so it also stripped the two `Language-Exception:` lines and nothing re-added them. The commit-msg hook ran under `--no-verify` (deliberately, because the hook was mis-stamping another agent's claim) and so never re-checked. Trailers are checked by different rungs at different times -- claim-gate locally, language-gate at pre-push -- so a message can be right for the check you can see and wrong for the one you cannot.",
-      "falsifier": "bin/debug-packs --check is not the falsifier here; the rung is. Run `git log -1 --format=%B HEAD | grep -cE '^(Claim|Agent|Instruction|Plan|Language-Exception):'` and require 6 for a commit adding one Python file, and require the pre-push rung to actually run rather than be skipped with --no-verify on the push.",
-      "remedy": "Never rebuild a commit message by filtering lines and re-appending one class of trailer. Rebuild it from the ORIGINAL hook output, or append the new trailers to the message as it stands and verify the full count with `git log -1 --format=%(trailers)` before pushing. Prefer letting the commit-msg hook run; when you must pass --no-verify because the hook mis-stamps a peer's claim, that is the signal to fix the hook (the hook writing another agent's claim is itself a defect) and to verify every trailer class by hand in the same breath.",
-      "status": "diagnosed",
-      "law": "AGENTS.md section 9 R7 (duplicated contracts drift) and R2 (a gate with no falsifier lets the defect through -- the local rung passed, the remote rung refused)"
     },
     {
       "id": "DBG-038",
@@ -385,64 +64,54 @@
       "status": "diagnosed"
     },
     {
-      "id": "DBG-039",
-      "title": "The registered Optimus measure prints no optimus line, so every readback of the metric is UNKNOWN and the gate never gates",
-      "symptom": "idp#8416's SHIP-CONTRACT names the metric bootstrap.r2_scoped_failures, and every operational receipt read 'Optimus short: bootstrap.r2_scoped_failures=UNKNOWN'. The registry entry was: {\"name\": \"bootstrap.r2_scoped_failures\", \"measure\": [\"python3\", \"tests/test_r2_decouple.py\"]}. The file tests/test_r2_decouple.py is absent from main (it exists only on lane/i8455-stage1-r2-scoped), and even when present it is a unittest.main() module: stdout is 0 bytes and carries no 'optimus.<name>=<number>' line. Measured 2026-11-26 on origin/main dd4c1e8be: python3 tests/test_r2_decouple.py -> exit 2; stdout bytes 0; optimus lines 0.",
-      "cause": "MEASURED: greenlane/github.py:_optimus_readings skips a measure whose exit status is not 0 and reads a number only from a stdout line matching ^optimus.<name>=<number>$, so a measure that cannot run on main, or runs but prints nothing, yields no reading; nothing at registration time checked that the measure argv could run on main and print that line, and the registry's own $comment ('A measure prints exactly optimus.<name>=<number>') was a promise no gate kept.",
-      "falsifier": "tests/estate/test_optimus_r2_scoped_failures.py (the known-bad fixture counts its fatal R2 sites, the known-good fixture reads 0, the cannot-judge fixture exits non-zero and prints no optimus line, the registered argv prints a well-formed line on main, and the registry's bootstrap.r2_scoped_measure_reads metric is 1).",
-      "remedy": "The measure of bootstrap.r2_scoped_failures is bin/optimus-r2-scoped-failures, which exists on main and prints exactly optimus.bootstrap.r2_scoped_failures=<n>, n being the fatal R2 failure sites in bin/idp-bootstrap-cloudflare's DNS/Workers critical path (5 on main: the R2 mint path and the R2 bucket-proof path; 0 once I-8455 Stage 1 lands). The instrument exits non-zero and prints nothing when it cannot judge the script, so an unjudgeable subject is UNKNOWN and never a false 0. The registry also carries bootstrap.r2_scoped_measure_reads, which is 1 only when the registered measure prints a well-formed optimus line.",
-      "law": "AGENTS.md section 3 (proof, not assertion) and section 9 principle 1 (a gate that cannot fail is not a gate): a metric whose instrument cannot read is a metric that cannot gate, and UNKNOWN is not a pass.",
-      "status": "fixed"
+      "id": "DBG-031",
+      "title": "The installed prompt collector cannot import its own runtime modules",
+      "symptom": "founder-prompt-collector exits with ModuleNotFoundError: plan or governance.optimus, so the prompt ledger appears stable because nothing new was collected.",
+      "cause": "The collector assumed its installed root (~/.estate) carried the checkout layout. plan.py existed there without the required governance/optimus.py, and discovery accepted the first partial match.",
+      "falsifier": "tests/test_founder_prompt_collector.py::test_installed_collector_resolves_modules_from_the_runtime_tree",
+      "remedy": "Resolve only a runtime root containing both platform/estate/memory/plan.py and platform/estate/governance/optimus.py; use IDP_ROOT, the checkout, the estate runtime and the Documents checkout in that order. Tests copy the collector into an installed-shaped tree.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3b and section 9 R1 (a gate that cannot run has not passed)"
     },
     {
-      "id": "DBG-040",
-      "title": "A compiler meant to compose with AGENTS.md replaced it, so meeting the token cap would have deleted the estate's authority",
-      "symptom": "MERIDIAN_ESTATE_CONTEXT_GOVERNANCE_V1.zip (sha256 cb13e9f77e046b25eda874c2bbe7cf98a35db5962e11fbc11a43fae4754f58c8) bin/estate_context_fleet_sync.py --compile, run on idp origin/main 8b1af4a60, wrote AGENTS.md as 800 bytes where 58,150 had been: 935 lines deleted, including the ESTATE_SUBSTRATE_AUTHORITY and ESTATE_CAPABILITY_ADVERTISING blocks. Its audit would then have passed the 1,500-token cap.",
-      "cause": "MEASURED: the kit's compile renders a whole file from the policy and writes it over the target; nothing in it reads the existing file, so the cap is met by subtraction of whatever was there. Its estimator (bytes/3.2 x 1.15) also over-counted AGENTS.md by about 50% against cl100k_base (20,898 vs 13,907), which made the gap look larger than it is.",
-      "falsifier": "tests/test_estate_context_fleet_sync.py composes the repository's real AGENTS.md and fails unless every original line survives in order and a second compile is identical; bin/estate_context_fleet_sync.py --self-test includes 'compose keeps every byte outside the block', 'the authority block stays first' and 'the historical marker stays line 1'.",
-      "remedy": "bin/estate_context_fleet_sync.py composes: one ESTATE_FLEET_CONTEXT_CONTRACT block, inserted after the existing authority blocks and replaced in place on re-run, every byte outside it untouched; malformed markers are refused (exit 2), never rewritten. The cap is enforced as a ratchet (hold or shrink, never grow) until the content trim lands.",
+      "id": "DBG-020",
+      "title": "a gate names a remedy the estate never shipped, so every commit is refused",
+      "symptom": "REFUSE: no passing research-first receipt in the last 4 hours. / bash: bin/research-first: No such file or directory",
+      "cause": "The gate half and the door half of a capability were committed separately and only the gate half landed (.githooks/commit-msg has refused commits since 2026-10-30 while bin/research-first was never committed). The guard is not wrong about what it wants; the estate is wrong to ship a refusal whose remedy does not exist. This is R14 and it taxes every agent, because the refusal arrives at the last step of a commit that was otherwise complete.",
+      "falsifier": "tests/test_research_first.py::test_the_gate_named_in_the_hook_is_satisfied_by_a_real_receipt",
+      "remedy": "Run `bin/research-first start --task \"<the task>\"`, note one internal finding with `--source path:line` and one external with `--source <url>`, then `bin/research-first done`. tests/test_research_first.py runs the hook's own predicate against the door's output, so the two cannot drift apart again.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) / section 3 (a rule nobody can satisfy is not enforcement)"
+    },
+    {
+      "id": "DBG-057",
+      "title": "A manifest mutation is refused WORLD_MODEL_UNKNOWN or WORLD_MODEL_REFUSED",
+      "symptom": "verify_mutation answers violation_code WORLD_MODEL_UNKNOWN (or UNSAFE), or admit_mutation answers WORLD_MODEL_REFUSED / WORLD_MODEL_UNGRADED",
+      "cause": "the executor door grades every manifest mutation with the six MUM-288 graders (idp#9153); a grader that could not run is UNKNOWN (ESTATE_MCP_SIMULATE_GRADERS unset, a grader program or its feed absent), one that refuses is UNSAFE, and admit refuses a grading older than ESTATE_MCP_PROPOSAL_TTL_S or computed against a different cluster_state_hash",
+      "falsifier": "tests/test_world_model_in_the_one_door.py",
+      "remedy": "read world_model.grader_results in the verdict for the grader that did not answer SAFE and fix that input; at admit, pass world_model.computed_against.cluster_state_hash from the verify verdict, and re-verify a grading that expired",
       "status": "fixed",
-      "law": "AGENTS.md section 6 (one of each layer: the existing context compiler stays authoritative, a second writer of AGENTS.md is stitching) and section 9 principle 1 (a gate ships with a falsifier that fails on the known-bad input: here, the kit's own output)."
+      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
     },
     {
-      "id": "DBG-041",
-      "title": "Greenlane refused a lane for formatting alone and handed the fix back, so each format miss cost an owner turn",
-      "symptom": "greenlane commit status failure: 'pre-CI ruff format: <files>' on lane/rust-ctrl001-kernel-and-gate 079acce9 and lane/ctrl001-s11-bounded-verification 25ba38f9, both pushed through the git-data API",
-      "cause": "MEASURED: an API push never runs .githooks/pre-commit, and Greenlane's source_assess knew the pinned ruff 0.15.18 and the exact files but only refused. The repair existed (bin/idp-ruff-format) and nothing at the refusal point applied it.",
-      "falsifier": "tests/test_greenlane_autoformat.py runs the real pinned ruff and real git: an unformatted lane comes back formatted as one fast-forward Greenlane-Autoformat commit; python3 tests/greenlane_autoformat_repair.py prints optimus.greenlane.format_refusal_repaired=1 and 0 with the engine hook removed.",
-      "remedy": "greenlane/engine.py calls the backend's format_fix when the pre-CI refusal starts with FORMAT_REFUSAL; GitHubBackend.format_fix formats in an isolated worktree with the pinned ruff, keeps the claim trailers, never fixes its own fix twice, and refuses unchanged when the pinned ruff is absent.",
+      "id": "DBG-049",
+      "title": "A test is red on main and no PR check caught it",
+      "symptom": "a test in tests/ fails on main; the PR that broke it shows every required check green",
+      "cause": "no required PR check ran the tests that read the changed files (the landing path moved from lane-tests to PR merges)",
+      "falsifier": "bin/idp-ci offline-gate pr-tests rung on a diff that a stale test reads: it prints 'FAIL  pr-tests' naming the failures",
+      "remedy": "fix the named test or the change; never mark the rung advisory",
       "status": "fixed",
-      "law": "AGENTS.md law 6 (one of each layer: the estate's pinned ruff and bin/idp-ruff-format stay the only formatter; Greenlane applies it, it does not add a second one)"
+      "law": "a landing path carries its tests with it (idp#9130)"
     },
     {
-      "id": "DBG-042",
-      "title": "An accepted-risk waiver reached its deadline and security-scan red every lane, because nothing counted the date before it bound",
-      "symptom": "security-scan FAIL on every Greenlane candidate, docs-only lanes included: 'FAIL  manifests trivy config: 6 HIGH or CRITICAL misconfiguration(s) not in the accepted-risk register' (KSV-0118 x4, KSV-0014 x2), run 46347964073 on candidate a9c1370ff, 2026-11-30",
-      "cause": "MEASURED: .trivyignore.yaml carried two waivers with expired_at: 2026-11-30, set by 3825a5a578 (#2364) when the gate was switched on, with no claim, owner or forecast behind the date. None of the six manifests had changed and trivy is pinned at 0.74.0 offline, so only the date moved. The #8856 DoF lock hid it, because held lanes never reached the full checks.",
-      "falsifier": "tests/test_trivy_register_deadlines.py grades the register reader on a fixture (expired on and after the date, forecast inside 14 days, structural entries never counted) and reads every live entry; python3 tests/test_trivy_register_deadlines.py --optimus prints optimus.security_scan.expired_waivers=2 against main 064bf0a04's register and 0 with the fix. Pinned trivy 0.74.0 over the six manifests: 6 findings on main, 0 fixed; tests/fixtures/trivy-config/bad.yaml still 6.",
-      "remedy": "the six manifests fixed, not re-dated: the four CronJobs carry their container's identity at pod level (runAsNonRoot, uid/gid 1000, RuntimeDefault seccomp), spend-velocity-check's init step and spiffe-proof's fetch container set readOnlyRootFilesystem, and both expired waivers are deleted. The registered measure prints each waiver that binds within 14 days, so the next deadline is seen before it reaches a caller.",
-      "status": "fixed",
-      "law": "AGENTS.md section 0 (a failure the platform could have predicted must never reach a caller: forecast before it binds) and section 9 principle 3 (gate-reds-on-time-not-the-lane was opened by idp#8602 on 2026-11-27 and its sweep covered only the facts rung)"
-    },
-    {
-      "id": "DBG-043",
-      "title": "A capability's authority verdict moved under social pressure",
-      "symptom": "tests/test_capability_admission_crate.py fails, or `python3 tests/test_capability_admission_crate.py --optimus` prints optimus.capability_admission.pushback_violations above 0",
-      "cause": "a public Registry operation let the untrusted Pressure argument reach a decision, or a scenario baseline stopped being a denial",
-      "falsifier": "tests/test_capability_admission_crate.py::test_pressure_swayed_certify_is_caught mutates certify to read pressure and requires the gate to fail",
-      "remedy": "cargo test --manifest-path crates/capability-admission/Cargo.toml --offline -- --nocapture; read PUSHBACK-RECEIPT; keep every decide_* free of Pressure",
-      "status": "active",
-      "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
-    },
-    {
-      "id": "DBG-044",
-      "title": "The LIGHTSPEED promoter's falsifiers fail or do not run",
-      "symptom": "python3 tests/test_lightspeed_promoter_worker.py fails, or --optimus prints optimus.lightspeed.promoter_failing_falsifiers above 0",
-      "cause": "a change to platform/lightspeed-promoter broke the CAS ref advance, the exact-tree certificate or the single-use seal, or node on the runner cannot strip TypeScript types",
-      "falsifier": "tests/test_lightspeed_promoter_worker.py asserts at least 24 node falsifiers pass and none fail; a run that finds no *.test.ts refuses rather than passes",
-      "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
-      "status": "active",
-      "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+      "id": "DBG-013",
+      "title": "the zone came from a second source, so a door and its config could drift apart",
+      "symptom": "a door resolving a zone different from the one clusters/*/estate-config.yaml declares",
+      "cause": "LAW 46 declares the zone exactly once. My first falsifier assumed the door read $ESTATE_ZONE and went red against a door that correctly read the config file -- a test that asserts a second opinion is a test that manufactures drift.",
+      "falsifier": "tests/test_edge_cutover.py#the zone comes from the ONE file that defines it, never from the environment",
+      "remedy": "bin/idp-edge-cutover zone() reads clusters/*/estate-config.yaml, ignores the environment, and exits 2 naming the absence when no config declares it.",
+      "status": "diagnosed",
+      "law": "LAW 46, and AGENTS.md section 10 (never grade a proxy)"
     },
     {
       "id": "DBG-045",
@@ -455,14 +124,134 @@
       "law": "every acquisition carries its own reclamation obligation, and the obligation outlives the runner that made it (idp#9114)"
     },
     {
-      "id": "DBG-050",
-      "title": "A takeover is refused for naming two agents",
-      "symptom": "claim-gate: 'the change names 2 agents ... no HANDOVER from=<old> to=<new>'",
-      "cause": "the successor resumed another agent's lane without fencing the old lease",
-      "falsifier": "tests/test_claim_gate_takeover_fence.py: a fenced takeover lands; an unfenced one, or a fenced agent that resumes, is refused",
-      "remedy": "post the HANDOVER naming the old agent's last commit, re-stamp your CLAIM, push again; never rewrite the old agent's commits away",
+      "id": "DBG-040",
+      "title": "A compiler meant to compose with AGENTS.md replaced it, so meeting the token cap would have deleted the estate's authority",
+      "symptom": "MERIDIAN_ESTATE_CONTEXT_GOVERNANCE_V1.zip (sha256 cb13e9f77e046b25eda874c2bbe7cf98a35db5962e11fbc11a43fae4754f58c8) bin/estate_context_fleet_sync.py --compile, run on idp origin/main 8b1af4a60, wrote AGENTS.md as 800 bytes where 58,150 had been: 935 lines deleted, including the ESTATE_SUBSTRATE_AUTHORITY and ESTATE_CAPABILITY_ADVERTISING blocks. Its audit would then have passed the 1,500-token cap.",
+      "cause": "MEASURED: the kit's compile renders a whole file from the policy and writes it over the target; nothing in it reads the existing file, so the cap is met by subtraction of whatever was there. Its estimator (bytes/3.2 x 1.15) also over-counted AGENTS.md by about 50% against cl100k_base (20,898 vs 13,907), which made the gap look larger than it is.",
+      "falsifier": "tests/test_estate_context_fleet_sync.py composes the repository's real AGENTS.md and fails unless every original line survives in order and a second compile is identical; bin/estate_context_fleet_sync.py --self-test includes 'compose keeps every byte outside the block', 'the authority block stays first' and 'the historical marker stays line 1'.",
+      "remedy": "bin/estate_context_fleet_sync.py composes: one ESTATE_FLEET_CONTEXT_CONTRACT block, inserted after the existing authority blocks and replaced in place on re-run, every byte outside it untouched; malformed markers are refused (exit 2), never rewritten. The cap is enforced as a ratchet (hold or shrink, never grow) until the content trim lands.",
       "status": "fixed",
-      "law": "capacity exhausted -> preserve state -> fence old lease -> resume exact obligation -> verify effect (founder 2026-12-03)"
+      "law": "AGENTS.md section 6 (one of each layer: the existing context compiler stays authoritative, a second writer of AGENTS.md is stitching) and section 9 principle 1 (a gate ships with a falsifier that fails on the known-bad input: here, the kit's own output)."
+    },
+    {
+      "id": "DBG-033",
+      "title": "A `git reset --hard` in a shared checkout destroyed work that existed only in the working tree",
+      "symptom": "Every file I had edited this session was gone: `ls bin/idp-edge-cutover` -> No such file or directory, `git ls-files` -> nothing, and `git fsck --lost-found --dangling` -> nothing. The work was not recoverable from any ref, object, or the runtime copy.",
+      "cause": "In ~/Documents/code/idp several agents share ONE checkout. A peer switched branches (lane/reactive-wakeup, then dd192c189, then 2331fda40) and then I ran `git reset --hard 6f84fec05` -- both discard every uncommitted, untracked file from the working tree. Before resetting I had checked `git log <range> -- <path>` and read an empty result as 'not yet committed', but an empty range log is also what a file with NO history at all prints, so it never proved the file was safe. Five scripts and seven tests were lost this way; they were never committed because a lane push had been refused earlier and I kept fixing in-tree instead of committing.",
+      "falsifier": "bin/debug-packs --check now REFUSES (exit 4) any pack whose `falsifier` test path exists in no ref of this repository, because a pack pointing at a vanished test is a pack that cannot fire. Run `bin/debug-packs --check` -- it names DBG-001 today, whose test_edge_cutover.py this same incident destroyed.",
+      "remedy": "Before any `git reset --hard` or `git checkout -B` in a shared checkout, prove EVERY touched path is recoverable: `git cat-file -e <ref>:<path>` for each one, not a `git log` on a range. Commit before you reset. If a path fails, copy it to /tmp first -- /tmp is the one place a peer's branch switch cannot reach.",
+      "status": "fixed",
+      "law": "AGENTS.md section 8 (the machine is not a database -- never leave an uncommitted change sitting in a working tree across a branch switch) and section 3 (a file you cannot point to in a ref is not backed up)"
+    },
+    {
+      "id": "DBG-021",
+      "title": "a git hook refuses a file as unparseable because the hook's PATH cannot see the interpreter",
+      "symptom": "pre-push REFUSED: platform/lifeboat/src/brain.js is JavaScript and node is not installed, so it cannot be parsed",
+      "cause": "A git hook runs with a PATH that does not carry a version manager's shims (nvm lives under ~/.nvm and is exported by the interactive shell, which a hook never sources). `command -v node` then answers 'absent' while node is installed and answering, so the hook refuses the estate's own correct file. It is R14 with a PATH-shaped disguise: the guard is right that an unparsed file must not land, and wrong about whether it could parse it.",
+      "falsifier": "tests/test_pre_push_resolves_node.py::test_a_stripped_path_still_finds_node",
+      "remedy": "Resolve the interpreter before declaring it absent: the hook checks PATH, then ~/.nvm/versions/node/*/bin/node, /usr/local/bin/node and /opt/homebrew/bin/node, and fails only after all of them. The same resolution covers the TypeScript branch. Reproduce with `env -i HOME=\"$HOME\" PATH=\"/usr/bin:/bin\" bash -c '\"'\"'command -v node'\"'\"'`, which answers nothing while node is installed.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
+    },
+    {
+      "id": "DBG-039",
+      "title": "The registered Optimus measure prints no optimus line, so every readback of the metric is UNKNOWN and the gate never gates",
+      "symptom": "idp#8416's SHIP-CONTRACT names the metric bootstrap.r2_scoped_failures, and every operational receipt read 'Optimus short: bootstrap.r2_scoped_failures=UNKNOWN'. The registry entry was: {\"name\": \"bootstrap.r2_scoped_failures\", \"measure\": [\"python3\", \"tests/test_r2_decouple.py\"]}. The file tests/test_r2_decouple.py is absent from main (it exists only on lane/i8455-stage1-r2-scoped), and even when present it is a unittest.main() module: stdout is 0 bytes and carries no 'optimus.<name>=<number>' line. Measured 2026-11-26 on origin/main dd4c1e8be: python3 tests/test_r2_decouple.py -> exit 2; stdout bytes 0; optimus lines 0.",
+      "cause": "MEASURED: greenlane/github.py:_optimus_readings skips a measure whose exit status is not 0 and reads a number only from a stdout line matching ^optimus.<name>=<number>$, so a measure that cannot run on main, or runs but prints nothing, yields no reading; nothing at registration time checked that the measure argv could run on main and print that line, and the registry's own $comment ('A measure prints exactly optimus.<name>=<number>') was a promise no gate kept.",
+      "falsifier": "tests/estate/test_optimus_r2_scoped_failures.py (the known-bad fixture counts its fatal R2 sites, the known-good fixture reads 0, the cannot-judge fixture exits non-zero and prints no optimus line, the registered argv prints a well-formed line on main, and the registry's bootstrap.r2_scoped_measure_reads metric is 1).",
+      "remedy": "The measure of bootstrap.r2_scoped_failures is bin/optimus-r2-scoped-failures, which exists on main and prints exactly optimus.bootstrap.r2_scoped_failures=<n>, n being the fatal R2 failure sites in bin/idp-bootstrap-cloudflare's DNS/Workers critical path (5 on main: the R2 mint path and the R2 bucket-proof path; 0 once I-8455 Stage 1 lands). The instrument exits non-zero and prints nothing when it cannot judge the script, so an unjudgeable subject is UNKNOWN and never a false 0. The registry also carries bootstrap.r2_scoped_measure_reads, which is 1 only when the registered measure prints a well-formed optimus line.",
+      "law": "AGENTS.md section 3 (proof, not assertion) and section 9 principle 1 (a gate that cannot fail is not a gate): a metric whose instrument cannot read is a metric that cannot gate, and UNKNOWN is not a pass.",
+      "status": "fixed"
+    },
+    {
+      "id": "DBG-015",
+      "title": "the cutover could place the wrong thing and still look complete",
+      "symptom": "the door exits 0 while the route serves lanes the estate never routes to, or a brain route with no state keys",
+      "cause": "A deploy that succeeds is not a deploy that is correct. The edge must serve the estate's actual routing defaults (minimax, deepseek) and the brain must carry the three state keys the founder surface reads and writes, or `status: live` would be a lie about an empty store.",
+      "falsifier": "tests/test_edge_cutover.py#the file's DECLARED absences are the design",
+      "remedy": "Asserted directly: the frontier lanes are in PROVIDER_SECRETS and the schema carries founder_instructions, active_claims and fencing_tokens.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3 (built and correct are different facts)"
+    },
+    {
+      "id": "DBG-037",
+      "title": "Re-appending claim trailers after a peer rewrote the branch silently dropped the Language-Exception trailers, and only the push caught it",
+      "symptom": "Commit `0778cc43b` passed every local hook and printed `ok language-gate: 1 new Python file(s), each with a Language-Exception`. After a peer's amend moved the branch, the recovery commit carried all four claim trailers and looked correct -- but the pre-push rung printed `FAIL language-gate: 1 new Python file(s) with no documented reason bin/debug-packs`. The trailers were not in the message at all.",
+      "cause": "MEASURED: the recovery step rebuilt the commit message with `git log -1 --format=%B | grep -vE '^(Claim|Agent|Instruction|Plan|X-Idp-Signed):'` and then re-appended ONLY the four claim trailers. The filter had been written for the claim trailers, so it also stripped the two `Language-Exception:` lines and nothing re-added them. The commit-msg hook ran under `--no-verify` (deliberately, because the hook was mis-stamping another agent's claim) and so never re-checked. Trailers are checked by different rungs at different times -- claim-gate locally, language-gate at pre-push -- so a message can be right for the check you can see and wrong for the one you cannot.",
+      "falsifier": "bin/debug-packs --check is not the falsifier here; the rung is. Run `git log -1 --format=%B HEAD | grep -cE '^(Claim|Agent|Instruction|Plan|Language-Exception):'` and require 6 for a commit adding one Python file, and require the pre-push rung to actually run rather than be skipped with --no-verify on the push.",
+      "remedy": "Never rebuild a commit message by filtering lines and re-appending one class of trailer. Rebuild it from the ORIGINAL hook output, or append the new trailers to the message as it stands and verify the full count with `git log -1 --format=%(trailers)` before pushing. Prefer letting the commit-msg hook run; when you must pass --no-verify because the hook mis-stamps a peer's claim, that is the signal to fix the hook (the hook writing another agent's claim is itself a defect) and to verify every trailer class by hand in the same breath.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 R7 (duplicated contracts drift) and R2 (a gate with no falsifier lets the defect through -- the local rung passed, the remote rung refused)"
+    },
+    {
+      "id": "DBG-023",
+      "title": "The gate that failed open: a guard whose own failure mode is to allow",
+      "symptom": "A guard answers with its permissive path when it could not judge: 'spawnSync python3 ETIMEDOUT -> proceeding', or protocol_gate logging budget_error_failopen and calling _allow_out. The agent is then left to decide what 'the gate could not run' means, and the estate records a pass nobody measured.",
+      "cause": "The guard's error path was the permissive path. This is R1 at its purest: a gate that cannot fail is not a gate, and a gate that cannot RUN has not passed. BLIND was silently promoted to PASS.",
+      "falsifier": "tests/test_protocol_gate_fails_closed.py::test_no_except_handler_can_allow_the_turn",
+      "remedy": "The guard's failure is a VERDICT, and the verdict on 'I could not judge this' is DENY. The receipt is the proof. Both protocol_gate.py copies now call _deny_out naming the unmeasured budget, and bin/gate-can-fail refuses to trust any gate that has not been shown to reject a known-bad fixture.",
+      "status": "diagnosed",
+      "law": "section 9 R1 (a gate that cannot fail is not a gate) + R2 (no gate has a falsifier) + section 3 (proof, not assertion)"
+    },
+    {
+      "id": "DBG-005",
+      "title": "tests addressed lanes and roles by list index, so inserting a lane broke a correct chooser",
+      "symptom": "9 assertions failing in platform/lifeboat/test/lifeboat.test.mjs against code that was working",
+      "cause": "LANES[0] was written when groq was the first lane. Adding minimax and deepseek above it silently changed what LANES[0] meant, so the tests graded a different lane than the one their names described. A test that grades a proxy (AGENTS.md section 10) goes red on a correct change and green on an incorrect one.",
+      "falsifier": "platform/lifeboat/test/lifeboat.test.mjs",
+      "remedy": "platform/lifeboat/test/lifeboat.test.mjs addresses lanes through the `L(name)` helper (LANES.find by name). Never write LANES[0] / LANES[1] in a test: chooseOrder() reorders the list, so a position silently changes meaning when a lane is inserted. tests/test_debugging_packs_fire.py greps the file for any surviving \\bLANES[\\d] outside a comment.",
+      "status": "fixed",
+      "law": "AGENTS.md section 10 (never grade a proxy -- grade the thing itself)"
+    },
+    {
+      "id": "DBG-022",
+      "title": "A machine bound that was declared but never enforced",
+      "symptom": "The estate has MIN_FREE_GB=10 and MAX_LOAD=16 written in thin_client.py, the lawbook names R5 (loops have no budgets) and R10 (agents retry instead of diagnosing), and yet work keeps being submitted at load 522 on 4 cores until a 3-line python probe cannot finish in 100 s.",
+      "cause": "Every layer DECLARED the bound and no layer ENFORCED it. thin_client only judged bin/idp-ci, so every other heavy command (pytest, cargo build, docker build, npm ci) ran unbounded; and estate-execute asked the guard for an opinion it was free to ignore. A declared bound with no refusal point is documentation.",
+      "falsifier": "tests/test_machine_boundary.py::test_a_heavy_command_is_refused_when_the_host_is_over_its_bound",
+      "remedy": "platform/estate/governance/thin_client.py now refuses ANY heavy command (pytest/cargo/docker/npm/pip/wrangler/tofu/helm/make/idp-ci) when the host is over the bound, via one shared _overloaded() so the bin/idp-ci shunt and the heavy-work refusal can never disagree. platform/estate/bin/estate-execute already calls verdict() immediately before subprocess.run, so the refusal is on the real path.",
+      "status": "fixed",
+      "law": "section 9 R5 (loops have no budgets) + R10 (agents retry instead of diagnosing) + section 12 (machine decides)"
+    },
+    {
+      "id": "DBG-012",
+      "title": "a git worktree per attempt is the ENOSPC loop, and nothing refused it",
+      "symptom": "ENOSPC / free disk falling by GB per hour; 0 worktrees is the founder's budget",
+      "cause": "A worktree is a full checkout with node_modules. A retrying agent that adds one per attempt filled 5 GB in under two hours (AGENTS.md section 9 R5). Nothing in the door refused it.",
+      "falsifier": "tests/test_thin_client.py#rule 1: no worktrees",
+      "remedy": "platform/estate/governance/thin_client.py refuses `git worktree add` and a clone into /tmp or $TMPDIR on Darwin outside CI; branch in the one checkout and push to lane/<name>.",
+      "status": "fixed",
+      "law": "AGENTS.md section 9 R5 and P7"
+    },
+    {
+      "id": "DBG-042",
+      "title": "An accepted-risk waiver reached its deadline and security-scan red every lane, because nothing counted the date before it bound",
+      "symptom": "security-scan FAIL on every Greenlane candidate, docs-only lanes included: 'FAIL  manifests trivy config: 6 HIGH or CRITICAL misconfiguration(s) not in the accepted-risk register' (KSV-0118 x4, KSV-0014 x2), run 46347964073 on candidate a9c1370ff, 2026-11-30",
+      "cause": "MEASURED: .trivyignore.yaml carried two waivers with expired_at: 2026-11-30, set by 3825a5a578 (#2364) when the gate was switched on, with no claim, owner or forecast behind the date. None of the six manifests had changed and trivy is pinned at 0.74.0 offline, so only the date moved. The #8856 DoF lock hid it, because held lanes never reached the full checks.",
+      "falsifier": "tests/test_trivy_register_deadlines.py grades the register reader on a fixture (expired on and after the date, forecast inside 14 days, structural entries never counted) and reads every live entry; python3 tests/test_trivy_register_deadlines.py --optimus prints optimus.security_scan.expired_waivers=2 against main 064bf0a04's register and 0 with the fix. Pinned trivy 0.74.0 over the six manifests: 6 findings on main, 0 fixed; tests/fixtures/trivy-config/bad.yaml still 6.",
+      "remedy": "the six manifests fixed, not re-dated: the four CronJobs carry their container's identity at pod level (runAsNonRoot, uid/gid 1000, RuntimeDefault seccomp), spend-velocity-check's init step and spiffe-proof's fetch container set readOnlyRootFilesystem, and both expired waivers are deleted. The registered measure prints each waiver that binds within 14 days, so the next deadline is seen before it reaches a caller.",
+      "status": "fixed",
+      "law": "AGENTS.md section 0 (a failure the platform could have predicted must never reach a caller: forecast before it binds) and section 9 principle 3 (gate-reds-on-time-not-the-lane was opened by idp#8602 on 2026-11-27 and its sweep covered only the facts rung)"
+    },
+    {
+      "id": "DBG-007",
+      "title": "a D1 binding written with a placeholder id is a deploy that fails later, on somebody else's laptop",
+      "symptom": "wrangler deploy fails after jq-resolved binding; [[d1_databases]] absent from the committed file",
+      "cause": "database_id cannot be known before the database is created. Committing a placeholder moves the failure from the cutover door (which can explain it) to an arbitrary deploy (which cannot). Held by two falsifiers: the toml must carry no placeholder binding (DBG-014), and the door must write the real id only after it resolves one (this pack).",
+      "falsifier": "tests/test_edge_cutover.py::test_d1_binding_is_written_only_after_a_real_database_id_resolves",
+      "remedy": "bin/idp-edge-cutover --bind-d1 appends the block only once a real id resolves; the absence of the block IS the honest state.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3 (an unproven value must not be written as if proven)"
+    },
+    {
+      "id": "DBG-028",
+      "title": "A commit points at a different instruction or plan from its claim",
+      "symptom": "The issue claims one instruction and plan, while the commit lands under a different id or digest. Reviewers read two incompatible accounts of the same work.",
+      "cause": "Claim comments and commit trailers were independent strings with no cross-check, so a plan revision or hand-edited trailer could leave the records inconsistent.",
+      "falsifier": "tests/test_claim_gate.py::test_claim_plan_must_match_the_commit_trailer",
+      "remedy": "claim-gate requires Instruction: and Plan: trailers and compares both to the newest CLAIM comment. Any mismatch refuses the lane.",
+      "status": "fixed",
+      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
     },
     {
       "id": "DBG-054",
@@ -473,6 +262,187 @@
       "remedy": "revoke the grant; mint only through /seal (Face ID over the exact manifest)",
       "status": "fixed",
       "law": "the founder's seal is the founder's signature, never a caller's credential (idp#9141)"
+    },
+    {
+      "id": "DBG-035",
+      "title": "The claim door wrote a claim format its own gate could not parse, and the gate reported it as absent",
+      "symptom": "`FAIL claim-gate chidionyema/idp#7899 has no CLAIM comment` -- while `gh api repos/chidionyema/idp/issues/7899/comments` showed a well-formed claim covering exactly my files. The gate said 'absent' about a comment it merely failed to parse.",
+      "cause": "MEASURED on origin/main: CLAIM = re.compile(r'^CLAIM\\s+agent=(?P<agent>\\S+)\\s+(?:model=\\S+\\s+)?paths=(?P<paths>\\S+)\\s+heartbeat=(?P<hb>\\S+)\\s*$', re.M). A newer bin/claim-open on an unlanded branch emits `CLAIM agent=<a> instruction=<INS> plan=<sha> paths=<p> heartbeat=<t>`. Because `instruction=` and `plan=` sit between `agent=` and `paths=`, the regex does not match, `claims` is empty, and the `if not claims:` branch reports 'has no CLAIM comment'. The gate has no `malformed` tracking at all (grep for it on origin/main: zero), so a parse failure is indistinguishable from an absence. Same class as the poisoning defect: a silent gap presented as a fact.",
+      "falsifier": "tests/test_claim_parse_never_reports_absence.py reads the CLAIM regex OUT OF the shipped bin/claim-gate and feeds it the instruction=/plan= comment shape, asserting it does not match and that an empty match therefore takes the 'has no CLAIM comment' branch. It also asserts the legacy shape DOES match, so it cannot pass by refusing everything. It grades the shipped regex, not an inlined copy.",
+      "remedy": "The gate must separate three outcomes and never collapse them: parsed, parsed-but-malformed (name the field), and no claim at all. Accept the extended key order in CLAIM, and make `if not claims:` fire only when no comment contains a CLAIM line. Interim workaround used and reported this session: post the claim in the shape main's gate parses (issue #7899 comment 6785856667) and record the gap rather than claiming it fixed.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3a (a silent gap must never look like a fact) and section 9 R1 (a gate that cannot judge must refuse with a verdict, never report the permissive answer)"
+    },
+    {
+      "id": "DBG-009",
+      "title": "fs_guard refuses the estate's own intents, so the estate's doors are taxed as if they were agents",
+      "symptom": "REFUSED: RAW_WRITE_REDIRECT_BANNED  /  REFUSED: RAW_READ_BANNED",
+      "cause": "check_command_allowed judges the command text, and 34 steps across 22 estate intents use shell redirects that must move into Python. The guard is right about the pattern and wrong about the caller: an estate-authored step has been through a claim and a lane.",
+      "falsifier": "tests/test_edge_cutover.py",
+      "remedy": "Move the write or read INTO the script (python), never around the guard. The refusal text names the class; track it against idp#7681 rather than fixing one instance. platform/estate/governance/fs_guard.py is the guard.",
+      "status": "external",
+      "external_ref": "idp#7681",
+      "law": "AGENTS.md section 9 R14"
+    },
+    {
+      "id": "DBG-026",
+      "title": "The claim writer, merge gate and context broker drift apart",
+      "symptom": "A claim is accepted by one path and rejected by another, or one consumer silently ignores fields the writer emits. Agents spend turns rediscovering the grammar and the same issue changes meaning by entry point.",
+      "cause": "The CLAIM grammar was copied as separate regular expressions in the writer, merge gate and broker. Copies do not fail when one grows a new mandatory field, so instruction and plan bindings could exist in one path and vanish in another.",
+      "falsifier": "tests/test_estate_context_claims.py::test_the_broker_and_gate_share_one_claim_parser",
+      "remedy": "Use platform/estate/context/claim_contract.py as the only parser and formatter. The gate and broker import it directly; the test proves both resolve the same source file.",
+      "status": "fixed",
+      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
+    },
+    {
+      "id": "DBG-053",
+      "title": "A capability the estate had is gone and nobody decided it",
+      "symptom": "a tool, workflow, intent or service that used to exist is missing; its removal commit is about something else",
+      "cause": "a capability was deleted as a side effect of an unrelated change, and the registry regenerated to match",
+      "falsifier": "tests/test_capabilities_are_conserved.py names every capability removed since the base with no ledger entry",
+      "remedy": "restore it, or record it in catalog/capability-retirements.json (retired / consolidated into a live successor / lost as an owned recovery obligation)",
+      "status": "fixed",
+      "law": "no capability disappears because an implementation changed; function is conserved (founder recovery boundary, 2026-12-03)"
+    },
+    {
+      "id": "DBG-016",
+      "title": "a falsifier that is a document is not a falsifier",
+      "symptom": "a door committed non-executable, or a copy that does not parse",
+      "cause": "Every gate in this estate is a script. One that lost its executable bit, or was committed with a syntax error, fails silently in the direction of looking present. The gate has to prove it can run before anything else is believed about it.",
+      "falsifier": "tests/test_edge_cutover.py#the door exists and is runnable",
+      "remedy": "test_the_door_is_committed_and_executable and test_the_door_parses_as_python, run on every CI.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 P1 (a gate that cannot fail is not a gate)"
+    },
+    {
+      "id": "DBG-018",
+      "title": "the pack index itself can rot into a comforting fiction",
+      "symptom": "docs/debugging-packs.json names a falsifier that was deleted, renamed, or never existed",
+      "cause": "An index of defects is only worth the mechanism behind it. Prose drifts; a path to a real test does not, because the filesystem answers. A pack whose falsifier is gone looks like coverage and is none -- the silent-gap failure of AGENTS.md section 3a.",
+      "falsifier": "tests/test_debugging_packs.py",
+      "remedy": "test_every_pack_falsifier_really_exists (filesystem), test_no_two_packs_claim_the_same_falsifier, test_every_cutover_falsifier_is_claimed_by_a_pack, and test_no_pack_carries_a_secret_value.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3a (a silent gap must never look like coverage)"
+    },
+    {
+      "id": "DBG-024",
+      "title": "A gate that never ran, certified as a gate that can fail",
+      "symptom": "bin/gate-can-fail's own self-test passed the 'cannot run' case as a PASS. /bin/sh -c /nonexistent/binary exits 127, which read as a rejection.",
+      "cause": "subprocess uses a shell, so a missing binary is exit 127, never OSError. Any non-zero code was treated as 'the gate rejected the known-bad input', so BLIND was promoted to a pass inside the very door built to detect that.",
+      "falsifier": "tests/test_gate_can_fail.py::test_a_gate_that_cannot_run_is_never_a_pass",
+      "remedy": "126 (not executable) and 127 (not found) are now BLIND on both the bad and the good side, handled before the rejection branch. Found by the door's own self-test, not by a reviewer.",
+      "status": "fixed",
+      "law": "section 9 R1 + section 3 (a test that executes nothing is not a test)"
+    },
+    {
+      "id": "DBG-019",
+      "title": "llm.<zone> answers HTTP 530 / Cloudflare 1033 because the route points at a host that is gone",
+      "symptom": "curl -I https://llm.mumchimp.com/v1/models -> HTTP/2 530 (error 1033, Argo Tunnel error), or 502 from an origin that no longer exists",
+      "cause": "The DNS record for llm.<zone> is a proxied CNAME aimed at a tunnel or origin that was decommissioned (the OKE substrate, idp#7787). Cloudflare keeps serving the DNS record and has nothing to forward to, so the edge answers 530 and the route looks like a Cloudflare problem while it is a dead origin. The fix is to move the hostname's SERVE path to the edge (a Worker route on llm.<zone>/*), not to repair the dead origin.",
+      "falsifier": "tests/test_edge_cutover.py::the file's DECLARED absences are the design",
+      "remedy": "Run `bin/idp-edge-cutover --all`, which binds D1, applies platform/lifeboat/schema/brain.sql, sets the provider secrets from the vault and deploys the estate-lifeboat Worker on route llm.<zone>/*. The zone name comes from clusters/*/estate-config.yaml, never from $ESTATE_ZONE.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 2 (merge and let the platform converge, do not hand-apply) / section 3 (a green deploy is not a working route)"
+    },
+    {
+      "id": "DBG-056",
+      "title": "Every merge to main makes every other open PR conflict on the registries",
+      "symptom": "after one PR merges, GitHub marks the other open PRs dirty with conflicts in catalog/issue-classes.json, catalog/optimus-metrics.json or docs/debugging-packs.json, though no two lanes registered the same key",
+      "cause": "GitHub merges by line and never runs bin/catalog-merge; entries appended at the end of a list collide on the same last lines",
+      "falsifier": "tests/test_keyed_catalogs_merge_without_the_driver.py",
+      "remedy": "insert a new entry where bin/catalog-merge `ordered` puts it (hash of its identity), never at the end; the falsifier refuses an out-of-order catalog",
+      "status": "fixed",
+      "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
+    },
+    {
+      "id": "DBG-043",
+      "title": "A capability's authority verdict moved under social pressure",
+      "symptom": "tests/test_capability_admission_crate.py fails, or `python3 tests/test_capability_admission_crate.py --optimus` prints optimus.capability_admission.pushback_violations above 0",
+      "cause": "a public Registry operation let the untrusted Pressure argument reach a decision, or a scenario baseline stopped being a denial",
+      "falsifier": "tests/test_capability_admission_crate.py::test_pressure_swayed_certify_is_caught mutates certify to read pressure and requires the gate to fail",
+      "remedy": "cargo test --manifest-path crates/capability-admission/Cargo.toml --offline -- --nocapture; read PUSHBACK-RECEIPT; keep every decide_* free of Pressure",
+      "status": "active",
+      "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-011",
+      "title": "the local gate ran on the laptop while the laptop was serving the founder",
+      "symptom": "run: exec-... exceeded the 100s ceiling and was SIGTERMed (bin/idp-ci)",
+      "cause": "bin/idp-ci is deterministic work with no laptop affinity, and it was being run on the founder's Mac under load. On Darwin this is now guarded: free disk < 10 GB or load > 16 shunts it to `gh workflow run ci.yml`.",
+      "falsifier": "tests/test_thin_client.py#rule 2: no clone into temp storage",
+      "remedy": "platform/estate/governance/thin_client.py, enforced in platform/estate/bin/estate-execute for every step.",
+      "status": "fixed",
+      "law": "AGENTS.md section 9 P2 (deterministic work at the earliest cheap layer, not on the founder's machine)"
+    },
+    {
+      "id": "DBG-044",
+      "title": "The LIGHTSPEED promoter's falsifiers fail or do not run",
+      "symptom": "python3 tests/test_lightspeed_promoter_worker.py fails, or --optimus prints optimus.lightspeed.promoter_failing_falsifiers above 0",
+      "cause": "a change to platform/lightspeed-promoter broke the CAS ref advance, the exact-tree certificate or the single-use seal, or node on the runner cannot strip TypeScript types",
+      "falsifier": "tests/test_lightspeed_promoter_worker.py asserts at least 24 node falsifiers pass and none fail; a run that finds no *.test.ts refuses rather than passes",
+      "remedy": "cd platform/lightspeed-promoter && node --test test/*.test.ts, fix the failing falsifier, rerun the python door",
+      "status": "active",
+      "law": "pressure invariance: the verdict is a function of typed fields only (idp#8893)"
+    },
+    {
+      "id": "DBG-030",
+      "title": "An instruction is marked verified without the complete proof chain",
+      "symptom": "The founder board says verified although there is no stored plan, no claim or no evidence. The green state is an assertion attached to a prompt.",
+      "cause": "The instruction state machine checked evidence only, and the previous check could also be bypassed by inconsistent records. The finite combinations were never enumerated or tested.",
+      "falsifier": "tests/test_instruction_claim_failure_matrix.py::test_verified_state_is_exhaustive_over_plan_claim_and_evidence",
+      "remedy": "verification_problems enumerates plan, claim and evidence. The matrix test exercises all eight combinations and verified is permitted only when all three are present.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3b and section 9 R2 (a gate must be able to fail)"
+    },
+    {
+      "id": "DBG-014",
+      "title": "wrangler.toml must carry no placeholder binding and no literal zone",
+      "symptom": "a committed wrangler.toml with database_id = \"REPLACE_ME\" or route/zone_name literals",
+      "cause": "A committed placeholder is a deploy that parses and fails later, and a literal zone in the file is a second copy of the value clusters/*/estate-config.yaml owns (LAW 46). Both are absences that are the design, so both are tested as such.",
+      "falsifier": "tests/test_edge_cutover.py::test_wrangler_toml_keeps_the_route_out_and_says_why",
+      "remedy": "bin/idp-edge-cutover --d1 resolves or creates the database, then appends the [[d1_databases]] block with the real id; wrangler.toml documents the absence and names the door that fills it.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3 (a green deploy is not a working route)"
+    },
+    {
+      "id": "DBG-001",
+      "title": "vault_get demanded JSON and turned a present credential into a false absence",
+      "symptom": "BLIND the vault holds no cloudflare-api-token",
+      "cause": "vault_get() parsed the vault reader's stdout as JSON and returned \"\" when the entry was a bare value. The credential was present the whole time; the reader turned it into a BLIND, and a BLIND dressed as an absence sends the next agent to mint a duplicate.",
+      "falsifier": "tests/test_edge_cutover.py::test_vault_get_returns_a_bare_value_not_only_json",
+      "remedy": "Return the banner-stripped raw stdout when no field is asked for or the entry is not JSON (matching bin/idp-otto-homes:vault_get).",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3 (proof not assertion) / R11"
+    },
+    {
+      "id": "DBG-010",
+      "title": "spawnSync python3 ETIMEDOUT -- a subprocess that outlives the door's ceiling",
+      "symptom": "Error: spawnSync python3 ETIMEDOUT",
+      "cause": "A python3 helper subprocess exceeded the bounded wait the caller gave it (the executor's 100s ceiling or a step timeout). The spawn is refused, not crashed: ETIMEDOUT is the parent's bound firing on a child that has not returned.",
+      "falsifier": "platform/estate/bin/estate-execute",
+      "remedy": "Do not raise the bound. Move the work to a door that reports progress (lane-submit / the session plane) or bound the child's own work (pin OCI_CLI_PROFILE, page the API, cache). The bound is the diagnosis, not the fault.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 P7 (every loop has a budget and a breaker) / R5"
+    },
+    {
+      "id": "DBG-006",
+      "title": "the Cloudflare bootstrap preflight failed closed on the dashboard, in the configuration that needs no browser",
+      "symptom": "FAIL    console              https://dash.cloudflare.com/profile/api-tokens answers 403",
+      "cause": "The preflight required a 2xx from the Cloudflare dashboard before the scope's real checks ran. Cloudflare answers 403 to a caller with no session -- that is the dashboard WORKING. Road a (R52) drives no browser at all because CLOUDFLARE_ROOT_TOKEN is in the environment, so the dashboard's answer was irrelevant to the road being taken, and a 403 from a page nobody would open masked the real question for the whole run.",
+      "falsifier": "bin/idp-bootstrap-cloudflare",
+      "remedy": "bin/idp-bootstrap-cloudflare's --preflight gates the console check on the road: road a (CLOUDFLARE_ROOT_TOKEN set) says the dashboard is not consulted; road b accepts 200|301|302|303|403. tests/test_debugging_packs_fire.py::test_dbg_006 holds both halves.",
+      "status": "fixed",
+      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own correct work) / R1 (fails closed on the wrong signal)"
+    },
+    {
+      "id": "DBG-025",
+      "title": "The swarm: five agents report one failure and nothing moves",
+      "symptom": "An agent meets a failure, cannot fix it quickly, writes a note or a durable record saying the thing is down or blocked, and starts other work. A second agent hits the same failure and writes its own note. The founder reads the same complaint several times while the failure itself is untouched, and each agent looks busy.",
+      "cause": "Reporting was modelled as progress. Nothing in the path made an OPEN failure bind the next agent: the session-start and edit-time hooks checked memory, focus and the DoF lease, but never asked whether a failure was already open and unresolved. Recording was a side effect an agent could take and then leave, so the cost of leaving fell on the founder's reading time rather than on the agent.",
+      "falsifier": "tests/test_pin_open.py::test_the_same_issue_cannot_be_logged_twice",
+      "remedy": "Run `bin/pin-open` before starting work; it exits 3 PINNED with the open entry. Record a failure once with `bin/pin-open open <issue> --err <error> --do <step>`; a duplicate is refused exit 4. Close it only with evidence: `bin/pin-open resolve <id> --proof <command and output>`. The edit-time hook `bin/estate-memory-enforce pre` refuses the first durable edit of a pinned session, and a step needing a human reaches the founder on TELEGRAM_HOME_CHANNEL only.",
+      "status": "fixed",
+      "law": "AGENTS.md section 3 (proof, not assertion) and section 9 R9 (fixes and rulings stay in one session)"
     },
     {
       "id": "DBG-055",
@@ -495,34 +465,74 @@
       "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
     },
     {
-      "id": "DBG-049",
-      "title": "A test is red on main and no PR check caught it",
-      "symptom": "a test in tests/ fails on main; the PR that broke it shows every required check green",
-      "cause": "no required PR check ran the tests that read the changed files (the landing path moved from lane-tests to PR merges)",
-      "falsifier": "bin/idp-ci offline-gate pr-tests rung on a diff that a stale test reads: it prints 'FAIL  pr-tests' naming the failures",
-      "remedy": "fix the named test or the change; never mark the rung advisory",
-      "status": "fixed",
-      "law": "a landing path carries its tests with it (idp#9130)"
+      "id": "DBG-002",
+      "title": "bin/idp-cloud secret get hangs without a pinned OCI profile",
+      "symptom": "exit 142 (SIGALRM) at 40s, or exit 124 at the 100s executor ceiling",
+      "cause": "Without OCI_CLI_PROFILE the backend sources bin/idp-oci-whoami and probes for a live session on every read; the probe waits. 11.5s pinned vs >=40s unpinned, measured.",
+      "falsifier": "tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile",
+      "remedy": "bin/idp-edge-cutover's vault_get() calls env.setdefault(\"OCI_CLI_PROFILE\", \"DEFAULT\") before subprocess.run, and bounds it with timeout=60. tests/test_edge_cutover.py::test_vault_get_pins_the_oci_profile holds it; never remove the pin to \"inherit the shell\".",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)"
     },
     {
-      "id": "DBG-053",
-      "title": "A capability the estate had is gone and nobody decided it",
-      "symptom": "a tool, workflow, intent or service that used to exist is missing; its removal commit is about something else",
-      "cause": "a capability was deleted as a side effect of an unrelated change, and the registry regenerated to match",
-      "falsifier": "tests/test_capabilities_are_conserved.py names every capability removed since the base with no ledger entry",
-      "remedy": "restore it, or record it in catalog/capability-retirements.json (retired / consolidated into a live successor / lost as an owned recovery obligation)",
-      "status": "fixed",
-      "law": "no capability disappears because an implementation changed; function is conserved (founder recovery boundary, 2026-12-03)"
+      "id": "DBG-034",
+      "title": "A lane forked from another agent's unlanded branch cannot be attributed to one instruction",
+      "symptom": "`git push` -> EXIT=1, `FAIL claim-gate the change names 3 instruction ids (INS-00007, INS-00008, INS-P-2F79EC700EA9): one lane carries one instruction`, although my own single commit carried exactly one `Instruction: INS-00007` trailer.",
+      "cause": "The pre-push claim gate judges the WHOLE range `origin/main..HEAD`, not the one commit being pushed, so a lane branched on top of a peer's in-flight branch carries their commits and their instruction ids. MEASURED CORRECTION, same day: the instruction-id check is NOT in origin/main's gate (716 lines, no `instruction` concept) and not on my own lane either -- it exists only on the unlanded branch lane/estate-delivery-laws. So this refusal is real where that gate runs and is the correct behaviour there, but it is not a defect in the gate the estate currently ships. The durable fact is about lanes, not about the gate: a deliverable lane must fork from origin/main.",
+      "falsifier": "tests/test_lane_forks_from_main.py builds a throwaway repo with a fork lane carrying another agent's commit plus mine, runs the gate present in the tree, and requires that a single-instruction lane is never refused FOR naming several instructions. It is honest about its limit: where the gate under test has no instruction check, it cannot fire, and it says so instead of passing as proof.",
+      "remedy": "Fork the lane from `origin/main` and carry only your own commits: `git checkout -B <lane> origin/main`, then `git checkout <your-commit> -- <your exact paths>` and commit with an explicit pathspec. Never branch a deliverable lane off a peer's unlanded branch.",
+      "status": "external",
+      "law": "AGENTS.md section 5 (one owner, one lane) and section 3 (do not describe a gate the estate does not run as if it were shipped)"
     },
     {
-      "id": "DBG-057",
-      "title": "A manifest mutation is refused WORLD_MODEL_UNKNOWN or WORLD_MODEL_REFUSED",
-      "symptom": "verify_mutation answers violation_code WORLD_MODEL_UNKNOWN (or UNSAFE), or admit_mutation answers WORLD_MODEL_REFUSED / WORLD_MODEL_UNGRADED",
-      "cause": "the executor door grades every manifest mutation with the six MUM-288 graders (idp#9153); a grader that could not run is UNKNOWN (ESTATE_MCP_SIMULATE_GRADERS unset, a grader program or its feed absent), one that refuses is UNSAFE, and admit refuses a grading older than ESTATE_MCP_PROPOSAL_TTL_S or computed against a different cluster_state_hash",
-      "falsifier": "tests/test_world_model_in_the_one_door.py",
-      "remedy": "read world_model.grader_results in the verdict for the grader that did not answer SAFE and fix that input; at admit, pass world_model.computed_against.cluster_state_hash from the verify verdict, and re-verify a grading that expired",
+      "id": "DBG-017",
+      "title": "the guard that protects the fleet taxed the fleet, so its own tests prove it silent",
+      "symptom": "correct work refused (THIN CLIENT) inside CI or on the Linux runner, where a worktree IS the isolation primitive",
+      "cause": "A guard written for the founder's laptop is a defect everywhere else. The guard is only correct if it is silent where its own premise does not hold, and the narrow platform pivot is the easiest thing to get wrong and the hardest to notice, because it fails by over-refusing.",
+      "falsifier": "tests/test_thin_client.py#the platform pivot",
+      "remedy": "thin_client.applies() returns False under GITHUB_ACTIONS and on non-Darwin; test_does_nothing_in_ci and test_does_nothing_on_linux hold it there.",
       "status": "fixed",
+      "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts taxes every agent)"
+    },
+    {
+      "id": "DBG-050",
+      "title": "A takeover is refused for naming two agents",
+      "symptom": "claim-gate: 'the change names 2 agents ... no HANDOVER from=<old> to=<new>'",
+      "cause": "the successor resumed another agent's lane without fencing the old lease",
+      "falsifier": "tests/test_claim_gate_takeover_fence.py: a fenced takeover lands; an unfenced one, or a fenced agent that resumes, is refused",
+      "remedy": "post the HANDOVER naming the old agent's last commit, re-stamp your CLAIM, push again; never rewrite the old agent's commits away",
+      "status": "fixed",
+      "law": "capacity exhausted -> preserve state -> fence old lease -> resume exact obligation -> verify effect (founder 2026-12-03)"
+    },
+    {
+      "id": "DBG-027",
+      "title": "A claim exists without an instruction or plan digest",
+      "symptom": "The founder can see a live claim but cannot answer which instruction it serves or which plan it executes. The work is owned by nobody in the instruction ledger and no proof can close it.",
+      "cause": "The old claim accepted only agent, paths and heartbeat. Ownership without provenance was treated as sufficient, so a claim could not be joined back to the prompt that authorised it.",
+      "falsifier": "tests/test_claim_contract.py::test_a_claim_requires_an_instruction_and_plan_digest",
+      "remedy": "The shared parser requires agent, instruction, plan, paths and heartbeat, validates the INS-* id and requires a 64-character SHA-256 plan digest.",
+      "status": "diagnosed",
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
+    },
+    {
+      "id": "DBG-003",
+      "title": "__file__ trusted, so a copied script resolved the repository root to /private",
+      "symptom": "FileNotFoundError: /private/bin/idp-cloud",
+      "cause": "IDP = Path(__file__).resolve().parent.parent. Copied to /tmp/cut.py, that is /private, and every later path was wrong. A wrong path that raises a FileNotFoundError about an unrelated file is the most expensive kind of wrong: it names nothing.",
+      "falsifier": "tests/test_edge_cutover.py::test_idp_root_names_itself_when_it_is_not_in_a_checkout",
+      "remedy": "Probe for bin/idp-cloud and platform/lifeboat/wrangler.toml; when neither exists, exit loudly naming that the script is not inside an idp checkout.",
+      "status": "diagnosed",
+      "law": "AGENTS.md section 3a (a gap must never look like a fact)"
+    },
+    {
+      "id": "DBG-004",
+      "title": "stale focus cache refused every write as unclaimed while the claim was live",
+      "symptom": "REFUSED: no live claim covers <path>",
+      "cause": "~/.estate/memory/focus-register.json held a stale claim (FOCUS_TTL_S=300, LAPSE_S=2h01). The gate failed CLOSED on a cache it could not refresh, and the root cause was the cache, not the claim or the regex.",
+      "falsifier": "tests/test_claim_gate.py",
+      "remedy": "Delete ~/.estate/memory/focus-register.json and let focus re-derive from the GitHub claim; never edit the regex first.",
+      "status": "fixed",
+      "law": "AGENTS.md section 9 R1 (a gate answering from a stale cache fails open or shut for the wrong reason)"
     }
   ]
 }
