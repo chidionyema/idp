@@ -1,0 +1,605 @@
+// Universal Estate Heartbeat Engine -- Tempo Liveness/Authority Fold + Kimi SET-01 Illumination
+// + AEI-2300 7-Axis Atomic Telemetry (idp#9088, #7833, #8847, #8881).
+//
+// Composes existing estate primitives into ONE live cloud spine (EstateLiveStateDO):
+//   1. Tempo (chidionyema/tempo-node crates/tempo-core/src/{schema,state}.rs):
+//      - Ingest-allowed kinds: heartbeat, presence, observation, anomaly, co_sign.
+//      - Engine-internal kinds (command, cross_scope_request, audit, checkpoint) REFUSED at ingest.
+//      - Liveness fold: alive -> stale -> anomaly -> dormant (+ planned_offline, snoozed).
+//      - Authority fold: U0, U1, U2 (U3 REFUSED fail-closed); dormant/unknown -> U0; anomaly -> <= U1.
+//      - Skewed device_ts keeps the observation and marks low_time_confidence = true (F-TIME-2).
+//      - Append-only SHA-256 hash chain per entity (prev_hash -> atom_hash).
+//   2. Kimi Observatory SET-01 Illumination ("Lightbulb" law, REGISTER-KIMI-2026-11-30.md B5):
+//      - ILLUMINATED (bright white) ONLY when liveness === "alive" AND receipt_sha256 resolves to a
+//        SETTLED certification-ledger record naming this entity (idp#9177; shape alone is not proof).
+//      - PROVISIONAL (amber) when alive without a settled receipt or degraded.
+//      - STALE (violet), ANOMALY (red), BLIND (grey), PLANNED_SILENCE (slate).
+//   3. AEI-2300 Founder Surface Standard:
+//      - All 7 axes on every atom: time, identity, capability, state, causality, authority, cost.
+//      - Unseen canonical entities render explicitly as BLIND / dormant (never hidden or fake green).
+
+import { FUTURE_SKEW_MS, STALE_FACTOR } from "./fold.mjs";
+
+export const HEARTBEAT_SCHEMA = "estate-heartbeat-atom.v1";
+export const TEMPO_INGEST_KINDS = Object.freeze([
+  "heartbeat",
+  "presence",
+  "observation",
+  "anomaly",
+  "co_sign",
+]);
+export const TEMPO_INTERNAL_KINDS = Object.freeze([
+  "command",
+  "cross_scope_request",
+  "audit",
+  "checkpoint",
+]);
+export const TEMPO_LIVENESS = Object.freeze([
+  "alive",
+  "stale",
+  "anomaly",
+  "dormant",
+  "planned_offline",
+  "snoozed",
+]);
+export const TEMPO_AUTHORITY = Object.freeze(["U0", "U1", "U2"]);
+export const ILLUMINATION_STATES = Object.freeze([
+  "ILLUMINATED",
+  "PROVISIONAL",
+  "STALE",
+  "ANOMALY",
+  "BLIND",
+  "PLANNED_SILENCE",
+]);
+export const GENESIS_HASH = "0".repeat(64);
+export const MAX_ATOMS_PER_ENTITY = 32;
+
+const ID_RE = /^[a-zA-Z0-9._:/-]{1,96}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+const AUTHORITY_RANK = Object.freeze({ U0: 0, U1: 1, U2: 2 });
+
+/**
+ * Canonical estate entity census: every critical surface/engine/domain MUST have a heartbeat.
+ * Any entity with zero observed beats renders truthfully as BLIND / dormant / U0.
+ */
+export const ESTATE_HEARTBEAT_ENTITIES = Object.freeze([
+  {
+    entity_id: "edge:llm.meridianlabs.cloud",
+    kind: "edge-worker",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U2",
+    capability_id: "cap:service/meridian-router-edge",
+    source_url: "https://github.com/chidionyema/idp/tree/main/platform/router-edge",
+  },
+  {
+    entity_id: "edge:live.meridianlabs.cloud",
+    kind: "edge-worker",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U2",
+    capability_id: "cap:service/estate-live-state",
+    source_url: "https://github.com/chidionyema/idp/tree/main/platform/estate-live-state",
+  },
+  {
+    entity_id: "edge:lightspeed.meridianlabs.cloud",
+    kind: "edge-worker",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U2",
+    capability_id: "cap:service/lightspeed-promoter",
+    source_url: "https://github.com/chidionyema/idp/tree/main/platform/lightspeed-promoter",
+  },
+  {
+    entity_id: "edge:beast.meridianlabs.cloud",
+    kind: "edge-worker",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U1",
+    capability_id: "cap:service/beast-edge-door",
+    source_url: "https://github.com/chidionyema/idp/blob/main/platform/lightspeed-promoter/src/edge-doors.ts",
+  },
+  {
+    entity_id: "edge:mcp.meridianlabs.cloud",
+    kind: "edge-worker",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U1",
+    capability_id: "cap:service/mcp-edge-front",
+    source_url: "https://github.com/chidionyema/idp/blob/main/platform/lightspeed-promoter/src/edge-doors.ts",
+  },
+  {
+    entity_id: "edge:control-theory",
+    kind: "control-plane",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U2",
+    capability_id: "cap:layer/platform-estate-live-state-src-control-theory",
+    source_url: "https://github.com/chidionyema/idp/blob/main/platform/estate-live-state/src/control-theory.mjs",
+  },
+  {
+    entity_id: "edge:lightspeed-wake",
+    kind: "control-plane",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U2",
+    capability_id: "cap:layer/platform-lightspeed-promoter-src-wake",
+    source_url: "https://github.com/chidionyema/idp/blob/main/platform/lightspeed-promoter/src/wake.ts",
+  },
+  {
+    entity_id: "site:meridianlabs.cloud",
+    kind: "domain",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U1",
+    capability_id: "cap:service/public-sites-meridian",
+    source_url: "https://github.com/chidionyema/idp/issues/9048",
+  },
+  {
+    entity_id: "site:mumchimp.com",
+    kind: "domain",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U1",
+    capability_id: "cap:service/public-sites-mumchimp",
+    source_url: "https://github.com/chidionyema/idp/issues/9048",
+  },
+  {
+    entity_id: "product:mums-concierge",
+    kind: "modal-app",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U1",
+    capability_id: "cap:service/mums-concierge-modal",
+    source_url: "https://github.com/chidionyema/mums-concierge",
+  },
+  {
+    entity_id: "liveness:tempo-node",
+    kind: "tempo-node",
+    owner: "@chidionyema",
+    interval_s: 300,
+    authority_granted: "U2",
+    capability_id: "cap:service/tempo-node",
+    source_url: "https://github.com/chidionyema/tempo-node",
+  },
+  {
+    entity_id: "engine:meridian-control",
+    kind: "rust-engine",
+    owner: "@chidionyema",
+    interval_s: 900,
+    authority_granted: "U2",
+    capability_id: "cap:layer/platform-meridian-core-engines-crates-meridian-control-src-lib",
+    source_url: "https://github.com/chidionyema/idp/tree/main/platform/meridian-core-engines/crates/meridian-control",
+  },
+  {
+    entity_id: "engine:mitp-consolidationd",
+    kind: "rust-engine",
+    owner: "@chidionyema",
+    interval_s: 900,
+    authority_granted: "U1",
+    capability_id: "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-lib",
+    source_url: "https://github.com/chidionyema/idp/tree/main/platform/meridian-core-engines/crates/mitp-consolidationd",
+  },
+  {
+    entity_id: "fleet:remote-lane-autosync",
+    kind: "gha-workflow",
+    owner: "@chidionyema",
+    interval_s: 1800,
+    authority_granted: "U1",
+    capability_id: "cap:tool/remote-lane-autosync",
+    source_url: "https://github.com/chidionyema/idp/blob/main/scripts/remote-lane-autosync.mjs",
+  },
+  {
+    entity_id: "memory:estate-graph",
+    kind: "memory-store",
+    owner: "@chidionyema",
+    interval_s: 900,
+    authority_granted: "U1",
+    capability_id: "cap:service/estate-graph",
+    source_url: "https://github.com/chidionyema/idp/issues/8184",
+  },
+  {
+    entity_id: "harness:opencode-plugins",
+    kind: "harness",
+    owner: "@chidionyema",
+    interval_s: 900,
+    authority_granted: "U1",
+    capability_id: "cap:layer/platform-estate-harness-render",
+    source_url: "https://github.com/chidionyema/idp/blob/main/platform/estate/harness/render.py",
+  },
+]);
+
+export const ENTITY_BY_ID = Object.freeze(
+  Object.fromEntries(ESTATE_HEARTBEAT_ENTITIES.map((e) => [e.entity_id, e])),
+);
+
+export function parseTempoAuthority(raw) {
+  const s = String(raw ?? "U0").trim().toUpperCase();
+  if (s === "U3") {
+    return { ok: false, error: "authority level U3 is refused in v1 (Tempo spec Section 8)" };
+  }
+  if (!TEMPO_AUTHORITY.includes(s)) {
+    return { ok: false, error: `unknown authority level: ${s}` };
+  }
+  return { ok: true, value: s };
+}
+
+export function foldEffectiveAuthority(liveness, granted, knownPrincipal = true) {
+  if (!knownPrincipal) return "U0";
+  const g = TEMPO_AUTHORITY.includes(granted) ? granted : "U0";
+  if (liveness === "dormant") return "U0";
+  if (liveness === "anomaly") {
+    return AUTHORITY_RANK[g] > AUTHORITY_RANK.U1 ? "U1" : g;
+  }
+  return g;
+}
+
+export function computeLiveness(atom, nowMs) {
+  if (!atom || typeof atom !== "object") return "dormant";
+  const declared = atom.state?.declared_silence;
+  if (declared === "planned_offline" || declared === "snoozed") return declared;
+  if (atom.tempo_kind === "anomaly" || atom.state?.verdict === "ANOMALY" || atom.state?.verdict === "REFUSED") {
+    return "anomaly";
+  }
+  const ts = atom.time?.ts;
+  if (typeof ts !== "number" || !Number.isFinite(ts)) return "dormant";
+  const intervalMs = Math.max(1000, Number(atom.time?.interval_s || 300) * 1000);
+  const ageMs = Math.max(0, nowMs - ts);
+  if (ageMs <= intervalMs) return "alive";
+  if (ageMs <= intervalMs * STALE_FACTOR) return "stale";
+  return "dormant";
+}
+
+/**
+ * The settled-receipt index the Lightbulb resolves against: receipt_sha256 -> { settled, subjects }.
+ * Built from the DO's own certification ledger (delivery-artery `recordCertification`, which refuses
+ * self-certification), so there is one ledger of settled work, not a second one (idp#9177, P7).
+ */
+export const EMPTY_SETTLED_INDEX = Object.freeze(new Map());
+
+export function buildSettledReceiptIndex(certRecords = []) {
+  const index = new Map();
+  for (const record of certRecords || []) {
+    const receipt = record?.receipt_sha256;
+    if (typeof receipt !== "string" || !SHA256_RE.test(receipt)) continue;
+    const subjects = new Set(
+      [...(Array.isArray(record.providers_tested) ? record.providers_tested : []), record.target_url]
+        .filter((s) => typeof s === "string" && s.trim())
+        .map((s) => s.trim()),
+    );
+    const settled = record.certified === true && record.verdict === "CERTIFIED";
+    index.set(receipt.toLowerCase(), { settled, subjects, run_id: record.run_id ?? null });
+  }
+  return index;
+}
+
+/** Why a receipt does or does not light the bulb: resolved against the ledger, never by its shape. */
+export function resolveSettledReceipt(atom, settled = EMPTY_SETTLED_INDEX) {
+  const receipt = atom?.authority?.receipt_sha256;
+  if (typeof receipt !== "string" || !SHA256_RE.test(receipt)) return { ok: false, why: "no_receipt" };
+  const record = settled.get(receipt.toLowerCase());
+  if (!record) return { ok: false, why: "receipt_not_in_ledger" };
+  if (!record.settled) return { ok: false, why: "receipt_not_settled" };
+  const claimants = [
+    atom?.identity?.entity_id,
+    atom?.capability?.capability_id,
+    atom?.identity?.source_url,
+  ].filter((s) => typeof s === "string" && s);
+  if (!claimants.some((c) => record.subjects.has(c))) return { ok: false, why: "receipt_for_other_work" };
+  return { ok: true, why: "settled", run_id: record.run_id };
+}
+
+export function computeIllumination(liveness, atom, settled = EMPTY_SETTLED_INDEX) {
+  if (liveness === "planned_offline" || liveness === "snoozed") return "PLANNED_SILENCE";
+  if (liveness === "anomaly") return "ANOMALY";
+  if (liveness === "stale") return "STALE";
+  if (liveness === "dormant") return "BLIND";
+  // Kimi SET-01 Lightbulb law: bright white ONLY when a healthy live entity's receipt resolves to a
+  // SETTLED ledger record for the work it claims. A hash-shaped string proves nothing: a missing,
+  // unrelated or unsettled receipt stays PROVISIONAL (idp#9177 P7; the shape-only check was the
+  // defect the founder's review found).
+  const verdict = String(atom?.capability?.verdict || "OK").toUpperCase();
+  const healthy = verdict === "OK" || verdict === "PASS" || verdict === "SETTLED";
+  if (liveness === "alive" && healthy && resolveSettledReceipt(atom, settled).ok) return "ILLUMINATED";
+  return "PROVISIONAL";
+}
+
+function canonicalStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonicalStringify).join(",") + "]";
+  const keys = Object.keys(value).sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalStringify(value[k])).join(",") + "}";
+}
+
+export async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text)));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Validate and normalize an incoming heartbeat (supports both native AEI-2300 7-axis payloads
+ * and direct chidionyema/tempo-node ingest envelopes).
+ */
+export function normalizeHeartbeatInput(raw, nowMs = Date.now()) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "heartbeat must be a JSON object" };
+  }
+
+  // Tempo strict EventKind gate
+  const tempoKind = String(raw.tempo_kind || raw.kind || "heartbeat").trim().toLowerCase();
+  if (TEMPO_INTERNAL_KINDS.includes(tempoKind)) {
+    return { ok: false, error: `tempo kind '${tempoKind}' is internal-only and refused at ingest` };
+  }
+  if (!TEMPO_INGEST_KINDS.includes(tempoKind)) {
+    return { ok: false, error: `unknown tempo kind '${tempoKind}'` };
+  }
+
+  // Entity / Principal identity
+  const entityId = String(raw.entity_id || raw.principal || "").trim();
+  if (!ID_RE.test(entityId)) {
+    return { ok: false, error: "entity_id/principal missing or invalid charset" };
+  }
+  const catalogEntry = ENTITY_BY_ID[entityId] || null;
+
+  // Tempo authority parse (fail-closed on U3 / unknown)
+  const rawAuth =
+    raw.authority?.granted ??
+    raw.authority_granted ??
+    catalogEntry?.authority_granted ??
+    "U1";
+  const authParsed = parseTempoAuthority(rawAuth);
+  if (!authParsed.ok) return authParsed;
+
+  // Interval validation
+  const intervalS = Number(raw.interval_s ?? raw.time?.interval_s ?? catalogEntry?.interval_s ?? 300);
+  if (!Number.isFinite(intervalS) || intervalS <= 0 || intervalS > 86_400) {
+    return { ok: false, error: "interval_s must be finite in (0, 86400]" };
+  }
+
+  // Tempo F-TIME-2: advisory device_ts skew sets low_time_confidence instead of dropping observation
+  const deviceTs =
+    raw.device_ts !== undefined
+      ? Number(raw.device_ts)
+      : raw.time?.device_ts !== undefined
+        ? Number(raw.time.device_ts)
+        : null;
+  if (deviceTs !== null && !Number.isFinite(deviceTs)) {
+    return { ok: false, error: "device_ts must be a finite epoch ms number" };
+  }
+  const lowTimeConfidence =
+    deviceTs !== null && Math.abs(deviceTs - nowMs) > FUTURE_SKEW_MS;
+
+  const receipt = raw.authority?.receipt_sha256 ?? raw.receipt_sha256 ?? null;
+  if (receipt !== null && (typeof receipt !== "string" || !SHA256_RE.test(receipt))) {
+    return { ok: false, error: "receipt_sha256 must be a 64-char hex SHA-256 or null" };
+  }
+
+  const declaredSilence = raw.state?.declared_silence ?? raw.declared_silence ?? null;
+  if (declaredSilence !== null && declaredSilence !== "planned_offline" && declaredSilence !== "snoozed") {
+    return { ok: false, error: "declared_silence must be planned_offline, snoozed, or null" };
+  }
+
+  const source = String(raw.source || raw.identity?.source || "unknown-source").trim() || "unknown-source";
+  const verdict = String(
+    raw.capability?.verdict ?? raw.verdict ?? (tempoKind === "anomaly" ? "ANOMALY" : "OK"),
+  )
+    .trim()
+    .toUpperCase();
+
+  const atomCore = {
+    schema: HEARTBEAT_SCHEMA,
+    tempo_kind: tempoKind,
+    time: {
+      ts: nowMs,
+      emitted_at: new Date(nowMs).toISOString(),
+      device_ts: deviceTs,
+      low_time_confidence: lowTimeConfidence,
+      interval_s: intervalS,
+      ttl_ms: intervalS * 1000 * STALE_FACTOR,
+      next_due_at: new Date(nowMs + intervalS * 1000).toISOString(),
+    },
+    identity: {
+      entity_id: entityId,
+      principal: String(raw.principal || entityId),
+      kind: String(raw.entity_kind || raw.identity?.kind || catalogEntry?.kind || "service"),
+      source,
+      agent: String(raw.identity?.agent ?? raw.agent ?? "UNKNOWN"),
+      harness: String(raw.identity?.harness ?? raw.harness ?? "UNKNOWN"),
+      model: String(raw.identity?.model ?? raw.model ?? "UNKNOWN"),
+      session_id: String(raw.identity?.session_id ?? raw.session_id ?? "UNKNOWN"),
+      owner: String(raw.identity?.owner ?? catalogEntry?.owner ?? "UNKNOWN"),
+      source_url: String(raw.identity?.source_url ?? raw.source_url ?? catalogEntry?.source_url ?? "ABSENT"),
+    },
+    capability: {
+      capability_id: String(
+        raw.capability?.capability_id ?? raw.capability_id ?? catalogEntry?.capability_id ?? "UNKNOWN",
+      ),
+      contract: String(raw.capability?.contract ?? raw.contract ?? "tempo.heartbeat.v1"),
+      exit_code: Number.isInteger(raw.capability?.exit_code ?? raw.exit_code)
+        ? Number(raw.capability?.exit_code ?? raw.exit_code)
+        : 0,
+      http_status:
+        raw.capability?.http_status !== undefined
+          ? Number(raw.capability.http_status)
+          : raw.http_status !== undefined
+            ? Number(raw.http_status)
+            : null,
+      verdict,
+    },
+    state: {
+      declared_silence: declaredSilence,
+      verdict,
+      dof_level: String(raw.state?.dof_level ?? raw.dof_level ?? "UNKNOWN"),
+      commit_sha: String(raw.state?.commit_sha ?? raw.commit_sha ?? "UNKNOWN"),
+      metrics:
+        raw.state?.metrics && typeof raw.state.metrics === "object"
+          ? raw.state.metrics
+          : raw.metrics && typeof raw.metrics === "object"
+            ? raw.metrics
+            : {},
+    },
+    causality: {
+      trace_id: String(raw.causality?.trace_id ?? raw.trace_id ?? "UNKNOWN"),
+      parent_span: String(raw.causality?.parent_span ?? raw.parent_span ?? "UNKNOWN"),
+      trigger: String(raw.causality?.trigger ?? raw.trigger ?? tempoKind),
+      decision: String(raw.causality?.decision ?? raw.decision ?? "admit-heartbeat"),
+      effect: String(raw.causality?.effect ?? raw.effect ?? `${entityId}:${verdict}`),
+    },
+    authority: {
+      granted: authParsed.value,
+      gate: String(raw.authority?.gate ?? raw.gate ?? "tempo.ingest.v1"),
+      lease_id: String(raw.authority?.lease_id ?? raw.lease_id ?? "UNKNOWN"),
+      ed25519_verified: Boolean(raw.authority?.ed25519_verified ?? raw.ed25519_verified ?? false),
+      receipt_sha256: receipt,
+    },
+    cost: {
+      cost_usd: Number.isFinite(Number(raw.cost?.cost_usd ?? raw.cost_usd))
+        ? Number(raw.cost?.cost_usd ?? raw.cost_usd)
+        : 0,
+      tokens: Number.isFinite(Number(raw.cost?.tokens ?? raw.tokens))
+        ? Number(raw.cost?.tokens ?? raw.tokens)
+        : 0,
+      latency_ms: Number.isFinite(Number(raw.cost?.latency_ms ?? raw.latency_ms))
+        ? Number(raw.cost?.latency_ms ?? raw.latency_ms)
+        : null,
+      cache_hit:
+        raw.cost?.cache_hit !== undefined
+          ? Boolean(raw.cost.cache_hit)
+          : raw.cache_hit !== undefined
+            ? Boolean(raw.cache_hit)
+            : null,
+    },
+  };
+
+  return { ok: true, atomCore };
+}
+
+export async function chainHeartbeatAtom(atomCore, prevHash = GENESIS_HASH, seq = 1) {
+  const base = {
+    ...atomCore,
+    seq,
+    prev_hash: prevHash || GENESIS_HASH,
+  };
+  const atom_hash = await sha256Hex(`${base.prev_hash}|${canonicalStringify(base)}`);
+  return { ...base, atom_hash };
+}
+
+export async function verifyAtomChain(atoms) {
+  if (!Array.isArray(atoms) || atoms.length === 0) return { valid: true, checked: 0, broken_at: null };
+  for (let i = 0; i < atoms.length; i += 1) {
+    const a = atoms[i];
+    if (!a || typeof a !== "object" || typeof a.atom_hash !== "string") {
+      return { valid: false, checked: i, broken_at: i };
+    }
+    if (i > 0 && a.prev_hash !== atoms[i - 1].atom_hash) {
+      return { valid: false, checked: i, broken_at: i };
+    }
+    const { atom_hash: claimed, ...withoutHash } = a;
+    const expected = await sha256Hex(`${withoutHash.prev_hash || GENESIS_HASH}|${canonicalStringify(withoutHash)}`);
+    if (claimed !== expected) {
+      return { valid: false, checked: i, broken_at: i };
+    }
+  }
+  return { valid: true, checked: atoms.length, broken_at: null };
+}
+
+/**
+ * Fold canonical census + observed heartbeat atom histories into the live whole-estate
+ * heartbeat & illumination view for the Founder Surface.
+ */
+export async function evaluateHeartbeats(
+  historyByEntity = {},
+  nowMs = Date.now(),
+  settled = EMPTY_SETTLED_INDEX,
+) {
+  const allIds = new Set([
+    ...ESTATE_HEARTBEAT_ENTITIES.map((e) => e.entity_id),
+    ...Object.keys(historyByEntity || {}),
+  ]);
+
+  const livenessCounts = {
+    alive: 0,
+    stale: 0,
+    anomaly: 0,
+    dormant: 0,
+    planned_offline: 0,
+    snoozed: 0,
+  };
+  const illuminationCounts = {
+    ILLUMINATED: 0,
+    PROVISIONAL: 0,
+    STALE: 0,
+    ANOMALY: 0,
+    BLIND: 0,
+    PLANNED_SILENCE: 0,
+  };
+  const authorityCounts = { U0: 0, U1: 0, U2: 0 };
+  const entities = [];
+  const blindEntities = [];
+  let chainsValid = true;
+
+  for (const entityId of [...allIds].sort()) {
+    const catalog = ENTITY_BY_ID[entityId] || null;
+    const atoms = Array.isArray(historyByEntity?.[entityId]) ? historyByEntity[entityId] : [];
+    const latest = atoms.length > 0 ? atoms[atoms.length - 1] : null;
+    const chainCheck = await verifyAtomChain(atoms);
+    if (!chainCheck.valid) chainsValid = false;
+
+    const liveness = latest ? computeLiveness(latest, nowMs) : "dormant";
+    const granted = latest?.authority?.granted || catalog?.authority_granted || "U0";
+    const knownPrincipal = Boolean(catalog || latest);
+    const effective = foldEffectiveAuthority(liveness, granted, knownPrincipal);
+    const illumination = latest ? computeIllumination(liveness, latest, settled) : "BLIND";
+    const receipt_resolution = latest ? resolveSettledReceipt(latest, settled).why : "no_receipt";
+    const ageMs = latest?.time?.ts !== undefined ? Math.max(0, nowMs - latest.time.ts) : null;
+    const intervalS = latest?.time?.interval_s || catalog?.interval_s || 300;
+    const ttlMs = intervalS * 1000 * STALE_FACTOR;
+
+    livenessCounts[liveness] = (livenessCounts[liveness] || 0) + 1;
+    illuminationCounts[illumination] = (illuminationCounts[illumination] || 0) + 1;
+    authorityCounts[effective] = (authorityCounts[effective] || 0) + 1;
+    if (illumination === "BLIND") blindEntities.push(entityId);
+
+    entities.push({
+      entity_id: entityId,
+      canonical: Boolean(catalog),
+      kind: latest?.identity?.kind || catalog?.kind || "service",
+      owner: latest?.identity?.owner || catalog?.owner || "UNKNOWN",
+      source_url: latest?.identity?.source_url || catalog?.source_url || "ABSENT",
+      capability_id: latest?.capability?.capability_id || catalog?.capability_id || "UNKNOWN",
+      liveness,
+      illumination,
+      pulsing: liveness === "alive", // AEI-2300 Rendering Rule 3: motion stops when feed stops
+      authority_granted: granted,
+      authority_effective: effective,
+      age_ms: ageMs,
+      interval_s: intervalS,
+      ttl_ms: ttlMs,
+      atom_count: atoms.length,
+      chain_valid: chainCheck.valid,
+      ed25519_verified: Boolean(latest?.authority?.ed25519_verified),
+      receipt_sha256: latest?.authority?.receipt_sha256 || null,
+      receipt_resolution,
+      low_time_confidence: Boolean(latest?.time?.low_time_confidence),
+      latency_ms: latest?.cost?.latency_ms ?? null,
+      http_status: latest?.capability?.http_status ?? null,
+      commit_sha: latest?.state?.commit_sha || "UNKNOWN",
+      latest_atom: latest,
+      blind_reason: latest ? null : "no heartbeat received yet",
+    });
+  }
+
+  return {
+    schema: HEARTBEAT_SCHEMA,
+    as_of: new Date(nowMs).toISOString(),
+    now_ms: nowMs,
+    axes: ["time", "identity", "capability", "state", "causality", "authority", "cost"],
+    total_entities: entities.length,
+    chains_valid: chainsValid,
+    liveness: livenessCounts,
+    illumination: illuminationCounts,
+    authority: authorityCounts,
+    blind_entities: blindEntities,
+    entities,
+  };
+}
