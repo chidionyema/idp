@@ -124,7 +124,7 @@
     },
     {
       "class": "meridian-release-contract-refused",
-      "pattern": "MERDIAN PUBLIC RELEASE REJECTED",
+      "pattern": "PUBLIC RELEASE REJECTED \\(\\d+ failures?\\)",
       "root_cause": "the Meridian page lacks the words the public release contract requires"
     },
     {
