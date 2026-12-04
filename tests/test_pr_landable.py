@@ -305,3 +305,25 @@ def test_ruleset_drops_retired_greenlane_check_after_lightspeed_cutover(landable
     assert "ci-success" in req
     checks = [(ctx, "SUCCESS") for ctx in sorted(req)]
     assert landable.verdict(pr("CLEAN", checks, body="plain"), req)[0] == "MERGE"
+
+
+def test_cancelled_non_required_check_does_not_brick_green_pr(landable):
+    """A CANCELLED optional check (e.g. lane-tests timeout/preemption on #9086) must not block
+    a PR whose required checks all passed, while a CANCELLED required check or any FAILURE
+    continues to fail closed."""
+    assert (
+        landable.verdict(pr("CLEAN", GREEN + [("lane-tests", "CANCELLED")]), REQUIRED)[
+            0
+        ]
+        == "MERGE"
+    )
+    assert (
+        landable.verdict(
+            pr("CLEAN", [("ci", "CANCELLED"), ("bdd", "SUCCESS")]), REQUIRED
+        )[0]
+        == "SKIP"
+    )
+    assert (
+        landable.verdict(pr("CLEAN", GREEN + [("lane-tests", "FAILURE")]), REQUIRED)[0]
+        == "SKIP"
+    )
