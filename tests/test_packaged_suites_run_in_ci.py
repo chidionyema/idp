@@ -22,6 +22,8 @@ NODE_SUITES = {
     # package dir: minimum passing tests (raise it when a falsifier is added; never lower it)
     "platform/public-sites-edge": 11,
     "platform/prospector": 1,
+    # Mum's Concierge edge responder (I-9220): its .ts suite landed with no runner (idp#9137).
+    "platform/concierge-edge": 6,
 }
 # forge/tests is bound by the Forge export lane (#8410), which also repairs the two guards that
 # rotted on main while nothing ran them (FakeModel writes no tokenizer.json).
@@ -35,11 +37,18 @@ def test_node_suite_passes(pkg: str, minimum: int) -> None:
     if not shutil.which("node"):
         pytest.fail("BLIND: node is not installed, so the suite cannot run")
     files = sorted(
-        str(p.relative_to(ROOT / pkg)) for p in (ROOT / pkg / "test").glob("*.test.mjs")
+        str(p.relative_to(ROOT / pkg))
+        for pattern in ("*.test.mjs", "*.test.ts")
+        for p in (ROOT / pkg / "test").glob(pattern)
     )
-    assert files, f"{pkg} has no test/*.test.mjs to run"
+    assert files, f"{pkg} has no test/*.test.mjs or test/*.test.ts to run"
+    # A .ts suite needs type stripping: a no-op where Node already strips by default, and
+    # required on Node 22.6-22.17. A Node without it fails here, never skips.
+    strip = (
+        ["--experimental-strip-types"] if any(f.endswith(".ts") for f in files) else []
+    )
     out = subprocess.run(  # noqa: S603
-        ["node", "--test", *files],  # noqa: S607
+        ["node", *strip, "--test", *files],  # noqa: S607
         cwd=ROOT / pkg,
         capture_output=True,
         text=True,
