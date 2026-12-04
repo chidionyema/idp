@@ -1,0 +1,189 @@
+"""bin/idp-rehearse-worker: a Cloudflare Worker release rehearsed under its own name (idp#9242).
+
+The rehearsal runs the release's real code and config, so what it must never do is reach
+production: no route, no cron, no secret, and it must answer on its own workers.dev origin.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOL = ROOT / "bin" / "idp-rehearse-worker"
+WORKERS = ["estate-live-state", "lightspeed-promoter", "public-sites-edge"]
+
+
+def load():
+    loader = importlib.machinery.SourceFileLoader("rehearse_worker", str(TOOL))
+    spec = importlib.util.spec_from_loader("rehearse_worker", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize("worker", WORKERS)
+def test_the_real_configs_lose_every_route_and_cron_and_keep_their_objects(worker):
+    mod = load()
+    src = (ROOT / "platform" / worker / "wrangler.toml").read_text()
+    cfg = mod.rehearsal_config(src, f"{worker}-rehearsal")
+    assert f'name = "{worker}-rehearsal"' in cfg
+    assert "workers_dev = true" in cfg and "workers_dev = false" not in cfg
+    assert not re.search(r"pattern\s*=|crons\s*=|\[\[?routes|\[triggers", cfg)
+    # What the worker needs to boot survives: its Durable Object bindings and migrations.
+    assert cfg.count("[[durable_objects.bindings]]") == src.count(
+        "[[durable_objects.bindings]]"
+    )
+    assert cfg.count("[[migrations]]") == src.count("[[migrations]]")
+
+
+def test_the_array_forms_of_a_route_cannot_survive():
+    mod = load()
+    src = 'name = "x"\nroutes = [\n  "a.example/*",\n  { pattern = "b.example/*", zone_name = "z" },\n]\nroute = "c.example/*"\n[vars]\nA = "1"\n'
+    cfg = mod.rehearsal_config(src, "x-rehearsal")
+    assert "example" not in cfg and "[vars]" in cfg and 'A = "1"' in cfg
+
+
+def test_a_config_that_still_binds_a_route_is_refused(monkeypatch):
+    mod = load()
+    # A table form the stripper does not know to drop is caught by the residual check.
+    monkeypatch.setattr(mod, "DROPPED", ("triggers",))
+    with pytest.raises(ValueError):
+        mod.rehearsal_config('name = "x"\n[[routes]]\npattern = "p/*"\n', "x-rehearsal")
+
+
+def test_the_tool_never_writes_a_secret_or_names_production():
+    text = TOOL.read_text()
+    assert "secret put" not in text and "secret bulk" not in text
+    for host in ("meridianlabs.cloud", "mumchimp.com"):
+        assert host not in text
+
+
+def stub(mod, monkeypatch, tmp_path, wrangler_rc=0, delete=None, subdomain="acct"):
+    calls = []
+
+    def fake_call(method, url, token, body=None):
+        calls.append((method, url, token))
+        if url.endswith("/permission_groups"):
+            return {
+                "result": [
+                    {
+                        "id": "g1",
+                        "name": mod.SCOPE_GROUP,
+                        "scopes": ["com.cloudflare.api.account"],
+                    }
+                ]
+            }
+        if url.endswith("/user/tokens") and method == "POST":
+            n = sum(
+                1 for c in calls if c[1].endswith("/user/tokens") and c[0] == "POST"
+            )
+            return {"success": True, "result": {"id": f"tid{n}", "value": f"child{n}"}}
+        if url.endswith("/workers/subdomain"):
+            return {"result": {"subdomain": subdomain}}
+        if method == "DELETE" and "/workers/scripts/" in url:
+            return delete or {"success": True}
+        return {"success": True}
+
+    ran = []
+
+    def fake_run(argv, **kw):
+        ran.append((argv, kw))
+        return subprocess.CompletedProcess(argv, wrangler_rc, "", "")
+
+    monkeypatch.setattr(mod, "call", fake_call)
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda argv, **kw: (
+            fake_run(argv, **kw)
+            if argv[0] != "/usr/bin/git"
+            else subprocess.CompletedProcess(argv, 0, "a" * 40 + "\n", "")
+        ),
+    )
+    monkeypatch.setattr(mod, "STATE", tmp_path)
+    monkeypatch.setenv("CLOUDFLARE_ROOT_TOKEN", "ROOTVALUE")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acc1")
+    return calls, ran
+
+
+def test_deploy_uses_the_child_token_never_the_root_and_prints_its_own_origin(
+    monkeypatch, tmp_path, capsys
+):
+    mod = load()
+    calls, ran = stub(mod, monkeypatch, tmp_path)
+    # The tool writes the rehearsal config into the worker dir; keep the real tree clean.
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    (tmp_path / "platform" / "lightspeed-promoter").mkdir(parents=True)
+    (tmp_path / "platform" / "lightspeed-promoter" / "wrangler.toml").write_text(
+        (ROOT / "platform" / "lightspeed-promoter" / "wrangler.toml").read_text()
+    )
+    assert mod.deploy("lightspeed-promoter") == 0
+    out = capsys.readouterr().out
+    assert "origin edge https://lightspeed-promoter-rehearsal.acct.workers.dev" in out
+    argv, kw = ran[0]
+    assert "deploy" in argv and "wrangler.rehearsal.toml" in argv
+    assert (
+        kw["env"]["CLOUDFLARE_API_TOKEN"] == "child1"
+        and "CLOUDFLARE_ROOT_TOKEN" not in kw["env"]
+    )
+    assert "COMMIT_SHA:" + "a" * 40 in argv
+    written = (
+        tmp_path / "platform" / "lightspeed-promoter" / "wrangler.rehearsal.toml"
+    ).read_text()
+    assert "pattern" not in written
+
+
+def test_a_failed_wrangler_is_a_failed_rehearsal(monkeypatch, tmp_path, capsys):
+    mod = load()
+    stub(mod, monkeypatch, tmp_path, wrangler_rc=1)
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    (tmp_path / "platform" / "estate-live-state").mkdir(parents=True)
+    (tmp_path / "platform" / "estate-live-state" / "wrangler.toml").write_text(
+        'name = "x"\n'
+    )
+    assert mod.deploy("estate-live-state") == 1
+    assert "origin" not in capsys.readouterr().out
+
+
+def test_an_unknown_worker_is_refused(monkeypatch, tmp_path, capsys):
+    mod = load()
+    stub(mod, monkeypatch, tmp_path)
+    assert mod.deploy("meridian-router-edge") == 1
+
+
+def test_teardown_deletes_the_script_and_every_token_it_minted(
+    monkeypatch, tmp_path, capsys
+):
+    mod = load()
+    calls, _ = stub(mod, monkeypatch, tmp_path)
+    (tmp_path / "rehearse-public-sites-edge.token-id").write_text("tid-deploy")
+    assert mod.teardown("public-sites-edge") == 0
+    deleted = [c[1] for c in calls if c[0] == "DELETE"]
+    assert any(
+        u.endswith("/workers/scripts/public-sites-edge-rehearsal?force=true")
+        for u in deleted
+    )
+    assert any(u.endswith("/user/tokens/tid-deploy") for u in deleted)
+    assert any(u.endswith("/user/tokens/tid1") for u in deleted)
+    assert all(c[2] == "ROOTVALUE" for c in calls if c[1].endswith("/user/tokens/tid1"))
+
+
+def test_teardown_of_a_script_that_never_existed_is_ok_and_any_other_failure_is_not(
+    monkeypatch, tmp_path, capsys
+):
+    mod = load()
+    stub(mod, monkeypatch, tmp_path, delete={"success": False, "_http": 404})
+    assert mod.teardown("estate-live-state") == 0
+    stub(
+        mod,
+        monkeypatch,
+        tmp_path,
+        delete={"success": False, "_http": 500, "errors": [{"message": "boom"}]},
+    )
+    assert mod.teardown("estate-live-state") == 1
+    assert "FAIL" in capsys.readouterr().out
