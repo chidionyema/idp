@@ -65,6 +65,8 @@ ul{list-style:none;padding:0;margin:0 0 1.5rem}
 li{font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#a8a8ad}
 button{width:100%;padding:1rem;border:0;border-radius:14px;background:#c9a96e;color:#0b0b0d;font-size:1.05rem;font-weight:600}
 button:disabled{opacity:.45}
+a.open{display:block;box-sizing:border-box;width:100%;padding:1rem;border-radius:14px;background:#c9a96e;color:#0b0b0d;font-size:1.05rem;font-weight:600;text-align:center;text-decoration:none}
+.hidden{display:none}
 #say{margin-top:1rem;min-height:1.5rem;color:#a8a8ad}
 #say.ok{color:#7fd18b}#say.bad{color:#ff7a7a}
 </style></head><body><main>
@@ -72,6 +74,7 @@ button:disabled{opacity:.45}
 <p class="change" id="change">Loading…</p>
 <ul id="targets"></ul>
 <button id="go" disabled>Approve</button>
+<a class="open hidden" id="safari" href="#">Open in Safari</a>
 <p id="say"></p>
 </main><script>
 const $ = (id) => document.getElementById(id);
@@ -80,6 +83,25 @@ const b64u = {
   enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, ""),
   dec: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0)),
 };
+// The fragment carries the whole manifest and is wiped from the address bar below, so keep it:
+// the hand-off to Safari must carry the same change.
+const HASH = location.hash;
+// Telegram's in-app browser (a WKWebView) exposes PublicKeyCredential but refuses WebAuthn with
+// NotAllowedError (idp#9156). The login page hands off to Safari; the seal page did not, so every
+// tap on the founder's Telegram button failed with "Not approved" (idp#9221).
+const UA = navigator.userAgent || "";
+const IOS = /iPhone|iPad|iPod/.test(UA) || (UA.indexOf("Macintosh") !== -1 && navigator.maxTouchPoints > 1);
+const IN_APP = ["Telegram", "FBAN", "FBAV", "Instagram", "LinkedInApp", "Line/", "GSA/"];
+const EMBEDDED = Boolean(window.TelegramWebviewProxy || window.TelegramWebview) ||
+  IN_APP.some((m) => UA.indexOf(m) !== -1) ||
+  (IOS && UA.indexOf("Safari/") === -1);
+function openInSafari() {
+  const full = location.origin + location.pathname + HASH;
+  $("go").classList.add("hidden");
+  $("safari").setAttribute("href", (IOS ? "x-safari-" : "") + full);
+  $("safari").classList.remove("hidden");
+  say("Telegram's browser cannot use Face ID. Tap Open in Safari: it opens this same approval.");
+}
 let request = null;
 try {
   request = JSON.parse(new TextDecoder().decode(b64u.dec(location.hash.slice(1))));
@@ -101,6 +123,7 @@ async function challengeOf(m) {
     li.textContent = "PR #" + t.pr + " at " + t.head.slice(0, 12);
     $("targets").appendChild(li);
   }
+  if (EMBEDDED) { openInSafari(); return; }
   const status = await fetch("/auth/passkey/status", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
   if (!status.enrolled) { say("Face ID is not set up on this estate yet.", "bad"); return; }
   request.rp_id = status.rp_id;
@@ -134,6 +157,7 @@ $("go").addEventListener("click", async () => {
     if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
     say("Approved for exactly these commits.", "ok");
   } catch (e) {
+    if (EMBEDDED && e && (e.name === "NotAllowedError" || e.name === "SecurityError")) { openInSafari(); return; }
     say("Not approved: " + (e && e.message ? e.message : String(e)), "bad");
     $("go").disabled = false;
   }
