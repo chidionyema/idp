@@ -76,3 +76,11 @@ test("the grade is OK only when the folder was read; anything else is an anomaly
   assert.equal(ok.verdict, "OK");
   assert.equal(ok.metrics.newest_modified, "2026-12-03T10:00:00Z");
 });
+
+test("a folder name with a quote or backslash is escaped for the Drive query", async () => {
+  const seen = [];
+  const out = await mkdtemp(join(tmpdir(), "ais-"));
+  const fetchFn = async (url) => { seen.push(new URL(url).searchParams.get("q")); return { ok: true, json: async () => ({ files: [] }) }; };
+  await run({ token: "t", outDir: out, names: ["a\\b'c"], fetchFn });
+  assert.equal(seen[0].startsWith("name='a\\\\b\\'c' and"), true);
+});

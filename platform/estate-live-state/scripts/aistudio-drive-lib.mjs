@@ -69,7 +69,7 @@ export async function walk(token, root, fetchFn, prefix = "") {
 export async function run({ token, outDir, names, fetchFn = fetch }) {
   const roots = [];
   for (const name of names) {
-    const q = `name='${name.replace(/'/g, "\\'")}' and mimeType='${FOLDER}' and trashed=false`;
+    const q = `name='${name.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}' and mimeType='${FOLDER}' and trashed=false`;
     roots.push(...(await list(token, q, fetchFn)));
   }
   if (!roots.length) {
