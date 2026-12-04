@@ -1,0 +1,276 @@
+{
+  "schema": 1,
+  "rule": "Every failed job is classified by the first signature whose pattern matches its log (timestamps and colour stripped). A failure no signature matches is an UNCLASSIFIED incident whose fix is a new signature here (idp#9197).",
+  "signatures": [
+    {
+      "class": "greenlane-poisoned-batch-tip",
+      "pattern": "No commit found for SHA: [0-9a-f]{40}.*\\(HTTP 422\\)",
+      "root_cause": "a queue batch names a commit that no longer exists; the tick has no per-batch isolation, so one poisoned batch fails every tick"
+    },
+    {
+      "class": "registry-witness-stale",
+      "pattern": "committed capability witness is not the generator|deterministic witness not yet committed at exact HEAD|drift: the committed snapshot lags",
+      "root_cause": "a change touches an input of bin/capability-index without regenerating catalog/estate-capability-registry.json"
+    },
+    {
+      "class": "bdd-proof-not-published",
+      "pattern": "carries no BDD-PROOF|the proof block carries no passing BDD run|the proof block names no head commit|the proof names [0-9a-f]+, but the head is",
+      "root_cause": "the pull request is judged before its BDD-PROOF block is published for its exact head"
+    },
+    {
+      "class": "control-primitive-seal-unreachable",
+      "pattern": "Protected control primitive \\(.*\\) modified without Founder Passkey seal|needs a line 'X-Founder-Passkey-Seal: '",
+      "root_cause": "the control-primitive freeze accepts only a typed seal line, which agents may not write and dependabot cannot; a real seal is a WebAuthn assertion"
+    },
+    {
+      "class": "lane-pushed-that-no-longer-merges-onto-main",
+      "pattern": "does not merge onto refs/remotes/origin/main",
+      "root_cause": "the lane was pushed without merging origin/main"
+    },
+    {
+      "class": "lane-lapses-in-the-queue",
+      "pattern": "claim lapsed \\d+m ago|heartbeat is \\d+m old|does not land on a live claim",
+      "root_cause": "the claim heartbeat lapses while the lane waits in the Actions queue"
+    },
+    {
+      "class": "claim-line-missing",
+      "pattern": "no `Claim: <owner>/<repo>#<n>` line",
+      "root_cause": "commits carry no Claim trailer (pushed outside the estate's commit path)"
+    },
+    {
+      "class": "duplicate-work-across-claims",
+      "pattern": "already changes \\S+: that is live work on these files|is claimed by \\S+, not \\S+|the change names \\d+ agents",
+      "root_cause": "two agents' work on the same files or issue"
+    },
+    {
+      "class": "claim-scope-exceeded",
+      "pattern": "file\\(s\\) outside every claim's paths",
+      "root_cause": "the change touches files its claim does not name"
+    },
+    {
+      "class": "ship-contract-refused",
+      "pattern": "SHIP-CONTRACT [^\\n]*(refused|must name)",
+      "root_cause": "the claim's SHIP-CONTRACT names an accept probe or class the gate cannot bind to the change"
+    },
+    {
+      "class": "agent-checkout-without-hooks",
+      "pattern": "HEAD is unsigned",
+      "root_cause": "a commit pushed without the estate hook stamp"
+    },
+    {
+      "class": "clocks-page-stale",
+      "pattern": "CLOCKS\\.md is stale",
+      "root_cause": "a workflow schedule changed without regenerating docs/scheduling/CLOCKS.md"
+    },
+    {
+      "class": "retired-component-tests-left-wired",
+      "pattern": "'  workflow_run:' not found in '# RETIRED|attempted relative import with no known parent package",
+      "root_cause": "tests still exercise a component that was retired or moved"
+    },
+    {
+      "class": "portal-phone-login-redirect",
+      "pattern": "a phone is served /(fleet|face), not a login redirect",
+      "root_cause": "the portal preview has no credentials on this run (dependabot runs get no Actions secrets), so /face and /fleet redirect to login"
+    },
+    {
+      "class": "rust-workspace-test-red",
+      "pattern": "FAIL  rust\\s+platform/\\S+ cargo test rc=",
+      "root_cause": "a Rust crate's tests are red on the commit"
+    },
+    {
+      "class": "port-undeclared",
+      "pattern": "FAIL  portprobe",
+      "root_cause": "a script probes a port that catalog/ports.yaml does not declare"
+    },
+    {
+      "class": "verifier-no-merge-base",
+      "pattern": "BLIND verifier: (empty diff|no base)",
+      "root_cause": "the verifier finds no merge base for the run's commit"
+    },
+    {
+      "class": "guarded-paths-no-base",
+      "pattern": "BLIND\\s+guarded-paths\\s+no base",
+      "root_cause": "guarded-paths cannot name a base for the commit"
+    },
+    {
+      "class": "shadow-crd-missing",
+      "pattern": "no matches for kind \\\"\\w+\\\" in version",
+      "root_cause": "the shadow cluster lacks a CRD the change's manifests use"
+    },
+    {
+      "class": "shadow-cronjob-never-completes",
+      "pattern": "CronJob \\S+: job did not complete",
+      "root_cause": "a CronJob in the shadow cluster never completes"
+    },
+    {
+      "class": "empty-cli-stdout-misread-as-blind",
+      "pattern": "unexpected end of JSON input|HTTP 50[234]: 50[234] [A-Za-z ]+ \\(https://api\\.github\\.com/graphql\\)",
+      "root_cause": "a GitHub API 5xx (GraphQL 502/504) or empty body fails the step instead of being retried as a transient read"
+    },
+    {
+      "class": "image-critical-cve",
+      "pattern": "no CRITICAL vulnerability ships|##\\[error\\]\\S+ [\\d.]+, fixed in",
+      "root_cause": "a container image ships a dependency with a CRITICAL CVE that has a fixed version"
+    },
+    {
+      "class": "oci-oidc-token-exchange-refused",
+      "pattern": "Token exchange failed|Failed to exchange JWT for UPST",
+      "root_cause": "the OCI OIDC token exchange is refused for this workflow's identity"
+    },
+    {
+      "class": "ephemeral-credential-never-revoked",
+      "pattern": "\\\"code\\\":12144|You can create no more than 50 tokens",
+      "root_cause": "minted Cloudflare tokens are never deleted, so the 50-token cap fills"
+    },
+    {
+      "class": "meridian-release-contract-refused",
+      "pattern": "PUBLIC RELEASE REJECTED \\(\\d+ failures?\\)",
+      "root_cause": "the Meridian page lacks the words the public release contract requires"
+    },
+    {
+      "class": "router-provider-keys-unset",
+      "pattern": "_API_KEY\\w* not set in this run",
+      "root_cause": "router provider keys are absent from the run"
+    },
+    {
+      "class": "legion-proof-failed",
+      "pattern": "PROOF-FAILED: \\S+ exit=",
+      "root_cause": "a Legion mission's proof run exits non-zero"
+    },
+    {
+      "class": "live-session-frame-timeout",
+      "pattern": "timeout waiting for WS frame",
+      "root_cause": "the live-state cloud session proof gets no WebSocket frame in time"
+    },
+    {
+      "class": "test-named-for-a-date",
+      "pattern": "is named for the day something broke, not for the rule it holds",
+      "root_cause": "a test file is named for a date instead of its rule"
+    },
+    {
+      "class": "test-asserts-files-back",
+      "pattern": "asserts this repository's own files back at it and runs nothing",
+      "root_cause": "a test reads repository files back and executes nothing"
+    },
+    {
+      "class": "non-ascii-added",
+      "pattern": "pre-push REFUSED: non-ASCII bytes added",
+      "root_cause": "non-ASCII bytes added where the estate allows ASCII only"
+    },
+    {
+      "class": "sleep-without-condition",
+      "pattern": "FAIL\\s+sleep-ban",
+      "root_cause": "a bare sleep without a condition check"
+    },
+    {
+      "class": "py-strict-unrun",
+      "pattern": "FAIL  py-strict|FAIL\\s+ruff",
+      "root_cause": "Python lint/format not run before the push"
+    },
+    {
+      "class": "submit-breaker-tripped",
+      "pattern": "Refuse speculative retries past the 2-strike cap|2-strike",
+      "root_cause": "a third submit after two red gates"
+    },
+    {
+      "class": "incident-loop-blind",
+      "pattern": "the loop was BLIND on at least one repo",
+      "root_cause": "one repo's error ended the incident tick"
+    },
+    {
+      "class": "tests-ahead-of-implementation",
+      "pattern": "existing kernel has no typed convergence verifier",
+      "root_cause": "red-first tests pushed before their implementation"
+    },
+    {
+      "class": "identity-login-redirect-wrong-domain",
+      "pattern": "FAIL\\s+login-drill\\s+redirect \\S+ landed on",
+      "root_cause": "the protected app's login no longer redirects to the identity domain"
+    },
+    {
+      "class": "legion-mission-scope-refused",
+      "pattern": "REFUSED: SCOPE_(AMBIGUOUS|UNDECLARED)|PROOF_2_FAILED: Cross-subsystem mutation",
+      "root_cause": "a Legion mission is dispatched without one declared scope"
+    },
+    {
+      "class": "vault-ref-absent",
+      "pattern": "FAIL\\s+vault-refs\\s+\\S+ ABSENT",
+      "root_cause": "a manifest references a vault secret that does not exist"
+    },
+    {
+      "class": "surface-battery-red",
+      "pattern": "FAIL\\s+surfaces\\.battery\\.",
+      "root_cause": "a founder surface fails its liveness battery"
+    },
+    {
+      "class": "pr-age-over-limit",
+      "pattern": "FAIL\\s+pr-age\\s+\\d+ open",
+      "root_cause": "open pull requests exceed the age limit"
+    },
+    {
+      "class": "app-token-unusable",
+      "pattern": "BLIND\\s+ticket-verify\\s+cannot read|invalid header field value for \\\"Authorization\\\"",
+      "root_cause": "an App token step emits an unusable token value"
+    },
+    {
+      "class": "backup-recovery-point-stale",
+      "pattern": "FAIL\\s+estate-db-backup\\s+recovery point is",
+      "root_cause": "the database backup's recovery point is older than its limit"
+    },
+    {
+      "class": "oidc-trust-drift",
+      "pattern": "FAIL\\s+oidc-trust\\s+trust rules drift",
+      "root_cause": "live OIDC trust rules differ from the declared set"
+    },
+    {
+      "class": "ship-contract-missing",
+      "pattern": "has no SHIP-CONTRACT",
+      "root_cause": "a claim was posted without its SHIP-CONTRACT"
+    },
+    {
+      "class": "dependabot-updater-error",
+      "pattern": "Dependabot encountered an error performing the update",
+      "root_cause": "the Dependabot updater fails to produce an update"
+    },
+    {
+      "class": "cloudflare-root-token-scope",
+      "pattern": "FAIL\\s+cloudflare\\s+zone \\S+ not visible to the root token|BLIND\\s+cloudflare: no SEED_CLOUDFLARE_ROOT_TOKEN|FAIL\\s+mint\\s+DNS token not created",
+      "root_cause": "the Cloudflare root token cannot see the zone or mint its children"
+    },
+    {
+      "class": "shadow-probe-silent",
+      "pattern": "observation is silent about probes",
+      "root_cause": "a shadow workload carries no probes to observe"
+    },
+    {
+      "class": "pytest-config-option-unknown",
+      "pattern": "Unknown config option: timeout|ERROR: usage: pytest",
+      "root_cause": "pytest is invoked with an option its installed plugins do not provide"
+    },
+    {
+      "class": "language-exception-missing",
+      "pattern": "FAIL\\s+language-gate: \\d+ new Python file",
+      "root_cause": "a new Python file lands without a Language-Exception trailer"
+    },
+    {
+      "class": "guardian-verifier-timeout",
+      "pattern": "BLIND\\s+argon-guardian\\s+verifier did not complete",
+      "root_cause": "the argon guardian verifier exceeds its time budget"
+    },
+    {
+      "class": "recovery-host-run-command-invalid",
+      "pattern": "Run Command plugin on instance \\S+ is INVALID",
+      "root_cause": "the recovery host's Run Command plugin is not running"
+    },
+    {
+      "class": "zone-literal-outside-config",
+      "pattern": "FAIL\\s+zone\\s+\\d+ literal zone name",
+      "root_cause": "a zone name is hard-coded outside clusters/*/estate-config.yaml"
+    },
+    {
+      "class": "legion-submit-utf8",
+      "pattern": "UnicodeDecodeError: 'utf-8' codec can't decode",
+      "root_cause": "a tool decodes truncated UTF-8 output strictly"
+    }
+  ]
+}

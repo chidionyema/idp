@@ -81,7 +81,13 @@ def test_repair_is_idempotent():
 
 def _ruff() -> str:
     for cand in (str(Path.home() / ".local/bin/ruff"), "ruff"):
-        r = subprocess.run([cand, "--version"], capture_output=True, text=True)
+        # A candidate that is not installed is skipped, not raised: on a runner with no
+        # ~/.local/bin/ruff the first probe raised FileNotFoundError and the pinned ruff
+        # on PATH (sovereign/requirements-dev.txt) was never reached.
+        try:
+            r = subprocess.run([cand, "--version"], capture_output=True, text=True)
+        except OSError:
+            continue
         if r.returncode == 0 and r.stdout.strip() == f"ruff {TRUSTED_RUFF_VERSION}":
             return cand
     raise AssertionError("pinned ruff not installed; these tests never skip it")
