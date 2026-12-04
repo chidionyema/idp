@@ -9082,6 +9082,7 @@
         "cap:layer/platform-llm-callbacks-pobr_gate",
         "cap:layer/platform-llm-callbacks-pobr_gate_wrapper",
         "cap:layer/platform-llm-efficiency_gateway",
+        "cap:layer/platform-prospector-modal-mumchimp_store",
         "cap:layer/platform-submitqueue-jev_plan"
       ],
       "cost": {
@@ -23198,6 +23199,59 @@
       "rung": null,
       "writer": "repo",
       "path": "platform/orchestrator.py",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-prospector-modal-mumchimp_store",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "Modal runtime for Mumchimp (Store.Api + Store.Web), deployed by idp's mumchimp-deploy (idp#9198).",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-estate-continuity-util",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/prospector/modal/mumchimp_store.py",
       "depends_on": [],
       "metrics": [],
       "blind": [
@@ -37552,7 +37606,11 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:tool/estate-founder-replies",
+        "cap:tool/estate-runtime-sync",
+        "cap:tool/idp-otto-homes"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -37865,7 +37923,15 @@
       "path": "bin/estate-founder-replies",
       "depends_on": [
         {
+          "id": "cap:tool/estate-fleet-telegram",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/estate-notify-done",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-runtime-sync",
           "edge": "invokes"
         },
         {
@@ -38351,6 +38417,10 @@
       "depends_on": [
         {
           "id": "cap:tool/estate-runtime-sync",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-disk-watch",
           "edge": "invokes"
         },
         {
@@ -39577,11 +39647,14 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/estate-founder-replies",
         "cap:tool/estate-incident-loop",
         "cap:tool/estate-local-maintenance",
         "cap:tool/fleetview-frontend-launchd",
+        "cap:tool/idp-disk-watch",
         "cap:tool/idp-estate-truth",
         "cap:tool/idp-install-launchd",
+        "cap:tool/idp-otto-homes",
         "cap:tool/load-gate-and-run",
         "cap:tool/voice-router-launchd"
       ],
@@ -39595,6 +39668,10 @@
       "depends_on": [
         {
           "id": "cap:tool/estate-executor-permission",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-fleet-telegram",
           "edge": "invokes"
         },
         {
@@ -39651,6 +39728,10 @@
         },
         {
           "id": "cap:tool/fleetview-launchd",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-disk-watch",
           "edge": "invokes"
         },
         {
@@ -46516,6 +46597,66 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/idp-deploy-rehearsal",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "Deploy rehearsal door: no deploy surface is admitted until its exact head ran and answered (idp#9198).",
+      "contract": {
+        "inputs": [
+          "--base",
+          "--head",
+          "--help",
+          "--json",
+          "--name-only",
+          "--optimus",
+          "--receipt",
+          "--receipts",
+          "--run-url"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/idp-rehearse-mumchimp",
+        "cap:workflow/gha-deploy-rehearsal"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-deploy-rehearsal",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/idp-dev",
       "schema_version": 1,
       "kind": "tool",
@@ -46778,7 +46919,68 @@
       "rung": null,
       "writer": "repo",
       "path": "bin/idp-disk-guard",
-      "depends_on": [],
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-disk-watch",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:tool/idp-disk-watch",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/bin/sh",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/estate-local-maintenance",
+        "cap:tool/estate-runtime-sync",
+        "cap:tool/idp-disk-guard"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-disk-watch",
+      "depends_on": [
+        {
+          "id": "cap:tool/estate-runtime-sync",
+          "edge": "invokes"
+        }
+      ],
       "metrics": [],
       "blind": [
         "health",
@@ -54216,7 +54418,15 @@
       "path": "bin/idp-otto-homes",
       "depends_on": [
         {
+          "id": "cap:tool/estate-fleet-telegram",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/estate-notify-done",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-runtime-sync",
           "edge": "invokes"
         },
         {
@@ -55901,6 +56111,58 @@
         },
         {
           "id": "cap:tool/idp-state-guard",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:tool/idp-rehearse-mumchimp",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env bash",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/idp-rehearse-mumchimp",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-deploy-rehearsal",
           "edge": "invokes"
         }
       ],
@@ -67651,6 +67913,7 @@
         "uses": [
           "./.github/actions/estate-tools",
           "./.github/actions/security-scan",
+          "./.github/workflows/deploy-rehearsal.yml",
           "./.github/workflows/fast-gate.yml",
           "./.github/workflows/verifier.yml",
           "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
@@ -67728,6 +67991,10 @@
         {
           "id": "cap:tool/test-executes-gate",
           "edge": "invokes"
+        },
+        {
+          "id": "cap:workflow/gha-deploy-rehearsal",
+          "edge": "calls"
         },
         {
           "id": "cap:workflow/gha-fast-gate",
@@ -68080,6 +68347,71 @@
       "depends_on": [
         {
           "id": "cap:tool/idp-expert-manifest",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:workflow/gha-deploy-rehearsal",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "deploy-rehearsal -- the GitHub Actions workflow deploy-rehearsal.yml.",
+      "contract": {
+        "inputs": [
+          "workflow_call"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "./.github/actions/github-app-token",
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:workflow/gha-ci",
+        "cap:workflow/gha-submit-gate"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/deploy-rehearsal.yml",
+      "depends_on": [
+        {
+          "id": "cap:tool/idp-deploy-rehearsal",
           "edge": "invokes"
         }
       ],
@@ -73030,9 +73362,12 @@
         "cost_class": "free",
         "latency_class": "batch",
         "uses": [
+          "./.github/workflows/deploy-rehearsal.yml",
           "./.github/workflows/fast-gate.yml",
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+          "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
         ]
       },
       "owner": "@chidionyema",
@@ -73063,6 +73398,10 @@
         {
           "id": "cap:tool/idp-ci-guarded-paths",
           "edge": "invokes"
+        },
+        {
+          "id": "cap:workflow/gha-deploy-rehearsal",
+          "edge": "calls"
         },
         {
           "id": "cap:workflow/gha-fast-gate",

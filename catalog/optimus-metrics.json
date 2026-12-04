@@ -829,6 +829,18 @@
       "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
     },
     {
+      "name": "estate.deploy_surfaces_unrehearsed",
+      "measure": [
+        "bin/idp-deploy-rehearsal",
+        "coverage",
+        "--optimus"
+      ],
+      "unit": "workflows",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Workflows that deploy with no rehearsal before admission (catalog/deploy-rehearsals.json `uncovered`). 7 at idp#9198 (mumchimp-deploy rehearsed); target 0."
+    },
+    {
       "name": "founder_gate.falsifiers_declared",
       "measure": [
         "python3",
@@ -1004,6 +1016,18 @@
       "better": "lower",
       "owner": "delivery",
       "description": "of 5 landing verdicts the 2026-12-04 livelock turned on (a mergeable green branch a few behind, a green branch GitHub calls BEHIND, a far-behind green branch, a second red refresh in one tick, a seal-red branch), how many bin/idp-pr-landable gets wrong. 3 on the pre-#9129 verdict, 0 after (DBG-061)."
+    },
+    {
+      "name": "founder_gate.senders_outside_the_door",
+      "measure": [
+        "python3",
+        "tests/test_founder_telegram_ratchet.py",
+        "--optimus"
+      ],
+      "unit": "files",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Tracked files that name the Telegram Bot API outside catalog/founder-telegram-senders.json. 9 on main d4a747301 (2026-12-04), 0 after idp#9228 routed them through one door per runtime. Target 0, decided by GOV-016 in law-gate."
     },
     {
       "name": "images.hindsight_api_critical_pkgs_unfloored",
