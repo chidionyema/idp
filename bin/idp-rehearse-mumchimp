@@ -29,6 +29,9 @@ fi
 # boundary stays. Nothing here writes a secret; app and volume are the rehearsal's own.
 export MUMCHIMP_MODAL_APP=$APP MUMCHIMP_MODAL_VOLUME=mumchimp-store-rehearsal-data
 unset MUMCHIMP_MODAL_SECRET
+# The rehearsal's identity endpoint carries the head being rehearsed (#9284).
+COMMIT_SHA=$(git rev-parse HEAD)
+export COMMIT_SHA
 modal deploy platform/prospector/modal/mumchimp_store.py >&2
 python3 - <<'PY'
 import modal
