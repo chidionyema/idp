@@ -148,21 +148,19 @@ def test_work_that_ran_without_a_plan_is_recorded(contract, monkeypatch):
     assert "example.invalid" in lines[-1]["command"]
 
 
-def test_a_session_whose_adapter_is_not_live_is_allowed_and_recorded(contract):
-    """The fence must be one a correct machine can satisfy.
-
-    A session that presents an id but has NO ledger is a session whose runtime adapter is not
-    installed yet. Refusing it would trap a compliant agent whose plan was declared before the
-    adapter landed -- an outage, not a gate. So the work is allowed and RECORDED, and the
-    founder can see exactly how many sessions are still unenforced.
-    """
+def test_a_named_session_without_a_plan_is_refused_with_the_one_command_that_complies(
+    contract,
+):
+    """The rule this test was written for was retired on purpose (platform/estate/memory/plan.py,
+    #8382/#8560): a named session with no ledger used to be allowed and recorded, and that
+    fail-open let every runtime without an adapter work without a goal. Now the door can name
+    every agent session and compliance is one command (bin/estate-plan), so the session is
+    refused -- with that command in the refusal. The assertion followed the old rule and was red
+    (idp#9153 lane-tests)."""
     gate = door._plan_gate("git push origin lane/x", "adapter-not-live")
-    assert gate["ok"] is True
-    assert gate["reason"] == "session_unenforced"
-    door._record_unenforced_work("git push origin lane/x", "adapter-not-live", gate)
-    observe = Path(contract.PLAN_LEDGER_DIR) / contract.PLAN_OBSERVE_FILE
-    lines = [json.loads(x) for x in observe.read_text().splitlines() if x.strip()]
-    assert lines[-1]["session"] == "adapter-not-live"
+    assert gate["ok"] is False
+    assert gate["reason"] == "plan_not_declared"
+    assert "estate-plan --session adapter-not-live declare_plan" in gate["detail"]
 
 
 def test_the_session_marker_is_not_a_plan(contract):

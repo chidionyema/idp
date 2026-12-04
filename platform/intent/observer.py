@@ -198,7 +198,15 @@ _CONTRACTS_INDEX = (
 # `sqlite3.OperationalError: no such table: fleetview_signals` on a fresh database -- the test that
 # drives a real SQLite file is what found it, and it would have found the founder instead.
 _SIGNALS_MODULE = (
-    REPO / "backstage" / "plugins" / "fleetview-backend" / "src" / "signals.py"
+    # idp#9153: signals.py moved into the fleetview_backend package (2e364b4b9, 2026-09-25);
+    # this path still named the flat layout, so every contract the Observer ran died loading it.
+    REPO
+    / "backstage"
+    / "plugins"
+    / "fleetview-backend"
+    / "src"
+    / "fleetview_backend"
+    / "signals.py"
 )
 
 
@@ -234,7 +242,10 @@ def _migrate(con: sqlite3.Connection) -> None:
     # runs inside its own `_connect()`. Call it so the fleetview_signals table is created in the
     # same ESTATE_DB file the Observer writes, then close the scratch connection -- the DDL is
     # idempotent and file-visible, so the caller's `con` sees it immediately.
-    _signals_impl()._connect().close()
+    # idp#9153: signals.py's `_connect` is a context manager that commits and closes (it was a
+    # bare connection when this line was written); entering it is what creates the table.
+    with _signals_impl()._connect():
+        pass
     con.execute(_MIGRATION)
     con.execute(_CONTRACTS_INDEX)
     con.commit()
