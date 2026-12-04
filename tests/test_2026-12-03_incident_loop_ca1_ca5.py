@@ -266,8 +266,17 @@ def test_settlement_accepts_source_recovery_with_complete_closed_ca1_ca5_record(
     monkeypatch.setattr(
         loop, "ticket_resolved", lambda row: (True, "issue #7379 is closed")
     )
+    # Settlement needs an executed falsifier (idp#7771); its proof is stubbed to the recorded
+    # outcome so the test makes no network call and never recurses into itself.
+    ran = []
+    monkeypatch.setattr(
+        loop,
+        "prove_falsifier",
+        lambda settlement, repo, path: (ran.append(path), (True, "f" * 64, "ok"))[1],
+    )
     try:
         assert loop.verify_incident(conn, policy, loop.get_incident(conn, ident))
         assert loop.get_incident(conn, ident)["state"] == "closed"
+        assert ran == ["tests/test_2026-12-03_incident_loop_ca1_ca5.py"]
     finally:
         conn.close()
