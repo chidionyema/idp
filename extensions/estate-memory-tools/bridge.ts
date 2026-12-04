@@ -46,7 +46,12 @@ export class Bridge {
             `Run bin/estate-memory-install to install it.`,
         );
       }
-      const proc = spawn(PYTHON, [BRIDGE], { stdio: ["pipe", "pipe", "pipe"] });
+      // ESTATE_RUNTIME names this runtime to the bridge, so it picks pi's own tool-gateway grant
+      // (fleet-pi) rather than the machine's shared one.
+      const proc = spawn(PYTHON, [BRIDGE], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, ESTATE_RUNTIME: process.env.ESTATE_RUNTIME || "pi" },
+      });
       this.proc = proc;
       proc.stdout.on("data", (chunk: Buffer) => this.onData(chunk));
       proc.stderr.on("data", (chunk: Buffer) => {

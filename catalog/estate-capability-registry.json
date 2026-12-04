@@ -36464,6 +36464,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/idp-ci",
         "cap:tool/idp-estate-clocks"
       ],
       "cost": {
@@ -37656,6 +37657,7 @@
       "consumers": [
         "cap:tool/estate-founder-replies",
         "cap:tool/estate-runtime-sync",
+        "cap:tool/estate-tool-enroll",
         "cap:tool/idp-otto-homes",
         "cap:workflow/gha-aistudio-drive-sync"
       ],
@@ -38676,6 +38678,7 @@
       "consumers": [
         "cap:tool/estate-brief",
         "cap:tool/estate-memory-install",
+        "cap:tool/estate-tool-enroll",
         "cap:tool/voice-router-launchd"
       ],
       "cost": {
@@ -38688,6 +38691,14 @@
       "depends_on": [
         {
           "id": "cap:tool/estate-memory-install",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-tool-enroll",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-cloud",
           "edge": "invokes"
         },
         {
@@ -40757,6 +40768,71 @@
       "depends_on": [
         {
           "id": "cap:tool/estate-efficiency-report",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:tool/estate-tool-enroll",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "Enroll the whole fleet in the tool gateway with one founder tap (idp#9301).",
+      "contract": {
+        "inputs": [
+          "--check",
+          "--file"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/estate-memory-mcp"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/estate-tool-enroll",
+      "depends_on": [
+        {
+          "id": "cap:tool/estate-fleet-telegram",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/estate-memory-mcp",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-cloud",
           "edge": "invokes"
         }
       ],
@@ -44945,6 +45021,10 @@
           "edge": "invokes"
         },
         {
+          "id": "cap:tool/estate-clocks",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/estate-context-gate",
           "edge": "invokes"
         },
@@ -45754,7 +45834,9 @@
       "consumers": [
         "cap:tool/estate-bws-check",
         "cap:tool/estate-bws-sync",
+        "cap:tool/estate-memory-mcp",
         "cap:tool/estate-progress",
+        "cap:tool/estate-tool-enroll",
         "cap:tool/estate-twin-runtime",
         "cap:tool/idp-agent-key",
         "cap:tool/idp-bootstrap-cloudflare",
