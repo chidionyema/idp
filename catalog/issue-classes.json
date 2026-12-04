@@ -48,6 +48,18 @@
       "falsifier": "tests/test_idp_ci_facts_rung.py: stale-warns and contradicted-fails; 3 of 7 cases fail against origin/main's rung"
     },
     {
+      "class": "darwin-local-harness-swap-deadlock",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9193: local agent harnesses plus host-side estate daemons on the founder's Mac drove 10.28 GB swap and the S4 disk floor; the gate then blocked every shell action while the stop hook forbade exit, and the loop handed shell chores to the founder",
+        "idp#9159: widened host-side cache trimming instead of removing host execution (closed)"
+      ],
+      "gap": "nothing stopped new code from making the Mac a home for estate machinery, though the infrastructure law says no device is a home",
+      "compensating_action": "catalog/darwin-host-paths.json freezes the set of files that reference host-side Mac agent paths; it may only shrink, so new work lands on the edge or in GitHub Actions",
+      "falsifier": "tests/test_the_mac_is_a_thin_client.py",
+      "owner": "claude-forge"
+    },
+    {
       "class": "keyed-catalog-server-merge-conflict",
       "first_seen": "2026-12-03",
       "instances": [
