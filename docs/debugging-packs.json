@@ -168,7 +168,7 @@
       "title": "A fleet exchange never reaches Answer verified",
       "symptom": "the founder screen says 'Waiting for the agent', 'Agent answered, being checked', 'Answer did not check out' or 'No agent answered'; or the release proof prints 'FAIL fleet-exchange'",
       "cause": "the first missing receipt in GET /exchange names the stage: DELIVERY_FAILED = the edge could not dispatch (FLEET_GH_APP_* not put, or dispatch HTTP != 204); DELIVERED with no CLAIMED = the worker workflow is not on main or its OIDC token was refused (401 OIDC_*); RESULT_RECORDED with no INDEPENDENT_EFFECT_VERIFIED = the observer was not woken or was refused; VERIFY_FAILED = worker and observer read different bytes at the same commit",
-      "falsifier": "platform/estate-live-state/test/fleet-exchange.test.mjs AC-X1..AC-X12 (node --test); optimus.fleet_exchange.falsifiers_passing=12",
+      "falsifier": "platform/estate-live-state/test/fleet-exchange.test.mjs AC-X1..AC-X13 and test/fleet-exchange-acceptance-7481.test.mjs N1..N7 (node --test); optimus.fleet_exchange.falsifiers_passing=13",
       "remedy": "read the first missing receipt and repair that stage only; never re-ask by hand, the edge clock redelivers every minute and the first result wins",
       "status": "fixed",
       "law": "an answer counts only when a separately authenticated agent gave it and a third identity checked it (idp#7481, founder 2026-12-03)"
