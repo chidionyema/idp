@@ -279,8 +279,15 @@ async function init() {
     }
     $("headline").textContent = "Invite link expired";
     $("intro").textContent = "This one-time Face ID setup link has expired or was already used.";
-    say(prep.error || "Request a fresh link from Telegram.", "bad");
+    // Never a raw server word ("unauthorized", idp#9211: the founder saw exactly that on an old
+    // link). The sentence says what happened and what to open.
+    say("Open the newest Face ID button in Telegram.", "bad");
     inviteNonce = "";
+    // Stay on this page's own truth: falling through used to retitle it "Set up Face ID" over the
+    // expiry sentence. Only an already-enrolled device goes on to sign-in.
+    const enrolled = await fetch("/auth/passkey/status", { cache: "no-store", credentials: "same-origin" })
+      .then((r) => r.json()).then((st) => Boolean(st.enrolled)).catch(() => false);
+    if (!enrolled) return;
   }
 
   // Fast VIP path 2: existing passkey -> one-tap Face ID sign-in

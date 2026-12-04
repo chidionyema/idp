@@ -70,3 +70,13 @@ test("the login page renews its challenges before they lapse and when shown agai
     assert.equal(/setInterval\s*\(/.test(html), false, "a timer per challenge, never polling");
   } finally { r.restore(); }
 });
+
+test("an expired link says what happened in plain words, never a raw server error", async () => {
+  const r = rig();
+  try {
+    const html = await (await r.call("/login")).text();
+    assert.match(html, /This one-time Face ID setup link has expired or was already used\./);
+    assert.match(html, /Open the newest Face ID button in Telegram\./);
+    assert.equal(/say\(prep\.error/.test(html), false, "the server's error word is never shown to the founder");
+  } finally { r.restore(); }
+});
