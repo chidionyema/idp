@@ -50,6 +50,21 @@ ex = _load()
 ex._free_mb = lambda path="/": 500_000
 
 
+@pytest.fixture(autouse=True)
+def _no_session_plan(monkeypatch):
+    """Grade the door's ceilings and steering with no session plan in play.
+
+    The plan gate (idp#7518) resolves a session identity from the environment or the runtime's
+    pointer file and reads that session's plan from the durable ledger. Run inside an agent
+    session, that made these ceiling tests depend on whether the runner had declared a plan:
+    "timeout 101 git push" was refused for "plan_not_declared" before the ceiling was read, so
+    the grade failed on `"100" in out["error"]`. The plan gate has its own suite; here it is
+    declared absent, and nothing is written to the real plan ledger.
+    """
+    monkeypatch.setattr(ex, "_plan_gate", lambda command, session_id="": None)
+    monkeypatch.setattr(ex, "_plan_ledger_write", lambda command, session_id="": None)
+
+
 @pytest.fixture()
 def executor():
     """The in-process runner, which is what this module has always meant by "a stub".

@@ -41,6 +41,11 @@ def _door():
     # declare a volume with room and the floor is out of the way; the floor has its own suite in
     # tests/test_door_refuses_a_full_volume.py.
     module._free_mb = lambda path="/": 500_000
+    # The plan gate (idp#7518) reads the running session's plan from the durable ledger, so inside an
+    # agent session it refused these commands as "plan_not_declared" before the rule under test was
+    # read. It has its own suite; here it is declared absent and the real plan ledger is untouched.
+    module._plan_gate = lambda command, session_id="": None
+    module._plan_ledger_write = lambda command, session_id="": None
     return module
 
 
