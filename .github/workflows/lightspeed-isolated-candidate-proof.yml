@@ -1,0 +1,27 @@
+name: Lightspeed isolated candidate proof
+on:
+  push:
+    branches: ["wip/lightspeed-9210-exact-proof"]
+permissions:
+  contents: read
+jobs:
+  exact-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3cbc989916099cf52ab5baf3929ec4212f391a7a
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "22"
+      - name: Exact source and native test suite
+        working-directory: platform/lightspeed-promoter
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "3cbc989916099cf52ab5baf3929ec4212f391a7a"
+          git rev-parse HEAD
+          git rev-parse HEAD^{tree}
+          node --version
+          node --experimental-strip-types --test test/*.test.ts
