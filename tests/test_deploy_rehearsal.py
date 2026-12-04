@@ -252,3 +252,19 @@ def test_rehearse_script_parses():
         ).returncode
         == 0
     )
+
+
+def test_teardown_never_waits_on_a_prompt():
+    # submit-gate run 47298562633: both probes answered 200, then `modal app stop` asked for
+    # confirmation with no terminal and the rehearsal app stayed up (min_containers=1 keeps billing).
+    rh = (ROOT / "bin" / "idp-rehearse-mumchimp").read_text(encoding="utf-8")
+    stops = re.findall(r"modal app stop[^\n]*", rh)
+    assert stops and all("--yes" in s for s in stops), stops
+
+
+def test_a_failed_teardown_reports_what_the_command_said(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(DR, "probe", lambda url, deadline: (200, ""))
+    cat = surface(tmp_path, "echo 'origin web https://s.example.test/'")
+    cat["surfaces"][0]["teardown"] = "echo 'Are you sure? [y/N]: Aborted'; exit 1"
+    assert DR.run(cat, "s", head(), None) == 1
+    assert "Aborted" in capsys.readouterr().out
