@@ -3,12 +3,12 @@
 # Called by bin/idp-deploy-rehearsal, which owns the probes: this script only deploys and prints
 #   origin web <url>
 #   origin api <url>
-# Same descriptor, same images, same vault carry as mumchimp-deploy.yml; only the names differ, so
-# the live app, volume and secret are never touched. The volume starts empty: Store.Api migrates
+# Same descriptor and images as mumchimp-deploy.yml under the rehearsal's own app and volume; the
+# live secret is mounted read-only and never written. The volume starts empty: Store.Api migrates
 # store.db on boot and /catalog answers from it.
 #   bin/idp-rehearse-mumchimp            deploy and print origins
 #   bin/idp-rehearse-mumchimp teardown   stop the rehearsal app (always run by the caller)
-# Env: MODAL_TOKEN_ID/SECRET, MUMCHIMP_STORE_PLATFORM (prospector checkout), OCI session for the vault.
+# Env: MODAL_TOKEN_ID/SECRET, MUMCHIMP_STORE_PLATFORM (prospector checkout).
 set -euo pipefail
 APP=mumchimp-store-rehearsal
 if [ "${1:-}" = teardown ]; then
@@ -22,16 +22,11 @@ if [ "${1:-}" = teardown ]; then
   echo "FAIL    rehearse-mumchimp  modal app stop $APP: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; exit 1
 fi
 : "${MUMCHIMP_STORE_PLATFORM:?prospector checkout}"
-export MUMCHIMP_MODAL_APP=$APP MUMCHIMP_MODAL_VOLUME=mumchimp-store-rehearsal-data MUMCHIMP_MODAL_SECRET=mumchimp-store-api-env-rehearsal
-bin/idp-vault-to-modal prospector-store-api-env "$MUMCHIMP_MODAL_SECRET" \
-  --require Jwt__SigningKeyPem --require Store__InternalApiKey \
-  --require Store__EntitlementsApiKey --require Stripe__ApiKey \
-  --require Stripe__WebhookSecret --stripe-key Stripe__ApiKey \
-  --const Jwt__Issuer=store-api --const Jwt__Audience=store-web \
-  --const payments__active_provider=stripe --const Data__KeyRingPath=/data/keys \
-  --const Store__StorefrontUrl=https://mumchimp.com \
-  --const RateLimiting__PermitPerMinute=600 \
-  --const "Security__KnownNetworks=::/0,0.0.0.0/0" >&2
+# The API boots on the live secret, mounted read-only: the vault that fills it answers only main's
+# OIDC identity (submit-gate run 47293636245: OCI token exchange 401 on a submit/ branch), and that
+# boundary stays. Nothing here writes a secret; app and volume are the rehearsal's own.
+export MUMCHIMP_MODAL_APP=$APP MUMCHIMP_MODAL_VOLUME=mumchimp-store-rehearsal-data
+unset MUMCHIMP_MODAL_SECRET
 modal deploy platform/prospector/modal/mumchimp_store.py >&2
 python3 - <<'PY'
 import modal
