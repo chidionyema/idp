@@ -576,6 +576,81 @@ def resolve(env: dict) -> tuple[str, dict | None, str]:
     return "none", None, "no pull request is under test"
 
 
+TREE_LINE = re.compile(r"^\s*tree\s*[:=]\s*([0-9a-f]{7,40})\s*$", re.I | re.M)
+
+
+def head_commit(head: str) -> tuple[str, str] | None:
+    """(message, tree) of the head commit: from git when it is on disk, else the REST API."""
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", head or ""):
+        return None
+    if _git_knows(head):
+        run = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+            ["git", "log", "-1", "--format=%T%n%B", head],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        if run.returncode == 0 and "\n" in run.stdout:
+            tree, message = run.stdout.split("\n", 1)
+            return message, tree.strip()
+    rc, out, _err = gh_json(
+        [
+            "api",
+            f"repos/{{owner}}/{{repo}}/commits/{head}",
+            "--jq",
+            "{message: .commit.message, tree: .commit.tree.sha}",
+        ]
+    )
+    if rc != 0:
+        return None
+    try:
+        data = json.loads(out or "{}")
+    except Exception:  # noqa: BLE001 -- unreadable answer: no commit proof
+        return None
+    if not isinstance(data, dict) or not data.get("tree"):
+        return None
+    return str(data.get("message") or ""), str(data["tree"])
+
+
+def grade_commit_message(
+    message: str, tree: str, head: str, label: str
+) -> tuple[int, str]:
+    """The proof that travels WITH the commit (idp#9197, class bdd-proof-not-published).
+
+    The submit door opens a lane's pull request from the commit alone, before any agent can
+    paste a block into it, so every door PR's first fast-gate refused on `carries no BDD-PROOF`:
+    128 failed jobs 2026-12-02..04. A commit cannot name its own sha, so a block in the head
+    commit's message names the TREE it ran on -- the exact bytes under test, stricter than a
+    head line, which also accepts an ancestor. Same runner-output predicate as a body block.
+    """
+    # Line-anchored and exact-case: a commit subject that merely names this gate
+    # ("fix(bdd-proof-gate): ...") is prose, not a block.
+    m_block = re.search(rf"^{BEGIN}[ \t]*$(.*?)^{END}[ \t]*$", message or "", re.M | re.S)
+    block = m_block.group(1) if m_block else None
+    if block is None:
+        return EXIT_REFUSED, f"{label}: the head commit carries no {BEGIN} block either"
+    if not looks_like_a_pass(block):
+        return (
+            EXIT_REFUSED,
+            f"{label}: the head commit's proof block carries no passing BDD run",
+        )
+    m = TREE_LINE.search(block)
+    if m is None:
+        return EXIT_REFUSED, f"{label}: the head commit's proof block names no tree"
+    named = m.group(1).lower()
+    if not tree or not tree.lower().startswith(named):
+        return (
+            EXIT_REFUSED,
+            f"{label}: the head commit's proof names tree {named}, but the head's tree is "
+            f"{(tree or '?')[:12]}",
+        )
+    return (
+        EXIT_PROVED,
+        f"{label}: bdd proof carried by head {head[:12]} on its own tree {named[:12]}",
+    )
+
+
 def live_grade(env: dict) -> tuple[int, str]:
     """Grade the pull request under test. Returns (exit code, the sentence that says why)."""
     kind, target, detail = resolve(env)
@@ -598,6 +673,17 @@ def live_grade(env: dict) -> tuple[int, str]:
         target.get("headRefOid") or "",
         f"pull request #{target.get('number')}",
     )
+    if original[0] == EXIT_REFUSED and extract_block(target.get("body") or "") is None:
+        carried = head_commit(target.get("headRefOid") or "")
+        if carried is not None:
+            via_commit = grade_commit_message(
+                carried[0],
+                carried[1],
+                target.get("headRefOid") or "",
+                f"pull request #{target.get('number')}",
+            )
+            if via_commit[0] == EXIT_PROVED:
+                return via_commit
     # Pull-request events snapshot the body at event creation. The PR head can
     # remain unchanged while the author corrects its proof block; rerunning the
     # failed CI job replays the stale event payload, so the same obsolete body
@@ -677,14 +763,32 @@ def _self_test() -> int:
 
 MAX_ADMISSION_PATHS = 5
 
+# Control primitives (.github/workflows/, dof-registry, genesis-protocols, CODEOWNERS) are judged by ONE
+# authority: deterministic-zero-agent-cicd.yml's control-primitive-freeze, against the founder's seal.
+# This gate deliberately does not judge them a second time: the first version of this rule accepted
+# any 16-character string after "X-Founder-Passkey-Seal:" as a seal, so the text an agent is forbidden
+# to type would have opened the door (idp#9177 P8). A seal is a WebAuthn signature verified against
+# the enrolled key, never a line of text.
+FOUNDER_HANDBACK_OR_LAPTOP_RE = re.compile(
+    r"(?i)\b("
+    r"constitutional\s+blocker"
+    r"|action\s+needed\s+from\s+founder"
+    r"|waiting\s+on\s+founder"
+    r"|apply\s+your\s+(?:hardware\s+)?passkey"
+    r"|on\s+this\s+macbook"
+    r"|on\s+your\s+(?:macbook|laptop)"
+    r"|in\s+cloudflare\s+dashboard"
+    r")\b"
+)
+
 
 def verify_admission_block(body: str) -> tuple[bool, str]:
     """I-8107 binding: a change must ADMIT its scope before it is inferred or landed.
 
     The block is part of the proof, so this gate refuses a proof that does not carry it.
-    The rule is the estate's own: <= 5 paths, one subsystem, a real 40-hex base and a
-    sha256 digest over {base, scope}. Nothing here is optional -- a proof without an
-    admission is a proof from an agent that has not been bound.
+    The rule is the estate's own: <= 5 paths, one subsystem, a real 40-hex base, a
+    sha256 digest over {base, scope},
+    and zero founder-handback or laptop-dependency breaches.
     """
     import hashlib
     import json
@@ -726,6 +830,13 @@ def verify_admission_block(body: str) -> tuple[bool, str]:
     ).hexdigest()
     if fields.get("digest", "") != expected:
         return False, "ADMISSION_REFUSED: digest does not cover this base and scope"
+    handback = FOUNDER_HANDBACK_OR_LAPTOP_RE.search(body)
+    if handback:
+        return (
+            False,
+            "ADMISSION_REFUSED: FOUNDER_HANDBACK_OR_LAPTOP_BREACH "
+            f"({handback.group(0)!r}); founder comms are Telegram-only and laptop-free",
+        )
     return True, f"ADMITTED {len(scope)} path(s) on {base[:9]}"
 
 

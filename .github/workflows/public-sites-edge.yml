@@ -64,7 +64,8 @@ jobs:
       # mumchimp-deploy printed the Modal origins and nothing carried them here, so the edge never
       # routed mumchimp.com to the store: vars.MUMCHIMP_* were empty on run 47198936967 (idp#9198).
       # A repo variable still wins. Without one the origins are read from the live Modal app, and
-      # adopted only when the web root and the API /health both answer 200, so the apex is never
+      # adopted only when the web root and the API /catalog both answer 200 (Store.Api maps no /health;
+      # /catalog reads store.db, the probe the cluster used), so the apex is never
       # pointed at an origin that is not serving. Exported through GITHUB_ENV: every later step
       # (probe, wrangler deploy, reconcile, final verify) sees the same pair.
       - name: Resolve Mumchimp origins (repo variable, else the live Modal app)
@@ -88,7 +89,7 @@ jobs:
           import urllib.request
           import modal
           urls = {}
-          for key, fn, path in (("shop", "store_web", "/"), ("api", "store_api", "/health")):
+          for key, fn, path in (("shop", "store_web", "/"), ("api", "store_api", "/catalog")):
               try:
                   url = (modal.Function.from_name("mumchimp-store", fn).get_web_url() or "").rstrip("/")
               except Exception as exc:  # not deployed yet: leave the apex alone

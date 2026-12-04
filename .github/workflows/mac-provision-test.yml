@@ -21,6 +21,10 @@ on:
       - "bin/idp-mac-provision"
       - ".github/workflows/mac-provision-test.yml"
 
+# idp#9221: a pull request's newer head cancels its older run; a push is judged per commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   provision:
     runs-on: macos-14

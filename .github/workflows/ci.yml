@@ -670,6 +670,17 @@ jobs:
       - run: python3 -m pip install 'pytest==8.4.2'
       - run: bin/idp-production-readiness
 
+  # idp#9198: a pull request that touches a deploy surface (catalog/deploy-rehearsals.json) is
+  # deployed at its exact head under rehearsal names and must answer on its own URLs before
+  # ci-success, the required context, can pass. A change touching no surface only plans (seconds).
+  deploy-rehearsal:
+    if: github.event_name == 'pull_request'
+    needs: [fast-gate]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy-rehearsal.yml
+    secrets: inherit
+
   ci-success:
     if: always()
     # security-scan is judged here since 2026-10-12. It sat outside this list for as long as the
@@ -691,7 +702,7 @@ jobs:
     # greenlane status read "success proven", and main fast-forwarded red -- four pushes in a row.
     # The loop now judges every key of `needs`, so this is the one list, and
     # tests/test_ci_success_judges_every_job.py fails if a job in this file is missing from it.
-    needs: [fast-gate, verifier, offline-gate, bdd, bdd-suites, messaging-demo, migrate-domain, executes-gate, feature-request-plan, ui-kit, claim-gate, security-scan, law-gate, dof-gate, production-readiness]
+    needs: [fast-gate, verifier, offline-gate, bdd, bdd-suites, messaging-demo, migrate-domain, executes-gate, feature-request-plan, ui-kit, claim-gate, security-scan, law-gate, dof-gate, production-readiness, deploy-rehearsal]
     runs-on: ubuntu-24.04
     steps:
       - name: every required job in this workflow is success or skipped
