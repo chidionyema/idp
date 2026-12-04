@@ -39999,6 +39999,60 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/estate-session-preflight",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env bash",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/idp-session-bootstrap"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/estate-session-preflight",
+      "depends_on": [
+        {
+          "id": "cap:tool/start",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/estate-session-recorder",
       "schema_version": 1,
       "kind": "tool",
@@ -57418,6 +57472,10 @@
           "edge": "invokes"
         },
         {
+          "id": "cap:tool/estate-session-preflight",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/start",
           "edge": "invokes"
         }
@@ -65516,6 +65574,7 @@
         "cap:tool/estate-patch",
         "cap:tool/estate-read",
         "cap:tool/estate-runtime-sync",
+        "cap:tool/estate-session-preflight",
         "cap:tool/estate-state-page",
         "cap:tool/estate-surface-map",
         "cap:tool/estate-work-status",
