@@ -40,6 +40,7 @@ tool that exits 1 on "not yet" turns a normal wait into a red run.
 
 import json
 import os
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -81,6 +82,60 @@ _red_refreshes = 0
 # bypass actor on the up-to-date rule; GitHub still refuses a real conflict (DIRTY), and main's own
 # push CI re-proves the merged tree. Further behind than the bound, it is refreshed as before.
 MERGE_BEHIND_MAX = _env_int("LANDABLE_MERGE_BEHIND_MAX", 10, 0)
+
+
+# A green branch is merged behind main only when nothing main gained since its base touches a
+# file it changes (idp#9306). Measured 2026-12-04: #9253 and #9237 each regenerated
+# docs/scheduling/CLOCKS.md on the same base, both writing "122 clocks"; #9253 merged at 15:12:45,
+# #9237 merged 1 behind seven seconds later, git took the identical line as no conflict, and main
+# carried 122 for 123 clocks, red on tests/test_estate_clocks.py for three and a half hours. Two
+# edits to one file on different bases are exactly where a clean text merge is not a proven
+# tree, so that branch is refreshed and re-proved instead. The keyed catalogs every lane registers
+# into are written to merge as text by design (tests/test_keyed_catalogs_merge_without_the_driver.py)
+# and do not count.
+TEXT_MERGE_SAFE = frozenset(
+    {
+        "catalog/estate-capability-registry.json",
+        "catalog/issue-classes.json",
+        "catalog/optimus-metrics.json",
+        "docs/debugging-packs.json",
+    }
+)
+
+
+def _compare_files(repo: str, spec: str):
+    out = subprocess.run(  # noqa: S603 -- fixed argv, read-only API call
+        ["gh", "api", f"repos/{repo}/compare/{spec}", "--jq", "[.files[].filename]"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    if out.returncode != 0:
+        return None
+    try:
+        return set(json.loads(out.stdout))
+    except ValueError:
+        return None
+
+
+def files_shared_with_main(pr):
+    """Files the branch changes that main also changed since the branch's base; None when unknown.
+
+    The workflow runs with GH_REPO set; anywhere else (tests, a laptop) there is no answer, and no
+    answer is never "disjoint".
+    """
+    repo, head = os.environ.get("GH_REPO"), pr.get("headRefName")
+    if not repo or not head:
+        return None
+    base = pr.get("baseRefName") or "main"
+    theirs = _compare_files(
+        repo, f"{head}...{base}"
+    )  # what main has that the branch lacks
+    ours = _compare_files(repo, f"{base}...{head}")  # what the branch changes
+    if theirs is None or ours is None:
+        return None
+    return sorted((theirs & ours) - TEXT_MERGE_SAFE)
 
 
 def required_contexts(path=RULESET):
@@ -232,6 +287,20 @@ def verdict(pr, required):
             and not missing
             and 0 < behind_by <= MERGE_BEHIND_MAX
         )
+        shared = None
+        if green_behind:
+            shared = (
+                pr["shared_with_main"]
+                if "shared_with_main" in pr
+                else files_shared_with_main(pr)
+            )
+            if shared is None or shared:
+                return "UPDATE", (
+                    f"behind main by {behind_by} commit(s) and main has since changed "
+                    f"{', '.join(shared[:3]) if shared else 'files this tool could not list'}, "
+                    "which this branch also changes: a clean text merge there is not a proven "
+                    "tree, so it is refreshed and re-proved"
+                )
         if not green_behind:
             return "UPDATE", (
                 f"behind main by {behind_by} commit(s); refreshed now, so a check that is red only "
