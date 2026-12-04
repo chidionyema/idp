@@ -59,9 +59,12 @@ env:
 # the next push only built what changed since its own parent, and the cluster kept serving
 # main-2246 while five portal PRs merged (crew#301, login-drill run 33245839791). Every main sha
 # gets its own group, so every merged image is built and pushed.
+# idp#9221: a 90-minute multi-arch build per main push queued behind the last one (05:25Z-07:05Z
+# 2026-12-04: one running, three waiting, all for superseded commits). Main's images are only ever
+# deployed at the newest commit, so a newer main push replaces the older build.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 jobs:
   fast-gate:   # crew#584 CP-C: lint red never boots this workflow's heavy jobs
     permissions:
