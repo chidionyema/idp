@@ -838,7 +838,7 @@
       "unit": "workflows",
       "better": "lower",
       "owner": "delivery",
-      "description": "Workflows that deploy with no rehearsal before admission (catalog/deploy-rehearsals.json `uncovered`). 7 at idp#9198 (mumchimp-deploy rehearsed); target 0."
+      "description": "Workflows that deploy with no rehearsal before admission (catalog/deploy-rehearsals.json `uncovered`). 4 at idp#9242 (mumchimp-store and three Cloudflare Workers rehearsed); target 0."
     },
     {
       "name": "founder_gate.falsifiers_declared",

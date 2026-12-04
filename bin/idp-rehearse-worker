@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Rehearse a Cloudflare Worker release at this checkout, under a rehearsal name (idp#9242).
+
+Called by bin/idp-deploy-rehearsal, which owns the probes: this tool only deploys and prints
+  origin edge <url>
+The rehearsal is the release's own code and config with everything that could touch production
+taken out: no routes (it never answers a production hostname), no cron triggers (it never acts),
+no secrets (it has nothing to act with). Durable Objects are keyed by script name, so the
+rehearsal's namespaces are its own. workers.dev carries it.
+
+  bin/idp-rehearse-worker deploy <worker>     deploy <worker>-rehearsal and print its origin
+  bin/idp-rehearse-worker teardown <worker>   delete it and the token that deployed it
+Env: CLOUDFLARE_ROOT_TOKEN, CLOUDFLARE_ACCOUNT_ID (the root only mints; the child deploys).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+API = "https://api.cloudflare.com/client/v4"
+WRANGLER = "wrangler@4.131.0"
+SCOPE_GROUP = "Workers Scripts Write"
+STATE = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+WORKERS = {"estate-live-state", "lightspeed-promoter", "public-sites-edge"}
+TABLE = re.compile(r"^\s*\[\[?([A-Za-z0-9_.\-]+)\]\]?\s*(#.*)?$")
+DROPPED = ("routes", "triggers")
+
+
+def line(tag: str, msg: str) -> None:
+    print(f"{tag:<7} rehearse-worker  {msg}")
+
+
+def rehearsal_config(text: str, name: str) -> str:
+    """The release's wrangler.toml with routes and cron triggers removed, workers.dev left to the tool, renamed.
+
+    Fails closed: if anything that could bind a production hostname or fire on a schedule is still
+    in the result, there is no rehearsal config."""
+    out: list[str] = []
+    skipping = False
+    depth = 0  # inside a multi-line `routes = [` array
+    top = True  # before the first table: only there do `name` and `workers_dev` belong to the worker
+    for raw in text.splitlines():
+        if depth:
+            depth += raw.count("[") - raw.count("]")
+            continue
+        m = TABLE.match(raw)
+        if m:
+            top = False
+            skipping = m.group(1) in DROPPED
+        if skipping:
+            continue
+        if not m and re.match(r"^(routes?)\s*=", raw):
+            depth = max(raw.count("[") - raw.count("]"), 0)
+            continue
+        if top and re.match(r"^name\s*=", raw):
+            raw = f'name = "{name}"'
+        elif top and re.match(r"^workers_dev\s*=", raw):
+            raw = "workers_dev = false"  # the tool enables it, after the script is visible
+        out.append(raw)
+    cfg = "\n".join(out) + "\n"
+    if "workers_dev = false" not in cfg:
+        cfg = "workers_dev = false\n" + cfg
+    if re.search(
+        r"^\s*(routes?\s*=|pattern\s*=|crons\s*=|\[\[?(routes|triggers)\b)", cfg, re.M
+    ):
+        raise ValueError("a route or a cron trigger survived the rehearsal config")
+    return cfg
+
+
+def call(method: str, url: str, token: str, body: dict | None = None) -> dict:
+    req = urllib.request.Request(  # noqa: S310 -- https only, API is a constant
+        url,
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 -- https only, API is a constant
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read() or b"{}") | {"_http": e.code}
+        except ValueError:
+            return {
+                "success": False,
+                "_http": e.code,
+                "errors": [{"message": e.reason}],
+            }
+
+
+def mint(root: str, account: str, name: str) -> tuple[str, str]:
+    groups = call("GET", f"{API}/user/tokens/permission_groups", root)
+    gid = next(
+        (
+            g["id"]
+            for g in groups.get("result", [])
+            if g["name"] == SCOPE_GROUP and "com.cloudflare.api.account" in g["scopes"]
+        ),
+        "",
+    )
+    if not gid:
+        raise RuntimeError(f"no permission group {SCOPE_GROUP}")
+    from datetime import datetime, timedelta, timezone
+
+    exp = (datetime.now(timezone.utc) + timedelta(minutes=40)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    out = call(
+        "POST",
+        f"{API}/user/tokens",
+        root,
+        {
+            "name": f"rehearse-worker {name}",
+            "expires_on": exp,
+            "policies": [
+                {
+                    "effect": "allow",
+                    "resources": {f"com.cloudflare.api.account.{account}": "*"},
+                    "permission_groups": [{"id": gid}],
+                }
+            ],
+        },
+    )
+    if not out.get("success"):
+        raise RuntimeError(
+            f"child token refused: {json.dumps(out.get('errors'))[:200]}"
+        )
+    return out["result"]["id"], out["result"]["value"]
+
+
+SETTLE_CODE = 10007  # "This Worker does not exist": the upload is not yet visible to the subdomain call
+SETTLE_SECONDS = 90
+
+
+def enable_subdomain(account: str, name: str, token: str) -> str | None:
+    """Turn workers.dev on for the uploaded script. Cloudflare answers 10007 for a script that was
+    uploaded moments ago (submit-gate run 47333599193); that one code is waited out, for a bounded
+    time, and nothing else is retried. Returns None when enabled, else the reason."""
+    url = f"{API}/accounts/{account}/workers/scripts/{name}/subdomain"
+    deadline = time.monotonic() + SETTLE_SECONDS
+    while True:
+        res = call("POST", url, token, {"enabled": True, "previews_enabled": False})
+        if res.get("success"):
+            return None
+        codes = [e.get("code") for e in res.get("errors") or []]
+        if codes != [SETTLE_CODE]:
+            return f"workers.dev not enabled: {json.dumps(res.get('errors'))[:200]}"
+        if time.monotonic() >= deadline:
+            return f"the script was still not visible after {SETTLE_SECONDS}s (code {SETTLE_CODE})"
+        time.sleep(3)
+
+
+def deploy(worker: str) -> int:
+    if worker not in WORKERS:
+        line("FAIL", f"{worker} is not a worker this tool rehearses: {sorted(WORKERS)}")
+        return 1
+    root, account = (
+        os.environ["CLOUDFLARE_ROOT_TOKEN"],
+        os.environ["CLOUDFLARE_ACCOUNT_ID"],
+    )
+    name = f"{worker}-rehearsal"
+    sha = subprocess.run(
+        ["/usr/bin/git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    tid, token = mint(root, account, name)
+    (STATE / f"rehearse-{worker}.token-id").write_text(tid, encoding="utf-8")
+    print(f"::add-mask::{token}", file=sys.stderr)
+    wdir = ROOT / "platform" / worker
+    cfg = wdir / "wrangler.rehearsal.toml"
+    cfg.write_text(
+        rehearsal_config((wdir / "wrangler.toml").read_text("utf-8"), name), "utf-8"
+    )
+    env = {
+        **os.environ,
+        "CLOUDFLARE_API_TOKEN": token,
+        "CLOUDFLARE_ACCOUNT_ID": account,
+    }
+    env.pop("CLOUDFLARE_ROOT_TOKEN", None)
+    run = subprocess.run(  # noqa: S603 -- fixed argv, pinned wrangler
+        [
+            shutil.which("npx") or "npx",
+            "--yes",
+            WRANGLER,
+            "deploy",
+            "-c",
+            cfg.name,
+            "--var",
+            f"COMMIT_SHA:{sha}",
+        ],
+        cwd=wdir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    sys.stderr.write((run.stdout + run.stderr)[-3000:])
+    if run.returncode != 0:
+        line("FAIL", f"wrangler deploy exited {run.returncode}")
+        return 1
+    why = enable_subdomain(account, name, token)
+    if why:
+        line("FAIL", why)
+        return 1
+    sub = call("GET", f"{API}/accounts/{account}/workers/subdomain", token)
+    host = (sub.get("result") or {}).get("subdomain")
+    if not host:
+        line("FAIL", "the account has no workers.dev subdomain")
+        return 1
+    print(f"origin edge https://{name}.{host}.workers.dev")
+    return 0
+
+
+def teardown(worker: str) -> int:
+    root, account = (
+        os.environ["CLOUDFLARE_ROOT_TOKEN"],
+        os.environ["CLOUDFLARE_ACCOUNT_ID"],
+    )
+    name = f"{worker}-rehearsal"
+    tidf = STATE / f"rehearse-{worker}.token-id"
+    spent = [tidf.read_text("utf-8").strip()] if tidf.exists() else []
+    # The deploy token's value is not kept anywhere: delete its id, and delete the script with a
+    # fresh child. A script left by an earlier run goes the same way.
+    try:
+        tid, token = mint(root, account, name + " teardown")
+    except RuntimeError as e:
+        line("FAIL", f"teardown cannot mint: {e}")
+        return 1
+    res = call(
+        "DELETE", f"{API}/accounts/{account}/workers/scripts/{name}?force=true", token
+    )
+    code = res.get("_http")
+    for t in [tid, *spent]:
+        call("DELETE", f"{API}/user/tokens/{t}", root)
+    if res.get("success") or code == 404:
+        line(
+            "ok", f"{name} {'deleted' if res.get('success') else 'was never deployed'}"
+        )
+        return 0
+    line("FAIL", f"deleting {name}: HTTP {code} {json.dumps(res.get('errors'))[:200]}")
+    return 1
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[0] not in ("deploy", "teardown"):
+        print(__doc__)
+        return 2
+    return {"deploy": deploy, "teardown": teardown}[argv[0]](argv[1])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
