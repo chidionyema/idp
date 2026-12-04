@@ -815,6 +815,18 @@
       "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
     },
     {
+      "name": "estate.deploy_surfaces_unrehearsed",
+      "measure": [
+        "bin/idp-deploy-rehearsal",
+        "coverage",
+        "--optimus"
+      ],
+      "unit": "workflows",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Workflows that deploy with no rehearsal before admission (catalog/deploy-rehearsals.json `uncovered`). 7 at idp#9198 (mumchimp-deploy rehearsed); target 0."
+    },
+    {
       "name": "founder_gate.falsifiers_declared",
       "measure": [
         "python3",
