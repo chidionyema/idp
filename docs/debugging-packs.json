@@ -33,6 +33,16 @@
       "law": "AGENTS.md section 3a (a door must never report 'no match' when it could not look) and section 9 R1 (a gate that cannot judge must fail closed with a verdict, not report the permissive answer)"
     },
     {
+      "id": "DBG-089",
+      "title": "A workflow on a */10 schedule runs twice a day",
+      "symptom": "public-sites-edge, the 5-minute public website watch, has no run between 17:46Z and 22:36Z on 2026-12-04; argon-guardian-relay (cron */10, its trigger) shows runs at 08:56Z and 17:41Z only.",
+      "cause": "GitHub Actions delays and drops scheduled runs under load; a schedule is a request, not a clock. Nothing measured whether the period was kept, so a watch that ran twice a day passed for a 5-minute one.",
+      "falsifier": "platform/estate-live-state/test/edge-clock.test.mjs",
+      "remedy": "Put the period on the estate-live-state Worker's every-minute cron (src/edge-clock.mjs EDGE_CLOCK): it sends repository_dispatch public-sites-watch every 5 minutes and records DIRECT or BLIND per tick in the live state. Measure: GET https://api.github.com/repos/chidionyema/idp/actions/workflows/public-sites-edge.yml/runs?event=repository_dispatch shows a run about every 5 minutes.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion); idp#9048 5-minute monitor"
+    },
+    {
       "id": "DBG-008",
       "title": "the estate-memory door answers TLS EOF, and its gate fails open",
       "symptom": "URLError: <urlopen error EOF occurred in violation of protocol (_ssl.c:1129)>",
