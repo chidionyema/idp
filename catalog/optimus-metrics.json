@@ -586,6 +586,17 @@
       "description": "Conservative count of reachable main agent-sandbox (auto) landings joined by Greenlane-Head to a genuine Run receipt in the exact source commit (Git object or authenticated GitHub API); never a live inference or external effect claim (idp#8283/#8405)"
     },
     {
+      "name": "public_sites_edge.upstream_origin_escapes",
+      "measure": [
+        "node",
+        "platform/public-sites-edge/scripts/origin-escape-probe.mjs"
+      ],
+      "unit": "requests",
+      "better": "lower",
+      "owner": "claude-release-assurance",
+      "description": "Outbound requests from the public-sites edge (meridianlabs.cloud, concierge.mumchimp.com) whose origin is not a configured upstream, over 13 adversarial request paths x 2 public hosts driven through the real handleRequest. 16 against main f41403b0 (and deployed 1f749ac); 0 with idp#9048."
+    },
+    {
       "name": "friction.call_failure_rate_6h",
       "measure": [
         "python3",
