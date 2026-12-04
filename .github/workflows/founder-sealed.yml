@@ -1,0 +1,31 @@
+# The founder's Face ID tap re-runs the control-primitive freeze on the head it approved (idp#9221).
+# The edge sends repository_dispatch founder-sealed {pr, head} after it mints a Face ID grant; this
+# re-runs that head's failed freeze, which now finds the grant. Nothing waits for a push.
+name: founder-sealed
+on:
+  repository_dispatch:
+    types: [founder-sealed]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  rerun:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Re-run the freeze on the approved head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.client_payload.head }}
+          PR: ${{ github.event.client_payload.pr }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "REFUSED founder-sealed  head '$HEAD_SHA' is not a commit"; exit 2; }
+          runs=$(gh api "repos/$REPO/actions/workflows/deterministic-zero-agent-cicd.yml/runs?head_sha=$HEAD_SHA&per_page=10" \
+            --jq '.workflow_runs[] | select(.conclusion == "failure") | .id')
+          [ -n "$runs" ] || { echo "ok      founder-sealed  PR #$PR at ${HEAD_SHA:0:12} has no failed freeze to re-run"; exit 0; }
+          for id in $runs; do
+            gh api -X POST "repos/$REPO/actions/runs/$id/rerun-failed-jobs" >/dev/null
+            echo "ok      founder-sealed  re-ran freeze run $id for PR #$PR at ${HEAD_SHA:0:12}"
+          done

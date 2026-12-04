@@ -185,7 +185,10 @@ jobs:
           title=$(git log -1 --format=%s "$SHA")
           trailers=$(git log -1 --format=%B "$SHA" | grep -E '^(Claim|Agent): ' || true)
           body=$(printf 'Opened by submit-gate after fast-gate and parity passed on %s.\n\n%s\n' "$SHA" "$trailers")
-          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="lane/$name" -f base=main -f body="$body" --jq .number)
+          # idp#9221: a lane's pull request opens as a DRAFT. merge-when-green marks a draft ready
+          # only when every required check is green on its head, so a red run is a candidate's
+          # verdict, never a pull request presented as finished.
+          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="lane/$name" -f base=main -f body="$body" -F draft=true --jq .number)
           echo "opened #$num for lane/$name" | tee -a "$GITHUB_STEP_SUMMARY"
 
   tell-the-owner:
