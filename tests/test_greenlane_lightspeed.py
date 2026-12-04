@@ -450,10 +450,9 @@ class TestGuardedFloorParity:
     """Parity with platform/lightspeed-promoter/src/core.ts (idp#8986, 2026-12-04)."""
 
     def _is_guarded(self, path):
-        from greenlane.lightspeed import (
-            GUARDED_PREFIXES,
-        )  # noqa: F401  (import proves the module loads)
         import greenlane.lightspeed as ls
+
+        assert ls.GUARDED_PREFIXES, "the oracle exposes its guarded-path floor"
 
         owner = next(
             c
