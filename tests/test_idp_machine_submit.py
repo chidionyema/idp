@@ -38,7 +38,7 @@ def _engine_source() -> str:
     """The engine as committed, so a dirty working tree cannot fake a pass."""
     try:
         out = subprocess.run(
-            ["git", "show", "origin/main:bin/idp-machine-submit"],
+            ["git", "show", "HEAD:bin/idp-machine-submit"],
             cwd=REPO,
             capture_output=True,
             text=True,

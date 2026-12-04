@@ -18,6 +18,7 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: read
+  id-token: write   # idp#7481: the proof step asks a fleet exchange as this workflow
 concurrency:
   group: estate-live-state-release
   cancel-in-progress: false
@@ -25,7 +26,7 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25   # idp#7481: + up to 8 min for the verified-exchange proof
     env:
       ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
     steps:
@@ -105,6 +106,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
           READ_T: ${{ steps.tokens.outputs.read }}
           INGEST_T: ${{ steps.tokens.outputs.ingest }}
+          FLEET_GH_APP_ID: ${{ secrets.SEED_GITHUB_APP_ID }}
+          FLEET_GH_APP_PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
         run: |
           set -euo pipefail
           npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
@@ -112,6 +115,9 @@ jobs:
           ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA"
           printf '%s' "$READ_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_READ_TOKEN
           printf '%s' "$INGEST_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_INGEST_TOKEN
+          # idp#7481: the edge wakes fleet-exchange-worker/observer with the SEED App (repository_dispatch).
+          printf '%s' "$FLEET_GH_APP_ID" | ./node_modules/.bin/wrangler secret put FLEET_GH_APP_ID
+          printf '%s' "$FLEET_GH_APP_PEM_B64" | base64 -d | ./node_modules/.bin/wrangler secret put FLEET_GH_APP_PEM
       - name: Delete ephemeral Workers token (R5 - zero token leak)
         if: always() && steps.mint.outputs.id != ''
         env:
@@ -127,6 +133,18 @@ jobs:
           LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
           LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
         run: node platform/estate-live-state/scripts/sweep.mjs
+      - name: Proof - one verified fleet exchange (asker -> worker -> observer, three identities)
+        if: github.event_name != 'schedule'
+        env:
+          EDGE: https://live.meridianlabs.cloud
+          LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
+        run: |
+          set -uo pipefail
+          rc=0
+          node platform/estate-live-state/scripts/fleet-exchange-agent.mjs ask .github/workflows/ci.yml > "$RUNNER_TEMP/fx.txt" || rc=$?
+          cat "$RUNNER_TEMP/fx.txt"
+          { echo '```'; cat "$RUNNER_TEMP/fx.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
       - name: Proof - read the snapshot back from the deployed worker
         working-directory: platform/estate-live-state
         env:
