@@ -105,7 +105,7 @@ export const SYNC_ENTITIES = Object.freeze(
       trigger: "every 15 minutes, no human step; an app is ingested when its custody ref equals its head",
       home_status: "github-actions",
       probe: { kind: "none", self_beating: true, reason: "the aistudio-apps-sync workflow posts this beat itself (scripts/aistudio-apps.mjs); BLIND until it has run" },
-      sources: ["platform/estate-live-state/scripts/aistudio-apps.mjs"],
+      sources: ["platform/estate-live-state/scripts/aistudio-apps.mjs", ".github/workflows/aistudio-apps-sync.yml"],
       source_url: REPO + "platform/estate-live-state/scripts/aistudio-apps.mjs",
     }),
     sync({
