@@ -19,12 +19,21 @@
  * laptop-bound.
  */
 import { defineConfig, devices } from '@playwright/test';
+import { retiredPortal } from './packages/app/e2e-tests/deployed-portal';
 
 const BASE = process.env.PLAYWRIGHT_URL ?? 'https://catalogue.mumchimp.com';
 
+// WHICH SUITE (idp#9231). These checks drive the DEPLOYED portal, not the change. While the
+// estate's resource ledger (catalog/estate-resources.json, backstage-portal) declares that portal
+// RETIRED, there is no app to drive -- its origin was the OKE cluster and Cloudflare answers 525 --
+// so the run proves the ledger instead: retired-portal.check.ts asserts the host has no origin.
+// When the portal answers again, that check fails and the ledger must say so; re-homed, the phone
+// suite runs again with no edit here.
+const RETIRED = retiredPortal(BASE);
+
 export default defineConfig({
   testDir: './packages/app/e2e-tests',
-  testMatch: /mobile-.*\.test\.ts$/,
+  testMatch: RETIRED ? /retired-portal\.check\.ts$/ : /mobile-.*\.test\.ts$/,
   timeout: 120_000,
   expect: { timeout: 20_000 },
   forbidOnly: !!process.env.CI,

@@ -1,9 +1,13 @@
 name: lane-submit
 description: >
-  Hand the current branch to the Greenlane. This is how work reaches main on this estate: never
-  `gh pr create`, never a push to main. The lane proves the branch green on top of the current
-  main, raises the pull request itself and lands it in the same move; a red or conflicting lane
-  keeps its branch and carries the reason on its head commit's `greenlane` status.
+  Hand the current branch to the submit door. This is how work reaches main on this estate: never
+  `gh pr create`, never a push to main. 2026-12-04, founder: Greenlane is retired and nobody uses
+  it ("we have lightspeed", "need to stop anyone using greenlane"; idp#8986). A push to lane/** no
+  longer lands anything -- nothing opens its pull request, and 8 lanes pushed after the retirement
+  (2026-12-02T19:52Z) sat with no pull request, measured 2026-12-04. So this intent pushes
+  submit/<name>: submit-gate.yml runs the pinned fast-gate on that exact SHA, the estate App
+  promotes it to lane/<name> and opens the pull request, and the merge plane lands it when every
+  required check is green (docs/agents/delivery-proof-secrets.md section 2).
 
   Bounded on purpose (2026-10-12). This intent used to end in a step that blocked up to 1900s for
   that status. No door an agent invokes it through can run such a step -- the harness door kills
@@ -40,7 +44,7 @@ description: >
   remote ref (measured this turn: the same push with its pre-push guard took 98s, so the 80s inner
   bound that used to be here reported the lane ABSENT while it was still landing).
 args:
-  lane:    {type: string, default: "", description: "lane name; default lane/<current branch>"}
+  lane:    {type: string, default: "", description: "lane name; pushed as submit/<name> (a lane/ or submit/ prefix is stripped); default the current branch"}
   cwd:     {type: string, default: "."}
 # the door this intent needs, so a caller can be told instead of guessing (and so the test below
 # can refuse a step that outlives the door it is run through). It is the executor's ceiling, not a
@@ -104,7 +108,9 @@ steps:
       # the engine then queued as a second lane of the same commit. Prepend only when the
       # prefix is missing (#5756). The fix belongs here, in the file estate-runtime-sync reads:
       # patching ~/.estate/intents/lane-submit.yaml alone is reverted by the next sync.
-      case "$lane" in lane/*) ;; *) lane="lane/$lane" ;; esac
+      # 2026-12-04: Greenlane is retired; lane/** is written only by the estate App's promotion
+      # from the submit door. Strip any lane/ or submit/ prefix and push submit/NAME.
+      lane="${lane#lane/}"; lane="${lane#submit/}"; lane="submit/$lane"
       sha=$(git rev-parse HEAD)
       pushlog=$(mktemp -t lane-submit-push.XXXXXX)
       # THE PUSH MUST OUTLIVE THIS STEP (2026-10-27). Measured twice today: the step was
@@ -156,8 +162,8 @@ steps:
       repo=$(git config --get remote.origin.url | python3 -c 'import re,sys; u=sys.stdin.read().strip(); m=re.search(r"[:/]([^/:]+/[^/:]+?)(?:\.git)?$", u); print(m.group(1) if m else "")')
       repo="${repo:-chidionyema/idp}"
       verdict() {
-        echo "        verdict: gh api repos/$repo/commits/$sha/status --jq '.statuses[]|select(.context==\"greenlane\")|.state+\" \"+.description'"
-        echo "        that is the whole observation - the lane proves this branch on top of the current main, then lands it"
+        echo "        verdict: gh api 'repos/$repo/actions/workflows/submit-gate.yml/runs?head_sha=$sha' --jq '.workflow_runs[0]|.status+\" \"+(.conclusion//\"\")+\" \"+.html_url'"
+        echo "        then: gh api 'repos/$repo/pulls?head=${repo%%/*}:lane/${lane#submit/}&state=all' --jq '.[0].html_url' -- the pull request the App opened; the merge plane lands it when green"
       }
       if [ "$on" = "$sha" ]; then
         wait "$push_pid" 2>/dev/null || true
@@ -177,7 +183,7 @@ steps:
         # trust. A verdict we cannot back is not a verdict: IN-FLIGHT is now non-zero. The push
         # itself is untouched (it is in its own session and reaches origin on its own) -- what
         # changed is what this step CLAIMS about it.
-        echo "IN-FLIGHT lane-submit  $lane: the push (pid $push_pid) is still running after ${polls} observations; it reaches origin on its own once it completes. NOT PROVEN: re-read it with bin/lane-where $lane, or the greenlane status below." >&2
+        echo "IN-FLIGHT lane-submit  $lane: the push (pid $push_pid) is still running after ${polls} observations; it reaches origin on its own once it completes. NOT PROVEN: re-read it with bin/lane-where $lane, or the submit-gate run below." >&2
         echo "        push log: $pushlog" >&2
         verdict
         exit 3

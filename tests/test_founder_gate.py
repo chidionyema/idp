@@ -201,3 +201,21 @@ def test_catalogue_registers_the_gate_metric_with_the_exact_argv():
     entry = {x["name"]: x for x in cat["metrics"]}["founder_gate.falsifiers_passing"]
     assert entry["measure"] == ["python3", "bin/estate-founder-gate", "--selftest"]
     assert entry["better"] == "higher" and entry["owner"] and entry["description"]
+
+
+def test_laptop_dependency_and_handback_blockers_are_refused():
+    for laptop_msg in (
+        "Check on this MacBook\nProof: exit=0",
+        "Run on your laptop\nProof: exit=0",
+        "Open http://127.0.0.1:8799\nProof: exit=0",
+        "Check localhost:4000\nProof: exit=0",
+    ):
+        assert "LAPTOP_DEPENDENCY" in reasons("DONE", laptop_msg), laptop_msg
+
+    for handback_msg in (
+        "One Constitutional Blocker\nProof: exit=0",
+        "Action needed from Founder\nProof: exit=0",
+        "Waiting on founder\nProof: exit=0",
+        "Prune in Cloudflare dashboard\nProof: exit=0",
+    ):
+        assert "HANDBACK" in reasons("DONE", handback_msg), handback_msg

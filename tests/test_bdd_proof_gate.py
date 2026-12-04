@@ -796,3 +796,151 @@ def test_json_mode_still_refuses_a_failing_cargo_summary() -> None:
             ),
         )
         assert rc == 1, f"expected refusal for {line!r}, got rc={rc} err={err}"
+
+
+def test_a_typed_seal_line_grants_nothing_at_admission() -> None:
+    """idp#9177 P8. The first version of this rule admitted a control-primitive PR whose body carried
+    "X-Founder-Passkey-Seal: webauthn-sig-0123456789abcdef": a forgeable line of text an agent is
+    forbidden to type. Control primitives are judged by the control-primitive-freeze job against a
+    verified seal; this gate gives a typed seal line no meaning at all, in either direction."""
+    import hashlib
+
+    base = "a" * 40
+    scope = [
+        ".github/workflows/estate-live-state-release.yml",
+        "tests/test_estate_live_state_release_contract.py",
+    ]
+    digest = hashlib.sha256(
+        json.dumps({"base": base, "scope": sorted(scope)}, sort_keys=True).encode()
+    ).hexdigest()
+    body = (
+        f"ADMISSION\nbase: {base}\nscope: {json.dumps(scope)}\ndigest: {digest}\nEND-ADMISSION\n\n"
+        f"BDD-PROOF\nhead: {HEAD}\ncommand: pytest -q\n2 passed in 0.10s\nEND-BDD-PROOF\n"
+    )
+    typed = body + "X-Founder-Passkey-Seal: webauthn-sig-0123456789abcdef\n"
+    plain = run_gate(
+        [],
+        clean_env(),
+        stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": body}),
+    )
+    forged = run_gate(
+        [],
+        clean_env(),
+        stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": typed}),
+    )
+    assert plain[0] == forged[0], (
+        f"a typed seal changed the verdict: {plain} vs {forged}"
+    )
+    assert "PASSKEY_SEAL_RE" not in GATE.read_text(), "a regex is not a seal"
+
+
+def test_admission_refuses_founder_handback_or_laptop_breach() -> None:
+    """Zero blockers and zero MacBook/laptop handbacks enforced deterministically at PR admission."""
+    for bad_phrase in (
+        "One Constitutional Blocker remaining",
+        "Action needed from Founder: open dashboard",
+        "Apply your hardware Passkey seal to #9117",
+        "Run this on this MacBook to finish",
+        "Prune expired tokens in Cloudflare dashboard",
+    ):
+        body = f"{bad_phrase}\n\n" + proof_body(HEAD)
+        rc, _out, err = run_gate(
+            [],
+            clean_env(),
+            stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": body}),
+        )
+        assert rc != 0 and "FOUNDER_HANDBACK_OR_LAPTOP_BREACH" in err, (
+            f"phrase {bad_phrase!r} not refused: rc={rc} err={err}"
+        )
+
+
+# -- the proof that travels with the commit (idp#9197, class bdd-proof-not-published) -------
+
+
+def _repo_with_head(tmp_path: Path, proof: str) -> tuple[Path, str, str]:
+    """A git repository whose head commit message carries `proof` (TREE = its own tree)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)  # noqa: S603
+    (repo / "f.txt").write_text("x\n")
+    subprocess.run([*git, "add", "f.txt"], check=True)  # noqa: S603
+    tree = subprocess.run(  # noqa: S603
+        [*git, "write-tree"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    message = "feat: a lane\n\n" + proof.replace("TREE", tree)
+    head = subprocess.run(  # noqa: S603
+        [*git, "commit-tree", tree, "-m", message],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return repo, head, tree
+
+
+def _live_in(repo: Path, tmp_path: Path, head: str) -> tuple[int, str, str]:
+    ev = event_file(
+        tmp_path,
+        {
+            "pull_request": {
+                "number": 4243,
+                "body": "Opened by submit-gate",
+                "head": {"sha": head},
+            }
+        },
+    )
+    p = subprocess.run(  # noqa: S603 -- fixed argv
+        [sys.executable, str(GATE), "--live"],
+        env=clean_env(GITHUB_EVENT_PATH=str(ev)),
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    return p.returncode, p.stdout, p.stderr
+
+
+def test_a_door_opened_pull_request_is_proved_by_its_head_commit(
+    tmp_path: Path,
+) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path, "BDD-PROOF\ntree: TREE\n17 passed in 2.30s\nEND-BDD-PROOF\n"
+    )
+    rc, out, err = _live_in(repo, tmp_path, head)
+    assert rc == 0, f"rc={rc} out={out} err={err}"
+    assert said(out, "carried by head")
+
+
+def test_a_commit_proof_on_another_tree_is_refused(tmp_path: Path) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path,
+        "BDD-PROOF\ntree: " + "b" * 40 + "\n17 passed in 2.30s\nEND-BDD-PROOF\n",
+    )
+    rc, _out, err = _live_in(repo, tmp_path, head)
+    assert rc == 1, err
+
+
+def test_a_commit_proof_in_prose_is_refused(tmp_path: Path) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path, "BDD-PROOF\ntree: TREE\nall green\nEND-BDD-PROOF\n"
+    )
+    rc, _out, err = _live_in(repo, tmp_path, head)
+    assert rc == 1, err
+
+
+def test_a_commit_proof_naming_no_tree_is_refused(tmp_path: Path) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path, "BDD-PROOF\n17 passed in 2.30s\nEND-BDD-PROOF\n"
+    )
+    rc, _out, err = _live_in(repo, tmp_path, head)
+    assert rc == 1, err
+
+
+def test_a_subject_that_names_the_gate_is_not_a_block(tmp_path: Path) -> None:
+    repo, head, _tree = _repo_with_head(
+        tmp_path,
+        "fix(bdd-proof-gate): words END-BDD-PROOF\n\nBDD-PROOF\ntree: TREE\n"
+        "17 passed in 2.30s\nEND-BDD-PROOF\n",
+    )
+    rc, out, err = _live_in(repo, tmp_path, head)
+    assert rc == 0, f"rc={rc} out={out} err={err}"
