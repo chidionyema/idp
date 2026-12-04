@@ -200,7 +200,9 @@ _preflight_guard() {
     case "$remote_ref" in refs/heads/main | refs/heads/queue/*) continue ;; refs/heads/*) ;; *) continue ;; esac
     [ "$local_sha" = "0000000000000000000000000000000000000000" ] && continue
     rc=0
-    bash "$pf" "$local_sha" >&2 || rc=$?
+    # The target ref travels with the judgement: only the submit door may defer a rule this host
+    # cannot judge to the cloud gate that can (idp#8719).
+    LANE_PREFLIGHT_TARGET="$remote_ref" bash "$pf" "$local_sha" >&2 || rc=$?
     if [ "$rc" -ne 0 ]; then
       rm -f "$pf"
       echo "pre-push REFUSED: ${remote_ref#refs/heads/} would be refused by Greenlane's pre-CI rules (above). Fix it here; a red lane costs a batch." >&2
