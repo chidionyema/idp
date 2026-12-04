@@ -73,7 +73,9 @@ test("POST /auth/session fails closed and exchanges read token for HttpOnly cook
   const sc = login.headers.get("set-cookie") || "";
   assert.match(sc, /^aei_session=[0-9a-f]{64};/);
   assert.match(sc, /HttpOnly/);
-  assert.match(sc, /SameSite=Strict/);
+  assert.match(sc, /SameSite=Lax/);
+  assert.match(sc, /Max-Age=2592000/);
+  assert.match(sc, /Domain=\.meridianlabs\.cloud/);
   assert.match(sc, /Secure/);
   const cookiePair = sc.split(";")[0];
 

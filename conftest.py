@@ -18,6 +18,8 @@ import os
 import tempfile
 from pathlib import Path
 
+import pytest
+
 SUITE_NICE = 10
 
 # 2026-10-31: the suite inherited the repository it was told to use. In a linked worktree,
@@ -74,3 +76,31 @@ def _git_config_without_operator_hooks() -> Path:
 
 if "GIT_CONFIG_GLOBAL" not in os.environ:
     os.environ["GIT_CONFIG_GLOBAL"] = str(_git_config_without_operator_hooks())
+
+
+# idp#9130: a hung test is named, not hidden. lane-tests run 47161783686 sat at 19% for 24 minutes
+# and was cancelled with "0 failing test(s)": a stall the job ceiling swallowed. pytest-timeout
+# (sovereign/requirements-dev.txt) fails the one test that exceeds 900 s, with its stack, long
+# before the 25-minute job ceiling; 900 s is the longest subprocess bound any test declares (the
+# cargo engine build). It is set through the plugin's own environment variable, never as a
+# `timeout` key in pyproject.toml: jobs that install pytest alone run --strict-config, and an ini
+# key no installed plugin declares is "ERROR: Unknown config option: timeout" (production-readiness
+# on PR #9150, 2026-12-03). A caller's own PYTEST_TIMEOUT or --timeout still wins.
+SUITE_TIMEOUT_SECONDS = "900"
+os.environ.setdefault("PYTEST_TIMEOUT", SUITE_TIMEOUT_SECONDS)
+
+
+# idp#9130, measured on lane-tests run 47207471273 (PR #9150, 2026-12-03): the 900 s timeout fired
+# at 21:49 under the default `signal` method, dumped only a background thread, and named no test;
+# the main thread never returned to Python to fail, and the job sat until its ceiling cancelled it
+# at 21:57 with "0 failing test(s)". The `thread` method dumps every thread's stack, the hung
+# test's own frame included, and ends the run, so the log names the test and the job finishes red.
+SUITE_TIMEOUT_METHOD = "thread"
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    """Choose the thread method when pytest-timeout is installed and the caller chose none."""
+    option = config.option
+    if hasattr(option, "timeout_method") and option.timeout_method is None:
+        option.timeout_method = SUITE_TIMEOUT_METHOD

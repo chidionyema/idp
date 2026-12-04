@@ -306,6 +306,9 @@ EFFECT_SIGNER_POLICY_FILE = "effect-signers.v1.json"
 EFFECT_SIGNER_ENFORCED_STATES = ("verified",)
 # GitHub's OIDC issuer mints every workflow's identity, so however many workflows signed, it
 # is ONE issuer. It counts once (AGENTS.md section 9: three issuers, not three signatures).
+# The longest a best-effort bus announcement may hold a landing (idp#9130).
+ANNOUNCE_BUDGET_S = 5.0
+
 GITHUB_ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 
 
@@ -2956,6 +2959,7 @@ class GitHubBackend:
             nc = await nats.connect(
                 os.environ.get("ESTATE_NATS_URL", "nats://127.0.0.1:4222"),
                 connect_timeout=2,
+                allow_reconnect=False,
                 max_reconnect_attempts=0,
             )
             try:
@@ -2968,8 +2972,12 @@ class GitHubBackend:
             finally:
                 await nc.close()
 
+        # idp#9130: lane-tests run 47214855084 (PR #9150) hung 15 minutes inside this call until
+        # pytest-timeout's thread dump named it: asyncio.run(_pub()) never returned on a runner with
+        # nats-py installed and no bus, and the job ceiling cancelled the run. A verdict announcement
+        # is best-effort, so the whole exchange is bounded, whatever the client library does.
         try:
-            asyncio.run(_pub())
+            asyncio.run(asyncio.wait_for(_pub(), timeout=ANNOUNCE_BUDGET_S))
         except Exception as e:  # a missing bus must not fail a landing
             print(
                 f"WARN    greenlane  verdict for {lane} not published: {type(e).__name__}",

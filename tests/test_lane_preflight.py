@@ -367,10 +367,10 @@ def test_a_lane_touching_a_guarded_path_without_the_founder_seal_is_refused(tmp_
     # guarded-paths failed with "FATAL: Protected control primitive (.github/workflows/)
     # modified without Founder Passkey seal." The pusher must learn that here, in seconds.
     work = _repo(tmp_path)
-    _lane(work, {".github/workflows/x.yml": "name: x\non: push\n"})
+    _lane(work, {".github/workflows/guarded-paths.yml": "name: x\non: push\n"})
     proc = _run(work)
     assert proc.returncode == 1, _said(proc)
-    assert ".github/workflows/x.yml" in _said(proc)
+    assert ".github/workflows/guarded-paths.yml" in _said(proc)
     assert "X-Founder-Passkey-Seal: " in _said(proc)
 
 
@@ -378,12 +378,22 @@ def test_the_same_guarded_lane_with_the_seal_line_passes(tmp_path):
     work = _repo(tmp_path)
     _lane(
         work,
-        {".github/workflows/x.yml": "name: x\non: push\n"},
+        {".github/workflows/guarded-paths.yml": "name: x\non: push\n"},
         message="work\n\nX-Founder-Passkey-Seal: test\n",
     )
     proc = _run(work)
     assert proc.returncode == 0, _said(proc)
     assert "guarded" in _said(proc)
+
+
+def test_an_operational_workflow_needs_no_seal_under_founder_decision_d1(tmp_path):
+    # D1 (2026-12-03): operational workflows are governed by QUAD + CI + X-Idp-Signed; the seal is
+    # for the security/trust primitives only. The other direction is the test above.
+    work = _repo(tmp_path)
+    _lane(work, {".github/workflows/x.yml": "name: x\non: push\n"})
+    proc = _run(work)
+    assert proc.returncode == 0, _said(proc)
+    assert "no guarded path changed" in _said(proc)
 
 
 def test_a_lane_touching_no_guarded_path_passes_the_guarded_rule(tmp_path):
