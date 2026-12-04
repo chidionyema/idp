@@ -66,9 +66,15 @@ def load_helpers(path: Path):
 H = load_helpers(helpers_path())
 SOURCE = Path(H.STORE_PLATFORM_DIR)
 
-app = modal.App(H.APP_NAME)
-store_volume = modal.Volume.from_name(H.VOLUME_NAME, create_if_missing=True)
-api_secret = modal.Secret.from_name(H.SECRET_NAME)
+# A rehearsal (bin/idp-rehearse-mumchimp) deploys these same images and code under its own app,
+# volume and secret names, so proving a head before admission never touches the live store.
+APP_NAME = os.environ.get("MUMCHIMP_MODAL_APP") or H.APP_NAME
+VOLUME_NAME = os.environ.get("MUMCHIMP_MODAL_VOLUME") or H.VOLUME_NAME
+SECRET_NAME = os.environ.get("MUMCHIMP_MODAL_SECRET") or H.SECRET_NAME
+
+app = modal.App(APP_NAME)
+store_volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
+api_secret = modal.Secret.from_name(SECRET_NAME)
 
 api_image = (
     modal.Image.from_dockerfile(
