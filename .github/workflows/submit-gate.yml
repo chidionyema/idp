@@ -48,8 +48,13 @@ jobs:
             echo "ok breaker no claim/owner trailers; nothing to count"
             exit 0
           fi
+          # A strike is a recorded failure stamp `submit-gate-breaker fp=<hash> owner=<agent>`; the
+          # strike count is the size of the largest group of IDENTICAL fingerprints. The breaker's
+          # own refusal comment (`submit-gate-breaker-reassign`) is not a stamp, and a failure whose
+          # cause is main moving underneath the head is never stamped (tell-the-owner below), so a
+          # refusal cannot ratchet itself and a moved main cannot trip a lane (idp#9221).
           count=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${claim}/comments" --paginate \
-            --jq "[.[] | select(.body | contains(\"submit-gate-breaker\")) | select(.body | contains(\"owner=${agent}\"))] | length" 2>/dev/null || echo 0)
+            --jq "[.[] | select(.body | test(\"submit-gate-breaker fp=[0-9a-f]+ owner=${agent}( |$)\")) | (.body | capture(\"submit-gate-breaker fp=(?<fp>[0-9a-f]+)\") | .fp)] | group_by(.) | map(length) | max // 0" 2>/dev/null || echo 0)
           echo "breaker ${agent} on claim #${claim} carries ${count} prior recorded failure(s)"
           if [ "$count" -ge 2 ]; then
             gh api "repos/${GITHUB_REPOSITORY}/issues/${claim}/comments" -X POST -f body="<!-- submit-gate-breaker-reassign head=${SHA} -->
@@ -139,7 +144,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          # The whole range, so a head with no trailer inherits its lane's declared proof.
+          fetch-depth: 0
           persist-credentials: false
       # idp#9198: every pull request was born red on fast-gate's bddproof, because the PR was
       # opened with no BDD-PROOF and an agent pasted one afterwards; any head move made it stale
@@ -158,11 +164,12 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -uo pipefail
-          cmd=$(git log -1 --format=%B "$SHA" | sed -n 's/^Proof-Command:[[:space:]]*//p' | tail -1)
-          if [ -z "$cmd" ]; then
-            echo "note    submit-gate  no Proof-Command: trailer on $SHA; the PR carries no machine proof"
-            exit 0
-          fi
+          # Every promoted head is proven (idp#9260): the head's Proof-Command: trailer, else the lane's newest one
+          # run on this commit, else not promoted -- a head with no proof is born red on bddproof.
+          cmd=$(bash bin/submit-proof-command "$SHA" origin/main) || {
+            echo "FAIL    submit-gate  nothing proves $SHA; not promoted (see the repair above)"
+            exit 1
+          }
           python -m pip install --quiet pytest pyyaml
           rc=0; out=$(bash -c "$cmd" 2>&1) || rc=$?
           # grep finding no runner counts is an answer (summary empty), not a crash under bash -e.
@@ -277,19 +284,39 @@ jobs:
           # I-8455 Stage 2: failure carries its own evidence -- redacted last 20 lines
           # of the failing jobs' output, inlined in the issue comment, plus the
           # 2-strike breaker ledger stamp.
-          evidence=$(GH_TOKEN="$GH_TOKEN" python3 - <<'PY'
-          import os, subprocess, sys
+          # idp#9221/#9260: this used the run-level failed log of its own, still-running run, which
+          # has no run-level log yet -- every failure read "log unavailable" and stamped the same
+          # fingerprint, so any two unrelated failures tripped the breaker as "identical". The jobs
+          # API names what failed, a finished job's own log is readable mid-run, and the module's
+          # fingerprint_failure ignores run ids and timestamps. A failure nothing could read gets no
+          # fingerprint and is never a strike.
+          GH_TOKEN="$GH_TOKEN" python3 - <<'PY'
+          import json, os, sys
           sys.path.insert(0, ".")
-          from greenlane.submit_gate_upgrade import redact_log
-          log = subprocess.run(
-              ["gh", "run", "view", os.environ["RUN_ID"], "-R", os.environ["GITHUB_REPOSITORY"], "--log-failed"],
-              capture_output=True, text=True, timeout=120,
-          )
-          tail = [l.split("\t", 2)[-1] for l in log.stdout.splitlines() if "\t" in l][-20:]
-          print(redact_log("\n".join(tail)) if tail else "log unavailable")
+          from greenlane.submit_gate_upgrade import failed_run_evidence
+          ev = failed_run_evidence(os.environ["GITHUB_REPOSITORY"], os.environ["RUN_ID"])
+          head = f"failed: {ev['job'] or 'unknown'} / {ev['step'] or 'unknown'}"
+          body = "\n".join([head, *ev["tail"]]) if ev["tail"] else head + "\n(no job log readable)"
+          open("/tmp/evidence.txt", "w").write(body)
+          open("/tmp/fingerprint.txt", "w").write(ev["fingerprint"])
+          open("/tmp/failed-job.txt", "w").write(ev["job"])
           PY
-          )
-          fingerprint=$(printf '%s' "$evidence" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest()[:16])')
+          evidence=$(cat /tmp/evidence.txt)
+          fingerprint=$(cat /tmp/fingerprint.txt)
+          failed_job=$(cat /tmp/failed-job.txt)
+          # Main moving under the head (a conflict, a head behind main, a stale expected head) is
+          # normal concurrency, not a defect of the lane: it is reported but never a strike.
+          if printf '%s' "$evidence" | grep -qiE 'CONFLICT|merge conflict|behind main|not up to date|expectedHeadOid'; then
+            stamp="<!-- submit-gate-base-moved fp=${fingerprint} owner=${agent:-unknown} -->"
+          elif [ -z "$fingerprint" ]; then
+            stamp="<!-- submit-gate-unclassified owner=${agent:-unknown} -->"
+          elif [ "$failed_job" = "breaker" ]; then
+            # The breaker refusing a retry is the gate acting, not a new defect: stamping it as a
+            # strike is the self-ratchet that took handover from 2 strikes to 3 on #9260.
+            stamp="<!-- submit-gate-breaker-held owner=${agent:-unknown} -->"
+          else
+            stamp="<!-- submit-gate-breaker fp=${fingerprint} owner=${agent:-unknown} -->"
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/issues/${claim}/comments" -X POST -f body="$(cat <<EOF
           <!-- submit-gate head=${SHA} -->
           **submit door: \`${REF}\` failed the fast gate** -- owner \`${agent:-unknown}\`.
@@ -302,7 +329,7 @@ jobs:
           \`\`\`
 
           - next: fix on \`${REF}\` and push again; only a green commit is promoted to \`lane/${REF#submit/}\`.
-          <!-- submit-gate-breaker fp=${fingerprint} owner=${agent:-unknown} -->
+          ${stamp}
           EOF
           )" >/dev/null
           echo "told claim #${claim} (${agent:-unknown}) with inline evidence; breaker fp=${fingerprint}"
