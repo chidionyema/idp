@@ -5,13 +5,16 @@
 #   lanes-only-through-the-door: lane/** is created, moved and deleted only by the submit door
 #   (the estate App, 4740261) and by workflows (GitHub Actions, 15368). An agent pushes submit/**
 #   and the door promotes what passed; nothing else reaches a lane.
+#
+# It runs only when dispatched. On the push that landed it, the estate App's installation was
+# refused `administration: write` ("The permissions requested are not granted to this
+# installation", HTTP 422), which left main red from a workflow no ruleset requires (idp#9221,
+# main 9a21e4a5f). A push trigger on a capability the installation does not hold turns every edit
+# of the file into a red main; dispatch keeps the capability exercisable once the installation
+# holds it, and bin/repo-rulesets --apply (the estate's established path, which reads the same
+# platform/github/ruleset.*.json overlays) is the reconciler that carries the file to the repo.
 name: rulesets-apply
 on:
-  push:
-    branches: [main]
-    paths:
-      - "platform/github/ruleset.idp.lanes-door-only.json"
-      - ".github/workflows/rulesets-apply.yml"
   workflow_dispatch: {}
 permissions:
   contents: read
