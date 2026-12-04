@@ -406,6 +406,17 @@
       ]
     },
     {
+      "class": "edge-upstream-origin-escape",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9048: public-sites-edge built the upstream URL with new URL(path, origin); a request path of //host, /\\host or /..//host resolved as a network-path reference, so meridianlabs.cloud and concierge.mumchimp.com could forward to any host (deployed commit 1f749ac); 16 of 26 adversarial probes escaped"
+      ],
+      "gap": "the edge suite tested routing by Host header only, never the request path as untrusted input to URL resolution; configured origins were admitted by an https:// prefix test, not parsed",
+      "compensating_action": "platform/public-sites-edge/src/index.mjs: buildUpstreamUrl assigns path and query onto the configured origin and refuses any result whose origin differs; strictOrigin admits only bare https origins (no userinfo, path, query or fragment)",
+      "falsifier": "platform/public-sites-edge/test/public-sites-edge.test.mjs (falsifier #9048 x4); optimus.public_sites_edge.upstream_origin_escapes target 0",
+      "owner": "claude-release-assurance"
+    },
+    {
       "class": "shared-env-name-taken-for-identity",
       "first_seen": "2026-11-27",
       "instances": [
