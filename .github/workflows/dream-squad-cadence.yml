@@ -1,0 +1,22 @@
+name: dream-squad-cadence
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      squad_slug:
+        description: "Target Legion specialist squad (or all)"
+        required: false
+        default: "all"
+
+permissions:
+  contents: read
+
+jobs:
+  run-recursive-dream-suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run Zone B Deterministic Dream & Structural Intelligence Gate
+        run: python3 tests/verify_dream_portfolio_8415.py --strict-receipt

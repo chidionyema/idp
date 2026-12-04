@@ -1,0 +1,65 @@
+name: lightspeed-post-deploy-certify
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_id:
+        description: "LightSpeed candidate identifier"
+        required: true
+        type: string
+      instruction_id:
+        description: "Governing Meridian instruction ID"
+        required: true
+        type: string
+      service_class:
+        description: "Target service class from catalog/service-verification-contracts.json"
+        required: true
+        type: string
+      exact_tree_sha:
+        description: "Immutable Git commit/tree SHA expected in production"
+        required: true
+        type: string
+      verifier_id:
+        description: "External verification authority (never lightspeed-promoter)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  checks: read
+  deployments: write
+  id-token: write
+
+jobs:
+  prove-and-certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact immutable revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.exact_tree_sha }}
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node 22 for external sovereign door certifier
+        if: inputs.service_class == 'lightspeed_self'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Enforce external self-certification boundary for LightSpeed itself
+        if: inputs.service_class == 'lightspeed_self'
+        run: |
+          if [[ "${{ inputs.verifier_id }}" == "lightspeed" || "${{ inputs.verifier_id }}" == "lightspeed-promoter" ]]; then
+            echo "::error::LightSpeed cannot certify its own deployment (#8986 / Meridian 2300)."
+            exit 1
+          fi
+          node bin/sovereign-oneshot-certifier.mjs
+
+      - name: Verify Optimus 3-proof contract engine integrity
+        run: |
+          python3 bin/optimus_fitness_certifier.py --self-test
