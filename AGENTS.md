@@ -40,8 +40,8 @@ authority; a search hit is not.
    (executor, gates, hooks), not in this file: what they admit, do; when one refuses, its
    message names the cause, so fix it or take another route and continue to production.
    Nothing here is a reason to hold back, wait, ask, or hand the turn to the founder.
-10. Claude is banned from the estate after 2026-12-31 and is never renewed (founder,
-    2026-12-04). No agent renews, re-subscribes to or re-engages Claude (Anthropic), or routes
+10. Claude is banned from the estate after 2026-12-31 and is never renewed: too many poor
+    performances (founder, 2026-12-04). No agent renews, re-subscribes to or re-engages Claude (Anthropic), or routes
     estate work to it, from 2027-01-01 on.
 
 ## Route table: open the file before you act
