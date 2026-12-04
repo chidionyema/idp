@@ -60,6 +60,19 @@ TERMINAL_CHORE = re.compile(
 )
 STEP_ONE = re.compile(r"(?im)(?:^\s*1[.)]\s+\S|\bstep\s+1\b)")
 STEP_TWO = re.compile(r"(?im)(?:^\s*2[.)]\s+\S|\bstep\s+2\b)")
+LAPTOP_DEP = re.compile(
+    r"(?i)\b(macbook|your\s+laptop|this\s+laptop|local\s+terminal|127\.0\.0\.1|localhost:\d+)\b"
+)
+HANDBACK = re.compile(
+    r"(?i)\b("
+    r"constitutional\s+blocker"
+    r"|blocker:"
+    r"|action\s+needed\s+from\s+founder"
+    r"|waiting\s+on\s+founder"
+    r"|in\s+cloudflare\s+dashboard"
+    r"|open\s+github\s+and"
+    r")\b"
+)
 
 
 def _clean_url(raw: str) -> str:
@@ -88,6 +101,10 @@ def judge(kind: str, text: str, channel: str = ALLOWED_CHANNEL):
         reasons.append("SECRET")
     if FILLER.search(body):
         reasons.append("FILLER")
+    if LAPTOP_DEP.search(body):
+        reasons.append("LAPTOP_DEPENDENCY")
+    if HANDBACK.search(body):
+        reasons.append("HANDBACK")
     if "```" in body:
         reasons.append("FENCE")
     if kind in ("DONE", "FAILED") and not PROOF.search(body):

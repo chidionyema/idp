@@ -677,14 +677,40 @@ def _self_test() -> int:
 
 MAX_ADMISSION_PATHS = 5
 
+# Exact single source matching bin/pr-parity-checks & deterministic-zero-agent-cicd.yml
+# (closes R3/R7 drift: enforced at admission time before push or PR creation, not late in CI).
+CONTROL_PRIMITIVE_PREFIXES = (
+    ".github/workflows/",
+    "catalog/genesis-protocols.json",
+    ".github/CODEOWNERS",
+)
+PASSKEY_SEAL_RE = re.compile(
+    r"(?im)^(?:X-Founder-Passkey-Seal|passkey_seal):\s*([A-Za-z0-9._:/+=-]{16,})\s*$"
+)
+FOUNDER_HANDBACK_OR_LAPTOP_RE = re.compile(
+    r"(?i)\b("
+    r"constitutional\s+blocker"
+    r"|action\s+needed\s+from\s+founder"
+    r"|waiting\s+on\s+founder"
+    r"|apply\s+your\s+(?:hardware\s+)?passkey"
+    r"|on\s+this\s+macbook"
+    r"|on\s+your\s+(?:macbook|laptop)"
+    r"|in\s+cloudflare\s+dashboard"
+    r")\b"
+)
+
+
+def is_protected_control_primitive(path: str) -> bool:
+    return path.startswith(CONTROL_PRIMITIVE_PREFIXES) or "dof-registry" in path
+
 
 def verify_admission_block(body: str) -> tuple[bool, str]:
     """I-8107 binding: a change must ADMIT its scope before it is inferred or landed.
 
     The block is part of the proof, so this gate refuses a proof that does not carry it.
-    The rule is the estate's own: <= 5 paths, one subsystem, a real 40-hex base and a
-    sha256 digest over {base, scope}. Nothing here is optional -- a proof without an
-    admission is a proof from an agent that has not been bound.
+    The rule is the estate's own: <= 5 paths, one subsystem, a real 40-hex base, a
+    sha256 digest over {base, scope}, passkey seal for protected control primitives,
+    and zero founder-handback or laptop-dependency breaches.
     """
     import hashlib
     import json
@@ -726,6 +752,20 @@ def verify_admission_block(body: str) -> tuple[bool, str]:
     ).hexdigest()
     if fields.get("digest", "") != expected:
         return False, "ADMISSION_REFUSED: digest does not cover this base and scope"
+    protected = [p for p in scope if is_protected_control_primitive(p)]
+    if protected and not PASSKEY_SEAL_RE.search(body):
+        return (
+            False,
+            "ADMISSION_REFUSED: CONTROL_PRIMITIVE_UNSEALED "
+            f"{protected} requires X-Founder-Passkey-Seal (never open unsealed control-primitive PRs)",
+        )
+    handback = FOUNDER_HANDBACK_OR_LAPTOP_RE.search(body)
+    if handback:
+        return (
+            False,
+            "ADMISSION_REFUSED: FOUNDER_HANDBACK_OR_LAPTOP_BREACH "
+            f"({handback.group(0)!r}); founder comms are Telegram-only and laptop-free",
+        )
     return True, f"ADMITTED {len(scope)} path(s) on {base[:9]}"
 
 
