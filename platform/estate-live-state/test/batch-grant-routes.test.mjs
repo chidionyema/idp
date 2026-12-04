@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker, { BatchGrantDO } from "../src/index.mjs";
+import { liveStateWith, makeFounder } from "./founder-seal-key.mjs";
 
 function makeMemoryStorage() {
   const map = new Map();
@@ -79,7 +80,9 @@ test("batch grant routes fail closed on missing auth and missing binding", async
 });
 
 test("batch grant routes mint, inspect, atomically consume once with immediate revocation, and refuse replay", async () => {
-  const env = makeEnv();
+  // idp#9141: a grant is minted only with the founder's Face ID over this exact manifest.
+  const founder = await makeFounder();
+  const env = makeEnv({ LIVE_STATE: liveStateWith([founder.credential]) });
   const ingestHeaders = {
     authorization: "Bearer ingest-secret-test",
     "content-type": "application/json",
@@ -94,6 +97,7 @@ test("batch grant routes mint, inspect, atomically consume once with immediate r
         ttl_seconds: 300,
         enrollment_commit: "c".repeat(40),
         agent_quad_id: "quad-agent-1",
+        founder_assertion: await founder.seal(SAMPLE_MANIFEST),
       }),
     }),
     env,

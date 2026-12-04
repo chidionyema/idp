@@ -40,6 +40,32 @@ STARTUP_DEADLINE_SEC = 20.0
 scenarios("features/gates/typed-multidomain-mutation-ledger.feature")
 
 
+def _world_that_answers_safe(root: Path) -> dict[str, str]:
+    """Six grader programs that answer SAFE, for the world model the door now runs on every
+    manifest mutation (idp#9153). Hermetic: the real graders need a live cluster; these scenarios
+    prove the ledger, and tests/test_world_model_in_the_one_door.py proves the refusals."""
+    (root / "bin").mkdir(parents=True, exist_ok=True)
+    for program, line in (
+        ("idp-admission-dryrun", "ok    admission  stub"),
+        ("estate-law-gate", "PASS  GOV-STUB  stub"),
+        ("idp-blast-grade", "ok    blast  stub"),
+        ("idp-calico-deny-log", "ok    network  stub"),
+        ("idp-fits-a-node", "ok    placement  stub"),
+        ("idp-shadow-verify", "ok    converge  stub"),
+    ):
+        (root / "bin" / program).write_text(f"print({line!r})\n")
+    for feed in ("calico", "receipt", "observation"):
+        (root / feed).write_text("{}\n")
+    return {
+        "ESTATE_REPO_ROOT": str(root),
+        "ESTATE_MCP_SIMULATE_GRADERS": "1",
+        "ESTATE_MCP_GRADE_LAWS_DOOR": "1",
+        "ESTATE_MCP_CALICO_FEED": str(root / "calico"),
+        "ESTATE_MCP_PLACEMENT_RECEIPT": str(root / "receipt"),
+        "ESTATE_MCP_SHADOW_OBSERVATION": str(root / "observation"),
+    }
+
+
 class Door:
     """A live executor daemon, addressed over its UNIX socket. See `test_deterministic_verifier.py`
     for the measured defects (pipe-shared stderr, tight-spin polling, no reaper thread) this
@@ -58,6 +84,7 @@ class Door:
             "IDP_EXECUTOR_SOCKET": str(self.socket_path),
             "IDP_EXECUTOR_RUNS": str(self.runs_dir),
             "PI_SUBAGENT": "",
+            **_world_that_answers_safe(self.root / "world"),
         }
         self._stderr_path = self.root / "daemon.stderr"
         self._stderr_file = self._stderr_path.open("wb")
@@ -192,7 +219,8 @@ GOOD_CODE_PATCH = (
     "+    return a + b\n"
 )
 GOOD_MANIFEST_PATCH = (
-    "--- a/mutdoor_deploy.yaml\n+++ b/mutdoor_deploy.yaml\n@@ -0,0 +1,1 @@\n"
+    "--- a/mutdoor_deploy.yaml\n+++ b/mutdoor_deploy.yaml\n@@ -0,0 +1,2 @@\n"
+    "+apiVersion: apps/v1\n"
     "+kind: Deployment\n"
 )
 GOOD_SQL = "CREATE TABLE mutdoor_widgets (id INTEGER PRIMARY KEY, name TEXT);\n"
@@ -505,6 +533,7 @@ def a_verified_and_sealed_bundle_exists(context: dict[str, Any], door: Door) -> 
         {"verb": "verify_mutation", "ledger_id": context["ledger_id"]}
     )
     assert verdict.get("ok") is True, f"setup verification failed: {verdict!r}"
+    context["verdict"] = verdict
     sealed = context["door"].request(
         {"verb": "seal_mutation", "ledger_id": context["ledger_id"]}
     )
@@ -544,6 +573,9 @@ def admit_mutation_with_valid_attestation(
             "verb": "admit_mutation",
             "ledger_id": context["ledger_id"],
             "attestation": context["sealed"]["attestation"],
+            "cluster_state_hash": context["verdict"]["world_model"]["computed_against"][
+                "cluster_state_hash"
+            ],
         }
     )
     branch = context["admission"].get("branch")

@@ -5,7 +5,18 @@ import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
-import { b64uEncode, importP256Spki, verifyPasskeyAssertion } from "./passkey-auth.mjs";
+import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
+import {
+  b64uEncode,
+  buildLogoutCookieHeaders,
+  buildSessionCookieHeader,
+  importP256Spki,
+  resolveSharedRpId,
+  SHARED_FOUNDER_DOMAIN,
+  verifyPasskeyAssertion,
+} from "./passkey-auth.mjs";
+import { FleetExchangeDO } from "./fleet-exchange-do.mjs";
+import { jwksCache, verifyGithubOidc } from "./oidc.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
 import { projectGreaterBeast } from "./greater-beast.mjs";
@@ -17,7 +28,7 @@ import {
   superviseEstate,
 } from "./control-theory.mjs";
 
-export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO };
+export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
@@ -113,6 +124,55 @@ async function authorizeAny(request, secrets, opts = {}) {
 
 const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
 
+// One JWKS cache per isolate for GitHub Actions OIDC (src/oidc.mjs).
+const GITHUB_JWKS = jwksCache();
+const FLEET_REPO = "chidionyema/idp";
+
+/** The caller's fleet identity: a verified GitHub Actions OIDC token, or the founder's passkey session. */
+async function fleetIdentity(request, env) {
+  const header = request.headers.get("authorization") ?? "";
+  if (header.startsWith("Bearer ") && header.slice(7).split(".").length === 3) {
+    const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
+    return v.ok ? { ok: true, identity: v.identity, run_id: v.claims.run_id } : { ok: false, status: 401, error: v.error };
+  }
+  if (header) return { ok: false, status: 401, error: "fleet calls take a GitHub OIDC token or the founder session" };
+  const founder = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+  return founder.ok ? { ok: true, identity: "founder:passkey", run_id: "" } : { ok: false, status: founder.status, error: founder.error };
+}
+
+/** /exchange routes (idp#7481 E1-E4): every write names its caller from a signature, never from the body. */
+async function handleExchange(request, env, pathname) {
+  if (!env.FLEET_EXCHANGE) return json({ error: "FLEET_EXCHANGE binding not provisioned" }, 503);
+  const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
+  if (pathname === "/exchange" && request.method === "GET") {
+    const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+    if (!auth.ok) return json({ error: auth.error }, auth.status);
+    return xStub.fetch(new Request("https://fleet-exchange/list", { method: "GET" }));
+  }
+  const m = pathname.match(/^\/exchange\/(ask|claim|result|verify)$/);
+  if (!m || request.method !== "POST") return json({ error: "not found" }, 404);
+  const who = await fleetIdentity(request, env);
+  if (!who.ok) return json({ error: who.error }, who.status);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "body is not JSON" }, 400);
+  }
+  const signed = { ...body, identity: who.identity, run_id: who.run_id };
+  if (m[1] === "ask") {
+    signed.sender = who.identity;
+    delete signed.identity;
+  }
+  return xStub.fetch(
+    new Request(`https://fleet-exchange/${m[1]}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(signed),
+    }),
+  );
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -157,29 +217,67 @@ export default {
       const auth = await authorize(request, env.LIVE_STATE_READ_TOKEN);
       if (!auth.ok) return json({ error: auth.error }, auth.status);
       const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
-      const secure = url.protocol === "https:" ? "; Secure" : "";
       return json({ ok: true }, 200, {
         "cache-control": "no-store",
-        "set-cookie": `${SESSION_COOKIE}=${val}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`,
+        "set-cookie": buildSessionCookieHeader({ cookieName: SESSION_COOKIE, value: val, url }),
       });
+    }
+
+    if (pathname === "/auth/session/verify" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status, { "cache-control": "no-store" });
+      return json(
+        { ok: true, subject: "founder@meridianlabs.cloud", scope: resolveSharedRpId(url.hostname) || SHARED_FOUNDER_DOMAIN },
+        200,
+        { "cache-control": "no-store" },
+      );
     }
 
     if (pathname === "/auth/logout" && request.method === "POST") {
-      const secure = url.protocol === "https:" ? "; Secure" : "";
-      return json({ ok: true }, 200, {
-        "cache-control": "no-store",
-        "set-cookie": `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
-      });
+      const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
+      for (const h of buildLogoutCookieHeaders({ cookieName: SESSION_COOKIE, url })) headers.append("set-cookie", h);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
     }
 
-    const stub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
+    if (pathname === "/exchange" || pathname.startsWith("/exchange/")) return handleExchange(request, env, pathname);
 
-    // --- Native Face ID / Touch ID Passkey Auth (WebAuthn ES256 P-256) --------
+    const stub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
+    const sharedRpId = resolveSharedRpId(url.hostname);
+
+    // --- Native Face ID / Touch ID Passkey Auth (WebAuthn ES256 P-256, shared *.meridianlabs.cloud) ---
     if (pathname === "/auth/passkey/status" && request.method === "GET") {
       const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
       return json(
-        { enrolled: credentials.length > 0, count: credentials.length, rp_id: url.hostname },
+        { enrolled: credentials.length > 0, count: credentials.length, rp_id: sharedRpId },
         200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    if (pathname === "/auth/passkey/invite" && request.method === "POST") {
+      let auth = await authorizeAny(request, [env.LIVE_STATE_INGEST_TOKEN, env.LIVE_STATE_READ_TOKEN]);
+      if (!auth.ok && !request.headers.has("authorization")) {
+        auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      }
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      let body = {};
+      try { body = await request.json(); } catch { /* optional */ }
+      const invRes = await stub.fetch(
+        new Request("https://live-state/passkey/invite", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ label: body?.label ?? "Founder Apple Passkey" }),
+        }),
+      );
+      const inv = await invRes.json();
+      return json(
+        {
+          ok: true,
+          invite: inv.invite,
+          url: `${url.origin}/login#invite=${inv.invite}`,
+          expires_at: inv.expires_at,
+        },
+        201,
         { "cache-control": "no-store" },
       );
     }
@@ -198,10 +296,13 @@ export default {
         }),
       );
       const ch = await chRes.json();
+      const rpIdForChallenge = credentials.some((c) => c.rpId === sharedRpId)
+        ? sharedRpId
+        : (credentials[0]?.rpId || sharedRpId);
       return json(
         {
           challenge: ch.challenge,
-          rp_id: url.hostname,
+          rp_id: rpIdForChallenge,
           allow_credentials: credentials.map((c) => c.credentialId),
           expires_at: ch.expires_at,
         },
@@ -238,7 +339,7 @@ export default {
         credential: matched,
         assertion: body,
         expectedChallenge: body.challenge,
-        expectedRpId: matched.rpId || url.hostname,
+        expectedRpId: matched.rpId || sharedRpId,
         expectedOrigin: url.origin,
       });
       if (!verified.ok) return json({ error: verified.error }, 401);
@@ -250,16 +351,33 @@ export default {
         }),
       );
       const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
-      const secure = url.protocol === "https:" ? "; Secure" : "";
-      return json({ ok: true, method: "webauthn-passkey" }, 200, {
+      return json({ ok: true, method: "webauthn-passkey", rp_id: matched.rpId || sharedRpId }, 200, {
         "cache-control": "no-store",
-        "set-cookie": `${SESSION_COOKIE}=${val}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`,
+        "set-cookie": buildSessionCookieHeader({ cookieName: SESSION_COOKIE, value: val, url }),
       });
     }
 
     if (pathname === "/auth/passkey/register/options" && request.method === "POST") {
-      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
-      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (typeof env.LIVE_STATE_READ_TOKEN !== "string" || env.LIVE_STATE_READ_TOKEN.length === 0) {
+        return json({ error: "secret not provisioned" }, 503);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { /* empty body ok */ }
+      let authorized = false;
+      const readAuth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (readAuth.ok) {
+        authorized = true;
+      } else if (typeof body?.invite === "string" && body.invite.trim().length > 0) {
+        const chk = await stub.fetch(
+          new Request("https://live-state/passkey/invite/check", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ invite: body.invite.trim() }),
+          }),
+        );
+        authorized = chk.ok;
+      }
+      if (!authorized) return json({ error: "unauthorized" }, 401);
       const chRes = await stub.fetch(
         new Request("https://live-state/passkey/challenge", {
           method: "POST",
@@ -272,7 +390,7 @@ export default {
       return json(
         {
           challenge: ch.challenge,
-          rp: { id: url.hostname, name: "Meridian AEI-2300" },
+          rp: { id: sharedRpId, name: "Meridian" },
           user: { id: userId, name: "founder@meridianlabs.cloud", displayName: "Founder" },
           expires_at: ch.expires_at,
         },
@@ -282,13 +400,32 @@ export default {
     }
 
     if (pathname === "/auth/passkey/register/verify" && request.method === "POST") {
-      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
-      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (typeof env.LIVE_STATE_READ_TOKEN !== "string" || env.LIVE_STATE_READ_TOKEN.length === 0) {
+        return json({ error: "secret not provisioned" }, 503);
+      }
       let body;
       try {
         body = await request.json();
       } catch {
         return json({ error: "body is not JSON" }, 400);
+      }
+      const readAuth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      const invite = typeof body?.invite === "string" ? body.invite.trim() : "";
+      if (!readAuth.ok && !invite) return json({ error: "unauthorized" }, 401);
+      try {
+        await importP256Spki(body?.publicKeySpki);
+      } catch (e) {
+        return json({ error: `invalid P-256 SPKI public key: ${e.message}` }, 400);
+      }
+      if (!readAuth.ok) {
+        const invConsume = await stub.fetch(
+          new Request("https://live-state/passkey/invite/consume", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ invite }),
+          }),
+        );
+        if (!invConsume.ok) return json({ error: "invite invalid or expired" }, 401);
       }
       const consumeRes = await stub.fetch(
         new Request("https://live-state/passkey/consume", {
@@ -298,11 +435,6 @@ export default {
         }),
       );
       if (!consumeRes.ok) return json({ error: "registration challenge invalid or expired" }, 401);
-      try {
-        await importP256Spki(body?.publicKeySpki);
-      } catch (e) {
-        return json({ error: `invalid P-256 SPKI public key: ${e.message}` }, 400);
-      }
       const enrolled = await stub.fetch(
         new Request("https://live-state/passkey/credentials", {
           method: "POST",
@@ -310,12 +442,79 @@ export default {
           body: JSON.stringify({
             credentialId: body?.credentialId,
             publicKeySpki: body?.publicKeySpki,
-            rpId: url.hostname,
+            rpId: sharedRpId,
             label: body?.label ?? "Founder Passkey",
           }),
         }),
       );
-      return enrolled;
+      if (!enrolled.ok) return enrolled;
+      const enrolledJson = await enrolled.json();
+      const val = await deriveSessionCookie(env.LIVE_STATE_READ_TOKEN);
+      return json(
+        { ...enrolledJson, rp_id: sharedRpId, session_issued: true },
+        201,
+        {
+          "cache-control": "no-store",
+          "set-cookie": buildSessionCookieHeader({ cookieName: SESSION_COOKIE, value: val, url }),
+        },
+      );
+    }
+
+    // --- The founder's seal: one Face ID tap approves one exact change (idp#9141) ---------
+    if (pathname === "/seal" && request.method === "GET") {
+      return new Response(SEAL_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy":
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+    // The assertion IS the authority here: no token can mint a founder grant, and the founder's
+    // signature only verifies over the exact manifest it was made for.
+    const founderMint = async (body) => {
+      if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
+      const { credentials = [] } = await (
+        await stub.fetch(new Request("https://live-state/passkey/credentials"))
+      ).json();
+      const sealed = await verifyFounderSeal({
+        manifest: body?.manifest,
+        assertion: body?.founder_assertion,
+        credentials,
+        url,
+      });
+      if (!sealed.ok) return json({ error: sealed.error }, sealed.status);
+      await stub.fetch(
+        new Request("https://live-state/passkey/sign-count", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ credentialId: sealed.credentialId, signCount: sealed.signCount }),
+        }),
+      );
+      const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
+      const fwd = new Headers({ "content-type": "application/json" });
+      if (env.BATCH_GRANT_BROKER_TOKEN) fwd.set("authorization", `Bearer ${env.BATCH_GRANT_BROKER_TOKEN}`);
+      const { founder_assertion: _a, ...rest } = body;
+      return gStub.fetch(
+        new Request("https://batch-grants/grant/mint", {
+          method: "POST",
+          headers: fwd,
+          body: JSON.stringify({ ...rest, sealed_by: sealed.credentialId }),
+        }),
+      );
+    };
+    if (pathname === "/seal/approve" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      return founderMint(body || {});
     }
 
     // --- Atomic Single-Use 1..5 PR Batch Approval Grants (#8068, #8336, D1) ---
@@ -348,6 +547,17 @@ export default {
       if ((action === "mint" || action === "consume" || action === "revoke") && request.method === "POST") {
         const auth = await authorizeAny(request, [env.LIVE_STATE_INGEST_TOKEN, env.BATCH_GRANT_BROKER_TOKEN]);
         if (!auth.ok) return json({ error: auth.error }, auth.status);
+        if (action === "mint") {
+          // idp#9141: a CI token used to be enough to mint a "founder" grant. It now carries the
+          // founder's Face ID assertion over this exact manifest, or nothing is minted.
+          let body;
+          try {
+            body = await request.json();
+          } catch {
+            return json({ error: "body is not JSON" }, 400);
+          }
+          return founderMint(body || {});
+        }
         if (!env.BATCH_GRANTS) return json({ error: "BATCH_GRANTS binding not provisioned" }, 503);
         const gStub = env.BATCH_GRANTS.get(env.BATCH_GRANTS.idFromName("founder-batch-grants"));
         const fwdHeaders = new Headers({ "content-type": "application/json" });
@@ -596,5 +806,12 @@ export default {
     }
 
     return json({ error: "not found" }, 404);
+  },
+
+  /** The edge's own clock (wrangler.toml [triggers]): redeliver lapsed fleet exchanges every minute. */
+  async scheduled(_event, env, ctx) {
+    if (!env.FLEET_EXCHANGE) return;
+    const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
+    ctx.waitUntil(xStub.fetch(new Request("https://fleet-exchange/tick", { method: "POST" })));
   },
 };

@@ -232,12 +232,14 @@ def _controller_write_of_the_llm_kustomization() -> str:
     hunk that shut the lane, so the classifier below refuses it.
     """
     lines = (REPO / "platform/llm/kustomization.yaml").read_text().splitlines()
-    i = next(i for i, ln in enumerate(lines) if "disableNameSuffixHash" in ln)
+    # #9007 retired generatorOptions from this file. With no `disableNameSuffixHash` line there
+    # is no blank line after it for the round-trip to strip, so the write is the tag bump alone.
+    i = next((i for i, ln in enumerate(lines) if "disableNameSuffixHash" in ln), None)
     d = diff(
         "platform/llm/kustomization.yaml",
         (f"    newTag: {OLD} {MARK}", f"    newTag: {NEW} {MARK}"),
     )
-    if not lines[i + 1].strip():
+    if i is not None and i + 1 < len(lines) and not lines[i + 1].strip():
         d += (
             "diff --git a/platform/llm/kustomization.yaml "
             "b/platform/llm/kustomization.yaml\n"

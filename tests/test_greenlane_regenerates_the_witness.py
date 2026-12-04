@@ -70,7 +70,6 @@ def test_candidate_carries_a_witness_matching_the_tree(repo):
 
 
 def test_two_lanes_that_each_touched_the_witness_do_not_conflict(repo):
-    base = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "-b", "lane/a")
     (repo / "a.py").write_text("a\n")
     (repo / WITNESS).write_text("a.py\none.py\n")
@@ -88,7 +87,11 @@ def test_two_lanes_that_each_touched_the_witness_do_not_conflict(repo):
     assert _git(repo, "show", f"{new}:{WITNESS}") == "a.py\nb.py\none.py"
 
 
-def test_a_lane_that_edits_the_tool_keeps_its_own_witness(repo):
+def test_a_lane_that_edits_the_tool_gets_the_witness_its_own_tool_writes(repo):
+    """#7678 (2026-10-31) changed the rule this test was written for: a lane that edits the
+    generator no longer keeps a hand-written witness (it was stale for the candidate tree and red
+    in its own CI); the candidate's OWN tool regenerates it. The assertion followed the old rule
+    and had been red since (idp#9164 lane-tests)."""
     base = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "-b", "lane/tool")
     (repo / WITNESS_TOOL).write_text(TOOL + "# changed\n")
@@ -98,7 +101,9 @@ def test_a_lane_that_edits_the_tool_keeps_its_own_witness(repo):
     head = _git(repo, "rev-parse", "HEAD")
     new = _backend().rebase(head, base, "lane/tool")
     assert new
-    assert _git(repo, "show", f"{new}:{WITNESS}") == "reviewed-by-a-human"
+    assert _git(repo, "show", f"{new}:{WITNESS}") == "one.py", (
+        "the lane's tool wrote it"
+    )
 
 
 def test_flux_lanes_are_left_alone(repo):
