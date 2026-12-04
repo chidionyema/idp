@@ -202,3 +202,18 @@ def test_the_transport_speaks_the_bridges_own_protocol(tmp_path):
     missing = probe(empty)
     assert not missing["ok"], "a missing bridge must not look like a working one"
     assert "not installed" in missing["error"], missing
+
+
+def test_pi_registers_the_tool_gateways_tools_from_the_bridge_with_its_own_grant():
+    """idp#9308: pi has no MCP client, so the gateway's tools (dotted names the bridge lists)
+    are registered by the extension, and the bridge is told it serves pi (fleet-pi's grant)."""
+    index = (EXTENSION / "index.ts").read_text()
+    assert 'tool.name.includes(".")' in index, (
+        "gateway tools are the dotted names the bridge lists"
+    )
+    assert "estate_${tool.name.replace(" in index, "pi tool names take no dots"
+    assert "bridge.call(tool.name," in index, (
+        "a call goes through the one bridge, under its gateway name"
+    )
+    bridge = (EXTENSION / "bridge.ts").read_text()
+    assert 'ESTATE_RUNTIME: process.env.ESTATE_RUNTIME || "pi"' in bridge
