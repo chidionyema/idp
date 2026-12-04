@@ -228,6 +228,16 @@
       "removed_in": "2026-12-04|chore(oke): withdraw the webhook-diagnose workflows and their portal templates, dead diagnostics of the retired OKE cluster (#9256)",
       "recorded": "2026-12-04",
       "instruction": "idp#9256"
+    },
+    {
+      "id": "cap:workflow/gha-deploy-models",
+      "kind": "workflow",
+      "status": "retired",
+      "reason": "applied model Deployments with kubectl to the OKE cluster, which is retired (AGENTS.md infrastructure strategy); dispatch-only and never run; the one deploy surface that could be neither rehearsed nor proven in production; withdrawn with its Backstage template, history stays in git",
+      "removed_by": "pending",
+      "removed_in": "2026-12-04|ci(delivery): withdraw deploy-models, a deploy to the retired OKE cluster (#9284)",
+      "recorded": "2026-12-04",
+      "instruction": "idp#9284"
     }
   ]
 }

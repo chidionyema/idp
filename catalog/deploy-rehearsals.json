@@ -170,7 +170,6 @@
     }
   ],
   "uncovered": [
-    ".github/workflows/concierge-deploy.yml",
-    ".github/workflows/deploy-models.yml"
+    ".github/workflows/concierge-deploy.yml"
   ]
 }
