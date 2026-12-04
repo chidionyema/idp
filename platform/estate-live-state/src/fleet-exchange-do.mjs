@@ -20,9 +20,13 @@ import { githubDispatcher } from "./github-dispatch.mjs";
 
 export const WORKER_WORKFLOW = ".github/workflows/fleet-exchange-worker.yml";
 export const OBSERVER_WORKFLOW = ".github/workflows/fleet-exchange-observer.yml";
-export const DELIVER_TIMEOUT_MS = 5 * 60 * 1000;
+// A delivery is a repository_dispatch, so its latency is the hosted-runner queue, not the edge.
+// Release run 47273746497 (2026-12-04): the worker run sat queued behind ~150 runs for 10+ minutes;
+// a 5-minute redeliver only stacked a second queued worker run behind the first. 8 minutes x 3
+// attempts keeps the exchange alive 24 minutes, longer than the release proof waits (19 minutes).
+export const DELIVER_TIMEOUT_MS = 8 * 60 * 1000;
 export const LEASE_MS = 10 * 60 * 1000;
-export const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 3;
 const REQ_PREFIX = "req:";
 const PATH_RE = /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -81,6 +85,7 @@ export function summarise(rec, now) {
     answer: rec.result ? { commit: rec.result.commit, sha256: rec.result.sha256, name: rec.result.name } : null,
     elapsed_ms: { delivered: ms(at("DELIVERED")), answered: ms(at("RESULT_RECORDED")), verified: ms(at("INDEPENDENT_EFFECT_VERIFIED")) },
     redeliveries,
+    attempts: rec.attempts,
     duplicates: rec.duplicates,
     outage_ms: rec.outage_ms ?? null,
     age_ms: asked ? now - asked : null,
