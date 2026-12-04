@@ -242,3 +242,64 @@ def test_wrangler_is_never_asked_to_enable_workers_dev():
             (ROOT / "platform" / w / "wrangler.toml").read_text(), f"{w}-rehearsal"
         )
         assert "workers_dev = true" not in cfg
+
+
+# submit-gate run 47441318937, verbatim apart from the masked account: the script uploaded, then
+# wrangler's own workers.dev sync met 10007 before the upload was visible to that endpoint.
+RACE_10007 = (
+    "Total Upload: 812.44 KiB / gzip: 160.12 KiB\n"
+    "Uploaded estate-live-state-rehearsal (1.34 sec)\n"
+    "\n"
+    "\x1b[31m✘ \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mA request to the "
+    "Cloudflare API (/accounts/***/workers/scripts/estate-live-state-rehearsal/subdomain) "
+    "failed.\x1b[0m\n"
+    "\n"
+    "  This Worker does not exist on your account. [code: 10007]\n"
+)
+
+
+def test_only_the_upload_then_10007_subdomain_race_is_settled():
+    mod = load()
+    name = "estate-live-state-rehearsal"
+    assert mod.upload_landed_before_subdomain_settled(RACE_10007, name)
+    assert not mod.upload_landed_before_subdomain_settled(
+        RACE_10007.replace("Uploaded ", "Uploading "), name
+    ), "no upload line: nothing landed"
+    assert not mod.upload_landed_before_subdomain_settled(
+        RACE_10007.replace("10007", "10000"), name
+    ), "another code is a real failure"
+    assert not mod.upload_landed_before_subdomain_settled(
+        RACE_10007, "lightspeed-promoter-rehearsal"
+    ), "another script's line proves nothing"
+    assert not mod.upload_landed_before_subdomain_settled(
+        RACE_10007 + "✘ [ERROR] Build failed\n", name
+    ), "a second error is never absorbed"
+
+
+def test_the_10007_race_continues_to_the_bounded_subdomain_settle(
+    monkeypatch, tmp_path, capsys
+):
+    mod = load()
+    calls, _ = stub(mod, monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda argv, **kw: (
+            subprocess.CompletedProcess(argv, 0, "a" * 40 + "\n", "")
+            if argv[0] == "/usr/bin/git"
+            else subprocess.CompletedProcess(argv, 1, "", RACE_10007)
+        ),
+    )
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    (tmp_path / "platform" / "estate-live-state").mkdir(parents=True)
+    (tmp_path / "platform" / "estate-live-state" / "wrangler.toml").write_text(
+        'name = "x"\n'
+    )
+    assert mod.deploy("estate-live-state") == 0
+    out = capsys.readouterr().out
+    assert "settled below" in out
+    assert "origin edge https://estate-live-state-rehearsal.acct.workers.dev" in out
+    assert any(
+        c[0] == "POST" and c[1].endswith("/estate-live-state-rehearsal/subdomain")
+        for c in calls
+    ), "workers.dev is still set by enable_subdomain, which waits 10007 out"
