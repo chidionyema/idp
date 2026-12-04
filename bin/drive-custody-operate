@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Turn what lands in Drive custody into a verdict the estate can act on (idp#9260).
+
+    bin/drive-custody-operate --custody DIR [--repo DIR] [--out receipts.json]
+
+Why (founder, 2026-12-04: "we need to get operational everything that lands"): the Drive sync
+puts work in private custody, and custody is not operation. Nothing read what landed, so a bundle
+sat there with no verdict. This reads every artifact under DIR and gives each ONE status, from
+facts it measured, never from a label:
+
+  CANDIDATE       a bundle whose every path is new to the repo, none is guarded, and the proof it
+                  carries ran green on an overlay of the repo head. Ready for a submit/ branch;
+                  `proof_command` is the exact command that proved it.
+  NEEDS_DECISION  the bundle would overwrite an existing file or touch a guarded path. Nothing is
+                  applied. `decision` names the paths and the one choice that is the founder's.
+  FAILING         the proof it carries ran on the overlay and failed; `detail` is the first error.
+  UNPROVEN        it carries no proof this tool can run (for example only *.test.ts). It is never
+                  called a candidate, because "nothing failed" is not "something passed".
+  UNPACKABLE      not a readable zip, or a path that escapes the folder (zip-slip), or too large.
+  REFERENCE       a document or data file: preserved and hashed, not code, nothing to apply.
+
+Rules that do not bend: a file that already exists is never overwritten (a bundle built on an old
+main would silently replace the commit gate, as MERIDIAN_LIGHTSPEED_UNIVERSAL_DELIVERY's own
+bin/verify_three_proofs.py would); the guarded list is bin/idp-guarded-paths, read, not copied; a
+bundle is only ever unpacked into a temporary directory and only ever run on a throwaway
+worktree of the repo head; every proof is bounded (PROOF_TIMEOUT_S, under the 100 s ceiling).
+
+Prints one line per artifact: `STATUS  path  detail`. Exit 0 always: the verdict is the answer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+PROOF_TIMEOUT_S = 90
+MAX_ENTRIES = 2000
+MAX_UNPACKED_BYTES = 64 * 1024 * 1024
+STATUSES = ("CANDIDATE", "NEEDS_DECISION", "FAILING", "UNPROVEN", "UNPACKABLE", "REFERENCE")
+# A path the estate keeps its own gate in. A bundle may add files beside these; it never replaces
+# them, and nothing here is "guarded" merely because it is a workflow.
+ALWAYS_DECIDED = ("bin/verify_three_proofs.py", "bin/language-gate", "bin/claim-gate", "bin/estate-law-gate")
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def guarded_prefixes(repo: str) -> list[str]:
+    """The founder-only paths, read from the estate's own list so there is one source."""
+    script = os.path.join(repo, "bin", "idp-guarded-paths")
+    try:
+        out = subprocess.run(["bash", script], capture_output=True, text=True, timeout=20, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return list(ALWAYS_DECIDED)
+    found = [line.strip() for line in out.splitlines() if line.strip() and not line.startswith("#")]
+    return found + [p for p in ALWAYS_DECIDED if p not in found]
+
+
+def is_guarded(rel: str, prefixes: list[str]) -> bool:
+    return any(rel == p or (p.endswith("/") and rel.startswith(p)) for p in prefixes)
+
+
+def safe_members(zf: zipfile.ZipFile):
+    """The entries of a zip that are files inside the folder, or a reason the archive is refused."""
+    infos = [i for i in zf.infolist() if not i.is_dir()]
+    if len(infos) > MAX_ENTRIES:
+        return None, f"{len(infos)} entries, limit {MAX_ENTRIES}"
+    total = 0
+    for i in infos:
+        name = i.filename.replace("\\", "/")
+        if name.startswith("/") or re.match(r"^[A-Za-z]:", name) or ".." in name.split("/"):
+            return None, f"path escapes the folder: {i.filename}"
+        if (i.external_attr >> 16) & 0o170000 == 0o120000:
+            return None, f"symlink entry: {i.filename}"
+        total += i.file_size
+    if total > MAX_UNPACKED_BYTES:
+        return None, f"{total} bytes unpacked, limit {MAX_UNPACKED_BYTES}"
+    return infos, ""
+
+
+CONVENTIONAL_TOPS = {
+    ".github", "bin", "catalog", "crates", "docs", "features", "platform", "policy", "schemas",
+    "scripts", "specs", "src", "tests", "test", "rust", "harness", "greenlane", "sovereign",
+}
+
+
+def strip_prefix(names: list[str], repo: str) -> str:
+    """One shared top folder is the archive's wrapper (meridian-morphism-v1/...) only when it is
+    not itself a place in the repo: a zip whose only content is tests/... must keep tests/."""
+    tops = {n.split("/", 1)[0] for n in names}
+    if len(tops) != 1 or not all("/" in n for n in names):
+        return ""
+    top = next(iter(tops))
+    if top in CONVENTIONAL_TOPS or os.path.exists(os.path.join(repo, top)):
+        return ""
+    return top + "/"
+
+
+def classify_paths(files: dict[str, bytes], repo: str, prefixes: list[str]):
+    new, same, differs, guarded = [], [], [], []
+    for rel, data in files.items():
+        target = os.path.join(repo, rel)
+        if is_guarded(rel, prefixes):
+            guarded.append(rel)
+        elif not os.path.exists(target):
+            new.append(rel)
+        elif os.path.isfile(target) and sha256_file(target) == sha256_bytes(data):
+            same.append(rel)
+        else:
+            differs.append(rel)
+    return new, same, differs, guarded
+
+
+def proof_for(new_files: list[str]):
+    """The commands this tool can run for what the bundle brings: pytest files, verify_* scripts."""
+    pytest_files = sorted(
+        f for f in new_files if re.match(r"^tests/(test_[^/]+|[^/]+_test)\.py$", f)
+    )
+    scripts = sorted(f for f in new_files if re.match(r"^tests/verify_[^/]+\.py$", f))
+    cmds = []
+    if pytest_files:
+        cmds.append("python3 -m pytest -q " + " ".join(pytest_files))
+    cmds.extend("python3 " + s for s in scripts)
+    unrunnable = sorted(f for f in new_files if re.search(r"\.(test|spec)\.(ts|mjs|js)$", f))
+    return cmds, unrunnable
+
+
+def run_proof(cmds: list[str], repo: str, files: dict[str, bytes], new: list[str]):
+    """Overlay the new files on a throwaway worktree of the repo head and run each proof there."""
+    tmp = tempfile.mkdtemp(prefix="drive-custody-")
+    wt = os.path.join(tmp, "wt")
+    try:
+        made = subprocess.run(
+            ["git", "-C", repo, "worktree", "add", "--detach", wt, "HEAD"],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        if made.returncode != 0:
+            return False, "no throwaway worktree: " + (made.stderr.strip().splitlines() or ["?"])[-1][:160]
+        for rel in new:
+            dest = os.path.join(wt, rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as fh:
+                fh.write(files[rel])
+        for cmd in cmds:
+            try:
+                res = subprocess.run(
+                    ["bash", "-c", cmd], cwd=wt, capture_output=True, text=True,
+                    timeout=PROOF_TIMEOUT_S, check=False, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                )
+            except subprocess.TimeoutExpired:
+                return False, f"`{cmd}` exceeded {PROOF_TIMEOUT_S}s"
+            if res.returncode != 0:
+                text = (res.stdout + "\n" + res.stderr).strip().splitlines()
+                err = next((l for l in reversed(text) if re.search(r"Error|FAILED|assert|error", l)), text[-1] if text else "")
+                return False, f"`{cmd}` exited {res.returncode}: {err.strip()[:200]}"
+        return True, "ran green on the repo head"
+    finally:
+        subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", wt], capture_output=True, timeout=60, check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def judge_bundle(path: str, repo: str, prefixes: list[str], prove: bool = True) -> dict:
+    rec = {"artifact": path, "sha256": sha256_file(path), "bytes": os.path.getsize(path), "kind": "bundle"}
+    try:
+        zf = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError) as exc:
+        return {**rec, "status": "UNPACKABLE", "detail": f"not a readable zip: {exc}"}
+    with zf:
+        infos, why = safe_members(zf)
+        if infos is None:
+            return {**rec, "status": "UNPACKABLE", "detail": why}
+        raw = {i.filename.replace("\\", "/"): zf.read(i) for i in infos}
+    pre = strip_prefix(list(raw), repo)
+    files = {n[len(pre):]: d for n, d in raw.items()}
+    new, same, differs, guarded = classify_paths(files, repo, prefixes)
+    rec.update(paths=len(files), new=len(new), identical=len(same), differs=sorted(differs), guarded=sorted(guarded))
+    if differs or guarded:
+        return {
+            **rec,
+            "status": "NEEDS_DECISION",
+            "detail": f"would overwrite {len(differs)} and touch {len(guarded)} guarded path(s): "
+            + ", ".join((sorted(differs) + sorted(guarded))[:4]),
+            "decision": "land only the new files and leave the existing ones as they are, or reject the bundle",
+        }
+    cmds, unrunnable = proof_for(new)
+    if not cmds:
+        return {
+            **rec,
+            "status": "UNPROVEN",
+            "detail": "it carries no proof this tool can run" + (f" ({len(unrunnable)} *.test.ts only)" if unrunnable else ""),
+            "unrunnable_proofs": unrunnable,
+        }
+    if not prove:
+        return {**rec, "status": "UNPROVEN", "detail": "proof not run (--no-prove)", "proof_command": " && ".join(cmds)}
+    ok, detail = run_proof(cmds, repo, files, new)
+    if not ok:
+        return {**rec, "status": "FAILING", "detail": detail, "proof_command": " && ".join(cmds)}
+    return {
+        **rec,
+        "status": "CANDIDATE",
+        "detail": detail,
+        "proof_command": " && ".join(cmds),
+        "files": sorted(new),
+        "unrunnable_proofs": unrunnable,
+    }
+
+
+def judge_reference(path: str) -> dict:
+    size = os.path.getsize(path)
+    note = "empty file" if size == 0 else "document or data, nothing to apply"
+    return {"artifact": path, "sha256": sha256_file(path), "bytes": size, "kind": "reference", "status": "REFERENCE", "detail": note}
+
+
+def walk(custody: str):
+    for dp, dn, fns in os.walk(custody):
+        dn[:] = sorted(d for d in dn if not d.startswith("."))
+        for fn in sorted(fns):
+            if not fn.startswith("."):
+                yield os.path.join(dp, fn)
+
+
+def operate(custody: str, repo: str, prove: bool = True) -> dict:
+    prefixes = guarded_prefixes(repo)
+    receipts = []
+    for path in walk(custody):
+        rel = os.path.relpath(path, custody)
+        one = judge_bundle(path, repo, prefixes, prove) if path.lower().endswith(".zip") else judge_reference(path)
+        one["artifact"] = rel
+        receipts.append(one)
+    counts = {s: sum(1 for r in receipts if r["status"] == s) for s in STATUSES}
+    return {"artifacts": len(receipts), "counts": counts, "receipts": receipts}
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--custody", required=True, help="the folder Drive custody landed in")
+    ap.add_argument("--repo", default=os.getcwd(), help="a git checkout of the repo head to prove against")
+    ap.add_argument("--out", default="", help="write the receipts as JSON here")
+    ap.add_argument("--no-prove", action="store_true", help="classify only; run no proof")
+    args = ap.parse_args(argv)
+    if not os.path.isdir(args.custody):
+        print(f"BLIND   drive-custody-operate  no custody folder at {args.custody}")
+        return 2
+    result = operate(args.custody, args.repo, prove=not args.no_prove)
+    for r in result["receipts"]:
+        print(f"{r['status']:<15} {r['artifact']}  {r['detail']}")
+    print("summary  " + " ".join(f"{k}={v}" for k, v in result["counts"].items()))
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(result, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
