@@ -35,7 +35,8 @@
         "probes": [
           {
             "origin": "web",
-            "path": "/"
+            "path": "/",
+            "contains": "<title>Mumchimp"
           }
         ],
         "deadline_s": 180
@@ -72,7 +73,8 @@
         "probes": [
           {
             "origin": "edge",
-            "path": "/health"
+            "path": "/health",
+            "contains": "\"ok\":true"
           }
         ],
         "deadline_s": 120
@@ -109,7 +111,8 @@
         "probes": [
           {
             "origin": "edge",
-            "path": "/health"
+            "path": "/health",
+            "contains": "\"github_auth\":\"app\""
           }
         ],
         "deadline_s": 120
@@ -147,11 +150,13 @@
         "probes": [
           {
             "origin": "edge",
-            "path": "/_edge/health"
+            "path": "/_edge/health",
+            "contains": "\"ok\":true"
           },
           {
             "origin": "edge",
-            "path": "/"
+            "path": "/",
+            "contains": "Meridian Intelligence"
           }
         ],
         "deadline_s": 120
