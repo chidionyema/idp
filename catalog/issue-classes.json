@@ -500,6 +500,17 @@
       "status": "fixed-pending-landing"
     },
     {
+      "class": "actions-queue-saturated-by-superseded-runs",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "2026-12-04: 118-171 workflow runs queued behind nine concurrent ones, 41 of them zombie runs from September; every push to a lane queued a full run for a head that no longer existed, and a multi-arch build per main push (05:25Z-07:05Z: one running, three waiting, all for superseded commits)"
+      ],
+      "gap": "13 pull-request workflows declared no cancel-in-progress, build-multiarch grouped main by sha, and lane branches could be moved by any credential, so superseded work was never cancelled and no one door owned a lane",
+      "compensating_action": "tests/test_pull_request_workflows_cancel_superseded_runs.py holds every pull-request workflow to cancel its older run (7 named serial state writers excepted), the ruleset lanes-only-through-the-door lets only the submit door and workflows move lane/**, rulesets-apply.yml applies it from the sealed file, and the door opens lane pull requests as drafts",
+      "falsifier": "python3 tests/test_pull_request_workflows_cancel_superseded_runs.py --allow-none exits 1 (7 refused); --optimus reads 13 on main 7ee1b4c7d and 0 after idp#9221",
+      "owner": "governance"
+    },
+    {
       "class": "gate-judges-the-wrong-commit",
       "first_seen": "2026-12-03",
       "instances": [
