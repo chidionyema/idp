@@ -15,6 +15,8 @@ import {
   SHARED_FOUNDER_DOMAIN,
   verifyPasskeyAssertion,
 } from "./passkey-auth.mjs";
+import { FleetExchangeDO } from "./fleet-exchange-do.mjs";
+import { jwksCache, verifyGithubOidc } from "./oidc.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
 import { projectGreaterBeast } from "./greater-beast.mjs";
@@ -26,7 +28,7 @@ import {
   superviseEstate,
 } from "./control-theory.mjs";
 
-export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO };
+export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
@@ -122,6 +124,55 @@ async function authorizeAny(request, secrets, opts = {}) {
 
 const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
 
+// One JWKS cache per isolate for GitHub Actions OIDC (src/oidc.mjs).
+const GITHUB_JWKS = jwksCache();
+const FLEET_REPO = "chidionyema/idp";
+
+/** The caller's fleet identity: a verified GitHub Actions OIDC token, or the founder's passkey session. */
+async function fleetIdentity(request, env) {
+  const header = request.headers.get("authorization") ?? "";
+  if (header.startsWith("Bearer ") && header.slice(7).split(".").length === 3) {
+    const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
+    return v.ok ? { ok: true, identity: v.identity, run_id: v.claims.run_id } : { ok: false, status: 401, error: v.error };
+  }
+  if (header) return { ok: false, status: 401, error: "fleet calls take a GitHub OIDC token or the founder session" };
+  const founder = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+  return founder.ok ? { ok: true, identity: "founder:passkey", run_id: "" } : { ok: false, status: founder.status, error: founder.error };
+}
+
+/** /exchange routes (idp#7481 E1-E4): every write names its caller from a signature, never from the body. */
+async function handleExchange(request, env, pathname) {
+  if (!env.FLEET_EXCHANGE) return json({ error: "FLEET_EXCHANGE binding not provisioned" }, 503);
+  const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
+  if (pathname === "/exchange" && request.method === "GET") {
+    const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+    if (!auth.ok) return json({ error: auth.error }, auth.status);
+    return xStub.fetch(new Request("https://fleet-exchange/list", { method: "GET" }));
+  }
+  const m = pathname.match(/^\/exchange\/(ask|claim|result|verify)$/);
+  if (!m || request.method !== "POST") return json({ error: "not found" }, 404);
+  const who = await fleetIdentity(request, env);
+  if (!who.ok) return json({ error: who.error }, who.status);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "body is not JSON" }, 400);
+  }
+  const signed = { ...body, identity: who.identity, run_id: who.run_id };
+  if (m[1] === "ask") {
+    signed.sender = who.identity;
+    delete signed.identity;
+  }
+  return xStub.fetch(
+    new Request(`https://fleet-exchange/${m[1]}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(signed),
+    }),
+  );
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -187,6 +238,8 @@ export default {
       for (const h of buildLogoutCookieHeaders({ cookieName: SESSION_COOKIE, url })) headers.append("set-cookie", h);
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
     }
+
+    if (pathname === "/exchange" || pathname.startsWith("/exchange/")) return handleExchange(request, env, pathname);
 
     const stub = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
     const sharedRpId = resolveSharedRpId(url.hostname);
@@ -753,5 +806,12 @@ export default {
     }
 
     return json({ error: "not found" }, 404);
+  },
+
+  /** The edge's own clock (wrangler.toml [triggers]): redeliver lapsed fleet exchanges every minute. */
+  async scheduled(_event, env, ctx) {
+    if (!env.FLEET_EXCHANGE) return;
+    const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
+    ctx.waitUntil(xStub.fetch(new Request("https://fleet-exchange/tick", { method: "POST" })));
   },
 };
