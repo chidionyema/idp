@@ -82,6 +82,31 @@ async function readRuns({ probe, fetchFn, token }) {
   return { ok: true, runs: body.workflow_runs };
 }
 
+/**
+ * A workflow with an "unconfigured" job finishes SUCCESS while doing nothing when its repo variables are
+ * unset. Success of that run proves nothing, so the latest run's jobs are read: if the unconfigured job is
+ * the one that ran, the sync is UNCONFIGURED, an anomaly, never green.
+ */
+async function readRanUnconfigured({ probe, runId, fetchFn, token }) {
+  const headers = { accept: "application/vnd.github+json", "user-agent": "estate-sync-probe" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  let res;
+  try {
+    res = await fetchFn(`${API}/repos/${probe.repo}/actions/runs/${runId}/jobs?per_page=20`, { headers, signal: AbortSignal.timeout(15_000) });
+  } catch (e) {
+    return { ok: false, reason: `GitHub unreachable while reading jobs: ${e.message}` };
+  }
+  if (!res.ok) return { ok: false, reason: `GitHub answered HTTP ${res.status} reading the jobs of run ${runId}` };
+  let body;
+  try {
+    body = await res.json();
+  } catch {
+    return { ok: false, reason: "GitHub jobs answer was not JSON" };
+  }
+  if (!body || !Array.isArray(body.jobs)) return { ok: false, reason: "GitHub jobs answer had no jobs" };
+  return { ok: true, unconfigured: body.jobs.some((j) => j?.name === probe.unconfigured_job && j?.conclusion === "success") };
+}
+
 /** The edge host is the live-state host with its first label swapped, so no DNS zone is typed here. */
 export function edgeUrl(base, label, path) {
   try {
@@ -207,8 +232,21 @@ export async function probeSyncs({ entities, fetchFn = fetch, now = Date.now(), 
       report.push({ id: entity.entity_id, status: "BLIND", detail: grade.reason });
       continue;
     }
+    if (probe.unconfigured_job && grade.verdict === "OK") {
+      const un = await readRanUnconfigured({ probe, runId: grade.metrics.run_id, fetchFn, token });
+      if (!un.ok) {
+        report.push({ id: entity.entity_id, status: "BLIND", detail: un.reason });
+        continue;
+      }
+      if (un.unconfigured) {
+        grade.tempo_kind = "anomaly";
+        grade.verdict = "UNCONFIGURED";
+        grade.exit_code = 1;
+        grade.metrics.unconfigured = true;
+      }
+    }
     beats.push(beatFor(entity, grade, now));
-    report.push({ id: entity.entity_id, status: grade.verdict, detail: `last run ${grade.metrics.conclusion}, ${grade.metrics.age_s}s old` });
+    report.push({ id: entity.entity_id, status: grade.verdict, detail: grade.verdict === "UNCONFIGURED" ? "the run succeeded by doing nothing: its repo variables are unset" : `last run ${grade.metrics.conclusion}, ${grade.metrics.age_s}s old` });
   }
   return { beats, report };
 }

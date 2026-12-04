@@ -157,6 +157,32 @@ test("the token is sent only when provided and never appears in the report", asy
   assert.equal(seen.authorization, undefined);
 });
 
+// ---- a workflow that "succeeds" by doing nothing is UNCONFIGURED, never green --------------------
+const outboxEnt = SYNC_ENTITIES.find((e) => e.entity_id === "sync:gemini-outbox-ingest");
+function outboxFetch(jobs) {
+  return async (u) => {
+    if (String(u).includes("/jobs")) return reply(200, { jobs })();
+    return reply(200, { workflow_runs: [run("success", 60)] })();
+  };
+}
+test("the Drive outbox declares its unconfigured job so a no-op success is not green", () => {
+  assert.equal(outboxEnt.sync.probe.unconfigured_job, "unconfigured");
+});
+test("a successful run whose only real job is `unconfigured` is UNCONFIGURED, an anomaly", async () => {
+  const r = await probeSyncs({ entities: [outboxEnt], fetchFn: outboxFetch([{ name: "unconfigured", conclusion: "success" }, { name: "ingest", conclusion: "skipped" }]), now: NOW });
+  assert.equal(r.beats[0].verdict, "UNCONFIGURED"); assert.equal(r.beats[0].tempo_kind, "anomaly"); assert.equal(r.beats[0].metrics.unconfigured, true);
+  assert.match(r.report[0].detail, /repo variables are unset/);
+});
+test("a successful run where the ingest job ran is OK", async () => {
+  const r = await probeSyncs({ entities: [outboxEnt], fetchFn: outboxFetch([{ name: "unconfigured", conclusion: "skipped" }, { name: "ingest", conclusion: "success" }]), now: NOW });
+  assert.equal(r.beats[0].verdict, "OK");
+});
+test("an unreadable jobs list is BLIND, never green", async () => {
+  const f = async (u) => (String(u).includes("/jobs") ? reply(500, {})() : reply(200, { workflow_runs: [run("success", 60)] })());
+  const r = await probeSyncs({ entities: [outboxEnt], fetchFn: f, now: NOW });
+  assert.equal(r.beats.length, 0); assert.match(r.report[0].detail, /HTTP 500 reading the jobs/);
+});
+
 // ---- the AI Studio edge intake: green needs the door armed AND bytes delivered -------------------
 const edgeEnt = SYNC_ENTITIES.find((e) => e.entity_id === "sync:aistudio-edge-intake");
 const EDGE_BASE = "https://live.example.test";

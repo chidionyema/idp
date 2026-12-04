@@ -36,7 +36,7 @@ function sync({ id, interval_s, from, to, data, mechanism, trigger, home_status,
 }
 
 const edge = (label, path, require, delivery) => ({ kind: "edge_health", label, path, require, delivery });
-const workflow = (repo, file, max_age_s) => ({ kind: "github_workflow", repo, workflow: file, max_age_s });
+const workflow = (repo, file, max_age_s, unconfigured_job) => ({ kind: "github_workflow", repo, workflow: file, max_age_s, ...(unconfigured_job ? { unconfigured_job } : {}) });
 const none = (reason) => ({ kind: "none", reason });
 
 export const SYNC_ENTITIES = Object.freeze(
@@ -130,7 +130,7 @@ export const SYNC_ENTITIES = Object.freeze(
       mechanism: "gemini-outbox-ingest.yml",
       trigger: "dispatch plus a 5-minute safety-net schedule",
       home_status: "github-actions",
-      probe: workflow("chidionyema/idp", "gemini-outbox-ingest.yml", 3_600),
+      probe: workflow("chidionyema/idp", "gemini-outbox-ingest.yml", 3_600, "unconfigured"),
       sources: [".github/workflows/gemini-outbox-ingest.yml"],
     }),
     sync({
