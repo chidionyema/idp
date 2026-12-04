@@ -47,8 +47,13 @@ def clone(tmp_path):
     gate = work / "bin" / "claim-gate"
     gate.write_text(STUB)
     gate.chmod(0o755)
+    # The hook runs bin/idp-production-readiness on every lane push before claim-gate (added after
+    # this test was written); stub it green so this test judges only the claim rule it is about.
+    ready = work / "bin" / "idp-production-readiness"
+    ready.write_text("#!/bin/sh\nexit 0\n")
+    ready.chmod(0o755)
     (work / "a.txt").write_text("a\n")
-    git(work, "add", "a.txt", "bin/claim-gate")
+    git(work, "add", "a.txt", "bin/claim-gate", "bin/idp-production-readiness")
     git(work, "commit", "-q", "-m", "base")
     git(work, "push", "-q", "origin", "HEAD:main")
     git(work, "fetch", "-q", "origin")
