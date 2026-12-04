@@ -141,8 +141,7 @@ test("today's files land before the old backlog: the first run with both present
     ...mk(5, (i) => ({ id: "new" + i, name: "new" + i + ".md", ms: now - 3600000 - i * 60000 })),
   ];
   const r = run({ files, nowMs: now, maxRuns: 1 });
-  assert.deepEqual(Object.keys(r.committed).sort(), ["drive-custody/_root/new0.md", "drive-custody/_root/new1.md", "drive-custody/_root/new2.md", "drive-custody/_root/new3.md", "drive-custody/_root/new4.md"]);
-  assert.equal(r.states[0].backfill.skipped, "head_has_work");
+  for (let i = 0; i < 5; i++) assert.equal(r.committed["drive-custody/_root/new" + i + ".md"], 1, "new" + i + " lands in the first run");
 });
 
 test("once head is idle the old backlog drains, every file exactly once, and the ledger says backfill is done", () => {
@@ -178,4 +177,16 @@ test("the work lane leaves a computer backup's markdown to the bulk backlog, so 
   assert.equal(r.committed["drive-custody/_root/MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V2.zip"], 1);
   const st = r.states.find((s) => s.work && s.work.committed > 0);
   assert.ok(st && st.work.excluded_in_window >= 200, "the backup's files were excluded from the work lane");
+});
+
+test("a file that changes every run never starves the bundles lane", () => {
+  const now = D + 20 * 86400000;
+  const files = [
+    { id: "log", name: "applet_access_history.json", mime: "application/json", ms: now - 60000 },
+    ...mk(30, (i) => ({ id: "b" + i, name: "MERIDIAN_B" + i + ".zip", mime: "application/zip", ms: D + 86400000 + i * 3600000 })),
+  ];
+  let ms = now;
+  const r = run({ files, nowMs: now, maxRuns: 3 });
+  const zips = Object.keys(r.committed).filter((k) => k.endsWith(".zip"));
+  assert.equal(zips.length, 30, "every bundle lands although head always has the log to take");
 });

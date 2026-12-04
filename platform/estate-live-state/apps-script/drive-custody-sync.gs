@@ -96,11 +96,13 @@ function syncDriveToGitHub() {
       writeStateOnly_(token, repo, branch, { cursor: head.cursorIso, window_hours: head.windowHours, scanned: 0, committed: 0, exhausted: false, note: 'drive_error', error: head.error });
       return;
     }
-    // head, then work, then back: a lane runs only when every lane before it had nothing to take.
+    // head, then work, then back: a lane yields only to a lane before it that filled the run.
+    // (A file that changes every few minutes, such as AI Studio's access log, used to keep head
+    // 'busy' forever, so the bundles lane never ran: 4 of ~66 bundles reached custody by 4 Dec.)
     const backEndMs = Number(ctx.props.getProperty('BACK_END_MS') || '0');
     const lanes = [head];
     const skips = {};
-    let blocker = head.timedOut ? 'head_window_halved' : (head.candidates.length ? 'head_has_work' : '');
+    let blocker = head.timedOut ? 'head_window_halved' : (head.candidates.length >= MAX_FILES_PER_RUN ? 'head_has_work' : '');
     const later = [LANES.work, LANES.back];
     for (let q = 0; q < later.length; q++) {
       const lane = later[q];
@@ -111,7 +113,7 @@ function syncDriveToGitHub() {
       if (r.skipped) { skips[lane.name] = lane.name === 'back' ? 'backfill_done' : lane.name + '_done'; continue; }
       lanes.push(r);
       if (r.timedOut) blocker = lane.name + '_window_halved';
-      else if (r.candidates.length) blocker = lane.name + '_has_work';
+      else if (r.candidates.length >= MAX_FILES_PER_RUN) blocker = lane.name + '_has_work';
     }
 
     const entries = [];
