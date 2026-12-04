@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -72,5 +73,7 @@ def test_go_is_found_off_launchds_path(tmp_path, monkeypatch):
     go.write_text("#!/bin/sh\n")
     go.chmod(0o755)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    # launchd has no go on PATH; a CI runner does (/usr/bin/go), so make the PATH lookup miss.
+    monkeypatch.setattr(shutil, "which", lambda *_a, **_k: None)
     mod, _ = _load(tmp_path, monkeypatch)
     assert mod.GO == str(go)
