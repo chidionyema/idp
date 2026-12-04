@@ -63,9 +63,10 @@ test("the login page renews its challenges before they lapse and when shown agai
   const r = rig();
   try {
     const html = await (await r.call("/login")).text();
-    assert.match(html, /function armRenewal\(expiresAt, renew\)/);
-    assert.match(html, /armRenewal\(body\.expires_at, \(\) => prefetchRegisterChallenge\(invite\)\)/);
-    assert.match(html, /armRenewal\(loginChallenge\.expires_at, prefetchLoginChallenge\)/);
+    assert.match(html, /function armRenewal\(expiresAt, renew, skew\)/);
+    assert.match(html, /armRenewal\(body\.expires_at, \(\) => prefetchRegisterChallenge\(invite\), serverSkew\(r\)\)/);
+    assert.match(html, /armRenewal\(loginChallenge\.expires_at, prefetchLoginChallenge, serverSkew\(r\)\)/);
+    assert.match(html, /r\.headers\.get\("date"\)/, "the wait is measured on the server's clock");
     assert.match(html, /visibilitychange/);
     assert.equal(/setInterval\s*\(/.test(html), false, "a timer per challenge, never polling");
   } finally { r.restore(); }

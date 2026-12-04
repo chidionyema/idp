@@ -77,6 +77,7 @@ def run(
     reuse=False,
     seal_late_ms=None,
     expect_refusal=False,
+    client_skew_ms=0,
 ):
     srv = subprocess.Popen(  # noqa: S603 -- fixed argv: node, this repo's rig, a port
         [NODE, RIG, ROOT, str(PORT)], stdout=subprocess.PIPE, text=True
@@ -106,7 +107,8 @@ def run(
                 }
             },
         )
-        page.clock.install()
+        # The phone's clock is off from the server's by client_skew_ms (negative: behind).
+        page.clock.install(time=int(time.time() * 1000) + client_skew_ms)
         inv = invite()
         advance(late_open_ms)
         page.clock.fast_forward(late_open_ms)
@@ -200,6 +202,13 @@ with sync_playwright() as pw:
             ua="Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Telegram-iOS/11.4",
         ),
         run("the same link used twice", 0, 0, pw, reuse=True),
+        run(
+            "phone clock 2 minutes slow, page open 6 minutes",
+            0,
+            6 * 60_000,
+            pw,
+            client_skew_ms=-2 * 60_000,
+        ),
         run("seal approved at once", 0, 0, pw, seal_late_ms=0),
         run(
             "seal approved 2 hours after it was sent",

@@ -206,9 +206,15 @@ let registerOptions = null;
 // real browser, a page open 6 minutes failed with "registration challenge invalid or expired").
 // One timer per challenge, re-armed by each renewal, plus a renewal when the page is shown again.
 let renewTimer = null;
-function armRenewal(expiresAt, renew) {
+// The phone's clock is not the server's: the expiry is the server's time, so the wait is measured
+// from the server's own Date header (a phone 2 minutes fast would otherwise renew too late).
+function serverSkew(r) {
+  const at = Date.parse((r && r.headers && r.headers.get && r.headers.get("date")) || "");
+  return Number.isFinite(at) ? Date.now() - at : 0;
+}
+function armRenewal(expiresAt, renew, skew) {
   if (renewTimer) clearTimeout(renewTimer);
-  const due = Number(expiresAt) - Date.now() - 30000;
+  const due = Number(expiresAt) + (skew || 0) - Date.now() - 30000;
   if (!Number.isFinite(due)) return;
   renewTimer = setTimeout(renew, Math.max(1000, due));
 }
@@ -225,7 +231,7 @@ async function prefetchLoginChallenge() {
     const r = await fetch("/auth/passkey/challenge", { method: "POST", cache: "no-store", credentials: "same-origin" });
     if (!r.ok) { loginChallenge = null; return false; }
     loginChallenge = await r.json();
-    armRenewal(loginChallenge.expires_at, prefetchLoginChallenge);
+    armRenewal(loginChallenge.expires_at, prefetchLoginChallenge, serverSkew(r));
     return true;
   } catch (_) {
     loginChallenge = null;
@@ -245,7 +251,7 @@ async function prefetchRegisterChallenge(invite) {
     const body = await r.json().catch(() => ({}));
     if (!r.ok) { registerOptions = null; return { ok: false, error: body.error || ("HTTP " + r.status) }; }
     registerOptions = body;
-    armRenewal(body.expires_at, () => prefetchRegisterChallenge(invite));
+    armRenewal(body.expires_at, () => prefetchRegisterChallenge(invite), serverSkew(r));
     return { ok: true };
   } catch (e) {
     registerOptions = null;
