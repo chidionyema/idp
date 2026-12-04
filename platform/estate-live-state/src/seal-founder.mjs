@@ -67,11 +67,16 @@ button{width:100%;padding:1rem;border:0;border-radius:14px;background:#c9a96e;co
 button:disabled{opacity:.45}
 #say{margin-top:1rem;min-height:1.5rem;color:#a8a8ad}
 #say.ok{color:#7fd18b}#say.bad{color:#ff7a7a}
+.hidden{display:none}
+a.btn{display:block;box-sizing:border-box;width:100%;padding:1rem;border-radius:14px;background:#c9a96e;color:#0b0b0d;font-size:1.05rem;font-weight:600;text-align:center;text-decoration:none}
+.hint{color:#a8a8ad;font-size:.9rem;margin-top:.75rem}
 </style></head><body><main>
 <h1>Approve with Face ID</h1>
 <p class="change" id="change">Loading…</p>
 <ul id="targets"></ul>
 <button id="go" disabled>Approve</button>
+<a class="btn hidden" id="safari" href="/seal">Open in Safari to approve</a>
+<p class="hint hidden" id="safariHint">Telegram's browser cannot use Face ID. Safari opens this same approval; nothing is lost. If Safari does not open, tap the menu (three dots) and choose Open in Safari.</p>
 <p id="say"></p>
 </main><script>
 const $ = (id) => document.getElementById(id);
@@ -81,6 +86,24 @@ const b64u = {
   dec: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0)),
 };
 let request = null;
+// idp#9156, founder 2026-12-04 12:20 "not allowed by the user agent or platform": Telegram's in-app
+// browser is a WKWebView that refuses WebAuthn with NotAllowedError. /login already hands off to
+// Safari; the seal page now does the same, carrying the exact approval in the fragment.
+const LINK_HASH = location.hash;
+const UA = navigator.userAgent || "";
+const IOS = /iPhone|iPad|iPod/.test(UA) || (UA.indexOf("Macintosh") !== -1 && navigator.maxTouchPoints > 1);
+const IN_APP_MARKERS = ["Telegram", "FBAN", "FBAV", "Instagram", "LinkedInApp", "Line/", "GSA/"];
+const EMBEDDED = Boolean(window.TelegramWebviewProxy || window.TelegramWebview) ||
+  IN_APP_MARKERS.some((m) => UA.indexOf(m) !== -1) ||
+  (IOS && UA.indexOf("Safari/") === -1);
+function showOpenInSafari() {
+  const full = location.origin + location.pathname + LINK_HASH;
+  $("safari").setAttribute("href", IOS ? "x-safari-" + full : full);
+  $("go").classList.add("hidden");
+  $("safari").classList.remove("hidden");
+  $("safariHint").classList.remove("hidden");
+  say("", "");
+}
 try {
   request = JSON.parse(new TextDecoder().decode(b64u.dec(location.hash.slice(1))));
   history.replaceState(null, "", location.pathname);
@@ -115,13 +138,17 @@ async function challengeOf(m) {
     return;
   }
   request.rp_id = status.rp_id;
+  // The challenge is ready before the tap, so the tap goes straight to Face ID: Safari grants
+  // WebAuthn only while the tap's activation is fresh.
+  request.challenge = await challengeOf(request.manifest);
+  if (EMBEDDED) { showOpenInSafari(); return; }
   $("go").disabled = false;
 })();
 $("go").addEventListener("click", async () => {
   $("go").disabled = true;
   say("Confirm with Face ID…");
   try {
-    const challenge = await challengeOf(request.manifest);
+    const challenge = request.challenge || (await challengeOf(request.manifest));
     const cred = await navigator.credentials.get({
       publicKey: { challenge: b64u.dec(challenge), rpId: request.rp_id || location.hostname, userVerification: "required" },
     });
@@ -145,7 +172,13 @@ $("go").addEventListener("click", async () => {
     if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
     say("Approved for exactly these commits.", "ok");
   } catch (e) {
-    say("Not approved: " + (e && e.message ? e.message : String(e)), "bad");
+    const name = e && e.name ? e.name : "";
+    if (name === "NotAllowedError" || name === "SecurityError") {
+      if (EMBEDDED) { showOpenInSafari(); return; }
+      say("Face ID was cancelled or timed out. Tap Approve to try again.", "bad");
+    } else {
+      say("Not approved: " + (e && e.message ? e.message : String(e)), "bad");
+    }
     $("go").disabled = false;
   }
 });
