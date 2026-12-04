@@ -968,6 +968,18 @@
       "description": "1 when estate-memory-enforce, copied alone into a bin/ without claim-open (the deployed layout), refuses a live claim's holder under ESTATE_AGENT=estate-agent. 1 on main 43af9f558; 0 with idp#8660."
     },
     {
+      "name": "delivery.landable_livelock_scenarios",
+      "measure": [
+        "python3",
+        "tests/test_pr_landable.py",
+        "--optimus"
+      ],
+      "unit": "scenarios",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "of 5 landing verdicts the 2026-12-04 livelock turned on (a mergeable green branch a few behind, a green branch GitHub calls BEHIND, a far-behind green branch, a second red refresh in one tick, a seal-red branch), how many bin/idp-pr-landable gets wrong. 3 on the pre-#9129 verdict, 0 after (DBG-061)."
+    },
+    {
       "name": "images.hindsight_api_critical_pkgs_unfloored",
       "measure": [
         "python3",
