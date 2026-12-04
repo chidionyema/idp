@@ -28,7 +28,8 @@ function run({ breakList = false, files, startCursor = '2026-11-19T00:00:00.000Z
     if (breakList) return resp(403, 'rateLimitExceeded');
     if (q.includes("mimeType = 'application/vnd.google-apps.folder'")) return resp(200, { files: Object.values(folders).map((f) => ({ id: f.id, name: f.name, parents: f.parents })) });
     const ge = /modifiedTime >= '([^']+)'/.exec(q)[1], lt = /modifiedTime < '([^']+)'/.exec(q)[1];
-    const hit = files.filter((f) => f.ms >= Date.parse(ge) && f.ms < Date.parse(lt)).sort((a, b) => a.ms - b.ms);
+    let hit = files.filter((f) => f.ms >= Date.parse(ge) && f.ms < Date.parse(lt)).sort((a, b) => a.ms - b.ms);
+    if (q.includes("mimeType = 'application/zip'")) hit = hit.filter((f) => ['application/zip', 'application/vnd.google-apps.document', 'text/markdown'].includes(f.mime || 'text/markdown') || f.name.endsWith('.zip'));
     clock += scanCost + perItemMs * hit.length;
     const start = Number(u.searchParams.get('pageToken') || 0), page = 300;
     const rows = hit.slice(start, start + page).map((f) => ({ id: f.id, name: f.name, mimeType: f.mime || 'text/markdown', size: String(f.size || 10), modifiedTime: new Date(f.ms).toISOString(), parents: f.parent ? [f.parent] : ['root'] }));
@@ -152,4 +153,17 @@ test("once head is idle the old backlog drains, every file exactly once, and the
   assert.ok(Object.values(r.committed).every((n) => n === 1));
   const last = r.states[r.states.length - 1];
   assert.ok(last.backfill.done || last.backfill.skipped === "backfill_done");
+});
+
+test("bundles and documents in the old backlog land before a flood of small files in the same window", () => {
+  const now = D + 20 * 86400000;
+  const files = [
+    ...mk(900, (i) => ({ id: "s" + i, name: "session-" + i + ".json", mime: "application/json", ms: D + 12 * 3600000 + i * 1000, parent: "f2" })),
+    { id: "z1", name: "MERIDIAN_TEMPO_AND_TEMP_CLASS_IMMUNITY_V1.zip", mime: "application/zip", ms: D + 13 * 3600000 },
+    { id: "z2", name: "Gemini_3D_Estate_Audit", mime: "application/vnd.google-apps.document", ms: D + 9 * 86400000 },
+  ];
+  const r = run({ files, nowMs: now, maxRuns: 2 });
+  assert.ok(r.committed["drive-custody/_root/MERIDIAN_TEMPO_AND_TEMP_CLASS_IMMUNITY_V1.zip"] === 1, JSON.stringify(Object.keys(r.committed).slice(0, 5)));
+  assert.ok(r.committed["drive-custody/_root/Gemini_3D_Estate_Audit.md"] === 1);
+  assert.ok(Object.keys(r.committed).filter((k) => k.includes("session-")).length < 900, "the flood has not all landed before the bundles");
 });

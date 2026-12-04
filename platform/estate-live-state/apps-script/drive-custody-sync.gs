@@ -67,7 +67,8 @@ function setupOnce() {
 /**
  * Scheduled 5-minute handler. Two lanes share one run and one ledger:
  *   head  - the last 48 hours first, then every minute-old change, so today's work lands within a run;
- *   back  - the older backlog (19 Nov up to where head starts), oldest first, only when head has nothing.
+ *   work  - every zip and document since 19 Nov, ahead of the bulk backlog, only when head has nothing;
+ *   back  - the whole older backlog (19 Nov up to where head starts), only when head and work have nothing.
  * Each lane's cursor advances on every run; the ledger says how far behind now each one is.
  */
 function syncDriveToGitHub() {
@@ -95,16 +96,24 @@ function syncDriveToGitHub() {
       writeStateOnly_(token, repo, branch, { cursor: head.cursorIso, window_hours: head.windowHours, scanned: 0, committed: 0, exhausted: false, note: 'drive_error', error: head.error });
       return;
     }
-    let back = null;
-    let backSkip = 'head_has_work';
-    if (head.timedOut) backSkip = 'head_window_halved';
-    else if (head.candidates.length === 0) {
-      back = Date.now() - startedMs < 100 * 1000 ? scanLane_(ctx, LANES.back, Number(ctx.props.getProperty('BACK_END_MS') || '0')) : null;
-      backSkip = back ? (back.skipped ? 'backfill_done' : '') : 'no_time_left';
+    // head, then work, then back: a lane runs only when every lane before it had nothing to take.
+    const backEndMs = Number(ctx.props.getProperty('BACK_END_MS') || '0');
+    const lanes = [head];
+    const skips = {};
+    let blocker = head.timedOut ? 'head_window_halved' : (head.candidates.length ? 'head_has_work' : '');
+    const later = [LANES.work, LANES.back];
+    for (let q = 0; q < later.length; q++) {
+      const lane = later[q];
+      if (blocker) { skips[lane.name] = blocker; continue; }
+      if (Date.now() - startedMs >= 100 * 1000) { skips[lane.name] = 'no_time_left'; blocker = 'no_time_left'; continue; }
+      const r = scanLane_(ctx, lane, backEndMs);
+      if (r.error) { skips[lane.name] = 'drive_error: ' + r.error; blocker = lane.name + '_error'; continue; }
+      if (r.skipped) { skips[lane.name] = lane.name === 'back' ? 'backfill_done' : lane.name + '_done'; continue; }
+      lanes.push(r);
+      if (r.timedOut) blocker = lane.name + '_window_halved';
+      else if (r.candidates.length) blocker = lane.name + '_has_work';
     }
 
-    const lanes = [head];
-    if (back && !back.error && !back.skipped) lanes.push(back);
     const entries = [];
     const results = {};
     for (let li = 0; li < lanes.length; li++) {
@@ -125,9 +134,8 @@ function syncDriveToGitHub() {
     state.folders_indexed = ctx.foldersIndexed;
     state.folder_ms = ctx.folderMs;
     state.elapsed_ms = Date.now() - startedMs;
-    if (back && back.error) state.backfill = { note: 'drive_error', error: back.error };
-    else if (results.back) state.backfill = results.back;
-    else state.backfill = { skipped: backSkip, done: backIsDone_(props) };
+    state.work = results.work || { skipped: skips.work || '', done: workIsDone_(props) };
+    state.backfill = results.back || { skipped: skips.back || '', done: backIsDone_(props) };
     entries.push({ fileId: '_state', updatedMs: 0, updatedIso: state.run_at, path: 'drive-custody/_sync-state.json', base64Content: Utilities.base64Encode(JSON.stringify(state, null, 2), Utilities.Charset.UTF_8) });
 
     const commitSha = commitBatchToGitHub_(token, repo, branch, entries);
@@ -148,9 +156,17 @@ function syncDriveToGitHub() {
 }
 
 const LANES = {
-  head: { name: 'head', cursorKey: 'HEAD_CURSOR', windowKey: 'HEAD_WINDOW_HOURS', isHead: true },
-  back: { name: 'back', cursorKey: 'LAST_SYNC_ISO', windowKey: 'WINDOW_HOURS', isHead: false }
+  head: { name: 'head', cursorKey: 'HEAD_CURSOR', windowKey: 'HEAD_WINDOW_HOURS', isHead: true, defaultWindow: 48 },
+  // Bundles and documents only (zips, Docs, markdown): the founder's work products, swept across the
+  // whole backlog ahead of the bulk files, so no bundle waits behind thousands of small ones.
+  work: { name: 'work', cursorKey: 'WORK_CURSOR', windowKey: 'WORK_WINDOW_HOURS', isHead: false, defaultWindow: MAX_WINDOW_HOURS,
+    extraQ: " and (mimeType = 'application/zip' or mimeType = 'application/x-zip-compressed' or mimeType = 'application/vnd.google-apps.document' or mimeType = 'text/markdown' or name contains '.zip')" },
+  back: { name: 'back', cursorKey: 'LAST_SYNC_ISO', windowKey: 'WINDOW_HOURS', isHead: false, defaultWindow: 24 }
 };
+
+function workIsDone_(props) {
+  return new Date(props.getProperty('WORK_CURSOR') || INITIAL_CUTOFF_ISO).getTime() >= Number(props.getProperty('BACK_END_MS') || '0');
+}
 
 function backIsDone_(props) {
   return new Date(props.getProperty('LAST_SYNC_ISO') || INITIAL_CUTOFF_ISO).getTime() >= Number(props.getProperty('BACK_END_MS') || '0');
@@ -165,7 +181,7 @@ function scanLane_(ctx, lane, capMs) {
   const props = ctx.props;
   const cursorIso = props.getProperty(lane.cursorKey) || INITIAL_CUTOFF_ISO;
   const cursorMs = new Date(cursorIso).getTime();
-  let windowHours = Number(props.getProperty(lane.windowKey) || '24');
+  let windowHours = Number(props.getProperty(lane.windowKey) || String(lane.defaultWindow || 24));
   windowHours = Math.max(MIN_WINDOW_HOURS, Math.min(MAX_WINDOW_HOURS, windowHours));
   const nowMs = Date.now();
   let windowEndMs = Math.min(cursorMs + windowHours * 3600 * 1000, nowMs + 60 * 1000);
@@ -185,7 +201,7 @@ function scanLane_(ctx, lane, capMs) {
       ctx.foldersIndexed = Object.keys(ctx.folderIndex).length;
     }
     const tList = Date.now();
-    const listed = listWindowFiles_(ctx.driveToken, cursorIso, r.windowEndIso, ctx.startedMs);
+    const listed = listWindowFiles_(ctx.driveToken, cursorIso, r.windowEndIso, ctx.startedMs, lane.extraQ);
     r.listMs = Date.now() - tList;
     r.scanned = listed.files.length;
     r.timedOut = listed.timedOut;
@@ -339,11 +355,11 @@ function fetchFolderIndex_(driveToken) {
 }
 
 /** Files modified inside [fromIso, toIso), 1000 per call (unsorted); stops at the scan budget. */
-function listWindowFiles_(driveToken, fromIso, toIso, startedMs) {
+function listWindowFiles_(driveToken, fromIso, toIso, startedMs, extraQ) {
   const files = [];
   let pageToken = '';
   const q = "modifiedTime >= '" + fromIso + "' and modifiedTime < '" + toIso + "' and trashed = false and 'me' in owners" +
-    " and mimeType != 'application/vnd.google-apps.folder'";
+    " and mimeType != 'application/vnd.google-apps.folder'" + (extraQ || '');
   do {
     // No orderBy: the whole window is listed and sorted here, and a server-side sort over this many
     // files is what made each page take half a minute.
