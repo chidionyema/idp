@@ -49,11 +49,29 @@ function trimTrailingSlashes(str) {
   return out;
 }
 
+// A configured upstream is admitted only as a bare https origin: no userinfo,
+// no path, no query, no fragment. Anything else is dropped (fail closed), so a
+// mis-typed or hostile config value can never widen where the edge forwards.
+export function strictOrigin(raw) {
+  const s = trimTrailingSlashes(raw);
+  if (!/^https:\/\//i.test(s)) return null;
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || !u.hostname) return null;
+  if (u.username || u.password) return null;
+  if (u.pathname !== "/" || u.search || u.hash) return null;
+  return u.origin;
+}
+
 function parseOrigins(raw, fallback) {
   const list = String(raw || "")
     .split(",")
-    .map(trimTrailingSlashes)
-    .filter((s) => /^https:\/\//i.test(s));
+    .map(strictOrigin)
+    .filter(Boolean);
   return list.length > 0 ? list : fallback;
 }
 
@@ -189,14 +207,31 @@ function jsonResponse(body, status = 200, extraHeaders = {}) {
   });
 }
 
-function buildUpstreamRequest(request, origin, rootRewritePath) {
-  const inUrl = new URL(request.url);
+// Upstream-origin preservation: the outbound URL is built by assigning the
+// path and query onto the configured origin, never by resolving request text
+// against it. Resolution would let "//evil/x", "/\\evil/x" or "/..//evil/x"
+// (which the URL parser normalises to "//evil/x") become a network-path
+// reference and turn the edge into an open proxy.
+export function buildUpstreamUrl(requestUrl, origin, rootRewritePath = null) {
+  const inUrl = new URL(requestUrl);
   const targetOrigin = new URL(origin);
   const pathname =
     rootRewritePath && (inUrl.pathname === "/" || inUrl.pathname === "")
       ? rootRewritePath
       : inUrl.pathname;
-  const outUrl = new URL(pathname + inUrl.search, targetOrigin);
+  const outUrl = new URL(targetOrigin.origin);
+  outUrl.pathname = pathname;
+  outUrl.search = inUrl.search;
+  if (outUrl.origin !== targetOrigin.origin) {
+    throw new Error("upstream_origin_escape");
+  }
+  return outUrl;
+}
+
+function buildUpstreamRequest(request, origin, rootRewritePath) {
+  const inUrl = new URL(request.url);
+  const targetOrigin = new URL(origin);
+  const outUrl = buildUpstreamUrl(request.url, origin, rootRewritePath);
 
   const headers = new Headers();
   for (const [k, v] of request.headers.entries()) {
