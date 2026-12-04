@@ -20,6 +20,9 @@ if [ "${1:-}" = teardown ]; then
   echo "FAIL    rehearse-kokoro  stopping $APP: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; exit 1
 fi
 export KOKORO_MODAL_APP=$APP KOKORO_MODAL_SECRET=
+# The model must load and speak before anything is deployed: a failure here prints the
+# container's own traceback into the gate log.
+(cd platform/kokoro-voice && modal run modal_app.py::selftest >&2)
 (cd platform/kokoro-voice && modal deploy modal_app.py >&2)
 python3 - <<'PY'
 import modal
