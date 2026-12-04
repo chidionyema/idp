@@ -338,15 +338,16 @@ function fetchFolderIndex_(driveToken) {
   return index;
 }
 
-/** Files modified inside [fromIso, toIso), oldest first, 1000 per call; stops at the scan budget. */
+/** Files modified inside [fromIso, toIso), 1000 per call (unsorted); stops at the scan budget. */
 function listWindowFiles_(driveToken, fromIso, toIso, startedMs) {
   const files = [];
   let pageToken = '';
   const q = "modifiedTime >= '" + fromIso + "' and modifiedTime < '" + toIso + "' and trashed = false and 'me' in owners" +
     " and mimeType != 'application/vnd.google-apps.folder'";
   do {
-    let url = 'https://www.googleapis.com/drive/v3/files?pageSize=1000&orderBy=' + encodeURIComponent('modifiedTime asc') +
-      '&q=' + encodeURIComponent(q) +
+    // No orderBy: the whole window is listed and sorted here, and a server-side sort over this many
+    // files is what made each page take half a minute.
+    let url = 'https://www.googleapis.com/drive/v3/files?pageSize=1000&q=' + encodeURIComponent(q) +
       '&fields=' + encodeURIComponent('nextPageToken,files(id,name,mimeType,size,modifiedTime,parents)');
     if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
     const res = driveGetJson_(driveToken, url);
