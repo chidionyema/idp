@@ -7,6 +7,13 @@ workers_dev = false
 # Event-driven Cloudflare Edge Worker + single-writer Durable Object (no cron, no polling).
 
 [vars]
+ALLOWED_TARGETS = "chidionyema/idp:main,chidionyema/argon:main,chidionyema/argon-sync:main"
+CUSTODY_QUEUE_TTL_MS = "900000"
+VERIFY_DEADLINE_MS = "600000"
+PROMPT_CHECKPOINT_INTERVAL_MS = "300000"
+EMERGENCY_RESERVED_SLOTS = "1"
+HYSTERESIS_Q_HIGH = "6"
+HYSTERESIS_Q_LOW = "2"
 MODE = "production"
 TARGET_BRANCH = "main"
 REPO = "chidionyema/idp"
@@ -38,5 +45,21 @@ class_name = "PromoterDO"
 tag = "v1"
 new_sqlite_classes = ["PromoterDO"]
 
+# I-9220 (founder attachment 2026-12-04): the vendor-neutral /v1 doors. Append-only migration; the
+# custody ledger lives in this Durable Object's SQLite (the attachment's D1 id was a placeholder).
+[[durable_objects.bindings]]
+name = "LIGHTSPEED_BRANCH_DO"
+class_name = "LightspeedBranchDO"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["LightspeedBranchDO"]
+
+[observability]
+enabled = true
+
 # Secrets, by name only, never in this file:
-#   VERIFIER_KEY, WEBHOOK_SECRET, ADMIT_TOKEN, PROMOTE_TOKEN, GITHUB_TOKEN
+#   VERIFIER_KEY, WEBHOOK_SECRET, ADMIT_TOKEN, PROMOTE_TOKEN, GITHUB_TOKEN,
+#   LIGHTSPEED_SUBMIT_INGRESS_TOKEN, LIGHTSPEED_GENESIS_BUS_TOKEN, GH_DISPATCHER_APP_TOKEN,
+#   GH_PROMOTER_APP_TOKEN, LIGHTSPEED_RECEIPT_ES256_PRIV_JWK, FOUNDER_WEBAUTHN_P256_PUB_JWK,
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_FOUNDER_CHAT_ID
