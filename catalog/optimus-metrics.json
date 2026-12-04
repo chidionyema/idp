@@ -1209,6 +1209,16 @@
       "description": "Guarded `import door`/`import local_store` sites in bin, platform, greenlane and mcp whose handlers let SystemExit escape (local_store exits on a missing dependency), so the caller crashes instead of returning its verdict. 4 on main 6b7932fd3; 0 with idp#8672."
     },
     {
+      "name": "estate.drive_bundles_5d_unproven",
+      "measure": [
+        "bin/drive-bundles-5d-proof"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate-forge",
+      "description": "of the four Drive bundles of 29 Nov - 4 Dec 2026 (presence+actuation, lightspeed, 8415 dreaming, morphism), how many fail the proof they carry once placed in the estate (idp#9324). 0 on 2026-12-04 on the landing lane."
+    },
+    {
       "name": "capability_admission.pushback_violations",
       "measure": [
         "python3",
