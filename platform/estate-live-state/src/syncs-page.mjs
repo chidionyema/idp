@@ -29,7 +29,7 @@ h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 14px}
 .home.laptop-client,.home.cluster-unverified{color:var(--warn)}
 .why{margin-top:4px;color:var(--mute);font-size:12px}
 </style></head><body><main>
-<div class="nav"><a class="btn" href="/">Founder surface</a><a class="btn" href="/registry">Atlas</a></div>
+<div class="nav"><a class="btn" href="/">Founder surface</a><a class="btn" href="/registry">Atlas</a><a class="btn" href="/aistudio">AI Studio</a></div>
 <h1>Syncs</h1>
 <p class="sub">Every place the estate moves data. Grey means nothing has reported yet: it is never shown as healthy.</p>
 <div id="banner">Loading&hellip;</div>

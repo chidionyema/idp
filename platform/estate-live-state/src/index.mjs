@@ -5,6 +5,7 @@ import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
 import { SYNCS_PAGE } from "./syncs-page.mjs";
+import { AISTUDIO_PAGE } from "./aistudio-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
 import { handleVoice } from "./kokoro-voice.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
@@ -858,6 +859,16 @@ export default {
     // --- Universal Founder Instruction Custody & Executable Given/When/Then (#8415, AEI) ---
     if (pathname === "/syncs" && request.method === "GET") {
       return new Response(SYNCS_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+        },
+      });
+    }
+    if (pathname === "/aistudio" && request.method === "GET") {
+      return new Response(AISTUDIO_PAGE, {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
