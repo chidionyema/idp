@@ -1,0 +1,133 @@
+# button: Judge everything that landed in Drive custody now
+# founder: the Drive sync puts your AI Studio and Drive work in private custody. This reads every
+#   artifact that landed, runs the proof each bundle carries on a throwaway copy of main, gives each
+#   one a verdict (ready to land / needs your decision / failing / unproven / reference), and shows the
+#   counts on /aistudio, with no step from you, every 15 minutes.
+#
+# idp#9317. Bundles are untrusted code, so the work is split by what each job may hold:
+#   fetch  holds the estate App token and does one thing: read custody and hand it on as data.
+#   judge  holds NO secret and no token: it runs bin/drive-custody-operate, which unpacks into a temp
+#          directory and runs a bundle's proof only on a throwaway worktree of main.
+#   beat   holds the live-state secret and reads only the result file, which it validates field by
+#          field (scripts/drive-custody.mjs); a forged or malformed result reads UNCONFIGURED.
+# Nothing is applied to this repository and nothing a bundle carries is run where a secret is.
+name: drive-custody-operate
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: drive-custody-operate
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Decode the App key
+        id: pem
+        env:
+          PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$PEM_B64" ] || { echo "BLIND   github-app  SEED_GITHUB_APP_PEM_B64 is not set"; exit 2; }
+          pem=$(printf %s "$PEM_B64" | base64 -d)
+          while IFS= read -r line; do [ -n "$line" ] && echo "::add-mask::$line"; done <<< "$pem"
+          { echo "key<<PEM_EOF"; printf '%s\n' "$pem"; echo "PEM_EOF"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          private-key: ${{ steps.pem.outputs.key }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+          permission-metadata: read
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: chidionyema/gemini-sync
+          ref: main
+          path: custody
+          fetch-depth: 1
+          persist-credentials: false
+          token: ${{ steps.app.outputs.token }}
+      - name: Hand custody on as data, with no git credentials
+        run: |
+          set -euo pipefail
+          [ -d custody/drive-custody ] || { echo "BLIND   drive-custody  custody has no drive-custody/ folder"; exit 2; }
+          tar -C custody -czf drive-custody.tgz drive-custody
+          echo "ok      drive-custody  $(tar -tzf drive-custody.tgz | grep -vc '/$') file(s) handed on"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drive-custody
+          path: drive-custody.tgz
+          retention-days: 1
+          if-no-files-found: error
+  judge:
+    needs: fetch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drive-custody
+      # The SAME dependency set the door and lane-tests prove in, so a bundle is judged in the
+      # environment it would be merged in, not a thinner one.
+      - name: Install the suite's dependencies
+        run: python -m pip install --quiet -r sovereign/requirements-dev.txt
+      - name: Judge every artifact (no secret is present in this job)
+        run: |
+          set -uo pipefail
+          mkdir -p custody-in && tar -C custody-in -xzf drive-custody.tgz
+          python3 bin/drive-custody-operate --custody custody-in/drive-custody --repo . --out drive-custody-result.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drive-custody-result
+          path: drive-custody-result.json
+          retention-days: 7
+          if-no-files-found: error
+  beat:
+    needs: judge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drive-custody-result
+      - name: Derive the live-state ingest token from the one root
+        id: tokens
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          ingest_t=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$ingest_t"
+          echo "ingest=$ingest_t" >> "$GITHUB_OUTPUT"
+      - name: Beat the verdict on the founder surface
+        env:
+          RESULT_FILE: drive-custody-result.json
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+        run: node platform/estate-live-state/scripts/drive-custody.mjs post
