@@ -359,3 +359,18 @@ test("AC-X12 Home is the default lens: four founder questions, an Ask action wit
   assert.ok(open >= 0 && close > open, "the page carries its inline script");
   assert.doesNotThrow(() => new Function(AEI_PAGE.slice(open + "<script>".length, close)), "the page script parses");
 });
+
+// Release run 47273746497: the proof gave up at 480s while the worker run was still queued on the
+// hosted runners, and a 5-minute redeliver had stacked a duplicate worker run behind it. The DO
+// must keep an exchange alive longer than the release proof waits, or a slow queue reads as EXPIRED.
+test("AC-X13 the delivery window outlasts the release proof wait, and the wait fits the release job", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const agent = await readFile(new URL("../scripts/fleet-exchange-agent.mjs", import.meta.url), "utf8");
+  const wf = await readFile(new URL("../../../.github/workflows/estate-live-state-release.yml", import.meta.url), "utf8");
+  const waitS = Number(/FLEET_EXCHANGE_WAIT_S \|\| (\d+)\)/.exec(agent)?.[1]);
+  const jobMin = Number(/timeout-minutes:\s*(\d+)/.exec(wf)?.[1]);
+  assert.ok(waitS > 480, `proof wait ${waitS}s`);
+  assert.ok(DELIVER_TIMEOUT_MS * MAX_ATTEMPTS > waitS * 1000, "the exchange expires before the proof stops waiting");
+  assert.ok(waitS + 6 * 60 <= jobMin * 60, `wait ${waitS}s plus deploy does not fit the ${jobMin}-minute release job`);
+  assert.ok(DELIVER_TIMEOUT_MS >= 8 * 60 * 1000, "a redeliver faster than the runner queue only stacks duplicate runs");
+});
