@@ -32,7 +32,7 @@ def test_only_a_green_commit_reaches_a_lane():
     jobs = _flow()["jobs"]
     # idp#9048: promotion also waits on parity -- the PR's guarded-paths and claim-gate,
     # judged on the same commit -- so a lane is never green here and red on its PR.
-    assert jobs["promote"]["needs"] == ["gate", "parity"]
+    assert jobs["promote"]["needs"] == ["gate", "parity", "rehearse"]
     parity = "\n".join(s.get("run", "") for s in jobs["parity"]["steps"])
     assert "bin/idp-ci-guarded-paths" in parity and "bin/claim-gate" in parity
     script = "\n".join(s.get("run", "") for s in jobs["promote"]["steps"])
@@ -44,7 +44,9 @@ def test_only_a_green_commit_reaches_a_lane():
 
 def test_a_red_commit_is_told_to_its_owner():
     owner = _flow()["jobs"]["tell-the-owner"]
-    assert owner["needs"] == ["gate", "parity"] and owner["if"] == "failure()"
+    assert (
+        owner["needs"] == ["gate", "parity", "rehearse"] and owner["if"] == "failure()"
+    )
     script = "\n".join(s.get("run", "") for s in owner["steps"])
     assert "Claim:" in script and "/comments" in script
 
