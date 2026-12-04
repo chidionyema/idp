@@ -14,6 +14,17 @@
       "owner": "claude-forge"
     },
     {
+      "class": "breaker-strike-without-identical-evidence",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260/#9221: tell-the-owner read the run-level failed log of its own unfinished run, got nothing, and stamped every failure fp=29b80ccd18c9503e (sha256 of \"log unavailable\"); handover lost claim #9260 and estate-forge was locked on #9221 for unrelated failures (a claim accept line, a ruff format drift), and the breaker's own refusal was stamped as a further strike"
+      ],
+      "gap": "the 2-strike breaker is defined on identical failures, but the fingerprint was a constant and the breaker's refusal was itself recorded as a failure, so any two failures of any kind tripped it",
+      "compensating_action": "greenlane.submit_gate_upgrade.failed_run_evidence reads failed jobs and steps from the jobs API and each finished job's own log up to its ##[error], fingerprints only verdict lines (run ids and timestamps normalised); an unreadable failure stamps submit-gate-unclassified and the breaker's own refusal stamps submit-gate-breaker-held, neither a strike",
+      "falsifier": "tests/test_submit_gate_breaker_counts_only_defects.py::test_two_different_failures_get_two_different_fingerprints, ::test_the_same_failure_on_another_run_is_identical, ::test_the_breakers_own_refusal_is_never_stamped_as_a_strike",
+      "owner": "governance"
+    },
+    {
       "class": "deploy-defect-found-in-production",
       "first_seen": "2026-12-04",
       "instances": [
