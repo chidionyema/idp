@@ -41,6 +41,7 @@ import { handleSeal, SEAL_OPTIONS } from "./seal.js";
 import { HOMES, ORIGIN_TIMEOUT_MS, keyMatches, think } from "./homes.js";
 import { DRIVE_PATH, INTAKE_PATH, handleIngest } from "./aistudio.js";
 import { NOTIFY_PATH, REPLIES_PATH, handleNotify, handleReplies } from "./replies.js";
+import { telegramMethodUrl } from "./telegram.js";
 
 function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -83,7 +84,7 @@ async function tell(env, chatId, text, fetchImpl = fetch) {
   const token = env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return false;
   try {
-    const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const res = await fetchImpl(telegramMethodUrl(token, "sendMessage"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),

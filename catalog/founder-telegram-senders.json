@@ -1,5 +1,5 @@
 {
-  "purpose": "Every file allowed to name the Telegram API. A new file that does is refused in CI: a message to the founder passes bin/estate-founder-gate. Shrink this list; never grow it without a founder ruling.",
+  "purpose": "Every file allowed to name the Telegram API. A new file that does is refused in CI: a message to the founder passes bin/estate-founder-gate. Shrink this list; never grow it without a founder ruling. A sender builds its URL from the door of its runtime (idp#9228); the ratchet runs in law-gate (GOV-016), which ci-success needs.",
   "measured": "git grep -l api.telegram.org origin/main, excluding docs/ and rescued_patches2/, 2026-11-28",
   "senders": [
     ".github/workflows/incident-loop.yml",
@@ -14,8 +14,7 @@
     "platform/estate/governance/state_page.py",
     "platform/jit/broker/telegram.py",
     "platform/jit/fence.yaml",
-    "platform/lifeboat/src/index.js",
-    "platform/lifeboat/test/lifeboat.test.mjs",
+    "platform/lifeboat/src/telegram.js",
     "platform/ns-fences/allowances.yaml",
     "platform/otto-gateway/registration-reconciler.yaml",
     "platform/otto-golden/network-policy.yaml",
@@ -29,5 +28,9 @@
     "tests/test_the_jit_broker_cannot_be_talked_into_standing_access.py",
     "web/lib/contact.ts",
     "web/tests/contact.test.ts"
-  ]
+  ],
+  "doors": {
+    "python": "bin/estate-fleet-telegram (api_url, API_BASE)",
+    "javascript": "platform/lifeboat/src/telegram.js (telegramMethodUrl, TELEGRAM_API)"
+  }
 }

@@ -14,11 +14,13 @@ or harness (Claude, Codex, Gemini, Pi, OpenCode, Antigravity, or custom ESTATE_H
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import hmac
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -118,9 +120,24 @@ def edge_ready(base: str) -> bool:
         return False
 
 
+@functools.lru_cache(maxsize=1)
+def _telegram_door() -> dict:
+    """bin/estate-fleet-telegram, the one Python door to the Bot API (idp#9228).
+
+    Found beside this file (the checkout, or ~/.estate/bin where estate-runtime-sync stages both),
+    then in the installed runtime; a sender with no door refuses loudly instead of guessing a URL.
+    """
+    here = Path(__file__).resolve().parent
+    for where in (here, Path.home() / ".estate/bin", Path.home() / ".estate/runtime/idp/bin"):
+        door = where / "estate-fleet-telegram"
+        if door.is_file():
+            return runpy.run_path(str(door))
+    raise SystemExit(f"BLIND   telegram door bin/estate-fleet-telegram not found beside {here}")
+
+
 def telegram(token: str, method: str, payload: dict) -> dict:
     req = urllib.request.Request(  # noqa: S310 - fixed https host
-        f"https://api.telegram.org/bot{token}/{method}",
+        _telegram_door()["api_url"](token, method),
         data=json.dumps(payload).encode(),
         headers={"content-type": "application/json"},
     )
