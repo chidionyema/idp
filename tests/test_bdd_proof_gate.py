@@ -798,8 +798,11 @@ def test_json_mode_still_refuses_a_failing_cargo_summary() -> None:
         assert rc == 1, f"expected refusal for {line!r}, got rc={rc} err={err}"
 
 
-def test_admission_refuses_unsealed_control_primitive_pr9117_replay() -> None:
-    """Replay of PR #9117 breach: .github/workflows/ without X-Founder-Passkey-Seal MUST be refused at admission."""
+def test_a_typed_seal_line_grants_nothing_at_admission() -> None:
+    """idp#9177 P8. The first version of this rule admitted a control-primitive PR whose body carried
+    "X-Founder-Passkey-Seal: webauthn-sig-0123456789abcdef": a forgeable line of text an agent is
+    forbidden to type. Control primitives are judged by the control-primitive-freeze job against a
+    verified seal; this gate gives a typed seal line no meaning at all, in either direction."""
     import hashlib
 
     base = "a" * 40
@@ -810,27 +813,25 @@ def test_admission_refuses_unsealed_control_primitive_pr9117_replay() -> None:
     digest = hashlib.sha256(
         json.dumps({"base": base, "scope": sorted(scope)}, sort_keys=True).encode()
     ).hexdigest()
-    unsealed_body = (
+    body = (
         f"ADMISSION\nbase: {base}\nscope: {json.dumps(scope)}\ndigest: {digest}\nEND-ADMISSION\n\n"
         f"BDD-PROOF\nhead: {HEAD}\ncommand: pytest -q\n2 passed in 0.10s\nEND-BDD-PROOF\n"
     )
-    rc, _out, err = run_gate(
+    typed = body + "X-Founder-Passkey-Seal: webauthn-sig-0123456789abcdef\n"
+    plain = run_gate(
         [],
         clean_env(),
-        stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": unsealed_body}),
+        stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": body}),
     )
-    assert rc != 0 and "CONTROL_PRIMITIVE_UNSEALED" in err, f"rc={rc} err={err}"
-
-    # With a non-empty passkey seal, admission succeeds
-    sealed_body = (
-        unsealed_body + "X-Founder-Passkey-Seal: webauthn-sig-0123456789abcdef\n"
-    )
-    rc_ok, out_ok, err_ok = run_gate(
+    forged = run_gate(
         [],
         clean_env(),
-        stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": sealed_body}),
+        stdin=json.dumps({"title": "t", "headRefOid": HEAD, "body": typed}),
     )
-    assert rc_ok == 0, f"rc={rc_ok} out={out_ok} err={err_ok}"
+    assert plain[0] == forged[0], (
+        f"a typed seal changed the verdict: {plain} vs {forged}"
+    )
+    assert "PASSKEY_SEAL_RE" not in GATE.read_text(), "a regex is not a seal"
 
 
 def test_admission_refuses_founder_handback_or_laptop_breach() -> None:

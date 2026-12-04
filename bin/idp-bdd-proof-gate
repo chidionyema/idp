@@ -677,16 +677,12 @@ def _self_test() -> int:
 
 MAX_ADMISSION_PATHS = 5
 
-# Exact single source matching bin/pr-parity-checks & deterministic-zero-agent-cicd.yml
-# (closes R3/R7 drift: enforced at admission time before push or PR creation, not late in CI).
-CONTROL_PRIMITIVE_PREFIXES = (
-    ".github/workflows/",
-    "catalog/genesis-protocols.json",
-    ".github/CODEOWNERS",
-)
-PASSKEY_SEAL_RE = re.compile(
-    r"(?im)^(?:X-Founder-Passkey-Seal|passkey_seal):\s*([A-Za-z0-9._:/+=-]{16,})\s*$"
-)
+# Control primitives (.github/workflows/, dof-registry, genesis-protocols, CODEOWNERS) are judged by ONE
+# authority: deterministic-zero-agent-cicd.yml's control-primitive-freeze, against the founder's seal.
+# This gate deliberately does not judge them a second time: the first version of this rule accepted
+# any 16-character string after "X-Founder-Passkey-Seal:" as a seal, so the text an agent is forbidden
+# to type would have opened the door (idp#9177 P8). A seal is a WebAuthn signature verified against
+# the enrolled key, never a line of text.
 FOUNDER_HANDBACK_OR_LAPTOP_RE = re.compile(
     r"(?i)\b("
     r"constitutional\s+blocker"
@@ -700,16 +696,12 @@ FOUNDER_HANDBACK_OR_LAPTOP_RE = re.compile(
 )
 
 
-def is_protected_control_primitive(path: str) -> bool:
-    return path.startswith(CONTROL_PRIMITIVE_PREFIXES) or "dof-registry" in path
-
-
 def verify_admission_block(body: str) -> tuple[bool, str]:
     """I-8107 binding: a change must ADMIT its scope before it is inferred or landed.
 
     The block is part of the proof, so this gate refuses a proof that does not carry it.
     The rule is the estate's own: <= 5 paths, one subsystem, a real 40-hex base, a
-    sha256 digest over {base, scope}, passkey seal for protected control primitives,
+    sha256 digest over {base, scope},
     and zero founder-handback or laptop-dependency breaches.
     """
     import hashlib
@@ -752,13 +744,6 @@ def verify_admission_block(body: str) -> tuple[bool, str]:
     ).hexdigest()
     if fields.get("digest", "") != expected:
         return False, "ADMISSION_REFUSED: digest does not cover this base and scope"
-    protected = [p for p in scope if is_protected_control_primitive(p)]
-    if protected and not PASSKEY_SEAL_RE.search(body):
-        return (
-            False,
-            "ADMISSION_REFUSED: CONTROL_PRIMITIVE_UNSEALED "
-            f"{protected} requires X-Founder-Passkey-Seal (never open unsealed control-primitive PRs)",
-        )
     handback = FOUNDER_HANDBACK_OR_LAPTOP_RE.search(body)
     if handback:
         return (
