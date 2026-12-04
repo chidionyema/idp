@@ -96,6 +96,10 @@ def verdict(pr, required):
         c
         for c in done
         if (c.get("conclusion") or "") not in ("SUCCESS", "SKIPPED", "NEUTRAL")
+        and not (
+            (c.get("conclusion") or "") == "CANCELLED"
+            and (c.get("name") or c.get("context")) not in required
+        )
     ]
     missing = sorted(required - names)
     state = pr.get("mergeStateStatus")
