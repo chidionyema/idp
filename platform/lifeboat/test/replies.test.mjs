@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
+import { TELEGRAM_HOST } from "../src/telegram.js";
 import {
   NOTIFY_PATH,
   REPLIES_PATH,
@@ -67,7 +68,7 @@ test("a reply to an agent message is stored at the spine under its ref and acked
   assert.equal(append.body.status, "DIRECT");
   assert.equal(append.body.value.text, "yes, approve");
   assert.ok(append.body.interval_s >= 30 * 24 * 3600, "a reply must not go BLIND in fifteen minutes");
-  const tg = rec.calls.find((c) => c.url.includes("api.telegram.org"));
+  const tg = rec.calls.find((c) => c.url.includes(TELEGRAM_HOST));
   assert.match(tg.url, /bot123:notify-bot-token\/sendMessage$/);
   assert.equal(tg.body.text, "✓ delivered to session-abc123");
   assert.equal(tg.body.reply_parameters.message_id, 8);
@@ -103,7 +104,7 @@ test("a spine that refuses or is down is told to the founder as NOT delivered, s
     const { res, json } = await call(update(), {}, rec);
     assert.equal(res.status, 200);
     assert.equal(json.stored, false);
-    const tg = rec.calls.find((c) => c.url.includes("api.telegram.org"));
+    const tg = rec.calls.find((c) => c.url.includes(TELEGRAM_HOST));
     assert.match(tg.body.text, /^✗ NOT delivered to session-abc123/);
   }
 });

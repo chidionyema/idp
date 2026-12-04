@@ -1,0 +1,147 @@
+# button: Rehearse the deploy surfaces this change touches
+# founder: Before a change that deploys is admitted, its exact commit is deployed under rehearsal names and must answer on its own URLs. Components that deploy with no rehearsal are listed on your surface as red flags.
+#
+# idp#9198. mumchimp-deploy failed three times in production on 2026-12-04, each on a defect a
+# rehearsal of the same commit shows before admission (runs 47271413022, 47283207541, and a probe
+# on a route Store.Api never mapped). Called by submit-gate (promotion waits for it) and by ci.yml
+# (ci-success, the required context, waits for it), so nothing that deploys reaches a pull request
+# or main unrehearsed. bin/idp-deploy-rehearsal owns the plan, the probes and the receipts; a
+# surface's own script only deploys and names its origins.
+name: deploy-rehearsal
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      surfaces: ${{ steps.plan.outputs.surfaces }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Coverage is exact, then plan this change
+        id: plan
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          bin/idp-deploy-rehearsal coverage
+          git fetch -q origin main
+          s=$(bin/idp-deploy-rehearsal plan --base origin/main --head "$HEAD_SHA" | jq -R . | jq -sc .)
+          echo "surfaces=$s" >> "$GITHUB_OUTPUT"
+          echo "ok      deploy-rehearsal  plan for ${HEAD_SHA:0:12}: $s"
+
+  rehearse:
+    needs: plan
+    if: needs.plan.outputs.surfaces != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: ${{ fromJSON(needs.plan.outputs.surfaces) }}
+    concurrency:
+      group: deploy-rehearsal-${{ matrix.surface }}   # one rehearsal app per surface at a time
+      cancel-in-progress: false
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.SEED_MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.SEED_MODAL_TOKEN_SECRET }}
+      CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # No vault here: the OCI identity answers only main's OIDC subject (run 47293636245, 401 on a
+      # submit/ branch). A rehearsal mounts the live secret read-only and never writes one.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.surface != 'mumchimp-store'
+        with:
+          node-version: "22"
+      - name: Modal CLI
+        run: python -m pip install --quiet 'modal==1.5.5'
+      - id: app
+        if: matrix.surface == 'mumchimp-store'
+        uses: ./.github/actions/github-app-token
+        with:
+          seed_app_id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          seed_pem_b64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+          lane: recovery
+          oidc_client_identifier: ${{ secrets.OIDC_CLIENT_IDENTIFIER }}
+          domain_base_url: ${{ vars.DOMAIN_BASE_URL }}
+          oci_tenancy: ${{ secrets.OCI_TENANCY_OCID }}
+          oci_region: ${{ vars.OCI_REGION }}
+          oci_compartment: ${{ vars.OCI_COMPARTMENT_OCID }}
+      - name: Check out chidionyema/prospector
+        if: matrix.surface == 'mumchimp-store'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: chidionyema/prospector
+          path: prospector
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+      - name: Rehearse ${{ matrix.surface }} at this head
+        env:
+          MUMCHIMP_STORE_PLATFORM: prospector/store_platform
+          SURFACE: ${{ matrix.surface }}
+        run: |
+          set -euo pipefail
+          # The credential a surface needs is checked, not assumed: BLIND, never a pass, without it.
+          need=$(jq -r --arg s "$SURFACE" '.surfaces[]|select(.name==$s)|.needs|join(" ")' catalog/deploy-rehearsals.json)
+          case " $need " in *" modal "*)
+            test -n "$MODAL_TOKEN_ID" && test -n "$MODAL_TOKEN_SECRET" \
+              || { echo "BLIND   deploy-rehearsal  no Modal root in this context"; exit 2; } ;; esac
+          case " $need " in *" cloudflare "*)
+            test -n "$CLOUDFLARE_ROOT_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" \
+              || { echo "BLIND   deploy-rehearsal  no Cloudflare root in this context"; exit 2; } ;; esac
+          bin/idp-deploy-rehearsal run "$SURFACE" --head "$HEAD_SHA" --receipt "receipts/$SURFACE.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rehearsal-${{ matrix.surface }}
+          path: receipts/
+          retention-days: 30
+
+  # Every result, and every component that deploys with no rehearsal, goes to the founder surface.
+  publish:
+    needs: [plan, rehearse]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rehearsal-*
+          path: receipts
+          merge-multiple: true
+        continue-on-error: true
+      - name: Publish rehearsals and unrehearsed components to the live state
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   deploy-rehearsal  no root to derive the ingest token"; exit 0; }
+          EZ=$(awk -F': *' '/^[[:space:]]*ESTATE_ZONE:/ {gsub(/["'\'' ]/, "", $2); print $2; exit}' clusters/oke/estate-config.yaml)
+          INGEST=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$INGEST"
+          mkdir -p receipts
+          bin/idp-deploy-rehearsal events --receipts receipts --run-url "$RUN_URL" > events.json
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "https://live.$EZ/append" \
+            -H "authorization: Bearer $INGEST" -H 'content-type: application/json' --data-binary @events.json)
+          [ "$code" = 200 ] || { echo "FAIL    deploy-rehearsal  live-state /append HTTP $code"; exit 1; }
+          echo "ok      deploy-rehearsal  published $(jq length events.json) events to live.$EZ"

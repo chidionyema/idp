@@ -4,6 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 
 export const FORBIDDEN_MARKERS = [
   "Store temporarily offline",
@@ -249,7 +250,7 @@ async function sendTelegramAlert(mode, results, botToken, chatId, runUrl) {
     return;
   }
   const text = formatTelegramAlert(mode, results, runUrl);
-  const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+  const res = await fetch(telegramMethodUrl(botToken, "sendMessage"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
