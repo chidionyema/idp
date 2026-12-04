@@ -174,7 +174,7 @@ def _introduced_lines(repo_root: str, rel_path: str) -> str:
 def staged_blob(repo_root: str, rel_path: str) -> Optional[bytes]:
     """The exact bytes the next commit will contain for this path."""
     done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["git", "cat-file", "blob", f":{rel_path}"],
+        ["git", "cat-file", "blob", f":{rel_path}"],  # noqa: S607 - git from PATH, as everywhere in bin/
         cwd=repo_root,
         capture_output=True,
         check=False,
