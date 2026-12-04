@@ -11,14 +11,24 @@
 //   - the mutable runtime path is refused unless the candidate is recovery work
 // Unknown input is a refusal, never a pass.
 
+// THE FLOOR (design v2 and both wrangler.toml reviews, idp#8986, 2026-12-04). Configuration may ADD
+// prefixes (parseExtraGuarded), never remove one: a narrower list in a deploy is ignored, not obeyed.
+//   .github/                       workflows AND the actions/scripts they run (not workflows/ alone)
+//   bin/                           every gate script, not a hand-picked three
+//   platform/lightspeed-promoter/  Lightspeed cannot change its own rules without a seal
+//   platform/estate/governance/, cage/   the governance and cage the estate runs under
+// Kept in parity with greenlane/lightspeed.py (the oracle).
 export const GUARDED_PREFIXES = [
-  ".github/workflows/",
+  ".github/",
   "policy/",
   "bin/",
   "platform/lifeboat/",
   "rulesets/",
+  "platform/lightspeed-promoter/",
+  "platform/estate/governance/",
+  "cage/",
 ] as const;
-export const GUARDED_EXACT = new Set(["AGENTS.md"]);
+export const GUARDED_EXACT = new Set(["AGENTS.md", "GENESIS_SPORE.dna"]);
 export const MUTABLE_RUNTIME_PATHS = new Set(["docs/scheduling/CLOCKS.md"]);
 export const PINNED_TOOLCHAIN_SHA256 =
   "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
@@ -44,8 +54,44 @@ export type Verdict =
   | { ok: true; guarded: boolean }
   | { ok: false; code: string; route: string };
 
-export function isGuardedPath(path: string): boolean {
-  return GUARDED_EXACT.has(path) || GUARDED_PREFIXES.some((p) => path.startsWith(p));
+/** A repo-relative path in its one canonical spelling, or null when it cannot be one (absolute,
+ *  `..`, a backslash, a NUL). `./a//b` and `a/b` are the same file and must be judged the same. */
+export function normalizePath(path: string): string | null {
+  if (typeof path !== "string" || path === "" || path.startsWith("/") || /[\\\0]/.test(path)) return null;
+  const parts = path.split("/").filter((s) => s !== "" && s !== ".");
+  if (parts.length === 0 || parts.includes("..")) return null;
+  return parts.join("/");
+}
+
+/** Guarded when it touches the floor or a configured addition. A path that cannot be normalised is
+ *  guarded: unknown input is a refusal, never a pass. */
+export function isGuardedPath(path: string, extra: readonly string[] = []): boolean {
+  const p = normalizePath(path);
+  if (p === null) return true;
+  // `paths.some(isGuardedPath)` passes the index as a second argument; only a real list adds prefixes.
+  const added = Array.isArray(extra) ? extra : [];
+  return GUARDED_EXACT.has(p) || [...GUARDED_PREFIXES, ...added].some((g) => p.startsWith(g));
+}
+
+/** EXTRA_GUARDED_PATH_PREFIXES: comma-separated additions. Unparseable entries are dropped, and
+ *  there is no way to express a removal, so the floor always holds. */
+export function parseExtraGuarded(raw: string | undefined): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((s) => normalizePath(s.trim()))
+    .filter((s): s is string => s !== null)
+    .map((s) => (s.endsWith("/") ? s : `${s}/`));
+}
+
+/** The paths a change touches, from GitHub's compare/files API: a rename touches BOTH its old and
+ *  its new name, so moving bin/gate.py to tools/gate.py is still a change to a guarded path. */
+export function changedPaths(files: ReadonlyArray<{ filename: string; previous_filename?: string }>): string[] {
+  const out = new Set<string>();
+  for (const f of files) {
+    out.add(f.filename);
+    if (f.previous_filename) out.add(f.previous_filename);
+  }
+  return [...out].sort();
 }
 
 /** Python json.dumps(obj, sort_keys=True, separators=(",", ":")). ASCII only: Python escapes
@@ -185,7 +231,7 @@ export async function decide(input: DecideInput): Promise<Verdict> {
   if (c.paths.some((p) => MUTABLE_RUNTIME_PATHS.has(p)) && !c.is_recovery) {
     return refuse("FC_MUTABLE_RUNTIME_PATH", "Route runtime-state writes through the recovery lane");
   }
-  const guarded = c.paths.some(isGuardedPath);
+  const guarded = c.paths.some((p) => isGuardedPath(p));
   if (guarded) {
     const seal = input.seal;
     if (!seal || !seal.nonce || !seal.sig) {
