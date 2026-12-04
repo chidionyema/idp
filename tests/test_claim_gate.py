@@ -10,6 +10,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -902,3 +903,39 @@ def test_a_truth_snapshot_older_than_two_hours_is_not_evidence(tmp_path):
     assert not any("minutes old" in p for p in snap(timedelta(minutes=90)))
     stale = snap(timedelta(hours=3))
     assert any("180 minutes old" in p for p in stale), stale
+
+
+# --- a refusal of the accept line carries the line that would pass (idp#9260) ----------------
+# 2026-12-04: claim #9260's accept line was refused twice for a raw.githubusercontent.com probe
+# with no `contains`, the 2-strike breaker reassigned the claim, and the agent that took it over
+# hit the same refusal on its first try. The rule was named; the fix was not.
+
+
+def test_a_refused_accept_line_prints_the_repair_built_from_the_change():
+    g = _gate()
+    contract = re.sub(
+        r"(?m)^accept: .*$",
+        "accept: GET https://raw.githubusercontent.com/o/r/main/docs/page.md expect 200 within 60m",
+        CONTRACT,
+    )
+    out = g.contract_problems(
+        "o/r#1",
+        [contract],
+        files=["catalog/estate-capability-registry.json", "docs/page.md"],
+    )
+    assert any("CBF_PROXY_RAW_MISSING_NEEDLE" in p for p in out), out
+    repair = [p for p in out if " repair: accept: " in p]
+    assert repair, out
+    assert "https://raw.githubusercontent.com/o/r/main/docs/page.md" in repair[0]
+    assert 'contains "' in repair[0]
+    assert g.ACCEPT.match(
+        repair[0]
+        .split("repair: accept: ", 1)[1]
+        .replace("<a symbol this change adds to that file>", "symbol")
+    ), repair[0]
+
+
+def test_the_contract_template_shows_the_contains_clause():
+    g = _gate()
+    out = g.contract_problems("o/r#1", ["no contract here"])
+    assert any('contains "<symbol>"' in p for p in out), out
