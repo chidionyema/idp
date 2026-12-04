@@ -1,6 +1,13 @@
+import net from "node:net";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { natsMessageToLiveEvent, bridgeBatch } from "../scripts/nats-bridge-lib.mjs";
+import {
+  natsMessageToLiveEvent,
+  bridgeBatch,
+  parseNatsFrames,
+  extractJetStreamSeq,
+  runPersistentNatsBridge,
+} from "../scripts/nats-bridge-lib.mjs";
 import { fold, findCoercions, snapshotHash } from "../src/fold.mjs";
 
 const NOW = 1_795_880_000_000;
@@ -120,4 +127,104 @@ test("falsifier: refusing target fails closed with code 1; accepted batch yields
   const snapA = fold([{ ...forwarded[0], seq: 5 }], NOW);
   const snapB = fold([{ ...forwarded[0], seq: 5 }], NOW);
   assert.equal(await snapshotHash(snapA), await snapshotHash(snapB));
+});
+
+test("persistent NATS JetStream bridge: CONNECT/SUB/PING-PONG, -NAK on 500, reconnect-and-replay, and +ACK only after 200", async () => {
+  const parsed = parseNatsFrames('INFO {"server_id":"S1"}\r\nPING\r\nMSG a.b 1 $JS.ACK.ESTATE.DUR.1.42.1.1700.0 13\r\n{"value":"x"}\r\n');
+  assert.equal(parsed.frames.length, 3);
+  assert.equal(extractJetStreamSeq(parsed.frames[2].replyTo), 42);
+
+  let connCount = 0;
+  const receivedControl = [];
+  const ackedSubjects = [];
+  const nakedSubjects = [];
+
+  const server = net.createServer((sock) => {
+    connCount += 1;
+    const myConn = connCount;
+    sock.write('INFO {"server_id":"test-js","jetstream":true}\r\n');
+    let buf = "";
+    sock.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      const lines = buf.split("\r\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line) continue;
+        receivedControl.push(line);
+        if (line.startsWith("SUB ")) {
+          sock.write("PING\r\n");
+          if (myConn === 1) {
+            // Connection 1: send message 1 (target fails with 500 -> expect -NAK), then drop TCP mid-stream.
+            const p1 = JSON.stringify({ from: "carbon", kind: "presence", subject: "carbon", value: "booting" });
+            sock.write(
+              `MSG estate.fleet.presence.v1 1 $JS.ACK.ESTATE_FLEET.LIVE.1.101.1.1700.0 ${Buffer.byteLength(p1)}\r\n${p1}\r\n`,
+            );
+          } else if (myConn === 2) {
+            // Connection 2: replay unacknowledged message 101 -> target answers 200 -> expect +ACK.
+            const p1 = JSON.stringify({ from: "carbon", kind: "presence", subject: "carbon", value: "ready" });
+            sock.write(
+              `MSG estate.fleet.presence.v1 1 $JS.ACK.ESTATE_FLEET.LIVE.2.101.1.1701.0 ${Buffer.byteLength(p1)}\r\n${p1}\r\n`,
+            );
+          }
+        } else if (line.startsWith("PUB $JS.ACK.")) {
+          const replySubj = line.split(/\s+/)[1];
+          // Next line in buf or future chunk carries +ACK or -NAK
+          sock._pendingAckSubject = replySubj;
+        } else if (line === "+ACK" && sock._pendingAckSubject) {
+          ackedSubjects.push(sock._pendingAckSubject);
+          sock._pendingAckSubject = null;
+          sock.end();
+        } else if (line === "-NAK" && sock._pendingAckSubject) {
+          nakedSubjects.push(sock._pendingAckSubject);
+          sock._pendingAckSubject = null;
+          // Simulate abrupt broker disconnect immediately after NAK to force reconnect + replay.
+          sock.destroy();
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+
+  let postAttempts = 0;
+  const postedBatches = [];
+  try {
+    const stats = await runPersistentNatsBridge({
+      hostPort: `127.0.0.1:${port}`,
+      subject: "estate.fleet.>",
+      base: "https://live.meridianlabs.cloud",
+      token: "ingest-tok",
+      now: () => NOW,
+      minBackoffMs: 25,
+      maxBackoffMs: 50,
+      maxReconnects: 3,
+      maxMessages: 1,
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        postedBatches.push(body);
+        if (body[0]?.status === "BLIND") {
+          return new Response(JSON.stringify({ accepted: 1, seq: 90 }), { status: 200 });
+        }
+        postAttempts += 1;
+        if (postAttempts === 1) {
+          return new Response(JSON.stringify({ error: "transient_500" }), { status: 500 });
+        }
+        return new Response(JSON.stringify({ accepted: 1, seq: 91 }), { status: 200 });
+      },
+    });
+
+    assert.equal(stats.code, 0);
+    assert.equal(stats.naked, 1);
+    assert.equal(stats.acked, 1);
+    assert.equal(stats.reconnects, 1);
+    assert.equal(stats.blindEmitted, 1);
+    assert.equal(nakedSubjects.length, 1);
+    assert.equal(ackedSubjects.length, 1);
+    assert.ok(receivedControl.some((l) => l.startsWith("CONNECT ")));
+    assert.ok(receivedControl.includes("PONG"));
+    assert.ok(postedBatches.some((b) => b[0]?.status === "BLIND"));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

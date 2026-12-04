@@ -287,3 +287,9 @@ def test_the_publisher_is_called_when_a_payload_is_detected(monkeypatch):
     )
     assert published[0][0] == "rt-detect"
     assert loop_obj.vulnerabilities_found[0]["published"] is True
+
+
+def test_the_worker_it_promotes_through_is_where_it_looks():
+    """idp#9153: it looked for bin/bin/rca_worker/worker.py, so every promotion died loading it."""
+    assert promoter.WORKER_PATH.is_file(), promoter.WORKER_PATH
+    assert promoter.WORKER_PATH.parts[-3:] == ("bin", "rca_worker", "worker.py")
