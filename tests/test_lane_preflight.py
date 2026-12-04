@@ -424,3 +424,34 @@ def test_a_claim_without_an_agent_line_is_refused(tmp_path):
     proc = _run(work)
     assert proc.returncode == 1, _said(proc)
     assert "Agent: <name>" in _said(proc)
+
+
+def test_a_guarded_diff_that_cannot_be_computed_is_blind_not_a_pass(tmp_path):
+    # Founder audit 2026-12-04: `git diff ... 2>/dev/null` used to turn a failing diff into an
+    # empty change list, which printed "no guarded path changed" and passed. A git that fails the
+    # diff (a missing object, a bad ref) must make the rule BLIND.
+    work = _repo(tmp_path)
+    _lane(work, {".github/workflows/guarded-paths.yml": "name: x\non: push\n"})
+    real_git = subprocess.run(
+        ["bash", "-c", "command -v git"], capture_output=True, text=True
+    ).stdout.strip()
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "git").write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = diff ] && [ "$2" = --name-only ]; then echo "fatal: bad object" >&2; exit 128; fi\n'
+        f'exec {real_git} "$@"\n'
+    )
+    (shim / "git").chmod(0o755)
+    env = dict(ENV, PATH=f"{shim}:{ENV.get('PATH', '')}")
+    proc = subprocess.run(
+        ["bash", str(PREFLIGHT), "HEAD"],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode != 0, _said(proc)
+    assert "BLIND lane-preflight guarded-paths: git diff" in _said(proc)
+    assert "no guarded path changed" not in _said(proc)
