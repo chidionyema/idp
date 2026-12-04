@@ -58,6 +58,11 @@ def audit_workflow_text(filename: str, text: str) -> list[str]:
             run = str(step.get("run", ""))
             if "always()" in cond and "DELETE" in run and "user/tokens" in run:
                 has_always_revoke = True
+            # The estate's one token controller (idp#9114, bin/idp-cf-token-lease.mjs) revokes with
+            # DELETE /user/tokens/:id and then verifies absence; an always() release through it is
+            # the same guarantee, and the stricter one. public-sites-edge.yml moved to it in #9132.
+            if "always()" in cond and "idp-cf-token-lease.mjs release" in run:
+                has_always_revoke = True
             # Scheduled cron jobs must not mint unused Workers tokens when deploy is skipped
             if (
                 step.get("id") == "mint"

@@ -274,3 +274,23 @@ def test_verify_enforce_exits_nonzero_on_unidentified_and_blind(world, tmp_path)
     assert blind.returncode == 2, (
         f"rc={blind.returncode} out={blind.stdout} err={blind.stderr}"
     )
+
+    # Founder audit 2026-12-04: report mode (no --enforce) used to print "unidentified" and exit 0
+    # when the issuer key could not be read, so a gate that ran it went green with nothing verified.
+    report = subprocess.run(
+        [
+            sys.executable,
+            str(QUAD),
+            "verify",
+            head,
+            "--issuer",
+            str(tmp_path / "missing.pem"),
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert report.returncode == 2, (
+        f"a missing issuer key must be BLIND in report mode too: rc={report.returncode} out={report.stdout}"
+    )

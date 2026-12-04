@@ -88,13 +88,31 @@ fi
 # exemption with no key, no signature, and no hook. An authorization that a text field can confer
 # is not authorization. The email list is deleted rather than repaired; a signature is the only
 # thing a human brings to this check now.
+# Founder audit 2026-12-04: the committer address is NOT set by GitHub alone -- any client sets
+# it (GIT_COMMITTER_EMAIL, user.email), so `noreply@github.com` in the committer field proved
+# nothing and this exemption was forgeable. A commit counts as GitHub-written only when GitHub's
+# own web-flow key signed it: the key is fetched from github.com over TLS into a throwaway keyring
+# and `git verify-commit` must pass. No key, no fetch, no signature: no exemption (fail closed).
+github_signed() {
+  local kr rc
+  kr="$(mktemp -d)" || return 1
+  if ! curl -fsSL --max-time 15 https://github.com/web-flow.gpg -o "$kr/web-flow.gpg" \
+    || ! GNUPGHOME="$kr" gpg --batch --quiet --import "$kr/web-flow.gpg" >/dev/null 2>&1; then
+    rm -rf "$kr"
+    return 1
+  fi
+  GNUPGHOME="$kr" git verify-commit "$1" >/dev/null 2>&1
+  rc=$?
+  rm -rf "$kr"
+  return "$rc"
+}
 head_committer="$(git log -1 --format='%ce' "$HEAD_REV" 2>/dev/null || true)"
 server_committed=false
 case "$head_committer" in
   noreply@github.com)
     # A commit written through the GitHub API or the web UI: the committer is set on GitHub's
-    # servers, so no local hook could run.
-    server_committed=true ;;
+    # servers, so no local hook could run. Proven by GitHub's signature, not by the address.
+    github_signed "$HEAD_REV" && server_committed=true ;;
   *"[bot]"@users.noreply.github.com)
     # A GitHub App's own committer address, which git stamps on a commit made with an App
     # installation token. This is the estate bot -- image-automation-controller (Flux image-update
@@ -109,8 +127,10 @@ case "$head_committer" in
     # undeployed. The forgeability property the rewrite was protecting still holds: `--author=`
     # sets the author field and never the committer, so an agent cannot claim this exemption with
     # a flag. (The rewritten guard's own comment already claimed to exempt "the estate bot (Flux
-    # image-update PRs)"; only the pattern had drifted from the bot it names.)
-    server_committed=true ;;
+    # image-update PRs)"; only the pattern had drifted from the bot it names.) Since 2026-12-04 the
+    # address alone is not enough: GitHub must have signed the commit (an App writing through the
+    # API is signed by web-flow; an App pushing with git is not, and must carry the hook stamp).
+    github_signed "$HEAD_REV" && server_committed=true ;;
 esac
 
 signed_line="$(printf '%s\n' "$head_msg" | grep -E '^X-Idp-Signed: ' || true)"
