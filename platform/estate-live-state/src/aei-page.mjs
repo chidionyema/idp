@@ -324,7 +324,6 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="chip glass" id="wsChip"><span class="chip-dot"></span><span id="wsChipTxt">WS</span></button>
       <button class="chip glass" id="blindChip"><span class="chip-dot"></span><span id="blindChipTxt">0 BLIND</span></button>
       <a class="chip glass" href="/registry">Registry</a>
-      <a class="chip glass" href="/syncs">Syncs</a>
       <button class="chip glass" id="themeBtn">Theme</button>
       <button class="chip glass" id="logoutBtn">Sign out</button>
     </div>
