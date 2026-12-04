@@ -33,6 +33,10 @@ export interface Candidate {
   cert_sig: string;
   paths: string[];
   is_recovery?: boolean;
+  /** The pull request this candidate lands through (idp#8986). The ruleset on main has no bypass
+   *  actor and requires a pull request, so no ref update can land on main: the promoter merges the
+   *  PR instead. Bound by the certificate through candidate_id = `pr-<pr>-<commit_sha>`. */
+  pr?: number;
 }
 
 export interface Seal {
