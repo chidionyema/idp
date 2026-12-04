@@ -535,6 +535,16 @@
       "law": "AGENTS.md section 9 R5 (every loop has a budget) / R10 (waiting instead of diagnosing)"
     },
     {
+      "id": "DBG-086",
+      "title": "AI Studio apps hold the work but the estate never took custody of it",
+      "symptom": "the founder says AI Studio has work that must be ingested; the app repos sit untouched since the last manual sweep and no surface shows which are ingested.",
+      "cause": "AI Studio writes each app to a private ais-* GitHub repo; no job enumerated those repos, mirrored their heads into private custody, or reported the gap, and a no-op workflow run counted as success.",
+      "falsifier": "platform/estate-live-state/test/aistudio-apps.test.mjs",
+      "remedy": "the aistudio-apps-sync workflow runs platform/estate-live-state/scripts/aistudio-apps.mjs with the estate App token: it mirrors each app head to refs/heads/aistudio/<id> of the private custody repo and posts sync:aistudio-app-custody; read the verdict on /syncs: OK, PENDING_INGEST, NO_APPS_VISIBLE or UNCONFIGURED.",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-034",
       "title": "A lane forked from another agent's unlanded branch cannot be attributed to one instruction",
       "symptom": "`git push` -> EXIT=1, `FAIL claim-gate the change names 3 instruction ids (INS-00007, INS-00008, INS-P-2F79EC700EA9): one lane carries one instruction`, although my own single commit carried exactly one `Instruction: INS-00007` trailer.",
