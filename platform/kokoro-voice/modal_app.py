@@ -40,6 +40,33 @@ image = (
 app = modal.App(APP_NAME)
 
 
+@app.function(image=image, cpu=2.0, memory=2048, timeout=300)
+def selftest() -> dict:
+    """Load the model and speak one clause, exactly as web() will, with no HTTP in between.
+
+    bin/idp-rehearse-kokoro runs this before every deploy, so a container that cannot start
+    fails the gate with its own traceback in the log instead of an HTTP 500 with no reason
+    (submit-gate run 47431272148).
+    """
+    from kokoro_onnx import Kokoro
+
+    import voice_core
+
+    tts = Kokoro("/models/kokoro.onnx", "/models/voices.bin")
+    c = voice_core.clause({"text": "Ready."})
+    samples, rate = tts.create(
+        c["text"], voice=c["voice"], speed=c["speed"], lang=c["lang"]
+    )
+    out = {
+        "voice": c["voice"],
+        "sample_rate": rate,
+        "samples": len(samples),
+        "wav_bytes": len(voice_core.wav_bytes(samples, rate)),
+    }
+    print(f"ok      kokoro-selftest  {out}")
+    return out
+
+
 @app.function(
     image=image,
     secrets=[modal.Secret.from_name(SECRET_NAME)] if SECRET_NAME else [],
