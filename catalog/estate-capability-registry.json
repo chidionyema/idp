@@ -37656,7 +37656,8 @@
       "consumers": [
         "cap:tool/estate-founder-replies",
         "cap:tool/estate-runtime-sync",
-        "cap:tool/idp-otto-homes"
+        "cap:tool/idp-otto-homes",
+        "cap:workflow/gha-aistudio-drive-sync"
       ],
       "cost": {
         "estimate": null,
@@ -67604,13 +67605,17 @@
       "rung": null,
       "writer": "repo",
       "path": ".github/workflows/aistudio-drive-sync.yml",
-      "depends_on": [],
+      "depends_on": [
+        {
+          "id": "cap:tool/estate-fleet-telegram",
+          "edge": "invokes"
+        }
+      ],
       "metrics": [],
       "blind": [
         "health",
         "proof",
-        "metrics",
-        "dependencies"
+        "metrics"
       ],
       "known_issues": [],
       "mirrors": []
