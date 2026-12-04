@@ -14,6 +14,17 @@
       "owner": "claude-forge"
     },
     {
+      "class": "breaker-strike-without-identical-evidence",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260/#9221: tell-the-owner read the run-level failed log of its own unfinished run, got nothing, and stamped every failure fp=29b80ccd18c9503e (sha256 of \"log unavailable\"); handover lost claim #9260 and estate-forge was locked on #9221 for unrelated failures (a claim accept line, a ruff format drift), and the breaker's own refusal was stamped as a further strike"
+      ],
+      "gap": "the 2-strike breaker is defined on identical failures, but the fingerprint was a constant and the breaker's refusal was itself recorded as a failure, so any two failures of any kind tripped it",
+      "compensating_action": "greenlane.submit_gate_upgrade.failed_run_evidence reads failed jobs and steps from the jobs API and each finished job's own log up to its ##[error], fingerprints only verdict lines (run ids and timestamps normalised); an unreadable failure stamps submit-gate-unclassified and the breaker's own refusal stamps submit-gate-breaker-held, neither a strike",
+      "falsifier": "tests/test_submit_gate_breaker_counts_only_defects.py::test_two_different_failures_get_two_different_fingerprints, ::test_the_same_failure_on_another_run_is_identical, ::test_the_breakers_own_refusal_is_never_stamped_as_a_strike",
+      "owner": "governance"
+    },
+    {
       "class": "deploy-defect-found-in-production",
       "first_seen": "2026-12-04",
       "instances": [
@@ -498,10 +509,11 @@
       "class": "main-red-from-an-unrequired-check",
       "first_seen": "2026-12-04",
       "instances": [
-        "idp#9228: main d4a747301 failed tests/test_founder_telegram_ratchet.py (9 files named the Telegram API outside the allowlist, each merged 11-28..12-03 with lane-tests red) and tests/test_notify_done_never_loses_a_completion.py::test_the_edge_reads_the_ref_from_the_same_regex (#9077 changed the edge REF_RE, its notifier twin was never updated), tests/test_lifeboat_secrets_are_wired.py (#9150 reads AI_STUDIO_PUBLIC_RELEASE_MANIFEST_JSON, bin/idp-otto-homes never sets it) and tests/test_retired_guardian_cannot_still_guard.py (#8148 deleted the bin/idp-disk-watch tombstone the runtime sync overwrites a stale guardian with); every pull request's lane-tests went red on main's debt, tests/test_2026-10-29_discovery_timeouts_are_failures.py (run_steps grew interpolate_parts, the plan gate and fs_guard; the test namespace never followed) and tests/test_runtime_sync_never_sticks.py::test_go_is_found_off_launchds_path (assumed no /usr/bin/go; every CI runner has one)"
+        "idp#9228: main d4a747301 failed tests/test_founder_telegram_ratchet.py (9 files named the Telegram API outside the allowlist, each merged 11-28..12-03 with lane-tests red) and tests/test_notify_done_never_loses_a_completion.py::test_the_edge_reads_the_ref_from_the_same_regex (#9077 changed the edge REF_RE, its notifier twin was never updated), tests/test_lifeboat_secrets_are_wired.py (#9150 reads AI_STUDIO_PUBLIC_RELEASE_MANIFEST_JSON, bin/idp-otto-homes never sets it) and tests/test_retired_guardian_cannot_still_guard.py (#8148 deleted the bin/idp-disk-watch tombstone the runtime sync overwrites a stale guardian with); every pull request's lane-tests went red on main's debt, tests/test_2026-10-29_discovery_timeouts_are_failures.py (run_steps grew interpolate_parts, the plan gate and fs_guard; the test namespace never followed) and tests/test_runtime_sync_never_sticks.py::test_go_is_found_off_launchds_path (assumed no /usr/bin/go; every CI runner has one)",
+        "idp#9221: main 9a21e4a5f ran rulesets-apply on its own push; create-github-app-token was refused `administration: write` (HTTP 422, the installation does not hold it), so main carried a red from a workflow no ruleset requires"
       ],
       "gap": "the invariant tests ran only in lane-tests, which no ruleset requires and ci-success does not need, so a pull request merged with them red and main carried the red into every later lane",
-      "compensating_action": "the senders build their URL from one door per runtime (bin/estate-fleet-telegram, platform/lifeboat/src/telegram.js); GOV-016 runs the ratchet in law-gate, which ci-success needs, so the merge refuses; the edge-regex twin follows the edge, the manifest is wired from the vault, and the tombstone is restored",
+      "compensating_action": "the senders build their URL from one door per runtime (bin/estate-fleet-telegram, platform/lifeboat/src/telegram.js); GOV-016 runs the ratchet in law-gate, which ci-success needs, so the merge refuses; the edge-regex twin follows the edge, the manifest is wired from the vault, and the tombstone is restored; rulesets-apply is dispatch-only (tests/test_pull_request_workflows_cancel_superseded_runs.py::test_the_ruleset_is_applied_from_the_sealed_file_not_by_an_agent), so no push to main can run a capability the installation lacks",
       "falsifier": "python3 tests/test_founder_telegram_ratchet.py --allow-none exits 1 (GOV-016 falsifier); --optimus reads 9 on d4a747301 and 0 after idp#9228",
       "owner": "governance"
     },
@@ -700,6 +712,17 @@
       "status": "open"
     },
     {
+      "class": "head-promoted-without-its-proof",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260: the submit door promoted #9287's heads db5e64131 (a fold) and its merge-with-main successor with no Proof-Command: trailer, ran no proof, and the PR was born red on fast-gate bddproof with handover's adcae50f9 proof; the unrun proof also hid a failing sync-visibility test (founder: \"ive seen that failure too many times\")"
+      ],
+      "gap": "the door read Proof-Command: from the head commit alone and promoted with no proof when it was absent, so every merge, refresh or fold head reached the pull request unproven and red",
+      "compensating_action": "bin/submit-proof-command resolves the head's trailer, else the newest Proof-Command: in the lane's range re-run on the exact head, else refuses promotion and prints the repair; the promote job reads the full range (fetch-depth 0)",
+      "falsifier": "tests/test_submit_gate_door.py::test_a_head_nothing_proves_is_not_promoted_and_the_repair_is_printed and ::test_a_head_with_no_trailer_inherits_the_lanes_newest_proof",
+      "owner": "governance"
+    },
+    {
       "class": "FC_PROOF_FORMAT_WITHOUT_FALSIFICATION",
       "first_seen": "2026-11-19",
       "gap": "the proof gate matched a 'N passed' line from any suite, bound to no path",
@@ -747,7 +770,8 @@
       "class": "founder-action-without-a-sender",
       "first_seen": "2026-12-03",
       "instances": [
-        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button"
+        "idp#9141: the Face ID enrollment invite (#9120) and the seal link (#9146) both had scripts, but nothing holding the estate's Telegram and Cloudflare secrets ran them, so the founder could never receive either button",
+        "idp#9260: platform/founder-passkey/freeze-check.mjs wrote seal_needed=1 for every head that changed a control primitive and no workflow read it, so #9267, #9287 and every workflow PR waited for an agent to dispatch founder-faceid by hand (and the founder to ask); deterministic-zero-agent-cicd.yml now dispatches the one-tap seal from the verdict itself"
       ],
       "gap": "a one-tap founder action was built without the machine step that delivers it to the founder",
       "compensating_action": ".github/workflows/founder-faceid.yml sends either button on one dispatch; tests/test_founder_faceid_workflow.py holds the scripts and the no-print rule",

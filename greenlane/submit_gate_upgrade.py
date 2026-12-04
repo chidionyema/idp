@@ -114,6 +114,77 @@ def fingerprint_failure(job: str, annotation: str, log_tail: list[str]) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
+def failed_run_evidence(repo: str, run_id: str, gh=None) -> dict[str, Any]:
+    """What failed in a run, read the way a run can read itself while it is still going.
+
+    idp#9221/#9260, 2026-12-04: tell-the-owner ran `gh run view --log-failed` inside the run it was
+    describing. A run in progress has no run-level failed log, so every failure printed "log
+    unavailable" and every breaker stamp carried fp=29b80ccd18c9503e (sha256 of that text): three
+    unrelated failures, two agents, all "identical", and the 2-strike breaker reassigned claims for
+    defects that never repeated. The jobs API names the failed job and step now, and a finished
+    job's own log is readable before the run ends.
+
+    Returns {"job", "step", "annotation", "tail", "fingerprint"}; fingerprint is "" when no failed
+    job could be read -- an unreadable failure cannot be proven identical to another, so it is
+    never a strike.
+    """
+
+    def _gh(path: str) -> str:
+        if gh is not None:
+            return gh(path)
+        out = subprocess.run(
+            ["gh", "api", path], capture_output=True, text=True, timeout=60, check=False
+        )
+        return out.stdout if out.returncode == 0 else ""
+
+    try:
+        jobs = json.loads(
+            _gh(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100") or "{}"
+        )
+    except ValueError:
+        jobs = {}
+    failed = [j for j in jobs.get("jobs", []) if j.get("conclusion") == "failure"]
+    if not failed:
+        return {"job": "", "step": "", "annotation": "", "tail": [], "fingerprint": ""}
+    names, steps, tail, verdicts = [], [], [], []
+    for j in failed:
+        names.append(str(j.get("name", "")))
+        steps += [
+            str(s.get("name", ""))
+            for s in j.get("steps", [])
+            if s.get("conclusion") == "failure"
+        ]
+        log = _gh(f"repos/{repo}/actions/jobs/{j.get('id')}/logs")
+        # Each log line is "<timestamp> <text>". The evidence is the failing step's own output,
+        # which ends at its first ##[error]; what follows is post-job cleanup (credential-file
+        # UUIDs, orphan reaping) that differs on every run and must never reach a fingerprint.
+        lines = [
+            ln.split(" ", 1)[-1].rstrip()
+            for ln in redact_log(log).splitlines()
+            if ln.strip()
+        ]
+        cut = next(
+            (i + 1 for i, ln in enumerate(lines) if ln.startswith("##[error]")),
+            len(lines),
+        )
+        tail += lines[:cut][-20:]
+        verdicts += [
+            ln
+            for ln in lines[:cut]
+            if re.match(r"\s*(\d+s\s+)?(FAIL|BLIND|ERROR|##\[error\])", ln)
+        ]
+    job, step = " + ".join(names), " + ".join(steps)
+    annotation = "\n".join(verdicts[-5:])
+    fp = fingerprint_failure(job, step + "\n" + annotation, verdicts)
+    return {
+        "job": job,
+        "step": step,
+        "annotation": annotation,
+        "tail": tail[-20:],
+        "fingerprint": fp,
+    }
+
+
 def build_failure_comment(
     branch: str,
     owner: str,
