@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Carry one JSON vault entry into one Modal secret, values never printed (idp#9144).
+
+The class this closes: a Modal app declares `modal.Secret.from_name(X)` and nothing in the
+estate creates X, so `modal deploy` dies with "Secret 'X' not found" (mumchimp-deploy run
+47271413022, 2026-12-04). The values already live in the vault entry the retired cluster read
+through external-secrets; this copies them to Modal on every deploy (--force), so the vault stays
+the one truth and a rotation there lands on the next deploy.
+
+Usage:
+  bin/idp-vault-to-modal ENTRY MODAL_SECRET [--require KEY]... [--const KEY=VALUE]...
+                         [--stripe-key KEY] [--from-file PATH]
+
+  ENTRY        vault entry holding one JSON object (read with `bin/idp-cloud secret get`)
+  MODAL_SECRET the Modal secret name the app declares
+  --require    a key that must be present and non-empty (repeatable)
+  --const      a non-secret config key=value added when the entry does not set it (repeatable)
+  --stripe-key a key whose value must look like a Stripe server key (sk_/rk_ live or test)
+  --from-file  read the JSON from PATH instead of the vault (tests, dry runs)
+
+Env: MODAL_BIN (default `modal`), IDP_VAULT_TO_MODAL_DRY=1 prints the plan and writes nothing.
+
+Grading lines (names only, never a value):
+  ok      vault-to-modal  <secret> carried <n> keys from <entry>: K1,K2,...
+  FAIL    vault-to-modal  <why>                     exit 1
+  BLIND   vault-to-modal  <entry> unreadable: <why> exit 2
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+IDP = Path(__file__).resolve().parent.parent
+KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+STRIPE_RE = re.compile(r"^(sk|rk)_(live|test)_[A-Za-z0-9]+$")
+
+
+def line(state: str, msg: str) -> None:
+    print(f"{state:<8}vault-to-modal  {msg}", flush=True)
+
+
+def parse(argv: list[str]) -> dict:
+    opts: dict = {"require": [], "const": [], "stripe": [], "file": None, "pos": []}
+    it = iter(argv)
+    for a in it:
+        if a in ("--require", "--const", "--stripe-key", "--from-file"):
+            try:
+                v = next(it)
+            except StopIteration:
+                raise SystemExit(f"{a} needs a value")
+            {
+                "--require": opts["require"],
+                "--const": opts["const"],
+                "--stripe-key": opts["stripe"],
+            }.get(a, []).append(v)
+            if a == "--from-file":
+                opts["file"] = v
+        elif a in ("-h", "--help"):
+            print(__doc__)
+            raise SystemExit(0)
+        else:
+            opts["pos"].append(a)
+    if len(opts["pos"]) != 2:
+        raise SystemExit(
+            "usage: idp-vault-to-modal ENTRY MODAL_SECRET [--require K]... [--const K=V]..."
+        )
+    return opts
+
+
+def read_entry(entry: str, path: str | None) -> str:
+    if path:
+        return Path(path).read_text(encoding="utf-8")
+    proc = subprocess.run(
+        [str(IDP / "bin" / "idp-cloud"), "secret", "get", entry],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        why = (
+            proc.stderr.strip().splitlines() or [f"idp-cloud exited {proc.returncode}"]
+        )[-1][:160]
+        line("BLIND", f"{entry} unreadable: {why}")
+        raise SystemExit(2)
+    return proc.stdout
+
+
+def build(raw: str, entry: str, opts: dict) -> dict[str, str]:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        line("FAIL", f"{entry} is not one JSON object (parse error at char {exc.pos})")
+        raise SystemExit(1)
+    if not isinstance(data, dict):
+        line("FAIL", f"{entry} is JSON but not an object")
+        raise SystemExit(1)
+    env: dict[str, str] = {}
+    for k, v in data.items():
+        name = str(k).replace(":", "__")
+        if not KEY_RE.match(name):
+            line("FAIL", f"{entry} key {name!r} is not an environment variable name")
+            raise SystemExit(1)
+        if isinstance(v, (dict, list)):
+            line("FAIL", f"{entry} key {name} holds a nested value, not a string")
+            raise SystemExit(1)
+        env[name] = "" if v is None else str(v)
+    for kv in opts["const"]:
+        k, sep, v = kv.partition("=")
+        if not sep or not KEY_RE.match(k):
+            line("FAIL", f"--const {k!r} is not KEY=VALUE")
+            raise SystemExit(1)
+        env.setdefault(k, v)
+    missing = [k for k in opts["require"] if not env.get(k, "").strip()]
+    if missing:
+        line(
+            "FAIL",
+            f"{entry} lacks {','.join(missing)}; present: {','.join(sorted(env)) or '-'}",
+        )
+        raise SystemExit(1)
+    for k in opts["stripe"]:
+        if not STRIPE_RE.match(env.get(k, "")):
+            line(
+                "FAIL",
+                f"{entry} {k} is not a Stripe server key (sk_/rk_ live or test); the API refuses to boot on it",
+            )
+            raise SystemExit(1)
+    return env
+
+
+def mask(env: dict[str, str]) -> None:
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for v in env.values():
+        for part in v.splitlines():
+            if len(part.strip()) >= 4:
+                print(f"::add-mask::{part}", flush=True)
+
+
+def main(argv: list[str]) -> int:
+    opts = parse(argv)
+    entry, secret = opts["pos"]
+    env = build(read_entry(entry, opts["file"]), entry, opts)
+    mask(env)
+    names = ",".join(sorted(env))
+    if os.environ.get("IDP_VAULT_TO_MODAL_DRY") == "1":
+        line(
+            "ok",
+            f"{secret} would carry {len(env)} keys from {entry}: {names} (dry run, nothing written)",
+        )
+        return 0
+    cmd = [os.environ.get("MODAL_BIN", "modal"), "secret", "create", "--force", secret]
+    cmd += [f"{k}={v}" for k, v in sorted(env.items())]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=90, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        line("FAIL", f"modal secret create {secret} did not run: {type(exc).__name__}")
+        return 1
+    if proc.returncode != 0:
+        out = proc.stdout + proc.stderr
+        for v in env.values():
+            if v:
+                out = out.replace(v, "***")
+        tail = " ".join(out.split())[-200:]
+        line("FAIL", f"modal secret create {secret} exited {proc.returncode}: {tail}")
+        return 1
+    line("ok", f"{secret} carried {len(env)} keys from {entry}: {names}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
