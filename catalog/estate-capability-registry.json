@@ -34562,6 +34562,7 @@
         "cap:tool/idp-ci",
         "cap:tool/idp-install-deps",
         "cap:tool/idp-machine-submit",
+        "cap:tool/idp-pr-landable",
         "cap:tool/lane-preflight",
         "cap:tool/lane-push-api",
         "cap:tool/legion-admit",
@@ -54587,7 +54588,12 @@
       "rung": null,
       "writer": "repo",
       "path": "bin/idp-pr-landable",
-      "depends_on": [],
+      "depends_on": [
+        {
+          "id": "cap:tool/claim-gate",
+          "edge": "invokes"
+        }
+      ],
       "metrics": [],
       "blind": [
         "health",
