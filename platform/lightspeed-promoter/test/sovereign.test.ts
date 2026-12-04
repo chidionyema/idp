@@ -10,6 +10,7 @@ import {
   detectD1GuardedPaths,
   handleSovereign,
   sha256Hex,
+  signEs256Receipt,
   type SovereignEnv,
 } from "../src/sovereign.ts";
 
@@ -229,4 +230,19 @@ test("the worker routes /v1 to the new doors and keeps /health on the existing p
   assert.equal(v1.status, 200);
   const health = await worker.fetch(new Request("https://lightspeed.meridianlabs.cloud/health"), { ...base, ...env } as never);
   assert.equal((await health.json()).service, "lightspeed-promoter");
+});
+
+test("the release's derived receipt key signs a receipt the public half verifies; same root, same key", async () => {
+  const { deriveReceiptJwk } = await import("../scripts/derive-receipt-jwk.mjs");
+  const a = deriveReceiptJwk("root-under-test");
+  const b = deriveReceiptJwk("root-under-test");
+  assert.deepEqual(a.pubJwk, b.pubJwk);
+  assert.notDeepEqual(deriveReceiptJwk("another-root").pubJwk, a.pubJwk);
+  const msg = "CUSTODY:I-9230:abc:1";
+  const sigB64 = await signEs256Receipt(JSON.stringify(a.jwk), msg);
+  assert.ok(sigB64);
+  const pub = await crypto.subtle.importKey("jwk", a.pubJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const raw = Uint8Array.from(atob(sigB64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  assert.equal(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, raw, new TextEncoder().encode(msg)), true);
+  assert.throws(() => deriveReceiptJwk(""), /BLIND/);
 });
