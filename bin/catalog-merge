@@ -37,6 +37,7 @@ still refused.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 
@@ -45,7 +46,27 @@ import sys
 SCHEMAS = {
     "catalog/issue-classes.json": ("classes", "class"),
     "catalog/optimus-metrics.json": ("metrics", "name"),
+    "docs/debugging-packs.json": ("packs", "id"),
 }
+
+
+def position(ident: str) -> str:
+    """Where an entry sits in its catalog: a stable hash of its identity (idp#9164).
+
+    GitHub's own merge never runs this driver; it merges these files by line. Appending put every
+    lane's entry on the same last lines, so every merge to main dirtied every open PR (measured
+    2026-12-03). Name order would not fix it: debugging-pack ids are sequential and metric names
+    share prefixes, so new entries would still cluster in one gap. A hash spreads insertions
+    uniformly over the n+1 gaps, so two lanes meet in one gap with probability 1/(n+1), and a
+    plain line merge of two disjoint registrations is clean."""
+    return hashlib.sha256(ident.encode("utf-8")).hexdigest()
+
+
+def ordered(entries: list, key: str) -> list:
+    """The catalog's canonical order: by `position` of each entry's identity."""
+    return sorted(entries, key=lambda e: position(str(e[key])))
+
+
 _ABSENT = object()
 
 
@@ -68,7 +89,9 @@ def _index(doc: object, coll: str, key: str, side: str) -> tuple[dict, dict]:
             raise Conflict(f"{side}: a `{coll}` entry has no string `{key}`")
         if entry[key] in out:
             if entry != out[entry[key]]:
-                raise Conflict(f"{side}: `{entry[key]}` appears twice with different content")
+                raise Conflict(
+                    f"{side}: `{entry[key]}` appears twice with different content"
+                )
             copies[entry[key]] = copies.get(entry[key], 0) + 1
             continue
         out[entry[key]] = entry
@@ -86,7 +109,7 @@ def _pick(name: str, base: object, ours: object, theirs: object) -> object:
 
 
 def merge(base: object, ours: object, theirs: object, coll: str, key: str) -> dict:
-    """The merged document, or Conflict. Order: ours, then theirs' new entries in their order."""
+    """The merged document, or Conflict. Entries come out in the canonical `ordered` order."""
     o, o_copies = _index(base, coll, key, "base")
     a, a_copies = _index(ours, coll, key, "ours")
     b, b_copies = _index(theirs, coll, key, "theirs")
@@ -121,7 +144,7 @@ def merge(base: object, ours: object, theirs: object, coll: str, key: str) -> di
         )
         if value is not _ABSENT:
             entries.append(value)
-    merged[coll] = entries
+    merged[coll] = ordered(entries, key)
     return merged
 
 
