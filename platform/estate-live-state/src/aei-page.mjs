@@ -6,6 +6,33 @@
 // - Tokens match packages/estate-ui-kit/tokens.json verbatim; pure 7-bit ASCII; zero setInterval
 //   polling; zero localhost/loopback; zero inline onclick or rgba(); fail-closed HttpOnly cookie auth.
 
+export function projectResearchDreams(snap, verified, wsAlive, now) {
+  const groups = { dreams: [], simulations: [], coaching: [], consultation: [], research: [], memory: [], cadence: [] };
+  if (!verified || !wsAlive || !snap || !snap.subjects || typeof snap.subjects !== "object" || !Number.isFinite(now)) return { connected:false, groups };
+  const clip = v => typeof v === "string" ? v.slice(0,240) : typeof v === "number" && Number.isFinite(v) ? String(v) : "";
+  for (const [key,r] of Object.entries(snap.subjects)) {
+    if (!r || typeof r !== "object") continue;
+    const kind = key.split(":")[0].toLowerCase(), v = r.value && typeof r.value === "object" ? r.value : {};
+    const group = /^(dream[.-](coach|founder_visible_ack|intervention)|coaching)([.-]|$)/.test(kind) ? "coaching"
+      : /^(dream|dro)([.-]|$)/.test(kind) ? "dreams"
+      : /^(simulation|echo|eidolon|triad)([.-]|$)/.test(kind) ? "simulations"
+      : /^(consult|consultation|consult-plane|telegram-vip)([.-]|$)/.test(kind) ? "consultation"
+      : /^(research|experiment|study|hypothesis)([.-]|$)/.test(kind) ? "research"
+      : /^(memory|memobs)([.-]|$)/.test(kind) ? "memory"
+      : /^(chronos)([.-]|$)/.test(kind) && /dream|research|science/i.test(key) ? "cadence" : null;
+    if (!group) continue;
+    const ts = Number(r.last_seen_ts || r.ts), interval = Number(r.interval_s);
+    const ttl = Math.min(7200000,Number.isFinite(interval)&&interval>0?interval*2000:900000);
+    const evidence = clip(r.evidence);
+    const mode = [r.status,v.mode,v.environment,v.epistemic_status,v.status,v.data_origin].map(clip).join(" ");
+    const status = /simulat|fixture|synthetic|replay|shadow|test/i.test(mode) ? "SIMULATED / NON-PRODUCTION" : !Number.isFinite(ts)||ts<=0||now-ts<0||now-ts>ttl||r.status==="BLIND"||r.status==="STALE" ? "BLIND / STALE" : evidence ? "OBSERVED RECORD" : "UNVERIFIED RECORD";
+    const detail = ["agent","squad","dream_id","frame_id","parent_id","depth","state","run_id","obligation_id","intent_id","claim","dataset","sample_size","mission_envelopes","skill_promotions","reflections","facts_current","effect_receipt"].map(k=>[k,clip(v[k])]).filter(([,value])=>value!=="");
+    groups[group].push({key:clip(key),status,ts:Number.isFinite(ts)?ts:0,evidence,source:clip(r.source),detail});
+  }
+  for (const rows of Object.values(groups)) rows.sort((x,y)=>y.ts-x.ts||x.key.localeCompare(y.key));
+  return {connected:true,groups};
+}
+
 export const AEI_PAGE = `<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -57,6 +84,7 @@ a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 .hidden{display:none !important}
 button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .dock-btn:hover{text-decoration:none}
+.research-records{padding-inline-start:20px;overflow-wrap:anywhere}.research-records li{margin-block:8px}.research-records p{margin-block:4px}
 /* ---- Founder Home (idp#7481 E5): four questions, plain words, freshness before reassurance ---- */
 .home{position:fixed;top:136px;left:20px;right:20px;bottom:104px;z-index:30;pointer-events:auto;overflow-y:auto;border-radius:var(--r-lg);padding:22px 24px;display:flex;flex-direction:column;gap:18px}
 .home-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
@@ -315,6 +343,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="lens-btn" data-lens="sessions"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-otto"/></svg>Sessions</button>
       <button class="lens-btn" data-lens="delivery"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-hermes"/></svg>Delivery</button>
       <button class="lens-btn" data-lens="commerce"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-optimus"/></svg>Commerce</button>
+      <button class="lens-btn" data-lens="research"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-io"/></svg>Research &amp; Dreams</button>
       <button class="lens-btn" data-lens="systems"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-genesis"/></svg>Systems</button>
       <button class="lens-btn" data-lens="heartbeats"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-tempo"/></svg>Heartbeats</button>
       <button class="lens-btn" data-lens="subjects"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-io"/></svg>Subjects</button>
@@ -341,6 +370,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <article class="home-card"><h2>Broken <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
       <article class="home-card"><h2>Fleet now <span class="home-count" id="homeFleetN">&#x2014;</span></h2><ul id="homeFleet"></ul></article>
     </div>
+    <article class="home-card"><h2>Research &amp; Dreams</h2><p class="home-meta">Dreams, simulations and research evidence.</p><button class="home-ask" id="homeResearch" type="button">Open Research &amp; Dreams</button></article>
     <div class="home-foot">Every line comes from a signed receipt or a live feed. The other tabs are the engineering views.</div>
   </section>
 
@@ -400,6 +430,12 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
     <button class="dock-btn" id="sheetClose" type="button">Close (Esc)</button>
   </div>
   <div class="sheet-body">
+    <section class="sheet-pane" id="view-research" aria-label="Research and Dreams">
+      <div class="banner blind" id="researchBanner" role="status">BLIND: awaiting authenticated snapshot.</div>
+      <div class="s-card"><div class="s-k">Founder interventions</div><p class="s-sub">Coaching and consultant execution require certified scoped authority and agent-consumption receipts. No simulated acknowledgements.</p></div>
+      <div class="s-grid-2" id="researchGrid"></div>
+      <div class="s-card"><div class="s-k">Canonical research obligations</div><p class="s-sub">Source links only; not current completion statuses.</p><ul class="research-records"><li><a href="https://github.com/chidionyema/idp/issues/8777">Dream / VIP</a></li><li><a href="https://github.com/chidionyema/idp/issues/8844">Behavioural twins</a></li><li><a href="https://github.com/chidionyema/idp/issues/7908">Structural transfer</a></li><li><a href="https://github.com/chidionyema/idp/issues/8818">Collective learning</a></li><li><a href="https://github.com/chidionyema/idp/issues/7495">Consultant</a></li><li><a href="https://github.com/chidionyema/idp/issues/7471">Consultation</a></li><li><a href="https://github.com/chidionyema/estate-graph/issues/11">Memory Observatory</a></li><li><a href="https://github.com/chidionyema/idp/issues/8414">Adaptive cognition</a></li><li><a href="https://github.com/chidionyema/idp/issues/7799">Cadence</a></li><li><a href="https://github.com/chidionyema/idp/issues/8415">Intent conservation</a></li></ul></div>
+    </section>
     <section class="sheet-pane" id="view-work5d">
       <div class="banner" id="attCrossBanner">Cross-surface attention (&#x00B1;15m window): checking&#x2026;</div>
       <div class="s-grid-2">
@@ -943,6 +979,7 @@ function setLens(lens) {
     S.mode = lens; closeSheet(); cam.tTx = 0; cam.tTy = 0; cam.tZoom = 1.0; return;
   }
   const seqSub = S.snap ? ('seq #' + S.snap.seq + ' \\u00b7 sha256:' + S.computedHash.slice(0, 14)) : 'awaiting snapshot';
+  if (lens === 'research') { openPane('view-research', 'Research & Dreams', seqSub); renderResearch(); return; }
   if (lens === 'work5d') openPane('view-work5d', '5D Work & Cross-Surface Attention (#8415)', seqSub);
   else if (lens === 'sessions') openPane('view-sessions', 'Live Cloud Agent Sessions (AgentSessionDO) & Legion', seqSub);
   else if (lens === 'delivery') { openPane('view-delivery', 'Universal Fleet Delivery Artery (6-Stage Lifecycle & 7-Test Certification)', seqSub); loadDeliverySummary(); }
@@ -952,6 +989,36 @@ function setLens(lens) {
   else if (lens === 'subjects') openPane('view-subjects', 'Molecular Event Store (EstateLiveStateDO)', seqSub);
 }
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
+
+${projectResearchDreams.toString()}
+const RESEARCH_GROUPS = [['dreams','Dream topology'],['simulations','ECHO / EIDOLON / TRIAD'],['coaching','Founder coaching receipts'],['consultation','Consultant / VIP'],['research','Research experiments'],['memory','Memory & inherited learning'],['cadence','Chronos delivered cadence']];
+function renderResearch() {
+  if (S.lens !== 'research') return;
+  const result = projectResearchDreams(S.snap, Boolean(S.verified && S.snap && S.computedHash === S.snap.hash), S.wsAlive, Date.now());
+  const banner = $('researchBanner');
+  banner.className = 'banner ' + (result.connected ? 'need' : 'blind');
+  banner.textContent = result.connected ? 'Authenticated snapshot records. Observation is not independent effect certification.' : 'BLIND: no verified connected snapshot.';
+  const grid = $('researchGrid');
+  grid.replaceChildren();
+  for (const [group,label] of RESEARCH_GROUPS) {
+    const card = document.createElement('article'); card.className='s-card';
+    const title = document.createElement('h3'); title.className='s-k'; title.textContent=label; card.append(title);
+    const rows=result.groups[group];
+    const note=document.createElement('p'); note.className='s-sub'; note.textContent=rows.length ? rows.length+' record(s); showing up to 20. Not a capacity count.' : 'BLIND: no matching producer records observed.'; card.append(note);
+    if(rows.length) {
+      const ul=document.createElement('ul'); ul.className='research-records';
+      for(const row of rows.slice(0,20)) {
+        const li=document.createElement('li');
+        const title=document.createElement('strong'); title.textContent=row.key+' | '+row.status; li.append(title);
+        const meta=document.createElement('p'); meta.className='s-sub'; meta.textContent=[row.source,row.ts?fmtAge(row.ts):'time unknown',row.evidence||'no evidence reference'].filter(Boolean).join(' | '); li.append(meta);
+        const detail=document.createElement('p'); detail.className='s-sub'; detail.textContent=row.detail.map(([k,v])=>k+': '+v).join(' | '); li.append(detail); ul.append(li);
+      }
+      card.append(ul);
+    }
+    grid.append(card);
+  }
+}
+$('homeResearch').addEventListener('click', () => setLens('research'));
 
 /* ---- FOUNDER HOME (idp#7481 E5) ----
    Needs you: decisions only the founder can make. Landed today: outcomes a second identity verified.
@@ -1055,10 +1122,11 @@ $('homeAsk').addEventListener('click', async () => {
   } catch (e) { note.textContent = 'Not asked: ' + (e && e.message ? e.message : e) + '. Nothing was recorded.'; }
   b.disabled = false; b.textContent = 'Ask the fleet a question';
 });
-(function homeTick() { if (S.lens === 'home') renderHome(); setTimeout(homeTick, 1000); })();
+(function homeTick() { if (S.lens === 'home') renderHome(); if (S.lens === 'research') renderResearch(); setTimeout(homeTick, 1000); })();
 
 /* ---- RENDER ALL PANES FROM LIVE SNAPSHOT ---- */
 function renderAll() {
+  if (S.lens === 'research') renderResearch();
   const snap = S.snap, f = S.f5d; if (!snap || !f) return;
   const entries = Object.entries(snap.subjects || {});
   const blindKeys = snap.blind || [];
