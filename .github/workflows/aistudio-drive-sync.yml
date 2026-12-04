@@ -122,16 +122,12 @@ jobs:
           # A scheduled tick sends at most once a day (the 09:00 UTC tick); a dispatch always sends.
           hm=$(date -u +%H%M)
           if [ "$EVENT" = schedule ] && { [ "$hm" -lt 900 ] || [ "$hm" -ge 915 ]; }; then exit 0; fi
-          cmd='bash <(curl -fsSL https://raw.githubusercontent.com/chidionyema/idp/main/bin/aistudio-drive-bootstrap)'
-          text=$(printf '%s\n\n%s\n%s\n\n<code>%s</code>\n\n%s' \
-            "<b>AI Studio sync needs your Google approval once.</b>" \
-            "1. Open Cloud Shell (runs as your Google account): https://shell.cloud.google.com/?show=terminal" \
-            "2. Tap the line below to copy it, paste it there, and approve the two prompts (Google Drive, GitHub)." \
-            "$cmd" \
-            "After that your AI Studio folder syncs every 15 minutes with no further step.")
-          curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${TELEGRAM_HOME_CHANNEL}" --data-urlencode "parse_mode=HTML" \
-            --data-urlencode "disable_web_page_preview=true" --data-urlencode "text=${text}" >/dev/null
+          # Through the one Python door to the Bot API (bin/estate-fleet-telegram, idp#9228; GOV-016).
+          python3 bin/estate-fleet-telegram send "AI Studio sync needs your Google approval once.
+          1) Open Cloud Shell (runs as your Google account): https://shell.cloud.google.com/?show=terminal
+          2) Paste this line there and approve the two prompts (Google Drive, then GitHub):
+          bash <(curl -fsSL https://raw.githubusercontent.com/chidionyema/idp/main/bin/aistudio-drive-bootstrap)
+          After that your AI Studio folder syncs every 15 minutes with no further step."
           echo "ok      telegram  setup sent to the founder"
       - name: Fail loud unless custody is current
         if: ${{ steps.commit.outcome != 'success' }}
