@@ -64,6 +64,12 @@ FORBIDDEN_LOOP_RE = re.compile(
     # A shell loop always has `;` or a newline before `do`, so the body is matched up to its
     # `done`, not up to the first `;` (which admitted `while true; do ...; sleep 30; done`).
     r"\b(for|while|until)\b(?:(?!\bdone\b)[\s\S])*?\bsleep\s+[\d.$]|"
+    # Polling ACROSS tool calls (idp#9279, 2026-12-04): no shell loop, the agent is the loop --
+    # one call per tick of `sleep N; gh api .../check-runs` or `gh pr checks`. A session spent a
+    # day of inference this way while merge-when-green and the submit door own delivery custody.
+    # A wait followed by any read of CI or PR state is a poll, whatever the separator.
+    r"\bsleep\s+[\d.$][\s\S]*?\b(gh\s+(api|run|pr)\b|curl\b[^\n]*api\.github\.com)|"
+    r"\bgh\s+pr\s+checks\b[^\n]*--watch|"
     r"\bopencode(\.real)?\s+serve\b|"
     r"\bgit\s+worktree\s+add\b|"
     r"\bcargo\s+(build|test|check)\b|"
