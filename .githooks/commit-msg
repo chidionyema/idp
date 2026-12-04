@@ -34,6 +34,14 @@ repo_root="$(git rev-parse --show-toplevel)"
 }
 python3 "$repo_root/bin/language-gate" --message-file "$msg_file" || exit 1
 
+# The holder's own claim is re-stamped when its work is committed (idp#9197, class
+# lane-lapses-in-the-queue): the submit door's push is --no-verify and the Greenlane's cloud
+# renewal is retired, so a commit is the one step every agent's work passes through. Best effort
+# and bounded (10 s per call inside, 20 s overall); CI judges read-only and is skipped inside.
+if [ -x "$repo_root/bin/claim-gate" ] && grep -qE '^Claim: ' "$msg_file"; then
+  timeout 20 python3 "$repo_root/bin/claim-gate" --renew-message "$msg_file" >&2 || true
+fi
+
 # Do not stamp merge commits produced by git itself; the parent commits already carry stamps.
 # Do not double-stamp if the trailer is already present (idempotent for amend flows).
 if grep -qE '^X-Idp-Signed: ' "$msg_file"; then
