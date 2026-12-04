@@ -335,6 +335,16 @@
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
     },
     {
+      "id": "DBG-090",
+      "title": "A landed Drive bundle's own test fails in the estate though the bundle is correct",
+      "symptom": "bin/drive-custody-operate judges a bundle FAILING (or its test raises UnicodeDecodeError) with a message naming a file the bundle does not ship, e.g. greenlane/__init__.py.",
+      "cause": "The bundle was authored as a standalone tree; a whole-tree scan (ROOT.rglob) for forbidden tokens reads the whole estate once the bundle is placed in it, where those tokens are legitimate or files are binary.",
+      "falsifier": "python3 tests/verify_dream_portfolio_8415.py and python3 -m pytest tests/test_universal_delivery_lifecycle.py: both scan only the files their bundle ships and pass; with ROOT.rglob restored each fails on an estate file",
+      "remedy": "Scope the scan to the bundle's shipped paths, listed in the test; keep the assertion itself unchanged. Class: bundle-test-scans-whole-repo.",
+      "law": "AGENTS.md section 3 (proof, not assertion); idp#9324",
+      "status": "fixed"
+    },
+    {
       "id": "DBG-053",
       "title": "A capability the estate had is gone and nobody decided it",
       "symptom": "a tool, workflow, intent or service that used to exist is missing; its removal commit is about something else",
