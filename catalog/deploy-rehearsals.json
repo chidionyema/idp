@@ -89,6 +89,27 @@
         }
       ],
       "deadline_s": 180
+    },
+    {
+      "name": "kokoro-voice",
+      "workflow": ".github/workflows/kokoro-voice-release.yml",
+      "paths": [
+        "platform/kokoro-voice/**",
+        "bin/idp-rehearse-kokoro",
+        ".github/workflows/kokoro-voice-release.yml"
+      ],
+      "needs": [
+        "modal"
+      ],
+      "deploy": "bin/idp-rehearse-kokoro",
+      "teardown": "bin/idp-rehearse-kokoro teardown",
+      "probes": [
+        {
+          "origin": "edge",
+          "path": "/health"
+        }
+      ],
+      "deadline_s": 420
     }
   ],
   "uncovered": [
