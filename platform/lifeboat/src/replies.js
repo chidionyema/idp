@@ -13,6 +13,8 @@
 //   - Only `NOTIFY_CHAT_ID` may approve or steer any session; unset chat ID refuses all updates.
 //   - Idempotent on `update_id` / `decision_id`.
 
+import { telegramMethodUrl } from "./telegram.js";
+
 export const NOTIFY_PATH = "/webhook/notify";
 // Where laptop/local clients read replies back. Its bearer is derived from the same bot token.
 export const REPLIES_PATH = "/replies";
@@ -260,7 +262,7 @@ export async function continueAgentSession(env, reply, fetchImpl = fetch) {
 
 async function answerCallback(env, callbackQueryId, text, fetchImpl) {
   try {
-    const res = await fetchImpl(`https://api.telegram.org/bot${env.NOTIFY_BOT_TOKEN}/answerCallbackQuery`, {
+    const res = await fetchImpl(telegramMethodUrl(env.NOTIFY_BOT_TOKEN, "answerCallbackQuery"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -278,7 +280,7 @@ async function answerCallback(env, callbackQueryId, text, fetchImpl) {
 
 async function ack(env, chatId, text, replyTo, fetchImpl) {
   try {
-    const res = await fetchImpl(`https://api.telegram.org/bot${env.NOTIFY_BOT_TOKEN}/sendMessage`, {
+    const res = await fetchImpl(telegramMethodUrl(env.NOTIFY_BOT_TOKEN, "sendMessage"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

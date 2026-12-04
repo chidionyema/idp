@@ -34,13 +34,16 @@ which is the one outcome this module must never produce.
 
 from __future__ import annotations
 
+import functools
 import html
 import json
+import runpy
 import sqlite3
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .dream_reflect import (
@@ -87,11 +90,28 @@ class VipDispatchResult:
 TelegramTransport = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 
+@functools.lru_cache(maxsize=1)
+def _telegram_door() -> dict:
+    """bin/estate-fleet-telegram, the one Python door to the Bot API (idp#9228).
+
+    Found in this checkout's bin/, then in the installed runtime; a sender with no door refuses
+    loudly instead of guessing a URL.
+    """
+    here = Path(__file__).resolve().parent
+    for where in (here.parents[1] / "bin", Path.home() / ".estate/runtime/idp/bin"):
+        door = where / "estate-fleet-telegram"
+        if door.is_file():
+            return runpy.run_path(str(door))
+    raise SystemExit(
+        f"BLIND   telegram door bin/estate-fleet-telegram not found from {here}"
+    )
+
+
 def _default_telegram_transport(
     bot_token: str, method: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
-    url = f"https://api.telegram.org/bot{bot_token}/{method}"
-    # The scheme is fixed to https://api.telegram.org above; only the token and method vary.
+    url = _telegram_door()["api_url"](bot_token, method)
+    # The door fixes the https Bot API base; only the token and method vary.
     req = urllib.request.Request(  # noqa: S310 -- fixed https Telegram endpoint
         url,
         data=json.dumps(payload).encode("utf-8"),
