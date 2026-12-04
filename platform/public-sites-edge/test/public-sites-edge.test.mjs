@@ -282,8 +282,17 @@ test("staged and active public-sites-edge + mumchimp-deploy workflows wire LIVE_
   assert.doesNotMatch(activePse, /^\s*schedule:\s*$/m);
   assert.match(activePse, /^\s*workflow_run:\s*$/m);
   assert.match(yml, /wrangler@4 secret put LIVE_STATE_INGEST_TOKEN/);
-  assert.match(yml, /MUMCHIMP_SHOP_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_SHOP_ORIGIN\s*\}\}/);
-  assert.match(yml, /MUMCHIMP_API_ORIGIN:\s*\$\{\{\s*vars\.MUMCHIMP_API_ORIGIN\s*\}\}/);
+  // idp#9198: a repo variable still wins, else the origins come from the live Modal app, and they
+  // reach every later step through GITHUB_ENV, never through a job/step env that would mask it.
+  assert.match(yml, /VAR_SHOP:\s*\$\{\{\s*vars\.MUMCHIMP_SHOP_ORIGIN\s*\}\}/);
+  assert.match(yml, /VAR_API:\s*\$\{\{\s*vars\.MUMCHIMP_API_ORIGIN\s*\}\}/);
+  assert.match(yml, /modal\.Function\.from_name\("mumchimp-store", fn\)\.get_web_url\(\)/);
+  assert.match(yml, /echo "MUMCHIMP_SHOP_ORIGIN=\$shop"; echo "MUMCHIMP_API_ORIGIN=\$api"; \} >> "\$GITHUB_ENV"/);
+  assert.doesNotMatch(yml, /^\s+MUMCHIMP_(SHOP|API)_ORIGIN:\s*\$\{\{/m);
+  assert.match(yml, /workflows: \[[^\]]*\bmumchimp-deploy\b[^\]]*\]/);
+  assert.match(yml, /\[ "\$WR_NAME" = "mumchimp-deploy" \]/);
+  const resolveAt = yml.indexOf("id: origins");
+  assert.ok(resolveAt > 0 && resolveAt < yml.indexOf("id: probe1"), "origins resolve before the first probe");
   assert.match(activeMch, /name:\s*mumchimp-deploy/);
   assert.match(yml, /bin\/idp-cf-token-lease\.mjs acquire \\\n\s+--owner public-sites-edge/);
   assert.match(yml, /trap 'CLOUDFLARE_ROOT_TOKEN="\$ROOT" node bin\/idp-cf-token-lease\.mjs release --id "\$probe_id"/);
