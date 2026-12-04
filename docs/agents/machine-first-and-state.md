@@ -40,7 +40,7 @@ a rule or a calibrated decision model could have made; and **24.8% of all door c
 `estate_show`**, the agent asking the door how to use the door. **BLIND is an honest answer, not
 a pass**: on CI there is no `~/.estate`, so the live measures are BLIND and the gate says so.
 
-**The greenlane is this tenet's machine trigger.** A PR lands, CI runs green, Flux converges —
+**The merge plane and LightSpeed are this tenet's machine trigger** (Greenlane, which held this role, is retired). A PR lands, CI runs green, Flux converges --
 those are decisions a machine made and they need no agent. The spine (EFDA: Flux events →
 NATS JetStream → a Temporal signal → a workflow that verifies the outcome) turns the rest of
 the estate's waking into the same kind of trigger: an event starts the work, and the agent is
