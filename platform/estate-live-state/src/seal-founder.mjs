@@ -101,8 +101,19 @@ async function challengeOf(m) {
     li.textContent = "PR #" + t.pr + " at " + t.head.slice(0, 12);
     $("targets").appendChild(li);
   }
-  const status = await fetch("/auth/passkey/status", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
-  if (!status.enrolled) { say("Face ID is not set up on this estate yet.", "bad"); return; }
+  // 2026-12-04: a failed or early check used to read as "not set up" forever on that tab. Ask the
+  // estate up to 3 times, say what actually happened, and re-check when the tab comes back.
+  let status = null;
+  for (let i = 0; i < 3 && !status; i++) {
+    status = await fetch("/auth/passkey/status", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!status) await new Promise((res) => setTimeout(res, 800));
+  }
+  if (!status) { say("Couldn't reach the estate. Pull down to retry.", "bad"); return; }
+  if (!status.enrolled) {
+    say("Face ID is not set up on this estate yet.", "bad");
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) location.reload(); }, { once: true });
+    return;
+  }
   request.rp_id = status.rp_id;
   $("go").disabled = false;
 })();
