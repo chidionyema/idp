@@ -28,14 +28,72 @@
         }
       ],
       "deadline_s": 420
+    },
+    {
+      "name": "estate-live-state",
+      "workflow": ".github/workflows/estate-live-state-release.yml",
+      "paths": [
+        "platform/estate-live-state/**",
+        "bin/idp-rehearse-worker"
+      ],
+      "needs": [
+        "cloudflare"
+      ],
+      "deploy": "bin/idp-rehearse-worker deploy estate-live-state",
+      "teardown": "bin/idp-rehearse-worker teardown estate-live-state",
+      "probes": [
+        {
+          "origin": "edge",
+          "path": "/health"
+        }
+      ],
+      "deadline_s": 180
+    },
+    {
+      "name": "lightspeed-promoter",
+      "workflow": ".github/workflows/lightspeed-promoter-release.yml",
+      "paths": [
+        "platform/lightspeed-promoter/**",
+        "bin/idp-rehearse-worker"
+      ],
+      "needs": [
+        "cloudflare"
+      ],
+      "deploy": "bin/idp-rehearse-worker deploy lightspeed-promoter",
+      "teardown": "bin/idp-rehearse-worker teardown lightspeed-promoter",
+      "probes": [
+        {
+          "origin": "edge",
+          "path": "/health"
+        }
+      ],
+      "deadline_s": 180
+    },
+    {
+      "name": "public-sites-edge",
+      "workflow": ".github/workflows/public-sites-edge.yml",
+      "paths": [
+        "platform/public-sites-edge/**",
+        "bin/idp-rehearse-worker",
+        "platform/public-sites-edge/workflow/public-sites-edge.yml"
+      ],
+      "needs": [
+        "cloudflare"
+      ],
+      "deploy": "bin/idp-rehearse-worker deploy public-sites-edge",
+      "teardown": "bin/idp-rehearse-worker teardown public-sites-edge",
+      "probes": [
+        {
+          "origin": "edge",
+          "path": "/_edge/health"
+        }
+      ],
+      "deadline_s": 180
     }
   ],
   "uncovered": [
     ".github/workflows/concierge-deploy.yml",
     ".github/workflows/deploy-models.yml",
-    ".github/workflows/estate-live-state-release.yml",
-    ".github/workflows/lightspeed-promoter-release.yml",
-    ".github/workflows/public-sites-edge.yml",
     ".github/workflows/webhook-diagnose-v2.yml",
     ".github/workflows/webhook-diagnose.yml"
   ]
