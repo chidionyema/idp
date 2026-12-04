@@ -2,7 +2,11 @@
 inside the free credit). Deployed only by .github/workflows/kokoro-voice-release.yml.
 
 POST /say {text, voice, speed} -> audio/wav   (Bearer token derived from the live-state read token)
-GET  /health                    -> {ok, engine, voices}
+GET  /health                    -> {ok, engine, voices}   (public: it names no secret or voice data)
+
+Names come from the environment so bin/idp-rehearse-kokoro can deploy this exact commit under its
+own app with NO secret mounted (idp#9198: a rehearsal never writes or mounts a secret it does not
+own). With no token every /say answers 401, fail closed; /health still proves the model loaded.
 """
 
 from __future__ import annotations
@@ -25,12 +29,15 @@ image = (
     .add_local_python_source("voice_core")
 )
 
-app = modal.App("estate-kokoro-voice")
+APP_NAME = os.environ.get("KOKORO_MODAL_APP") or "estate-kokoro-voice"
+SECRET_NAME = os.environ.get("KOKORO_MODAL_SECRET", "estate-kokoro-voice")
+
+app = modal.App(APP_NAME)
 
 
 @app.function(
     image=image,
-    secrets=[modal.Secret.from_name("estate-kokoro-voice")],
+    secrets=[modal.Secret.from_name(SECRET_NAME)] if SECRET_NAME else [],
     cpu=2.0,
     memory=2048,
     min_containers=0,
@@ -39,7 +46,7 @@ app = modal.App("estate-kokoro-voice")
     timeout=60,
 )
 @modal.concurrent(max_inputs=4)
-@modal.asgi_app(label="estate-kokoro-voice")
+@modal.asgi_app(label=APP_NAME)
 def web():
     from fastapi import FastAPI, Request, Response
     from fastapi.responses import JSONResponse
@@ -52,9 +59,7 @@ def web():
     api = FastAPI()
 
     @api.get("/health")
-    def health(request: Request):
-        if not voice_core.authorized(request.headers.get("authorization"), expected):
-            return JSONResponse({"error": "unauthorized"}, status_code=401)
+    def health():
         return {
             "ok": True,
             "engine": "kokoro-82m-int8",
