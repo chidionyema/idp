@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "about": "idp#9198. Every workflow under .github/workflows that runs a deploy command is either a surface rehearsed before admission (bin/idp-deploy-rehearsal) or listed in `uncovered`; tests/test_deploy_rehearsal.py refuses any other state. `uncovered` may only shrink: each entry is a component that deploys with no proof before admission, shown on the founder surface.",
+  "surfaces": [
+    {
+      "name": "mumchimp-store",
+      "workflow": ".github/workflows/mumchimp-deploy.yml",
+      "paths": [
+        "platform/prospector/modal/**",
+        "bin/idp-vault-to-modal",
+        "bin/idp-rehearse-mumchimp",
+        "platform/prospector/workflow/mumchimp-deploy.yml"
+      ],
+      "needs": [
+        "modal",
+        "prospector"
+      ],
+      "deploy": "bin/idp-rehearse-mumchimp",
+      "teardown": "bin/idp-rehearse-mumchimp teardown",
+      "probes": [
+        {
+          "origin": "web",
+          "path": "/"
+        },
+        {
+          "origin": "api",
+          "path": "/catalog"
+        }
+      ],
+      "deadline_s": 420
+    }
+  ],
+  "uncovered": [
+    ".github/workflows/concierge-deploy.yml",
+    ".github/workflows/deploy-models.yml",
+    ".github/workflows/estate-live-state-release.yml",
+    ".github/workflows/lightspeed-promoter-release.yml",
+    ".github/workflows/public-sites-edge.yml",
+    ".github/workflows/webhook-diagnose-v2.yml",
+    ".github/workflows/webhook-diagnose.yml"
+  ]
+}

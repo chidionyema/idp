@@ -14,6 +14,17 @@
       "owner": "claude-forge"
     },
     {
+      "class": "deploy-defect-found-in-production",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9198: mumchimp-deploy failed in production three times in one morning, each on a defect a rehearsal of the same commit shows before admission: Modal secret never created (run 47271413022), images without the Python Modal starts them with (run 47283207541), a verify probe on /health, a route Store.Api never mapped"
+      ],
+      "gap": "a deploy surface was admitted and landed on unit tests and assertion; the first real deploy of the change was the production one",
+      "compensating_action": "bin/idp-deploy-rehearsal + .github/workflows/deploy-rehearsal.yml: submit-gate promotion and ci-success wait for the touched surfaces to be deployed at the exact head under rehearsal names and answer the tool's own probes; catalog/deploy-rehearsals.json partitions every deploying workflow into rehearsed or listed-unrehearsed, exactly",
+      "falsifier": "tests/test_deploy_rehearsal.py; optimus.estate.deploy_surfaces_unrehearsed target 0",
+      "owner": "claude-continuity"
+    },
+    {
       "class": "capability-lost-in-an-unrelated-change",
       "first_seen": "2026-12-03",
       "instances": [
