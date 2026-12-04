@@ -1,4 +1,16 @@
 import { fold, snapshotHash, eventProblem, keyOf } from "./fold.mjs";
+import {
+  GENESIS_HASH,
+  MAX_ATOMS_PER_ENTITY,
+  chainHeartbeatAtom,
+  buildSettledReceiptIndex,
+  computeIllumination,
+  computeLiveness,
+  evaluateHeartbeats,
+  foldEffectiveAuthority,
+  normalizeHeartbeatInput,
+  verifyAtomChain,
+} from "./heartbeat-engine.mjs";
 import { CHALLENGE_TTL_MS, INVITE_TTL_MS, MAX_PASSKEYS, mintChallenge } from "./passkey-auth.mjs";
 import {
   admitProvider,
@@ -12,10 +24,12 @@ import {
   listObligations,
   getObligation,
   getDeliverySummary,
+  CERT_PREFIX,
 } from "./delivery-artery.mjs";
 
 const HEAD = "head";
 const PREFIX = "k:";
+const HB_PREFIX = "hb:";
 const PASSKEYS_KEY = "passkeys:v1";
 const CHALLENGE_PREFIX = "pk_ch:";
 const INVITE_PREFIX = "pk_inv:";
@@ -40,6 +54,12 @@ export class EstateLiveStateDO {
     const { pathname } = new URL(request.url);
     if (pathname === "/append" && request.method === "POST") return this.append(request);
     if (pathname === "/snapshot" && request.method === "GET") return json(await this.snapshot());
+    if (pathname === "/heartbeats" && request.method === "POST") return this.appendHeartbeats(request);
+    if (pathname === "/heartbeats" && request.method === "GET") return json(await this.listHeartbeats());
+    const hbAtomsMatch = pathname.match(/^\/heartbeats\/([^/]+)\/atoms$/);
+    if (hbAtomsMatch && request.method === "GET") {
+      return json(await this.getHeartbeatAtoms(decodeURIComponent(hbAtomsMatch[1])));
+    }
     if (pathname === "/ws") return this.upgrade(request);
     if (pathname === "/passkey/challenge" && request.method === "POST") return this.passkeyChallenge(request);
     if (pathname === "/passkey/consume" && request.method === "POST") return this.passkeyConsume(request);
@@ -360,6 +380,112 @@ export class EstateLiveStateDO {
     });
     await this.broadcast("event");
     return json({ accepted: staged.length, seq: head });
+  }
+
+  async appendHeartbeats(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "body is not JSON" }, 400);
+    }
+    const items = Array.isArray(body) ? body : [body];
+    if (items.length === 0 || items.length > MAX_BATCH) {
+      return json({ error: `send 1 to ${MAX_BATCH} heartbeats` }, 400);
+    }
+    const now = Date.now();
+    const normalized = [];
+    const refused = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const res = normalizeHeartbeatInput(items[i], now);
+      if (!res.ok) refused.push({ i, problem: res.error });
+      else normalized.push(res.atomCore);
+    }
+    if (refused.length > 0) return json({ error: "heartbeats refused", refused }, 422);
+
+    let head = 0;
+    const receipts = [];
+    const settled = await this.settledReceipts();
+    await this.state.storage.transaction(async (txn) => {
+      head = (await txn.get(HEAD)) ?? 0;
+      for (const atomCore of normalized) {
+        head += 1;
+        const entityId = atomCore.identity.entity_id;
+        const hbKey = `${HB_PREFIX}${entityId}`;
+        const existing = (await txn.get(hbKey)) || [];
+        const prevHash = existing.length > 0 ? existing[existing.length - 1].atom_hash : GENESIS_HASH;
+        const chained = await chainHeartbeatAtom(atomCore, prevHash, head);
+        const nextRing = [...existing, chained].slice(-MAX_ATOMS_PER_ENTITY);
+        await txn.put(hbKey, nextRing);
+
+        // Mirror latest heartbeat into the ONE main live-state fold buffer (AEI-2300 One Buffer).
+        const liveness = computeLiveness(chained, now);
+        const illumination = computeIllumination(liveness, chained, settled);
+        const authority_effective = foldEffectiveAuthority(liveness, chained.authority.granted, true);
+        const foldEvent = {
+          seq: head,
+          source: chained.identity.source,
+          kind: "heartbeat",
+          subject: entityId,
+          ts: chained.time.ts,
+          interval_s: chained.time.interval_s,
+          status: "DIRECT",
+          value: {
+            liveness,
+            illumination,
+            authority_effective,
+            http_status: chained.capability.http_status,
+            latency_ms: chained.cost.latency_ms,
+            receipt_sha256: chained.authority.receipt_sha256,
+            atom_hash: chained.atom_hash,
+          },
+        };
+        await txn.put(`${PREFIX}${keyOf(foldEvent)}`, foldEvent);
+        receipts.push({
+          entity_id: entityId,
+          seq: head,
+          atom_hash: chained.atom_hash,
+          liveness,
+          illumination,
+          authority_effective,
+        });
+      }
+      await txn.put(HEAD, head);
+    });
+
+    await this.broadcast("event");
+    return json({ accepted: receipts.length, seq: head, receipts });
+  }
+
+  async listHeartbeats(now = Date.now()) {
+    const stored = await this.state.storage.list({ prefix: HB_PREFIX });
+    const historyByEntity = {};
+    for (const [k, atoms] of stored.entries()) {
+      historyByEntity[k.slice(HB_PREFIX.length)] = atoms;
+    }
+    return evaluateHeartbeats(historyByEntity, now, await this.settledReceipts());
+  }
+
+  /** The certification ledger, indexed by receipt: what the Lightbulb resolves receipts against. */
+  async settledReceipts() {
+    const certs = await this.state.storage.list({ prefix: CERT_PREFIX });
+    return buildSettledReceiptIndex([...certs.values()]);
+  }
+
+  async getHeartbeatAtoms(entityId, now = Date.now()) {
+    const atoms = (await this.state.storage.get(`${HB_PREFIX}${entityId}`)) || [];
+    const chain = await verifyAtomChain(atoms);
+    const evaluated = await evaluateHeartbeats({ [entityId]: atoms }, now, await this.settledReceipts());
+    const summary = evaluated.entities.find((e) => e.entity_id === entityId) || null;
+    return {
+      entity_id: entityId,
+      as_of: new Date(now).toISOString(),
+      atom_count: atoms.length,
+      chain_valid: chain.valid,
+      broken_at: chain.broken_at,
+      summary,
+      atoms,
+    };
   }
 
   async upgrade(request) {

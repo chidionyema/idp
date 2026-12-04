@@ -579,6 +579,38 @@ export default {
       const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
       return auth.ok ? stub.fetch(request) : json({ error: auth.error }, auth.status);
     }
+    // --- Universal Estate Heartbeats + Tempo Liveness + Kimi SET-01 (#9088, #7833) ---
+    if (pathname === "/api/heartbeats" && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      return stub.fetch(
+        new Request("https://live-state/heartbeats", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: await request.text(),
+        }),
+      );
+    }
+    if (pathname === "/api/heartbeats" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const res = await stub.fetch(new Request("https://live-state/heartbeats"));
+      return new Response(res.body, {
+        status: res.status,
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+    }
+    const hbAtomsRoute = pathname.match(/^\/api\/heartbeats\/(.+)\/atoms$/);
+    if (hbAtomsRoute && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const encodedId = encodeURIComponent(decodeURIComponent(hbAtomsRoute[1]));
+      const res = await stub.fetch(new Request(`https://live-state/heartbeats/${encodedId}/atoms`));
+      return new Response(res.body, {
+        status: res.status,
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+    }
     if ((pathname === "/snapshot" && request.method === "GET") || pathname === "/ws") {
       const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: pathname === "/ws" });
       if (!auth.ok) return json({ error: auth.error }, auth.status);

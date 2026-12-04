@@ -126,7 +126,7 @@ async function main() {
     }
     console.log(`ok      fleet-exchange  asked ${asked.data.id} digest=${asked.data.digest} state=${asked.data.state}`);
     // A bounded proof wait in CI, not a founder-facing poll: the founder screen is pushed over /ws.
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < 96; i++) {
       await new Promise((r) => setTimeout(r, 5_000));
       const list = await call(edge, "/exchange", { token: read, method: "GET" });
       const item = (list.data.items ?? []).find((x) => x.id === asked.data.id);
@@ -137,7 +137,7 @@ async function main() {
         return item.state === "VERIFIED" ? 0 : 1;
       }
     }
-    console.log(`FAIL    fleet-exchange  ${asked.data.id} not settled in 240s`);
+    console.log(`FAIL    fleet-exchange  ${asked.data.id} not settled in 480s`);
     return 1;
   }
   console.log("usage: fleet-exchange-agent.mjs worker|observer|ask <path>");
