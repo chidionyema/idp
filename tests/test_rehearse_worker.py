@@ -244,13 +244,17 @@ def test_wrangler_is_never_asked_to_enable_workers_dev():
         assert "workers_dev = true" not in cfg
 
 
+CROSS = chr(0x2718)  # wrangler's error mark, kept out of the source as a byte
+
 # submit-gate run 47441318937, verbatim apart from the masked account: the script uploaded, then
 # wrangler's own workers.dev sync met 10007 before the upload was visible to that endpoint.
 RACE_10007 = (
     "Total Upload: 812.44 KiB / gzip: 160.12 KiB\n"
     "Uploaded estate-live-state-rehearsal (1.34 sec)\n"
     "\n"
-    "\x1b[31m✘ \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mA request to the "
+    "\x1b[31m"
+    + CROSS
+    + " \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mA request to the "
     "Cloudflare API (/accounts/***/workers/scripts/estate-live-state-rehearsal/subdomain) "
     "failed.\x1b[0m\n"
     "\n"
@@ -272,7 +276,7 @@ def test_only_the_upload_then_10007_subdomain_race_is_settled():
         RACE_10007, "lightspeed-promoter-rehearsal"
     ), "another script's line proves nothing"
     assert not mod.upload_landed_before_subdomain_settled(
-        RACE_10007 + "✘ [ERROR] Build failed\n", name
+        RACE_10007 + CROSS + " [ERROR] Build failed\n", name
     ), "a second error is never absorbed"
 
 
