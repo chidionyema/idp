@@ -872,3 +872,33 @@ def test_image_bump_admits_only_the_controllers_own_field_edit():
     assert not g.image_bump_only(new_file)
     not_yaml = _pin_diff("bin/x", [f"    tag: a {marker}"], [f"    tag: b {marker}"])
     assert not g.image_bump_only(not_yaml)
+
+
+def test_a_truth_snapshot_older_than_two_hours_is_not_evidence(tmp_path):
+    # Founder audit 2026-12-04: the bound was seven days. The instrument runs every fifteen
+    # minutes, so the gate accepts a snapshot up to two hours old (push-to-CI latency) and no older.
+    import json
+    from datetime import timedelta
+
+    gate = _gate()
+    (tmp_path / gate.TRUTH_CONTRACT_REL).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / gate.TRUTH_SNAPSHOT_REL).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / gate.TRUTH_CONTRACT_REL).write_text(
+        json.dumps({"paths": {"platform/x/**": ["P1"]}})
+    )
+
+    def snap(age):
+        (tmp_path / gate.TRUTH_SNAPSHOT_REL).write_text(
+            json.dumps(
+                {
+                    "generated_at": (NOW - age).isoformat(),
+                    "predicates": [{"id": "P1", "verdict": gate.TRUTH_OK}],
+                }
+            )
+        )
+        return gate.truth_problems("", ["platform/x/a.py"], NOW, root=tmp_path)
+
+    assert gate.TRUTH_MAX_AGE == timedelta(hours=2)
+    assert not any("minutes old" in p for p in snap(timedelta(minutes=90)))
+    stale = snap(timedelta(hours=3))
+    assert any("180 minutes old" in p for p in stale), stale

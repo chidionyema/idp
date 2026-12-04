@@ -12088,9 +12088,9 @@
           "--source",
           "--state",
           "--task",
+          "--test",
           "--title",
-          "--url",
-          "--worktree"
+          "--url"
         ],
         "outputs": [
           "stdout",

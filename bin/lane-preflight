@@ -205,7 +205,14 @@ if [ "$guarded_rc" -ne 0 ]; then
 else
   seal_line="$(git log -1 --format=%B "$head_sha" 2>/dev/null | grep -m1 '^X-Founder-Passkey-Seal: ')"
   guarded_hits=""
-  changed_all="$(git diff --name-only "$base_sha" "$head_sha" 2>/dev/null)"
+  # Fail closed (founder audit 2026-12-04): a diff that cannot be computed (missing object in a
+  # shallow clone, a bad ref) used to yield an empty list here, which printed "no guarded path
+  # changed" and passed. An unobservable diff is BLIND, never a pass.
+  if ! changed_all="$(git diff --name-only "$base_sha" "$head_sha" 2>"$tmp/guarded_diff.err")"; then
+    blind "guarded-paths: git diff $base_sha..$head_sha failed ($(tail -1 "$tmp/guarded_diff.err" 2>/dev/null | tr -d '\n')); the changed files cannot be judged against GUARDED_PATHS, so this is refused, not passed"
+    changed_all=""
+    guarded_diff_blind=1
+  fi
   while IFS= read -r guarded; do
     [ -n "$guarded" ] || continue
     while IFS= read -r changed; do
@@ -222,7 +229,7 @@ else
     done <<<"$guarded_hits"
   elif [ -n "$guarded_hits" ]; then
     echo "ok    lane-preflight guarded paths ($(printf '%s' "$guarded_hits" | grep -c . ) guarded file(s) changed, Founder seal present on HEAD)"
-  else
+  elif [ -z "${guarded_diff_blind:-}" ]; then
     echo "ok    lane-preflight guarded paths (no guarded path changed)"
   fi
 fi
