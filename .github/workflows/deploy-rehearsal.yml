@@ -52,6 +52,8 @@ jobs:
     env:
       MODAL_TOKEN_ID: ${{ secrets.SEED_MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.SEED_MODAL_TOKEN_SECRET }}
+      CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +65,10 @@ jobs:
           python-version: "3.12"
       # No vault here: the OCI identity answers only main's OIDC subject (run 47293636245, 401 on a
       # submit/ branch). A rehearsal mounts the live secret read-only and never writes one.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.surface != 'mumchimp-store'
+        with:
+          node-version: "22"
       - name: Modal CLI
         run: python -m pip install --quiet 'modal==1.5.5'
       - id: app
@@ -91,8 +97,14 @@ jobs:
           SURFACE: ${{ matrix.surface }}
         run: |
           set -euo pipefail
-          test -n "$MODAL_TOKEN_ID" && test -n "$MODAL_TOKEN_SECRET" \
-            || { echo "BLIND   deploy-rehearsal  no Modal root in this context"; exit 2; }
+          # The credential a surface needs is checked, not assumed: BLIND, never a pass, without it.
+          need=$(jq -r --arg s "$SURFACE" '.surfaces[]|select(.name==$s)|.needs|join(" ")' catalog/deploy-rehearsals.json)
+          case " $need " in *" modal "*)
+            test -n "$MODAL_TOKEN_ID" && test -n "$MODAL_TOKEN_SECRET" \
+              || { echo "BLIND   deploy-rehearsal  no Modal root in this context"; exit 2; } ;; esac
+          case " $need " in *" cloudflare "*)
+            test -n "$CLOUDFLARE_ROOT_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" \
+              || { echo "BLIND   deploy-rehearsal  no Cloudflare root in this context"; exit 2; } ;; esac
           bin/idp-deploy-rehearsal run "$SURFACE" --head "$HEAD_SHA" --receipt "receipts/$SURFACE.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

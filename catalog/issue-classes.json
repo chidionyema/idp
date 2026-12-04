@@ -440,6 +440,17 @@
       ]
     },
     {
+      "class": "edge-upstream-origin-escape",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9048: public-sites-edge built the upstream URL with new URL(path, origin); a request path of //host, /\\host or /..//host resolved as a network-path reference, so meridianlabs.cloud and concierge.mumchimp.com could forward to any host (deployed commit 1f749ac); 16 of 26 adversarial probes escaped"
+      ],
+      "gap": "the edge suite tested routing by Host header only, never the request path as untrusted input to URL resolution; configured origins were admitted by an https:// prefix test, not parsed",
+      "compensating_action": "platform/public-sites-edge/src/index.mjs: buildUpstreamUrl assigns path and query onto the configured origin and refuses any result whose origin differs; strictOrigin admits only bare https origins (no userinfo, path, query or fragment)",
+      "falsifier": "platform/public-sites-edge/test/public-sites-edge.test.mjs (falsifier #9048 x4); optimus.public_sites_edge.upstream_origin_escapes target 0",
+      "owner": "claude-release-assurance"
+    },
+    {
       "class": "shared-env-name-taken-for-identity",
       "first_seen": "2026-11-27",
       "instances": [
@@ -510,6 +521,17 @@
         "github-api"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "actions-queue-saturated-by-superseded-runs",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "2026-12-04: 118-171 workflow runs queued behind nine concurrent ones, 41 of them zombie runs from September; every push to a lane queued a full run for a head that no longer existed, and a multi-arch build per main push (05:25Z-07:05Z: one running, three waiting, all for superseded commits)"
+      ],
+      "gap": "13 pull-request workflows declared no cancel-in-progress, build-multiarch grouped main by sha, and lane branches could be moved by any credential, so superseded work was never cancelled and no one door owned a lane",
+      "compensating_action": "tests/test_pull_request_workflows_cancel_superseded_runs.py holds every pull-request workflow to cancel its older run (7 named serial state writers excepted), the ruleset lanes-only-through-the-door lets only the submit door and workflows move lane/**, rulesets-apply.yml applies it from the sealed file, and the door opens lane pull requests as drafts",
+      "falsifier": "python3 tests/test_pull_request_workflows_cancel_superseded_runs.py --allow-none exits 1 (7 refused); --optimus reads 13 on main 7ee1b4c7d and 0 after idp#9221",
+      "owner": "governance"
     },
     {
       "class": "gate-judges-the-wrong-commit",
