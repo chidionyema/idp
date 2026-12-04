@@ -16,6 +16,7 @@
 // so the founder screen and the WebSocket feed show the same record. Identities must differ:
 // sender != worker != observer, or the exchange proves nothing and is refused.
 
+import { incidentTickDue, wakeIncidentLoop } from "./incident-clock.mjs";
 import { githubDispatcher } from "./github-dispatch.mjs";
 
 export const WORKER_WORKFLOW = ".github/workflows/fleet-exchange-worker.yml";
@@ -258,9 +259,11 @@ export class FleetExchangeDO {
     return json({ ok: same, state: rec.state });
   }
 
-  /** The edge's own clock: redeliver what lapsed, give up loudly after MAX_ATTEMPTS. */
+  /** The edge's own clock: redeliver what lapsed, give up loudly after MAX_ATTEMPTS. The same
+   *  once-a-minute tick wakes the incident loop at its own minutes (incident-clock.mjs, idp#9197). */
   async tick() {
     const now = this.now();
+    if (incidentTickDue(now)) await wakeIncidentLoop(this.env, now);
     const all = await this.state.storage.list({ prefix: REQ_PREFIX });
     const touched = [];
     for (const [, rec] of all) {
