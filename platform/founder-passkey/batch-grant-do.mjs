@@ -17,6 +17,7 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 600;
+export const MANIFEST_VALID_MS = 24 * 60 * 60 * 1000;
 const MAX_TARGETS = 5;
 
 const json = (body, status = 200) =>
@@ -159,7 +160,10 @@ export class BatchGrantDO {
     }
 
     const nowMs = this._nowMs();
-    if (requestedMs > nowMs + 60_000 || nowMs - requestedMs > MAX_TTL_SECONDS * 1000) {
+    // The link lives until the founder can tap it; the GRANT it mints still lives <= 600 s. A
+    // manifest pins exact {pr, head} targets, so a late tap approves exactly what was asked and a
+    // head that moved is not covered (idp#9211: a 10-minute link expired before he saw it).
+    if (requestedMs > nowMs + 60_000 || nowMs - requestedMs > MANIFEST_VALID_MS) {
       return json({ error: "MANIFEST_TIMESTAMP_OUT_OF_WINDOW" }, 403);
     }
 
