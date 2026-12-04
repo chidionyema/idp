@@ -475,6 +475,16 @@
       "law": "an error or stall is dug out to its mechanism, never retried away (founder 2026-12-03)"
     },
     {
+      "id": "DBG-059",
+      "title": "The public edge forwards to a host that is not its configured upstream",
+      "symptom": "A request such as https://meridianlabs.cloud//other.host/x is answered with other.host's content under the estate's domain and TLS; the edge is an open proxy.",
+      "cause": "The upstream URL was built by resolving request text against the origin (new URL(pathname, origin)). WHATWG normalisation turns /\\\\host, /..//host and ///host into //host, which resolves as a network-path reference to another authority.",
+      "falsifier": "platform/public-sites-edge/test/public-sites-edge.test.mjs::falsifier #9048: adversarial request paths never leave the configured upstream origin",
+      "remedy": "Build the outbound URL from the configured origin and assign pathname and search to it; refuse (upstream_origin_escape) if the result's origin differs; admit configured origins only as bare https origins. Measure: node platform/public-sites-edge/scripts/origin-escape-probe.mjs prints optimus.public_sites_edge.upstream_origin_escapes, must be 0.",
+      "status": "fixed",
+      "law": "AGENTS.md section 3 (proof, not assertion); idp#9048 release assurance"
+    },
+    {
       "id": "DBG-002",
       "title": "bin/idp-cloud secret get hangs without a pinned OCI profile",
       "symptom": "exit 142 (SIGALRM) at 40s, or exit 124 at the 100s executor ceiling",
