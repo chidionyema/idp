@@ -3,9 +3,12 @@
 # "Operating" here means `npm run probe` read the deployed commit and mode back over HTTPS and saw
 # the authenticated routes refuse an anonymous caller, not that wrangler exited 0.
 #
-# Shadow only: this workflow never sets MODE to canary and never provides GITHUB_TOKEN, so the
-# deployed worker cannot write to GitHub at all. Moving to canary, and any authority swap, is a
-# separate change. The worker's own code refuses a target branch outside canary/.
+# GitHub authority (founder, 2026-12-04 07:12: "critical infra get it done"; idp#8986 tranche 1):
+# the worker gets the estate App's identity (SEED_GITHUB_APP_ID + SEED_GITHUB_APP_PEM_B64, the same
+# App that already lands pull requests through the merge plane), so /health reports
+# github_auth=app. No new authority is created. A promotion still needs PROMOTE_TOKEN, an exact-tree
+# certificate and, for guarded paths, a founder seal; main's ruleset decides whether this identity
+# may move main at all. A missing App secret is BLIND (exit 2), never a silent shadow deploy.
 #
 # Secrets: the four worker secrets are HMAC-SHA256 of a fixed label under the one Cloudflare root
 # (R52: one root, code derives the rest), exactly as estate-live-state-release does, so no new
@@ -103,6 +106,8 @@ jobs:
           SEED_CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
           TG_BOT: ${{ secrets.NOTIFY_TELEGRAM_BOT_TOKEN }}
           TG_CHAT: ${{ secrets.NOTIFY_TELEGRAM_CHAT_ID }}
+          GH_APP_ID: ${{ secrets.SEED_GITHUB_APP_ID }}
+          GH_APP_PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
         run: |
           set -euo pipefail
           npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
@@ -122,6 +127,11 @@ jobs:
           printf '%s' "$TG_BOT" | ./node_modules/.bin/wrangler secret put TELEGRAM_BOT_TOKEN
           printf '%s' "$TG_CHAT" | ./node_modules/.bin/wrangler secret put TELEGRAM_FOUNDER_CHAT_ID
           echo "ok      receipts  public key $(node scripts/derive-receipt-jwk.mjs --public)"
+          [ -n "$GH_APP_ID" ] || { echo "BLIND   github  SEED_GITHUB_APP_ID is not set"; exit 2; }
+          [ -n "$GH_APP_PEM_B64" ] || { echo "BLIND   github  SEED_GITHUB_APP_PEM_B64 is not set"; exit 2; }
+          printf '%s' "$GH_APP_ID" | ./node_modules/.bin/wrangler secret put GITHUB_APP_ID
+          printf '%s' "$GH_APP_PEM_B64" | base64 -d | ./node_modules/.bin/wrangler secret put GITHUB_APP_PRIVATE_KEY
+          echo "ok      github  App identity bound (values not printed)"
       - name: Proof - read the deployed worker back
         working-directory: platform/lightspeed-promoter
         env:
@@ -129,8 +139,24 @@ jobs:
           EXPECT_SHA: ${{ github.sha }}
           EXPECT_MODE: production
           EXPECT_TARGET_BRANCH: main
+          EXPECT_GITHUB_AUTH: app
+          EXPECT_V1_READY: "1"
         run: |
           set -euo pipefail
           out=$(npm run --silent probe)
           printf '%s\n' "$out"
+          # The authority this change exists for, read back from the live edge, not assumed.
+          auth=$(curl -fsS "$PROMOTER_URL/health" | jq -r .github_auth)
+          echo "github_auth=$auth"
+          [ "$auth" = "app" ] || { echo "FAIL    github  /health reports github_auth=$auth, expected app"; exit 1; }
           { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Proof - the queue ticks on the canary as the App (#9277)
+        env:
+          BUS_T: ${{ steps.tokens.outputs.bus }}
+        run: |
+          set -euo pipefail
+          r=$(curl -fsS -m 60 -X POST -H "Authorization: Bearer $BUS_T" https://lightspeed.meridianlabs.cloud/v1/queue/tick)
+          printf '%s\n' "$r"
+          printf '%s' "$r" | jq -e '.ok == true and (.queues | type == "object") and (.queues | keys == ["chidionyema/idp:lightspeed-canary"]) and .queues["chidionyema/idp:lightspeed-canary"].ok == true' >/dev/null \
+            || { echo "FAIL    queue  the canary queue did not tick: $r"; exit 1; }
+          echo "ok      queue  canary registered and ticking as the App; the Durable Object alarm drives it from here"

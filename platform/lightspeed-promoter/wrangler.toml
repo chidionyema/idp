@@ -17,6 +17,10 @@ HYSTERESIS_Q_LOW = "2"
 MODE = "production"
 TARGET_BRANCH = "main"
 REPO = "chidionyema/idp"
+# The queue (#9277): the canary first. main joins only in the one sealed cutover commit.
+QUEUE_TARGETS = "chidionyema/idp:lightspeed-canary"
+QUEUE_REQUIRED_CHECKS = "ci-success"
+QUEUE_TICK_MS = "60000"
 COMMIT_SHA = "dev-local"
 # docs/keys/founder.pub (public verification key, never a secret)
 FOUNDER_PUBLIC_KEY_PEM = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA2EjNXBPwj05UZjeI7CxTOpEzo9JH4Z0g8g8Z37H4Wp0=\n-----END PUBLIC KEY-----\n"

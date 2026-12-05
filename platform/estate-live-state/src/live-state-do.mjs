@@ -30,10 +30,47 @@ import {
   intakeInstruction,
   clarifyInstruction,
   verifyScenario,
+  bindWorkPacket,
+  listActionWatch,
+  backfillAdversarial,
+  recordActions,
   reportSurfaceCoverage,
   getInstructionCustodySummary,
+  INST_PREFIX,
 } from "./instruction-custody.mjs";
+import { conservationSummary } from "./conservation-trace.mjs";
 
+import { traceEventProblem, conscienceProblem, stampEvent, meaningOf, foldTrace, lineage, canonicalView } from "./trace-spine.mjs";
+import { githubReader, prEvents, replayStep, olderStep } from "./trace-github.mjs";
+import {
+  tick as generaliserTick,
+  recordExecution,
+  recordVerification,
+  pendingVerification,
+  selfTest,
+  dofDecision,
+  DOF_KEY,
+  DOF_AUTHORITY,
+  VERIFIER,
+} from "./generaliser.mjs";
+import { solomonDecide } from "./solomon.mjs";
+import { tickFailures, tickSilence } from "./failure-lifecycle.mjs";
+import { certify } from "./certify.mjs";
+import SURFACES from "../../../catalog/failure-surfaces.json" with { type: "json" };
+
+const TRACE_EV = "trace:ev:";
+const TRACE_HEAD = "trace:head";
+const TRACE_BATCH = "trace:batch:";
+const TRACE_CURSOR = "trace:cursor";
+const TRACE_REPORT = "trace:report";
+const TRACE_OLDER = "trace:older";
+const TRACE_FITNESS = "trace:fitness";
+const TRACE_WAKE = "trace:wake-second-home";
+const FITNESS_EVERY_MS = 10 * 60 * 1000;
+const SECOND_HOME_SILENT_MS = 45 * 60 * 1000;
+// Workflows on main whose OIDC identity may write observations (IO publishes its index coverage).
+const OBSERVERS = new Set(["gha:chidionyema/idp/.github/workflows/context-index.yml", VERIFIER]);
+const TRACE_MAX_BATCH = 500;
 const HEAD = "head";
 const PREFIX = "k:";
 const HB_PREFIX = "hb:";
@@ -42,6 +79,11 @@ const CHALLENGE_PREFIX = "pk_ch:";
 const INVITE_PREFIX = "pk_inv:";
 const MAX_BATCH = 100;
 const TICK_MS = 30_000; // a hibernating object still tells its readers when a producer has gone silent
+
+async function sha256(text) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -77,8 +119,342 @@ export class EstateLiveStateDO {
     if (pathname === "/passkey/invite/check" && request.method === "POST") return this.passkeyInviteCheck(request);
     if (pathname === "/passkey/invite/consume" && request.method === "POST") return this.passkeyInviteConsume(request);
     if (pathname.startsWith("/delivery/")) return this.handleDelivery(request);
-    if (pathname.startsWith("/instructions/")) return this.handleInstructions(request);
+    if (pathname.startsWith("/instructions/")) {
+      const res = await this.handleInstructions(request);
+      // Founder surface realtime: every accepted change to instruction custody is pushed, so /instructions never shows a stale count.
+      if (request.method === "POST" && res.status < 300) this.pushLight("instructions");
+      return res;
+    }
+    if (pathname.startsWith("/trace/")) return this.handleTrace(request);
     return json({ error: "not found" }, 404);
+  }
+
+  // ---------------------------------------------------------------------------- trace spine (#8415)
+
+  async handleTrace(request) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (pathname === "/trace/append" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const events = Array.isArray(body) ? body : [body];
+      if (events.length === 0 || events.length > TRACE_MAX_BATCH) return json({ error: `send 1 to ${TRACE_MAX_BATCH} events` }, 400);
+      const out = await this.appendTrace(events);
+      return json(out, out.refused.length > 0 ? 422 : 200);
+    }
+    if (pathname === "/trace/view" && request.method === "GET") {
+      const num = (k) => {
+        const v = url.searchParams.get(k);
+        return v !== null && Number.isFinite(Number(v)) ? Number(v) : undefined;
+      };
+      return json(await this.traceView({ asOfTx: num("as_of_tx"), asOfValid: num("as_of_valid"), at: num("at") }));
+    }
+    if (pathname === "/trace/entity" && request.method === "GET") {
+      const id = url.searchParams.get("id") ?? "";
+      const { events } = await this.traceEvents();
+      const l = lineage(events, id, Date.now());
+      return l ? json(l) : json({ error: `no entity '${id.slice(0, 80)}' in the spine` }, 404);
+    }
+    if (pathname === "/trace/tick" && request.method === "POST") return json(await this.traceTick());
+    if (pathname === "/trace/attest" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const out = await this.traceAttest(body);
+      return json(out.body, out.status);
+    }
+    if (pathname === "/trace/certificate" && request.method === "GET") {
+      const { events } = await this.traceEvents();
+      const c = this.certificate(events, foldTrace(events, Date.now()));
+      // Public: counts and verdicts only, no evidence text, no entity names.
+      return json({ computed_at: c.computed_at, certified: c.certified, failing: c.failing, denominator: c.denominator, predicates: c.predicates.map(({ id, value, target, status }) => ({ id, value, target, status })) });
+    }
+    if (pathname === "/trace/pending" && request.method === "GET") return json({ pending: await pendingVerification(this.state.storage) });
+    if (pathname === "/trace/fitness" && request.method === "GET") return json(await this.traceFitness(true));
+    if (pathname === "/trace/export" && request.method === "GET") {
+      const after = url.searchParams.get("after") ?? "";
+      const limit = Math.min(2000, Math.max(1, Number(url.searchParams.get("limit") ?? 1000) || 1000));
+      const all = [...(await this.state.storage.list({ prefix: TRACE_EV })).entries()].filter(([k]) => k > `${TRACE_EV}${after}`);
+      const page = all.slice(0, limit).map(([, v]) => v);
+      const batches = after === "" ? Object.fromEntries([...(await this.state.storage.list({ prefix: TRACE_BATCH }))].map(([k, v]) => [k.slice(TRACE_BATCH.length), v])) : undefined;
+      return json({ records: page, next: all.length > limit ? page[page.length - 1].id : null, batches, head: (await this.state.storage.get(TRACE_HEAD)) ?? 0 });
+    }
+    if (pathname === "/trace/restore" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      return json(await this.traceRestore(body));
+    }
+    return json({ error: "not found" }, 404);
+  }
+
+  /** Admit a batch: all-or-nothing on malformed events; same id + same meaning is a no-op, a different meaning is a conflict. */
+  async appendTrace(events) {
+    const refused = events.map((e, i) => ({ i, problem: traceEventProblem(e) })).filter((r) => r.problem !== null);
+    if (refused.length > 0) return { accepted: 0, duplicates: 0, conflicts: [], refused };
+    // Conscience: a retraction must name a claim in the record, made by the same source.
+    for (let i = 0; i < events.length; i++) {
+      const targets = {};
+      for (const l of events[i].links ?? []) if (l.rel === "supersedes") targets[l.to] = await this.state.storage.get(`${TRACE_EV}${l.to}`);
+      const problem = conscienceProblem(events[i], targets);
+      if (problem) refused.push({ i, problem });
+    }
+    if (refused.length > 0) return { accepted: 0, duplicates: 0, conflicts: [], refused };
+    const ingested = Date.now();
+    let accepted = 0;
+    let duplicates = 0;
+    const conflicts = [];
+    let batch = 0;
+    await this.state.storage.transaction(async (txn) => {
+      batch = ((await txn.get(TRACE_HEAD)) ?? 0) + 1;
+      const committed = Date.now();
+      for (const e of events) {
+        const prev = await txn.get(`${TRACE_EV}${e.id}`);
+        if (prev) {
+          if (meaningOf(prev) === meaningOf(e)) duplicates += 1;
+          else conflicts.push(e.id);
+          continue;
+        }
+        await txn.put(`${TRACE_EV}${e.id}`, stampEvent(e, ingested, committed, batch));
+        accepted += 1;
+      }
+      if (accepted > 0) {
+        await txn.put(TRACE_HEAD, batch);
+        await txn.put(`${TRACE_BATCH}${batch}`, { committed, projected: null, sockets: 0 });
+      }
+    });
+    if (accepted > 0) {
+      this._trace = null;
+      await this.projectTrace(batch);
+    }
+    return { accepted, duplicates, conflicts, refused: [], batch: accepted > 0 ? batch : null };
+  }
+
+  /** Push the batch to every open view; the projection time is stamped only when a view received it. */
+  async projectTrace(batch) {
+    const sockets = this.state.getWebSockets();
+    if (sockets.length === 0) return;
+    const payload = JSON.stringify({ type: "trace", batch });
+    let sent = 0;
+    for (const ws of sockets) {
+      try {
+        ws.send(payload);
+        sent += 1;
+      } catch {
+        /* a dead socket costs that socket */
+      }
+    }
+    if (sent > 0) {
+      const key = `${TRACE_BATCH}${batch}`;
+      const b = (await this.state.storage.get(key)) ?? {};
+      await this.state.storage.put(key, { ...b, projected: Date.now(), sockets: sent });
+    }
+  }
+
+  async traceEvents() {
+    const head = (await this.state.storage.get(TRACE_HEAD)) ?? 0;
+    if (this._trace && this._trace.head === head) return this._trace;
+    const evs = await this.state.storage.list({ prefix: TRACE_EV });
+    const batches = await this.state.storage.list({ prefix: TRACE_BATCH });
+    const projections = {};
+    for (const [k, v] of batches) if (typeof v?.projected === "number") projections[Number(k.slice(TRACE_BATCH.length))] = v.projected;
+    this._trace = { head, events: [...evs.values()], projections };
+    return this._trace;
+  }
+
+  async traceView({ asOfTx, asOfValid, at } = {}) {
+    const { head, events, projections } = await this.traceEvents();
+    const view = foldTrace(events, at ?? Date.now(), { asOfTx, asOfValid, projections });
+    const report = (await this.state.storage.get(TRACE_REPORT)) ?? null;
+    const fitness = (await this.state.storage.get(TRACE_FITNESS)) ?? null;
+    const dof = dofDecision(await this.state.storage.get(DOF_KEY), Date.now());
+    return { ...view, head, generaliser: report, fitness, dof, certificate: this.certificate(events, view), view_sha256: await sha256(canonicalView(view)) };
+  }
+
+  certificate(events, view) {
+    const cov = events.filter((e) => e.kind === "coverage.check" && e.source === "estate-live-state-release").sort((a, b) => b.t.committed - a.t.committed)[0];
+    const home = events.filter((e) => e.kind === "watchdog.gha").reduce((m, e) => Math.max(m, e.t.committed), 0);
+    return certify({ events, surfaces: SURFACES.surfaces, coverage: cov ? { at_ms: cov.t.committed, ...cov.value } : null, invariant: view.invariant, secondHomeLastMs: home || null, nowMs: Date.now() });
+  }
+
+  /** Records exported by /trace/export, restored verbatim: the second home's copy comes back. */
+  async traceRestore(body) {
+    const records = Array.isArray(body?.records) ? body.records : [];
+    let restored = 0;
+    let present = 0;
+    const conflicts = [];
+    const refused = [];
+    for (const r of records) {
+      const problem = traceEventProblem(r) ?? (Number.isFinite(r?.t?.ingested) && Number.isFinite(r?.t?.committed) && Number.isInteger(r?.batch) ? null : "not an exported record");
+      if (problem) {
+        refused.push({ id: r?.id ?? null, problem });
+        continue;
+      }
+      const prev = await this.state.storage.get(`${TRACE_EV}${r.id}`);
+      if (prev) {
+        if (meaningOf(prev) === meaningOf(r)) present += 1;
+        else conflicts.push(r.id);
+        continue;
+      }
+      await this.state.storage.put(`${TRACE_EV}${r.id}`, r);
+      restored += 1;
+    }
+    for (const [b, v] of Object.entries(body?.batches ?? {})) {
+      if (!(await this.state.storage.get(`${TRACE_BATCH}${b}`))) await this.state.storage.put(`${TRACE_BATCH}${b}`, v);
+    }
+    const maxBatch = records.reduce((m, r) => (Number.isInteger(r?.batch) ? Math.max(m, r.batch) : m), 0);
+    const head = (await this.state.storage.get(TRACE_HEAD)) ?? 0;
+    if (maxBatch > head) await this.state.storage.put(TRACE_HEAD, maxBatch);
+    this._trace = null;
+    return { restored, present, conflicts, refused };
+  }
+
+  /** Attestations from GitHub OIDC identities (index.mjs verified the token; this checks roles). */
+  async traceAttest({ identity, claims, body }) {
+    const now = Date.now();
+    const type = String(body?.type ?? "");
+    let out;
+    if (type === "dof.lease") {
+      if (identity !== DOF_AUTHORITY) return { status: 403, body: { error: `only ${DOF_AUTHORITY} attests the DoF lease` } };
+      const rec = { identity, run_id: String(claims?.run_id ?? ""), received_at_ms: now, lease: body?.lease ?? null };
+      await this.state.storage.put(DOF_KEY, rec);
+      const d = dofDecision(rec, now);
+      out = { status: 200, body: { dof: d, events: [{ id: `dof:lease:${rec.run_id}:${now}`, source: "dof-gate", kind: "dof.lease", entity: "dof:lease", t: { occurred: now, observed: now }, value: { mode: d.mode, reason: d.reason ?? null, run_id: rec.run_id } }] } };
+    } else if (type === "execution") {
+      out = await recordExecution(this.state.storage, { identity, claims, body }, now);
+    } else if (type === "verification") {
+      out = await recordVerification(this.state.storage, { identity, body }, now);
+    } else if (type === "observation") {
+      if (!OBSERVERS.has(identity)) return { status: 403, body: { error: `${identity} is not an admitted observer` } };
+      const evs = (Array.isArray(body?.events) ? body.events : []).map((e) => ({ ...e, source: identity.split("/").pop().replace(/\.ya?ml$/, "") }));
+      out = { status: 200, body: { events: evs } };
+    } else {
+      return { status: 422, body: { error: `unknown attestation type '${type.slice(0, 40)}'` } };
+    }
+    const evs = out.body?.events ?? [];
+    if (evs.length > 0) {
+      const a = await this.appendTrace(evs);
+      out.body.appended = a.accepted;
+      if (a.refused.length > 0) return { status: 422, body: { ...out.body, refused: a.refused } };
+    }
+    return out;
+  }
+
+  /** The edge watchdog: the real loop code against a canary world, and the second home's pulse. */
+  async traceFitness(force = false) {
+    const now = Date.now();
+    const prev = await this.state.storage.get(TRACE_FITNESS);
+    if (!force && prev && now - prev.at_ms < FITNESS_EVERY_MS) return prev;
+    const steps = await (this.selfTestImpl ?? selfTest)(now);
+    const { events } = await this.traceEvents();
+    const lastGha = events.filter((e) => e.kind === "watchdog.gha").reduce((m, e) => Math.max(m, e.t.committed), 0);
+    const rec = {
+      at_ms: now,
+      ok: steps.every(([, ok]) => ok),
+      steps: steps.map(([name, ok]) => ({ name, ok })),
+      second_home_last_ms: lastGha || null,
+      second_home_silent: !lastGha || now - lastGha > SECOND_HOME_SILENT_MS,
+    };
+    await this.state.storage.put(TRACE_FITNESS, rec);
+    return rec;
+  }
+
+  /** The edge clock's minute: GitHub's live state, one replay page, one Generaliser tick. */
+  async traceTick() {
+    const started = Date.now();
+    const gh = githubReader({
+      repo: this.env?.FLEET_REPO ?? "chidionyema/idp",
+      appId: this.env?.FLEET_GH_APP_ID,
+      privateKeyPem: this.env?.FLEET_GH_APP_PEM,
+    });
+    const report = { at_ms: started, errors: [] };
+    const events = [];
+    let prs = [];
+    if (!gh) {
+      report.errors.push("GitHub App not provisioned (FLEET_GH_APP_ID, FLEET_GH_APP_PEM)");
+    } else {
+      const open = await gh.openPrs();
+      if (open.ok) {
+        prs = open.data ?? [];
+        for (const pr of prs) events.push(...prEvents(pr, Date.now(), "github-live"));
+      } else report.errors.push(`open pull requests: ${open.error}`);
+      const cursor = (await this.state.storage.get(TRACE_CURSOR)) ?? null;
+      const step = await replayStep(gh, cursor, Date.now());
+      if (step.error) report.errors.push(`replay ${cursor?.day ?? "start"}: ${step.error}`);
+      events.push(...step.events);
+      await this.state.storage.put(TRACE_CURSOR, step.cursor);
+      report.replay = step.cursor;
+      if (step.cursor?.done) {
+        const older = await olderStep(gh, (await this.state.storage.get(TRACE_OLDER)) ?? null, Date.now());
+        if (older.error) report.errors.push(`history: ${older.error}`);
+        events.push(...older.events);
+        if (older.older) await this.state.storage.put(TRACE_OLDER, older.older);
+        report.history = older.older;
+      }
+    }
+    let gated = null;
+    try {
+      gated = (await this.traceView()).model?.gated?.p95 ?? null;
+    } catch {
+      gated = null;
+    }
+    const g = await generaliserTick({ storage: this.state.storage, gh, prs, nowMs: Date.now(), p90Ms: gated });
+    events.push(...g.events);
+    report.loop = g.report;
+    // G2, the mandatory failure lifecycle: every failed gate run gets D, C, R and O.
+    const since = (await this.state.storage.get("g2:since")) ?? Date.now() - 2 * 86_400_000;
+    const f = await tickFailures({ storage: this.state.storage, gh, nowMs: Date.now(), sinceMs: since, surfaces: SURFACES.surfaces });
+    events.push(...f.events);
+    report.failures = f.report;
+    // G3: producers silent past their own interval (or already BLIND) are failures too.
+    const snap = await this.snapshot();
+    const nowS = Date.now();
+    const stale = Object.entries(snap.subjects ?? {})
+      .filter(([, x]) => x.status === "BLIND" || (Number.isFinite(x.ts) && Number.isFinite(x.interval_s) && nowS - x.ts > 2 * x.interval_s * 1000))
+      .map(([key, x]) => ({ key, ts: x.ts, interval_s: x.interval_s }));
+    const silence = await tickSilence({ storage: this.state.storage, stale, nowMs: nowS });
+    events.push(...silence.events);
+    report.silence = silence.report;
+    // The edge watchdog runs every FITNESS_EVERY_MS; when the second home is silent, or the DoF
+    // lease or a verification it owes is overdue, the edge wakes it (Solomon S6, its own rule).
+    const fit = await this.traceFitness(false);
+    if (!fit.ok) {
+      events.push({ id: `wd:edge:${fit.at_ms}`, source: "watchdog-edge", kind: "watchdog.failed", entity: "watchdog:edge", t: { occurred: fit.at_ms, observed: fit.at_ms }, consequential: true, evidence: `edge self-test failed: ${fit.steps.filter((x) => !x.ok).map((x) => x.name).join(", ")}` });
+    }
+    const dof = dofDecision(await this.state.storage.get(DOF_KEY), Date.now());
+    const owed = (await pendingVerification(this.state.storage)).length;
+    const lastWake = (await this.state.storage.get(TRACE_WAKE)) ?? 0;
+    if ((fit.second_home_silent || dof.mode === "unknown" || owed > 0) && Date.now() - lastWake > 30 * 60 * 1000 && gh) {
+      const d = solomonDecide({ kind: "edge", principal: "edge:watchdog" }, { name: "github.workflow.dispatch", tier: 1 }, "chidionyema/idp/.github/workflows/estate-live-state-release.yml");
+      const r = d.allow ? await gh.dispatchWorkflow("estate-live-state-release.yml") : { ok: false, error: d.reason };
+      await this.state.storage.put(TRACE_WAKE, Date.now());
+      report.second_home_wake = r.ok ? "requested" : r.error;
+      if (!r.ok) {
+        const now = Date.now();
+        events.push({ id: `wd:edge:wake-refused:${Math.floor(now / 3_600_000)}`, source: "watchdog-edge", kind: "watchdog.wake_refused", entity: "watchdog:gha", t: { occurred: now, observed: now }, consequential: true, evidence: `waking the second home: ${r.error}` });
+      }
+    }
+    report.fitness = { ok: fit.ok, second_home_silent: fit.second_home_silent };
+    let appended = { accepted: 0 };
+    for (let i = 0; i < events.length; i += TRACE_MAX_BATCH) {
+      const out = await this.appendTrace(events.slice(i, i + TRACE_MAX_BATCH));
+      appended = { accepted: (appended.accepted ?? 0) + out.accepted };
+      if (out.refused.length) report.errors.push(`refused ${out.refused.length}: ${out.refused[0].problem}`);
+    }
+    report.appended = appended.accepted;
+    report.took_ms = Date.now() - started;
+    await this.state.storage.put(TRACE_REPORT, report);
+    return report;
   }
 
   async _mirrorInstructionSummary() {
@@ -113,6 +489,21 @@ export class EstateLiveStateDO {
     await this.broadcast("event");
   }
 
+  /** Custody is a writer into the spine: captured and compiled, linked to its obligation when named. */
+  async traceInstruction(rec, body) {
+    const now = Date.now();
+    const created = typeof rec.created_at_ms === "number" ? rec.created_at_ms : now;
+    const spoken = typeof body?.occurred_at_ms === "number" && body.occurred_at_ms <= created ? body.occurred_at_ms : created;
+    const ent = `inst:${rec.instruction_id}`;
+    const issue = Number(body?.obligation ?? body?.issue);
+    const links = Number.isInteger(issue) && issue > 0 ? [{ rel: "part_of", to: `issue:${issue}` }] : undefined;
+    const surface = String(rec.surface ?? "unknown").slice(0, 40);
+    await this.appendTrace([
+      { id: `inst:${rec.instruction_id}:captured`, source: "instruction-custody", kind: "instruction.captured", entity: ent, stage: "captured", t: { occurred: spoken, observed: created }, ...(links ? { links } : {}), value: { surface, occurred_known: spoken !== created } },
+      { id: `inst:${rec.instruction_id}:compiled`, source: "instruction-custody", kind: "instruction.compiled", entity: ent, stage: "compiled", t: { occurred: created, observed: created }, value: { scenarios: Array.isArray(rec.scenarios) ? rec.scenarios.length : 0 } },
+    ]);
+  }
+
   async handleInstructions(request) {
     const { pathname } = new URL(request.url);
     const method = request.method;
@@ -125,19 +516,45 @@ export class EstateLiveStateDO {
     };
 
     if (pathname === "/instructions/summary" && method === "GET") {
-      return json(await getInstructionCustodySummary(this.state.storage, Date.now()), 200);
+      const summary = await getInstructionCustodySummary(this.state.storage, Date.now());
+      // Conservation of intent (#9172): every requirement traced to a scenario and a criterion that can fail, read back from the same records.
+      const all = [...(await this.state.storage.list({ prefix: INST_PREFIX })).values()];
+      return json({ ...summary, conservation: conservationSummary(all) }, 200);
     }
     if (pathname === "/instructions/intake" && method === "POST") {
       const parsed = await readJson();
       if (!parsed.ok) return parsed.res;
       const out = await intakeInstruction(this.state.storage, parsed.body, Date.now());
       if (out.status < 300) await this._mirrorInstructionSummary();
+      if (out.status === 201 && out.body?.instruction?.instruction_id) await this.traceInstruction(out.body.instruction, parsed.body);
       return json(out.body, out.status);
     }
     if (pathname === "/instructions/coverage" && method === "POST") {
       const parsed = await readJson();
       if (!parsed.ok) return parsed.res;
       const out = await reportSurfaceCoverage(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/adversarial-backfill" && method === "POST") {
+      const out = await backfillAdversarial(this.state.storage, Date.now());
+      if (out.body.instructions_changed > 0) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/action-watch" && method === "GET") {
+      return json({ watch: await listActionWatch(this.state.storage, 5) }, 200);
+    }
+    if (pathname === "/instructions/actions" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await recordActions(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/work-packet" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await bindWorkPacket(this.state.storage, parsed.body, Date.now());
       if (out.status < 300) await this._mirrorInstructionSummary();
       return json(out.body, out.status);
     }
@@ -594,6 +1011,18 @@ export class EstateLiveStateDO {
     server.send(JSON.stringify({ type: "snapshot", snapshot: await this.snapshot() }));
     await this.arm();
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** A small push for pages that only need to know something changed (they reload their own data). */
+  pushLight(type) {
+    const payload = JSON.stringify({ type, at_ms: Date.now() });
+    for (const ws of this.state.getWebSockets()) {
+      try {
+        ws.send(payload);
+      } catch {
+        /* a dead socket costs that socket */
+      }
+    }
   }
 
   async broadcast(type) {

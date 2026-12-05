@@ -1,0 +1,593 @@
+{
+  "schema": "idp.aistudio-intake.v1",
+  "pieces": [
+    {
+      "slug": "8415-dreaming-structural-intelligence-prod-20261204",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/_root/MERIDIAN_8415_DREAMING_STRUCTURAL_INTELLIGENCE_PROD_20261204.zip",
+      "sha256": "b4a59dab20388348e40a0a13f80450c19289990dd65cf2fd2c4dc28c8edb818a",
+      "bytes": 28793,
+      "status": "landed",
+      "path": "intake/aistudio/8415-dreaming-structural-intelligence-prod-20261204/MERIDIAN_8415_DREAMING_STRUCTURAL_INTELLIGENCE_PROD_20261204.zip"
+    },
+    {
+      "slug": "8415-dreaming-structural-intelligence-prod-20261204",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/root-specs/MERIDIAN_8415_DREAMING_STRUCTURAL_INTELLIGENCE_PROD_20261204.zip",
+      "sha256": "b4a59dab20388348e40a0a13f80450c19289990dd65cf2fd2c4dc28c8edb818a",
+      "bytes": 28793,
+      "status": "duplicate",
+      "duplicate_of": "intake/aistudio/8415-dreaming-structural-intelligence-prod-20261204/MERIDIAN_8415_DREAMING_STRUCTURAL_INTELLIGENCE_PROD_20261204.zip"
+    },
+    {
+      "slug": "action-first-search-law-kit-20261123-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-action-first-search-law-kit-20261123-v1.zip",
+      "sha256": "572911ba3906405638a9ed08294ada0e4c3d9e15f36fde80fba13f0e67184d7d",
+      "bytes": 11335,
+      "status": "landed",
+      "path": "intake/aistudio/action-first-search-law-kit-20261123-v1/meridian-action-first-search-law-kit-20261123-v1.zip"
+    },
+    {
+      "slug": "always-on-presence-and-actuation-prod-20261204",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/_root/MERIDIAN_ALWAYS_ON_PRESENCE_AND_ACTUATION_PROD_20261204.zip",
+      "sha256": "7741f77a3116a40e79367f9bfa793d0b8f0f508877ab2e2e8f2b8a9a82e2b49d",
+      "bytes": 57904,
+      "status": "landed",
+      "path": "intake/aistudio/always-on-presence-and-actuation-prod-20261204/MERIDIAN_ALWAYS_ON_PRESENCE_AND_ACTUATION_PROD_20261204.zip"
+    },
+    {
+      "slug": "always-on-presence-and-actuation-prod-20261204",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/root-specs/MERIDIAN_ALWAYS_ON_PRESENCE_AND_ACTUATION_PROD_20261204.zip",
+      "sha256": "7741f77a3116a40e79367f9bfa793d0b8f0f508877ab2e2e8f2b8a9a82e2b49d",
+      "bytes": 57904,
+      "status": "duplicate",
+      "duplicate_of": "intake/aistudio/always-on-presence-and-actuation-prod-20261204/MERIDIAN_ALWAYS_ON_PRESENCE_AND_ACTUATION_PROD_20261204.zip"
+    },
+    {
+      "slug": "app-00e6cc93-argon-2100-founder-surface-estate-intelligence",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/00e6cc93@3c7252f739ddc6314d7392cebb1cacdf425d9698",
+      "sha256": "d604e9ad9f5eb957ace7c509018e2cd316e8e9f9cc0718d3fa3b8b86607761be",
+      "bytes": 36658,
+      "title": "Argon 2100: Founder Surface & Estate Intelligence",
+      "files": 25,
+      "status": "landed",
+      "path": "intake/aistudio/app-00e6cc93-argon-2100-founder-surface-estate-intelligence/app.tar.gz"
+    },
+    {
+      "slug": "app-16ed4d49-genesis-founder-concierge-aura-2100",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/16ed4d49@a7dd68f4a983ed1461d7e1f84f20c200dd340ef2",
+      "sha256": "e96aa61629fb72c2460985bd9146701fdfc9b673454070346a8b337af3b3a6ab",
+      "bytes": 28614,
+      "title": "Genesis Founder Concierge · AURA-2100",
+      "files": 17,
+      "status": "landed",
+      "path": "intake/aistudio/app-16ed4d49-genesis-founder-concierge-aura-2100/app.tar.gz"
+    },
+    {
+      "slug": "app-176bfc77-kimi-capability-first-estate-engine",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/176bfc77@1d306b7ae5be781f12878ce1239d68b13102114d",
+      "sha256": "7f715687b925ea208648a8ebc5c2347e503c66fcd08fbbf120ebd562397dd106",
+      "bytes": 110443,
+      "title": "Kimi Capability-First Estate Engine",
+      "files": 59,
+      "status": "landed",
+      "path": "intake/aistudio/app-176bfc77-kimi-capability-first-estate-engine/app.tar.gz"
+    },
+    {
+      "slug": "app-1bc94c97-genesis-ops-cockpit-voice-first-briefing-surface",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/1bc94c97@5badf485a76d6cd433a46a73df351a4c8c0c73ec",
+      "sha256": "8bc52fcd46e035866610eaef9e8e331c6cd9a18d4a4cd5436bb52914aece4f96",
+      "bytes": 36859,
+      "title": "Genesis Ops Cockpit: Voice-First Briefing Surface",
+      "files": 25,
+      "status": "landed",
+      "path": "intake/aistudio/app-1bc94c97-genesis-ops-cockpit-voice-first-briefing-surface/app.tar.gz"
+    },
+    {
+      "slug": "app-23595a21-project-optimus-verifiable-operational-integrity",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/23595a21@791d35ddcbcdae14e448ba7bec45639ac6dcf95f",
+      "sha256": "0f703b1f09dc242730fa9d798d956001aca2acf340273c7d930dda2f6188b8f9",
+      "bytes": 106467,
+      "title": "Project Optimus - Verifiable Operational Integrity",
+      "files": 32,
+      "status": "landed",
+      "path": "intake/aistudio/app-23595a21-project-optimus-verifiable-operational-integrity/app.tar.gz"
+    },
+    {
+      "slug": "app-2f81f7e2-estate-sovereign-founder-visual-intelligence-algorithmic-command",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/2f81f7e2@693fc3bfcfc84b956424378b808dfe9ce6a2f7db",
+      "sha256": "0bbd2b9c0c71834d39113bcf968dc24e22bc837b0c21e1d26fe5737cf9b8207e",
+      "bytes": 47705,
+      "title": "Estate Sovereign - Founder Visual Intelligence & Algorithmic Command",
+      "files": 24,
+      "status": "landed",
+      "path": "intake/aistudio/app-2f81f7e2-estate-sovereign-founder-visual-intelligence-algorithmic-command/app.tar.gz"
+    },
+    {
+      "slug": "app-3a5e6635-omega-codex-4090-otto-autonomous-estate-master",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/3a5e6635@ac588e029f8be54c41ad30f26c79ab284971798d",
+      "sha256": "bc7e1cc9c1f5288f99bd8454fd1e85bfaa5c53993c1ad7a7a093e106d3cb8d1d",
+      "bytes": 37427,
+      "title": "Omega Codex :4090 — Otto Autonomous Estate Master",
+      "files": 22,
+      "status": "landed",
+      "path": "intake/aistudio/app-3a5e6635-omega-codex-4090-otto-autonomous-estate-master/app.tar.gz"
+    },
+    {
+      "slug": "app-4a124f67-4a124f67",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/4a124f67@6d5a9365ce899a437d841953e9340fe237c4735a",
+      "sha256": "",
+      "bytes": 0,
+      "title": "4a124f67",
+      "files": 1,
+      "status": "empty"
+    },
+    {
+      "slug": "app-4a124f67-untitled-4a124f67-untitled",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/4a124f67-untitled@6d5a9365ce899a437d841953e9340fe237c4735a",
+      "sha256": "",
+      "bytes": 0,
+      "title": "4a124f67-untitled",
+      "files": 1,
+      "status": "empty"
+    },
+    {
+      "slug": "app-514e5c8c-genesis-airllm-deep-inference-autonomous-estate-control",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/514e5c8c@2d7941c9bfe14ed74e2d81b08b596e3079bf1bbf",
+      "sha256": "0ec95d2347b2a43d3484028ae008c1f841fe7e4ac0d991ec7e258b004b1edca1",
+      "bytes": 30628,
+      "title": "Genesis · AirLLM Deep Inference & Autonomous Estate Control",
+      "files": 16,
+      "status": "landed",
+      "path": "intake/aistudio/app-514e5c8c-genesis-airllm-deep-inference-autonomous-estate-control/app.tar.gz"
+    },
+    {
+      "slug": "app-5256f13a-idp-reality-research-multi-dimensional-architecture-roadmap",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/5256f13a@2cfaca3d105fc4b0f7ff169545dc3651a3671b7a",
+      "sha256": "20b36078a57594bbd397eb79968782ab07fc1609b4a54434b9cbc3a973b14f26",
+      "bytes": 113800,
+      "title": "IDP Reality Research — Multi-Dimensional Architecture Roadmap",
+      "files": 38,
+      "status": "landed",
+      "path": "intake/aistudio/app-5256f13a-idp-reality-research-multi-dimensional-architecture-roadmap/app.tar.gz"
+    },
+    {
+      "slug": "app-88fc106e-otto-the-universal-agent-with-hands",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/88fc106e@dd5bbb2a6e7fa7ab22e4353c4a4c0b73e1e5987e",
+      "sha256": "ef7d7d3bc9c71e70f1dd67d35216beeee06bb72cf50e04ee8f6c82cf71c800ae",
+      "bytes": 188748,
+      "title": "Otto - The Universal Agent with Hands",
+      "files": 48,
+      "status": "landed",
+      "path": "intake/aistudio/app-88fc106e-otto-the-universal-agent-with-hands/app.tar.gz"
+    },
+    {
+      "slug": "app-8e741d78-relayops-gateway-control-plane",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/8e741d78@880f3f47575521026bf345ae917d5e98a40dab1b",
+      "sha256": "e0e7c807171bd17fe08c1d0dd45cb084e0a59477ed372c2382fe37bba789b761",
+      "bytes": 143810,
+      "title": "RelayOps Gateway Control Plane",
+      "files": 71,
+      "status": "landed",
+      "path": "intake/aistudio/app-8e741d78-relayops-gateway-control-plane/app.tar.gz"
+    },
+    {
+      "slug": "app-c3d3ce2c-aletheia-certified-explanation-record-epistemic-verification-engine",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/c3d3ce2c@c660f66f030f104bd265539bef528b5f6e7b392e",
+      "sha256": "fb076fcc5eed6f80945cee479e2bc40767467c482fefce0dff4f82fd7f50b19b",
+      "bytes": 182262,
+      "title": "Aletheia — Certified Explanation Record & Epistemic Verification Engine",
+      "files": 37,
+      "status": "landed",
+      "path": "intake/aistudio/app-c3d3ce2c-aletheia-certified-explanation-record-epistemic-verification-engine/app.tar.gz"
+    },
+    {
+      "slug": "app-c7941f7d-olat-estate-protocol-autonomous-fleet-console",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/c7941f7d@3e9548d878be676a80212c41e12a67afd682d255",
+      "sha256": "5bc851db61f33197aeb8b18458c58dbea3f07cb9560035b2b4f4cfc04da6e39e",
+      "bytes": 7343113,
+      "title": "Olat Estate — Protocol & Autonomous Fleet Console",
+      "files": 139,
+      "status": "landed",
+      "path": "intake/aistudio/app-c7941f7d-olat-estate-protocol-autonomous-fleet-console/app.tar.gz"
+    },
+    {
+      "slug": "app-cde4ba0e-genesis-estate-compounding-engineering-argon-sync",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/cde4ba0e@70e9bb93d92fb9a540f0b82d1aa791f756d68a47",
+      "sha256": "459cbab376ed41f56787739a947250b17f903c2eabf5c32162aab331d954b733",
+      "bytes": 4857895,
+      "title": "Genesis Estate · Compounding Engineering & Argon Sync",
+      "files": 57,
+      "status": "landed",
+      "path": "intake/aistudio/app-cde4ba0e-genesis-estate-compounding-engineering-argon-sync/app.tar.gz"
+    },
+    {
+      "slug": "app-ce1bd4a7-mnemosyne-frontier-ai-memory-non-fungible-verification-suite",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/ce1bd4a7@f4629a5136b5d83cc6ceb18442b00e838b43f7e1",
+      "sha256": "54cfd00be560a1b7305d85b2c78cfea9eb3f393bef95ce0440f342d51f55b3fd",
+      "bytes": 173300,
+      "title": "Mnemosyne — Frontier AI Memory & Non-Fungible Verification Suite",
+      "files": 43,
+      "status": "landed",
+      "path": "intake/aistudio/app-ce1bd4a7-mnemosyne-frontier-ai-memory-non-fungible-verification-suite/app.tar.gz"
+    },
+    {
+      "slug": "app-d9222193-estate-idp-gateway-protocol-cockpit",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/d9222193@6fe8d90478b1a616931203a7c34b321af5101d6d",
+      "sha256": "ae1811729d1d23941101f026625de3ae02ea5abfa03e87129c0c4e0c7a8353b9",
+      "bytes": 100564,
+      "title": "Estate IDP Gateway & Protocol Cockpit",
+      "files": 34,
+      "status": "landed",
+      "path": "intake/aistudio/app-d9222193-estate-idp-gateway-protocol-cockpit/app.tar.gz"
+    },
+    {
+      "slug": "app-efcc4f2c-estate-oracle-overwatch-control-plane",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/efcc4f2c@45493e57d4dfcf2391f9739d20ccc2a1c5bec31a",
+      "sha256": "15765bdd8bb80aa3f609512b152dc3686313f94ad9cd394caafb17e2803f2cc3",
+      "bytes": 222535,
+      "title": "Estate Oracle & Overwatch Control Plane",
+      "files": 70,
+      "status": "landed",
+      "path": "intake/aistudio/app-efcc4f2c-estate-oracle-overwatch-control-plane/app.tar.gz"
+    },
+    {
+      "slug": "app-fe43cf69-genesis-estate-control-plane",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/fe43cf69@1ad588b478c3eca651d1f7d5e786aeaf8c0eefd1",
+      "sha256": "30d0f25c5cc86bcd01aeb7efd0f358a50a479437712cc277cc07bb647ada0bc4",
+      "bytes": 434021,
+      "title": "Genesis Estate Control Plane",
+      "files": 82,
+      "status": "landed",
+      "path": "intake/aistudio/app-fe43cf69-genesis-estate-control-plane/app.tar.gz"
+    },
+    {
+      "slug": "app-selftest-20261116-selftest-20261116",
+      "kind": "aistudio-app",
+      "source": "gemini-sync:aistudio/selftest-20261116@85a226f6106163b2b6257d5ba3a19c806f173036",
+      "sha256": "",
+      "bytes": 0,
+      "title": "selftest-20261116",
+      "files": 0,
+      "status": "empty"
+    },
+    {
+      "slug": "beast-kernel-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_BEAST_KERNEL_V1.zip",
+      "sha256": "41c5c2e5f6038d69fe311d15dfef1280f24ad340ae8c9bee7b16ae2dab777fa8",
+      "bytes": 17040,
+      "status": "landed",
+      "path": "intake/aistudio/beast-kernel-v1/MERIDIAN_BEAST_KERNEL_V1.zip"
+    },
+    {
+      "slug": "ci-feedback-aistudio-pack-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-ci-feedback-aistudio-pack-v1.zip",
+      "sha256": "eea1b28df1513326c7c0c2a00d9dac26a8bf768b7b4e93e726535251d9771cec",
+      "bytes": 4786,
+      "status": "landed",
+      "path": "intake/aistudio/ci-feedback-aistudio-pack-v1/meridian-ci-feedback-aistudio-pack-v1.zip"
+    },
+    {
+      "slug": "convergence-takeover-20261123",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_CONVERGENCE_TAKEOVER_20261123.zip",
+      "sha256": "a4e965ee04d4af9907f38ed22f54806822abee911d02ea866a1c5e6968ee19c4",
+      "bytes": 9074,
+      "status": "landed",
+      "path": "intake/aistudio/convergence-takeover-20261123/MERIDIAN_CONVERGENCE_TAKEOVER_20261123.zip"
+    },
+    {
+      "slug": "deterministic-decision-and-memory-quarantine-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_DETERMINISTIC_DECISION_AND_MEMORY_QUARANTINE_V1.zip",
+      "sha256": "f81eb85795e412b151479f5d8fd1da8c0aa2df85269c830f2a4904658ec8209a",
+      "bytes": 8728,
+      "status": "already_on_main",
+      "path": "intake/deterministic-decision-memory-quarantine-v1/"
+    },
+    {
+      "slug": "full-ship-and-onboard-kit-20261123-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-full-ship-and-onboard-kit-20261123-v1.zip",
+      "sha256": "c86c6b51d26748f1680efdda2a4423c43d88e6ed1d4041e32d988d46954d3138",
+      "bytes": 24491,
+      "status": "landed",
+      "path": "intake/aistudio/full-ship-and-onboard-kit-20261123-v1/meridian-full-ship-and-onboard-kit-20261123-v1.zip"
+    },
+    {
+      "slug": "gemini-autonomous-lane-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_GEMINI_AUTONOMOUS_LANE_V1.zip",
+      "sha256": "323cdc215bf0c4d1a8e8f5edbe8780a87fddbd359f79cfd26c372e863e769663",
+      "bytes": 10060,
+      "status": "landed",
+      "path": "intake/aistudio/gemini-autonomous-lane-v1/MERIDIAN_GEMINI_AUTONOMOUS_LANE_V1.zip"
+    },
+    {
+      "slug": "geometry-topology-chronos-integration-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V1.zip",
+      "sha256": "afdb2e0eaf26a73a4aa25bae7d883ae0ea13e462442160937245922c05bd821b",
+      "bytes": 10837,
+      "status": "landed",
+      "path": "intake/aistudio/geometry-topology-chronos-integration-v1/MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V1.zip"
+    },
+    {
+      "slug": "geometry-topology-chronos-integration-v2",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V2.zip",
+      "sha256": "a42b6611ee2813ea3a3c43f99b8fb4e053e3a78c4cdf59b803c5e2126115d65b",
+      "bytes": 11978,
+      "status": "already_on_main",
+      "path": "intake/geometry-topology-chronos-integration-v2/"
+    },
+    {
+      "slug": "google-standard-eng-os-20261123-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-google-standard-eng-os-20261123-v1.zip",
+      "sha256": "0bd15ab3bc5ef38929f2656861899e00eb403260b9066c6320831a813b531e17",
+      "bytes": 18188,
+      "status": "landed",
+      "path": "intake/aistudio/google-standard-eng-os-20261123-v1/meridian-google-standard-eng-os-20261123-v1.zip"
+    },
+    {
+      "slug": "google-standard-ops-kit-20261123-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-google-standard-ops-kit-20261123-v1.zip",
+      "sha256": "7a4107b3b83509ab96c4b1afd6d5b4ca743c7307e0bc33a7a53d6bbf54d8f701",
+      "bytes": 20795,
+      "status": "landed",
+      "path": "intake/aistudio/google-standard-ops-kit-20261123-v1/meridian-google-standard-ops-kit-20261123-v1.zip"
+    },
+    {
+      "slug": "greenlane-6stage-code-20261124-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-greenlane-6stage-code-20261124-v1.zip",
+      "sha256": "cb0a44a0a47f6d17f456f5983d6e523ce542be3eddbcdf1e5d30584f9fd73480",
+      "bytes": 29610,
+      "status": "landed",
+      "path": "intake/aistudio/greenlane-6stage-code-20261124-v1/meridian-greenlane-6stage-code-20261124-v1.zip"
+    },
+    {
+      "slug": "independent-ops-kit-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Deliverables-2026-11-22/meridian-independent-ops-kit-v1.zip",
+      "sha256": "d30206703837d2ad26410a01bacb525ebd1cbd7decf9f698f03a6252c423f4f0",
+      "bytes": 26544,
+      "status": "landed",
+      "path": "intake/aistudio/independent-ops-kit-v1/meridian-independent-ops-kit-v1.zip"
+    },
+    {
+      "slug": "independent-ops-kit-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-independent-ops-kit-v1.zip",
+      "sha256": "d30206703837d2ad26410a01bacb525ebd1cbd7decf9f698f03a6252c423f4f0",
+      "bytes": 26544,
+      "status": "duplicate",
+      "duplicate_of": "intake/aistudio/independent-ops-kit-v1/meridian-independent-ops-kit-v1.zip"
+    },
+    {
+      "slug": "inverse-no-blocker-kernel-v2",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/INVERSE_NO_BLOCKER_KERNEL_V2.zip",
+      "sha256": "cb8e1c27c3daec0260e3036864c7fe25f910808bcfd08fe2bb4956a1dc715815",
+      "bytes": 12512,
+      "status": "landed",
+      "path": "intake/aistudio/inverse-no-blocker-kernel-v2/INVERSE_NO_BLOCKER_KERNEL_V2.zip"
+    },
+    {
+      "slug": "jeff-dean-core-engines-rust",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_JEFF_DEAN_CORE_ENGINES_RUST.zip",
+      "sha256": "7528d3d05e74d149aeb7890a59beae8860e68a6cff86740e5fbeeccd6f1ec0b8",
+      "bytes": 21564,
+      "status": "landed",
+      "path": "intake/aistudio/jeff-dean-core-engines-rust/MERIDIAN_JEFF_DEAN_CORE_ENGINES_RUST.zip"
+    },
+    {
+      "slug": "karma-dof-legion-flow-rust",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_KARMA_DOF_LEGION_FLOW_RUST.zip",
+      "sha256": "a03ab2985a41b555eb00f3a34ed641751389e2dd4919bca0e1cd596b4291dffe",
+      "bytes": 17966,
+      "status": "landed",
+      "path": "intake/aistudio/karma-dof-legion-flow-rust/MERIDIAN_KARMA_DOF_LEGION_FLOW_RUST.zip"
+    },
+    {
+      "slug": "lightspeed-universal-delivery-20261204",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/_root/MERIDIAN_LIGHTSPEED_UNIVERSAL_DELIVERY_20261204.zip",
+      "sha256": "455e86645504d4f2a41ceb415bf4fcb1b5de815f59c3dfec1d00a91670bd619a",
+      "bytes": 16810,
+      "status": "landed",
+      "path": "intake/aistudio/lightspeed-universal-delivery-20261204/MERIDIAN_LIGHTSPEED_UNIVERSAL_DELIVERY_20261204.zip"
+    },
+    {
+      "slug": "lightspeed-universal-delivery-20261204",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/root-specs/MERIDIAN_LIGHTSPEED_UNIVERSAL_DELIVERY_20261204.zip",
+      "sha256": "455e86645504d4f2a41ceb415bf4fcb1b5de815f59c3dfec1d00a91670bd619a",
+      "bytes": 16810,
+      "status": "duplicate",
+      "duplicate_of": "intake/aistudio/lightspeed-universal-delivery-20261204/MERIDIAN_LIGHTSPEED_UNIVERSAL_DELIVERY_20261204.zip"
+    },
+    {
+      "slug": "memory-unification-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-memory-unification-v1.zip",
+      "sha256": "dde6f2fd411ae78ab97aa01347daf042b41f9a3aca7db41beeb49d38ec2069d4",
+      "bytes": 8007,
+      "status": "landed",
+      "path": "intake/aistudio/memory-unification-v1/meridian-memory-unification-v1.zip"
+    },
+    {
+      "slug": "mitp-gate-runner-fix-and-thin-client-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_MITP_GATE_RUNNER_FIX_AND_THIN_CLIENT_V1.zip",
+      "sha256": "25b9d051133c6e1325bbe929f7ee6ccfcaf273b13755c989e3f6c1ef58363095",
+      "bytes": 4996,
+      "status": "landed",
+      "path": "intake/aistudio/mitp-gate-runner-fix-and-thin-client-v1/MERIDIAN_MITP_GATE_RUNNER_FIX_AND_THIN_CLIENT_V1.zip"
+    },
+    {
+      "slug": "mitp-thinking-packs-kernel-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MITP_THINKING_PACKS_KERNEL_V1.zip",
+      "sha256": "a69817c68e06d92f3d9cca36554a4cebec16b190d74df41ed5d68c2009ea414b",
+      "bytes": 23592,
+      "status": "already_on_main",
+      "path": "intake/mitp-thinking-packs-v1/"
+    },
+    {
+      "slug": "morphism-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/_root/meridian-morphism-v1.zip",
+      "sha256": "089387cb4a0452e3ec752f8f7fe57b6200fd914ab9679ae04396f6e424c16e36",
+      "bytes": 26808,
+      "status": "landed",
+      "path": "intake/aistudio/morphism-v1/meridian-morphism-v1.zip"
+    },
+    {
+      "slug": "morphism-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/root-specs/meridian-morphism-v1.zip",
+      "sha256": "089387cb4a0452e3ec752f8f7fe57b6200fd914ab9679ae04396f6e424c16e36",
+      "bytes": 26808,
+      "status": "duplicate",
+      "duplicate_of": "intake/aistudio/morphism-v1/meridian-morphism-v1.zip"
+    },
+    {
+      "slug": "mycelium-survival-pack",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-mycelium-survival-pack.zip",
+      "sha256": "82c5d1c0be72bb556691c2e1ba8c4935afb5ddc032576c3e3c55885b5b738cd1",
+      "bytes": 18099,
+      "status": "landed",
+      "path": "intake/aistudio/mycelium-survival-pack/meridian-mycelium-survival-pack.zip"
+    },
+    {
+      "slug": "nasa-google-autonomy-proof-gate-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/MERIDIAN_NASA_GOOGLE_AUTONOMY_PROOF_GATE_V1.zip",
+      "sha256": "1a683f6146dd38889eef51cbf354805272fa5beb9dfc584d9f19236e7fcbe0cc",
+      "bytes": 5885,
+      "status": "already_on_main",
+      "path": "intake/nasa-google-autonomy-proof-gate-v1/"
+    },
+    {
+      "slug": "root-cause-persistent-law-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/ROOT_CAUSE_PERSISTENT_LAW_V1.zip",
+      "sha256": "397492a18e1f0e1d612b03713d778e90f689686274132caa2accc359b207a435",
+      "bytes": 6728,
+      "status": "already_on_main",
+      "path": "intake/root-cause-persistent-law-v1/"
+    },
+    {
+      "slug": "root-cause-remediation-kit-20261123-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-root-cause-remediation-kit-20261123-v1.zip",
+      "sha256": "fea2a8bf4bbe2e68b56ada0e95a299c554aa2a329e4b86561857f6acf0e174ab",
+      "bytes": 20171,
+      "status": "landed",
+      "path": "intake/aistudio/root-cause-remediation-kit-20261123-v1/meridian-root-cause-remediation-kit-20261123-v1.zip"
+    },
+    {
+      "slug": "root-cause-remediation-kit-20261123-v2",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-root-cause-remediation-kit-20261123-v2.zip",
+      "sha256": "6bb2a2d03445cb52783064f8f57443a026e3efa4e55fafd3530a0000a56863e8",
+      "bytes": 24663,
+      "status": "landed",
+      "path": "intake/aistudio/root-cause-remediation-kit-20261123-v2/meridian-root-cause-remediation-kit-20261123-v2.zip"
+    },
+    {
+      "slug": "rust-ctrl001-meridian-gate-kit",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/RUST_CTRL001_MERIDIAN_GATE_KIT.zip",
+      "sha256": "57b915b05486b91b3f03b97d98a03f9dcfb556bb67c10f45401ac988a3333edc",
+      "bytes": 26582,
+      "status": "landed",
+      "path": "intake/aistudio/rust-ctrl001-meridian-gate-kit/RUST_CTRL001_MERIDIAN_GATE_KIT.zip"
+    },
+    {
+      "slug": "unified-surface-spine-20261123-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-unified-surface-spine-20261123-v1.zip",
+      "sha256": "15470242520672b54081f1b7f5c620dc5b7c17524f6b84585d3c25584e8a4943",
+      "bytes": 12557,
+      "status": "landed",
+      "path": "intake/aistudio/unified-surface-spine-20261123-v1/meridian-unified-surface-spine-20261123-v1.zip"
+    },
+    {
+      "slug": "web-fleet-survival-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-web-fleet-survival-v1.zip",
+      "sha256": "2e8a31c7cec8003be208a77b42cbc00826f2919892f42f36438f1111fb134fbf",
+      "bytes": 17198,
+      "status": "landed",
+      "path": "intake/aistudio/web-fleet-survival-v1/meridian-web-fleet-survival-v1.zip"
+    },
+    {
+      "slug": "web-fleet-survival-v2",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-web-fleet-survival-v2.zip",
+      "sha256": "c66836c0f929449ad63800c5190465f60d8d1bc6effcf6511085f37810e985de",
+      "bytes": 22823,
+      "status": "landed",
+      "path": "intake/aistudio/web-fleet-survival-v2/meridian-web-fleet-survival-v2.zip"
+    },
+    {
+      "slug": "web-mycelium-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/meridian-web-mycelium-v1.zip",
+      "sha256": "4285817548629066c707d2b023bb66a7a324ebf17b63e2dda4c08d043209cb15",
+      "bytes": 23381,
+      "status": "landed",
+      "path": "intake/aistudio/web-mycelium-v1/meridian-web-mycelium-v1.zip"
+    },
+    {
+      "slug": "zero-handback-autonomous-survival-v1",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/Meridian-Submit-Outbox/ZERO_HANDBACK_AUTONOMOUS_SURVIVAL_V1.zip",
+      "sha256": "af9fb91e2e4cc3d4bb7f3baddf806d7d59f7cc1fd493cc39956d494e38768249",
+      "bytes": 7969,
+      "status": "landed",
+      "path": "intake/aistudio/zero-handback-autonomous-survival-v1/ZERO_HANDBACK_AUTONOMOUS_SURVIVAL_V1.zip"
+    },
+    {
+      "slug": "zero-repeat-headless-guard-2026-11-21",
+      "kind": "drive-bundle",
+      "source": "gemini-sync:main:drive-custody/_root/MERIDIAN_ZERO_REPEAT_HEADLESS_GUARD_2026_11_21.zip",
+      "sha256": "79b26a058ecebaf9ab16d4b9a8e980a14c3fd956903611a7323c1d8f04bc32e5",
+      "bytes": 24531,
+      "status": "landed",
+      "path": "intake/aistudio/zero-repeat-headless-guard-2026-11-21/MERIDIAN_ZERO_REPEAT_HEADLESS_GUARD_2026_11_21.zip"
+    }
+  ]
+}

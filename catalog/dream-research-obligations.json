@@ -1,0 +1,82 @@
+[
+  {
+    "canonical_issue": "chidionyema/idp#7908",
+    "commission_date": "2026-11-16 / 2026-11-24 / 2026-11-28",
+    "module_path": "crates/meridian-dream-kernel/src/triad_transfer.rs",
+    "obligation_id": "OBL-8415-DREAM-03-TRIAD-TRANSFER",
+    "plane": "PLANE2_TO_PLANE3_VALIDATED_TRANSFER",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/idp#8414",
+    "commission_date": "2026-11-30T01:57Z",
+    "module_path": "crates/meridian-dream-kernel/src/recursive_simulation.rs",
+    "obligation_id": "OBL-8415-DREAM-06-NESTED-QUANTUM-JUMP",
+    "plane": "PLANE2_BOUNDED_SIMULATION",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/idp#8415",
+    "commission_date": "2026-11-30T04:27Z",
+    "module_path": "crates/meridian-dream-kernel/src/meta_principles.rs",
+    "obligation_id": "OBL-8415-DREAM-08-META-001-008",
+    "plane": "CONSTITUTIONAL_META_GATE",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/idp#8414",
+    "commission_date": "2026-11-08",
+    "module_path": "crates/meridian-dream-kernel/src/recursive_simulation.rs",
+    "obligation_id": "OBL-8415-DREAM-02-CONTINUITY-MORPH",
+    "plane": "PLANE2_CONCEPTION_GRAPH",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/estate-graph#11 (MEMOBS-001)",
+    "commission_date": "2026-11-07 / 2026-11-16",
+    "module_path": "crates/meridian-dream-kernel/src/memobs_ingestor.rs",
+    "obligation_id": "OBL-8415-DREAM-01-MEMOBS",
+    "plane": "PLANE3_COMMITMENT_INGEST",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/idp#8818",
+    "commission_date": "2026-11-30T02:01Z",
+    "module_path": "crates/meridian-dream-kernel/src/triad_transfer.rs",
+    "obligation_id": "OBL-8415-DREAM-07-SINGLE-EXPOSURE-8818",
+    "plane": "PLANE3_ANTIBODY_BROADCAST",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/idp#8415",
+    "commission_date": "2026-11-30T04:33Z",
+    "module_path": "crates/meridian-dream-kernel/src/all_ways_oneshot.rs",
+    "obligation_id": "OBL-8415-DREAM-09-ALL-WAYS-ONESHOT",
+    "plane": "PLANE3_PARETO_SOLVER",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/idp#8777",
+    "commission_date": "2026-11-30T01:54Z",
+    "module_path": "crates/meridian-dream-kernel/src/founder_coaching.rs",
+    "obligation_id": "OBL-8415-DREAM-05-FOUNDER-COACHING",
+    "plane": "PLANE1_TO_PLANE2_LIVE_STEERING",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/idp#8784 / #7495 / #7471 / #7799",
+    "commission_date": "2026-11-30",
+    "module_path": "crates/meridian-dream-kernel/src/will_dist.rs",
+    "obligation_id": "OBL-8415-DREAM-10-WILL-DIST-CONSULT-CADENCE",
+    "plane": "PLANE3_WORK_ALLOCATION_AND_SUBMIT_DOOR",
+    "retired_greenlane_refs": 0
+  },
+  {
+    "canonical_issue": "chidionyema/idp#8844",
+    "commission_date": "2026-11-29",
+    "module_path": "crates/meridian-dream-kernel/src/echo_eidolon.rs",
+    "obligation_id": "OBL-8415-DREAM-04-ECHO-EIDOLON",
+    "plane": "PLANE2_ZERO_LLM_SIMULATION",
+    "retired_greenlane_refs": 0
+  }
+]

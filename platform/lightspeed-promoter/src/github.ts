@@ -7,7 +7,16 @@
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
+export interface PullObservation {
+  head: string;
+  baseRef: string;
+  state: "open" | "closed";
+  merged: boolean;
+  mergeSha: string | null;
+}
+
 export interface Gh {
+  getPull?(pr: number): Promise<PullObservation>;
   getRef(branch: string): Promise<string>;
   getCommit(sha: string): Promise<{ tree: string; parents: string[] }>;
   advance(branch: string, sha: string): Promise<{ ok: true } | { ok: false; status: number; body: string }>;
@@ -15,6 +24,9 @@ export interface Gh {
   contains?(base: string, head: string): Promise<boolean>;
   /** Merge pull request `pr` only if its head is still `head` (GitHub's own sha guard). */
   mergePull?(pr: number, head: string): Promise<{ ok: true; sha: string } | { ok: false; status: number; body: string }>;
+  /** Any repository API call with the same authentication (the queue backend's door). `path` is
+   * relative to /repos/<repo>, e.g. "/git/matching-refs/heads/lane/". */
+  request?(path: string, init?: RequestInit): Promise<Response>;
 }
 
 const b64u = (bytes: Uint8Array): string => {
@@ -114,6 +126,12 @@ function clientWithTokenProvider(opts: {
     "User-Agent": "lightspeed-promoter",
   });
   return {
+    async request(path, init = {}) {
+      return f(`${base}${path}`, {
+        ...init,
+        headers: { ...(await authHeaders()), ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? {}) },
+      });
+    },
     async getRef(branch) {
       const r = await f(`${base}/git/ref/heads/${branch}`, { headers: await authHeaders() });
       if (!r.ok) throw new Error(`getRef ${branch}: HTTP ${r.status}`);
@@ -129,11 +147,27 @@ function clientWithTokenProvider(opts: {
       if (!j.tree?.sha) throw new Error(`getCommit ${sha}: no tree`);
       return { tree: j.tree.sha, parents: (j.parents ?? []).map((p) => p.sha) };
     },
+    async getPull(pr) {
+      const r = await f(`${base}/pulls/${pr}`, { headers: await authHeaders() });
+      if (!r.ok) throw new Error(`getPull ${pr}: HTTP ${r.status}`);
+      const j = (await r.json()) as {
+        number?: number; state?: string; merged?: boolean; merge_commit_sha?: string | null;
+        head?: { sha?: string }; base?: { ref?: string; repo?: { full_name?: string } };
+      };
+      if (j.number !== pr || (j.state !== "open" && j.state !== "closed") ||
+          typeof j.merged !== "boolean" || !j.head?.sha || !/^[0-9a-f]{40}$/.test(j.head.sha) ||
+          !j.base?.ref || j.base.repo?.full_name?.toLowerCase() !== opts.repo.toLowerCase()) {
+        throw new Error("BLIND: incomplete or mismatched PR identity");
+      }
+      const mergeSha = j.merge_commit_sha ?? null;
+      if (mergeSha !== null && !/^[0-9a-f]{40}$/.test(mergeSha)) throw new Error("BLIND: invalid PR merge SHA");
+      return { head: j.head.sha, baseRef: j.base.ref, state: j.state, merged: j.merged, mergeSha };
+    },
     async contains(baseSha, headSha) {
       const r = await f(`${base}/compare/${baseSha}...${headSha}`, { headers: await authHeaders() });
       if (!r.ok) throw new Error(`compare ${baseSha.slice(0, 12)}...${headSha.slice(0, 12)}: HTTP ${r.status}`);
       const j = (await r.json()) as { status?: string; behind_by?: number };
-      return (j.status === "ahead" || j.status === "identical") && (j.behind_by ?? 0) === 0;
+      return (j.status === "ahead" || j.status === "identical") && j.behind_by === 0;
     },
     async mergePull(pr, head) {
       const r = await f(`${base}/pulls/${pr}/merge`, {
@@ -143,8 +177,13 @@ function clientWithTokenProvider(opts: {
       });
       const text = await r.text();
       if (!r.ok) return { ok: false, status: r.status, body: text.slice(0, 300) };
-      const sha = (JSON.parse(text || "{}") as { sha?: string }).sha ?? "";
-      return { ok: true, sha };
+      // A 2xx transport response does not prove the write occurred. An invalid receipt is
+      // ambiguous, not a safe rejection: the caller must reconcile before retrying.
+      const receipt = JSON.parse(text || "{}") as { sha?: string; merged?: boolean };
+      if (receipt.merged !== true || typeof receipt.sha !== "string" || !/^[0-9a-f]{40}$/.test(receipt.sha)) {
+        throw new Error("BLIND: GitHub merge response lacks affirmative merge receipt");
+      }
+      return { ok: true, sha: receipt.sha };
     },
     async advance(branch, sha) {
       const r = await f(`${base}/git/refs/heads/${branch}`, {
@@ -176,6 +215,9 @@ export function githubAppClient(opts: {
   privateKeyPem: string;
   fetchImpl?: FetchLike;
   nowMs?: () => number;
+  /** Installation-token scope. The promoter needs contents:write only; the queue also grades
+   * check runs and closes hand-raised pull requests (I3). */
+  permissions?: Record<string, string>;
 }): Gh {
   const f: FetchLike = opts.fetchImpl ?? ((u, i) => fetch(u, i));
   const clock = opts.nowMs ?? Date.now;
@@ -202,14 +244,16 @@ export function githubAppClient(opts: {
       installationId = inst.id;
     }
     const repoName = opts.repo.includes("/") ? opts.repo.split("/")[1] : opts.repo;
-    const tokRes = await f(
-      `https://api.github.com/app/installations/${installationId}/access_tokens`,
-      {
+    const mint = (permissions?: Record<string, string>) =>
+      f(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
         method: "POST",
         headers: { ...appHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ repositories: [repoName], permissions: { contents: "write" } }),
-      },
-    );
+        body: JSON.stringify(permissions ? { repositories: [repoName], permissions } : { repositories: [repoName] }),
+      });
+    let tokRes = await mint(opts.permissions ?? { contents: "write" });
+    // 422: the App was not granted one of the asked scopes. A queue token then takes the App's own
+    // installation scope (never more than the App holds) instead of failing every tick.
+    if (tokRes.status === 422 && opts.permissions) tokRes = await mint();
     if (!tokRes.ok) throw new Error(`githubApp token mint: HTTP ${tokRes.status}`);
     const data = (await tokRes.json()) as { token?: string; expires_at?: string };
     if (!data.token) throw new Error("githubApp access token missing");

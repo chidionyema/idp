@@ -1,0 +1,18 @@
+{
+  "name": "@meridian/browser-plane",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/browser-plane.integration.test.ts test/browser-plane.certification.test.ts test/cloudflare-browser.test.ts test/passkey-authority.test.ts test/gateway-grant.test.ts test/pre-effect-fence.test.mjs test/profile-custody.test.mjs",
+    "probe": "node scripts/probe.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "@cloudflare/puppeteer": "^1.0.0"
+  }
+}

@@ -14,6 +14,34 @@
       "owner": "claude-forge"
     },
     {
+      "class": "authority-boundary-fails-open",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "tool gateway scopeFor() handed every non-grant caller tools [\"*\"] at tier 1, so any identity kind added later held full authority by default",
+        "grants could be minted under model-vendor names against the founder's vendor-neutral identity rule (2026-12-04)",
+        "the control-primitive freeze runs the pull request's own copy of freeze-check.mjs, so a change can shorten the protected list it is judged by (open: the fix is a guarded workflow change awaiting the founder's seal)",
+        "bin/lane-preflight accepts a typed 'X-Founder-Passkey-Seal: ' commit line for GUARDED_PATHS, text any agent can write (open)"
+      ],
+      "gap": "authority was granted where no rule named the caller, and the judges of guarded changes can be satisfied or edited by the change under judgement",
+      "compensating_action": "platform/estate-live-state/src/solomon.mjs decides every gateway scope and every call (default deny, rule per caller kind, vendor-neutral grants, prefix and tier ceilings); solomon.mjs and freeze-check.mjs are PROTECTED",
+      "falsifier": "platform/estate-live-state/test/solomon.test.mjs and test/tool-gateway.test.mjs AC-G-SOLOMON",
+      "owner": "founder-surface",
+      "status": "open"
+    },
+    {
+      "class": "modal-image-requirements-float",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "kokoro-voice: fastapi[standard]>=0.115,<1 resolved to a release whose native ASGI telemetry calls _logs.get_logger() with four arguments; every request raised TypeError (submit-gate run 47437447784); fixed by WEB_STACK exact pins",
+        "forge/modal_app.py: unsloth, pyyaml and datasets install unpinned (open)"
+      ],
+      "gap": "a Modal image is rebuilt from pip requirements at deploy time, and ranged or bare requirements make the same commit a different service on a different day; no test tied an image's requirements to exact versions",
+      "compensating_action": "tests/test_kokoro_voice_core.py::test_web_stack_is_pinned_exactly refuses any Kokoro web-stack requirement that is not ==; the selftest runs the real service in the built image before every deploy",
+      "falsifier": "tests/test_kokoro_voice_core.py::test_web_stack_is_pinned_exactly fails on a ranged or bare web-stack requirement",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "breaker-strike-without-identical-evidence",
       "first_seen": "2026-12-04",
       "instances": [
@@ -34,6 +62,29 @@
       "compensating_action": "bin/idp-deploy-rehearsal + .github/workflows/deploy-rehearsal.yml: submit-gate promotion and ci-success wait for the touched surfaces to be deployed at the exact head under rehearsal names and answer the tool's own probes; catalog/deploy-rehearsals.json partitions every deploying workflow into rehearsed or listed-unrehearsed, exactly",
       "falsifier": "tests/test_deploy_rehearsal.py; optimus.estate.deploy_surfaces_unrehearsed target 0",
       "owner": "claude-continuity"
+    },
+    {
+      "class": "worker-empty-patch-never-fails-over",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "agent-sandbox run 47055835238 (#8283): admission passed, the worker ran 444 s with 66 transcript lines and no files, the launcher refused AGENT_EMPTY_PATCH and the mission died with ADMITTED_FALLBACK unused"
+      ],
+      "gap": "bin/legion-admit auto_launch failed over to the second admitted route only on a harness timeout or a non-zero exit, so a worker that exited 0 with an empty patch on a clean tree killed the mission although a safe retry existed",
+      "compensating_action": "auto_launch fails over on FALLBACK_ELIGIBLE_REFUSALS (AGENT_TIMEOUT, AGENT_EMPTY_PATCH) when the tree is clean and a fallback key is admitted; a scope escape or a dirty tree never reaches the second provider",
+      "falsifier": "python3 tests/test_legion_admit.py --optimus prints optimus.legion.empty_patch_failover=0 against main's legion-admit before the change and 1 with it",
+      "owner": "greenlane",
+      "status": "fixed"
+    },
+    {
+      "class": "gate-refusal-names-the-rule-not-the-repair",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "idp#9260: claim-gate refused the SHIP-CONTRACT accept line [CBF_PROXY_RAW_MISSING_NEEDLE] twice for agent handover, the submit-gate 2-strike breaker reassigned the claim, and estate-forge's takeover hit the same refusal on its first submit; the gate's own template showed no `contains` clause"
+      ],
+      "gap": "the gate knew exactly which line would pass (the changed file and the contains clause) and printed only the rule it broke, so every agent guessed and each wrong guess was a breaker strike",
+      "compensating_action": "bin/claim-gate appends a ready-to-paste `repair: accept: GET https://raw.githubusercontent.com/<repo>/main/<changed file> expect 200 contains \"...\" within 60m` to every accept refusal, and the contract template shows the contains clause",
+      "falsifier": "tests/test_claim_gate.py::test_a_refused_accept_line_prints_the_repair_built_from_the_change fails when the repair line is dropped or does not match ACCEPT",
+      "owner": "governance"
     },
     {
       "class": "capability-lost-in-an-unrelated-change",
@@ -68,6 +119,18 @@
       "gap": "a lane gate refused on a verdict the lane cannot cause or fix (an expired validity window), so every lane was held hostage to the store owner's re-measure",
       "compensating_action": "a lane gate refuses only what the lane can cause (CONTRADICTED, TAMPERED, a verdict-less crash); aged rows warn by row and name the owner's door",
       "falsifier": "tests/test_idp_ci_facts_rung.py: stale-warns and contradicted-fails; 3 of 7 cases fail against origin/main's rung"
+    },
+    {
+      "class": "green-pr-not-landed",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "#9364 (2026-12-05 07:37 UTC): every check green, its merge pass queued behind a saturated runner pool, and no estate record noticed it was stranded"
+      ],
+      "gap": "a pull request can sit green and unlanded with no owner: merge-when-green runs only on deploy-when-green completion or by hand, and no agent watches the gap",
+      "compensating_action": "platform/estate-live-state/src/generaliser.mjs class G1: discovered each minute on the edge, its cause tested against merge-when-green's runs (named only when one hypothesis survives), every intervention weighed under DoF (the authoritative lease the release workflow attests) and Solomon (S5), merge-when-green woken only when that helps, its own OIDC receipt binding execution, and yield verified by the release workflow from GitHub with a different identity",
+      "falsifier": "platform/estate-live-state/test/generaliser.test.mjs and scripts/trace-proof.mjs",
+      "owner": "delivery",
+      "status": "open"
     },
     {
       "class": "darwin-local-harness-swap-deadlock",
@@ -174,12 +237,25 @@
       "recurrence_checks": []
     },
     {
+      "class": "grant-outlives-its-authority",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "a gateway grant (mtg1_) minted at /v1/mcp/grants or by enrolment stood until its expiry, up to 30 days: no route withdrew it, so a lost or leaked session token kept tier-1 authority (idp#8302)"
+      ],
+      "gap": "a signature proves who minted a grant, not that it still stands; nothing consulted a revocation set before an effect",
+      "compensating_action": "POST /v1/mcp/grants/revoke (founder session or ingest credential) stores the grant id in the tool-gateway journal; every grant request checks it (an unanswering journal denies), and the journal's /begin fences a call admitted before the revocation",
+      "falsifier": "platform/estate-live-state/test/tool-gateway.test.mjs AC-G14",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "gate-refuses-the-estates-own-file-types",
       "first_seen": "2026-11-05",
       "instances": [
         "pre-push refused every launchd plist (#7714, 2026-11-05)",
         "pre-push refused every TOML file (2026-11-10)",
-        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)"
+        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)",
+        "pre-push refused every Cloudflare D1 migration (*.sql), so platform/browser-plane/migrations/0002_agent_grants.sql could not be pushed and the five D1 planes' 0001 migrations reached main only by a path that runs no hook (idp#9315, 2026-12-05)"
       ],
       "gap": "the pre-push classifier sends any file type it has no case for to an unknown bucket that only bash -n or py_compile can pass, so each new legitimate file type is discovered by a refused push, one type at a time",
       "compensating_action": "each declarative type gets a real parser that can fail (plistlib, tomllib, PNG signature + IHDR CRC, strict UTF-8, XML); the unknown bucket stays fail-closed",
@@ -219,6 +295,19 @@
       ]
     },
     {
+      "class": "keyed-catalog-id-collides-across-branches",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "DBG-090 added by #9326 (Drive bundle) and #9360 (wrangler 10007) as different packs",
+        "DBG-059 in #9204 and DBG-087 in #9321 already on main as other packs"
+      ],
+      "gap": "every lane picks the next debug-pack number on its own branch and nothing compared it with main or the other open pull requests; the keyed merge then overwrote or conflicted",
+      "compensating_action": "bin/claim-gate keyed_id_problems: on every push and every PR, a key a branch adds to a catalog in bin/catalog-merge SCHEMAS is refused when main or a lower open PR uses it for another entry, naming the next free key",
+      "falsifier": "tests/test_claim_gate_keyed_ids.py",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "manual-export-friction",
       "first_seen": "2026-11-16",
       "instances": [
@@ -242,6 +331,42 @@
       "closed_on": "2026-11-16"
     },
     {
+      "class": "consequential-observation-unevaluated",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "failed runs on main and stranded pull requests were observed by GitHub and by agents but no record shows any of them evaluated for its implications"
+      ],
+      "gap": "no estate record joins an observation to its evaluation, so an observation can disappear without anyone deciding what it implies (founder 2026-12-05 07:50: the ultimate invariant)",
+      "compensating_action": "the trace spine counts every consequential event with no 'evaluates' link after a 60 s grace, with the age of the oldest, live on /trace and in GET /api/trace (platform/estate-live-state/src/trace-spine.mjs unevaluated())",
+      "falsifier": "platform/estate-live-state/test/trace-spine.test.mjs 'the ultimate invariant'",
+      "owner": "founder-surface",
+      "status": "open"
+    },
+    {
+      "class": "capability-without-a-grant-path",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "the browser plane (idp#9315) was live (/healthz 200, browserOk) but no agent could be given authority to act: agent_grants had no issuer, and a consequential step escrowed for the founder's Face ID had no page to approve it on"
+      ],
+      "gap": "a capability was certified by its health check while the path by which an agent is authorised to use it, and by which the founder approves its consequential steps, did not exist",
+      "compensating_action": "the plane admits Solomon gateway grants (issued through the founder's Face ID enrolment or the web-agent authorization flow, revocable) by asking live-state's /v1/mcp/grants/introspect; GET /escrow/<id> is the founder's one-tap Face ID approval page, and /v1/act's 202 names it",
+      "falsifier": "platform/browser-plane/test/gateway-grant.test.ts and platform/estate-live-state/test/tool-gateway.test.mjs AC-G15",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
+      "class": "aistudio-app-skipped-by-its-name",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "ais-4ce54b9b and ais-c25dad3e (AI Studio apps with no title yet, pushed 2026-12-05 16:35) were never ingested: the custody mirror required a hyphen and a slug after the 8 hex, so it skipped them without a line in its log and graded the rest green"
+      ],
+      "gap": "a name filter decided what counts as an app, and a repo it could not parse vanished from the count instead of being reported",
+      "compensating_action": "appId accepts ais-<8 hex> with or without a slug; the mirror lists every ais- repo it cannot name an id for and fails loud; optimus.estate.aistudio_untitled_apps_skipped measures it",
+      "falsifier": "node platform/estate-live-state/scripts/aistudio-untitled-check.mjs prints optimus.estate.aistudio_untitled_apps_skipped=0, and platform/estate-live-state/test/aistudio-apps.test.mjs fails if an untitled app name is dropped or an unparsed ais- name is skipped silently",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "unbounded-verification-wait",
       "first_seen": "2026-11-27",
       "instances": [
@@ -262,6 +387,33 @@
       "gap": "a gate refused with a mechanical, unambiguous remedy and left the remedy to the agent",
       "compensating_action": "claim-gate on a laptop renews the holder's own newest lapsed CLAIM (same paths, fresh heartbeat); CI stays read-only; a rival's or another agent's claim is never touched",
       "falsifier": "tests/test_claim_gate_renews_its_own_lapsed_claim.py: 3 of 6 fail on main, 6/6 on the fix; --optimus reads 1 on main, 0 fixed"
+    },
+    {
+      "class": "compiled-skill-exempt-from-consequential-gate",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "platform/browser-plane replayed a cached otto_skills entry step by step without re-running the consequential check, so a page that became a payment form executed with no passkey seal (idp#9315)"
+      ],
+      "gap": "the consequential-action check lived only on the fresh path; the replay path was a second door around it",
+      "compensating_action": "one isConsequentialStep judgement on both paths; a consequential replayed step goes to passkey escrow and is not executed",
+      "falsifier": "platform/browser-plane/test/browser-plane.certification.test.ts::2. re-judges a cached skill on replay",
+      "owner": "delivery",
+      "status": "closed-by-construction",
+      "surfaces": [
+        "platform/browser-plane"
+      ]
+    },
+    {
+      "class": "gate-failure-without-causal-lifecycle",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "submit-gate run 47498119256: promote refused a proof output it could not count, after parity, fast-gate and rehearsal passed; it was diagnosed by hand, with no dependency trace, causal record, investigation or corrective obligation recorded by the estate"
+      ],
+      "gap": "a failed gate run is an execution status, not a state transition: nothing guarantees it a dependency trace, a causal trace, an owned investigation and a corrective obligation, and an unchanged retry of a deterministic failure is not named",
+      "compensating_action": "platform/estate-live-state/src/failure-lifecycle.mjs (class G2): every failed run of submit-gate, merge-when-green and the live-state release gets D, C, R and O in the trace spine and the delivery artery each minute; cause stays null until evidence supports it; unchanged retries raise a consequential event",
+      "falsifier": "platform/estate-live-state/test/failure-lifecycle.test.mjs (built from run 47498119256)",
+      "owner": "delivery",
+      "status": "open"
     },
     {
       "class": "FC_BROKEN_CUSTODY_ACK_AS_COMPLETION",
@@ -472,6 +624,19 @@
       "falsifier": "tests/test_enforce_shared_agent_name_is_no_identity.py: 4 of 5 fail on main, 5/5 on the fix; --optimus reads the holder refusals"
     },
     {
+      "class": "founder-surface-labels-overlap",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "live.meridianlabs.cloud on a phone (founder screenshots 2026-12-04 23:42): Capabilities piled ~30 cap:intent labels on each other; Universe ring captions collided with node labels; the Home cards showed the universe through them",
+        "the old solver (resolveLabelOverlaps) clamped boxes back into the frame after separating them, re-creating overlaps, and counted only label-label overlaps, so window.__AEI_LABEL_OVERLAPS__ read 0 on a broken screen"
+      ],
+      "gap": "label layout relaxed boxes iteratively and never dropped one, so a crowded phone had no non-overlapping answer; its own overlap counter ignored captions, nodes and cards",
+      "compensating_action": "placeLabels in platform/estate-live-state/src/aei-page.mjs places by priority and drops a label (its node stays tappable) rather than overlap; Home draws no universe; window.__AEI_LAYOUT__ reports placed, dropped, overlaps and offFrame for a browser check",
+      "falsifier": "platform/estate-live-state/test/aei-layout.test.mjs: 500 random scenes from 375x667 to 1440x900 with zero overlaps, zero labels over nodes and zero off-frame",
+      "owner": "founder-surface",
+      "status": "open"
+    },
+    {
       "class": "agent-checkout-without-hooks",
       "first_seen": "2026-12-03",
       "instances": [
@@ -504,6 +669,21 @@
       "compensating_action": "the senders build their URL from one door per runtime (bin/estate-fleet-telegram, platform/lifeboat/src/telegram.js); GOV-016 runs the ratchet in law-gate, which ci-success needs, so the merge refuses; the edge-regex twin follows the edge, the manifest is wired from the vault, and the tombstone is restored; rulesets-apply is dispatch-only (tests/test_pull_request_workflows_cancel_superseded_runs.py::test_the_ruleset_is_applied_from_the_sealed_file_not_by_an_agent), so no push to main can run a capability the installation lacks",
       "falsifier": "python3 tests/test_founder_telegram_ratchet.py --allow-none exits 1 (GOV-016 falsifier); --optimus reads 9 on d4a747301 and 0 after idp#9228",
       "owner": "governance"
+    },
+    {
+      "class": "key-material-defaulted-in-source",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "packages/constitutional-boundary/src/kernel.mjs as first authored defaulted the Optimus verifier key, the custody HMAC key and the surface session key to literals, so anyone reading the source could mint a valid attestation, provenance MAC or surface token (idp#7760, measured 2026-12-05)"
+      ],
+      "gap": "a constructor default made an engine run without injected key material, and no test refused it",
+      "compensating_action": "every engine refuses construction without injected key material of at least 32 characters (ERR_KEY_MATERIAL_REQUIRED); tests inject test-only keys the way production injects vault keys",
+      "falsifier": "packages/constitutional-boundary/test/commercial_and_constitutional.test.mjs::Key custody: no engine constructs without injected key material; ::Source carries no defaulted key material",
+      "owner": "delivery",
+      "status": "closed-by-construction",
+      "surfaces": [
+        "packages/constitutional-boundary"
+      ]
     },
     {
       "class": "aistudio-app-source-never-ingested",
@@ -544,6 +724,18 @@
       "compensating_action": "tests/test_pull_request_workflows_cancel_superseded_runs.py holds every pull-request workflow to cancel its older run (7 named serial state writers excepted), the ruleset lanes-only-through-the-door lets only the submit door and workflows move lane/**, rulesets-apply.yml applies it from the sealed file, and the door opens lane pull requests as drafts",
       "falsifier": "python3 tests/test_pull_request_workflows_cancel_superseded_runs.py --allow-none exits 1 (7 refused); --optimus reads 13 on main 7ee1b4c7d and 0 after idp#9221",
       "owner": "governance"
+    },
+    {
+      "class": "requirement-unaccounted-in-instruction-record",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "An accepted instruction's requirement could vanish or weaken between the verbatim prompt, its scenario and its acceptance criterion, or be settled by a receipt with no production URL or by the actor itself, and custody reported only scenario counts, so the loss was invisible on the founder surface (idp#9172, parent #8415)"
+      ],
+      "gap": "custody refused dilution at intake but never audited the stored record again, and no surface showed a requirement that was lost, weakened, settled without effect or self-verified",
+      "compensating_action": "traceRequirements audits every stored instruction per requirement (scenario, criterion, work packet, action and progress observed by the edge on GitHub, effect, independent verification) and summarises decisions without memory and breach states without a learning entry; /instructions shows each count. The write path refuses a criterion that cannot fail (DILUTION_ACCEPTANCE_WEAKENED), a closure by anything but a GitHub Actions OIDC identity on main (VERIFIER_NOT_ATTESTED), a closure without an https production URL, and a closure by the raiser or any workflow that claimed it; independence is proven only when the raiser is attested. Surfaces are ENFORCED only by a door that has just read a prompt back: the GitHub intake loop, the MCP gateway for its own agents, the founder-surface form and the Telegram webhook. Every instruction also compiles, deterministically from its own words, a fixed catalogue of edge-case and adversarial scenarios (universal probes plus probes triggered by what the words name) that a caller cannot supply, soften or omit; each closes only on two distinct receipts, the effect and the refused breach, and a missing or altered one is ADVERSARIAL_MISSING or ADVERSARIAL_TAMPERED",
+      "falsifier": "node platform/estate-live-state/scripts/optimus-conservation-trace.mjs prints optimus.instructions.conservation_falsifiers_missed=0, and node --test in platform/estate-live-state (conservation-trace, instruction-custody and tool-gateway tests) fails if an omitted requirement, a weakened criterion, a settlement without effect, a self-verification, a typed-name verifier, a forged or branch-copy token, a coerced URL or hash, an untrusted claim, a spoofed surface, a cross-origin capture or a stranger's Telegram message is accepted; instruction-fuzz.test.mjs replays seeded hostile requests at every instruction door (no 5xx, no unauthenticated write, a refusal changes nothing, ids and hash chains still recompute); node platform/estate-live-state/scripts/optimus-custody-mutants.mjs deletes each custody guard in a scratch copy and prints optimus.instructions.custody_mutants_surviving=0; node platform/estate-live-state/scripts/optimus-adversarial-coverage.mjs prints optimus.instructions.estate_failure_classes_without_probe=0",
+      "owner": "continuity",
+      "status": "fixed"
     },
     {
       "class": "gate-judges-the-wrong-commit",
@@ -611,6 +803,23 @@
       ]
     },
     {
+      "class": "bundle-test-scans-whole-repo",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "MERIDIAN_8415_DREAMING (4 Dec): tests/verify_dream_portfolio_8415.py asserted no file under the repository root mentions greenlane.yml; in the estate Greenlane is live, so bin/drive-custody-operate judged the bundle FAILING on greenlane/__init__.py (idp#9324)",
+        "MERIDIAN_LIGHTSPEED (4 Dec): tests/test_universal_delivery_lifecycle.py read every file under the root as UTF-8 to scan for greenlane.yml and lane/ refs, and raised UnicodeDecodeError on a binary file in the estate (idp#9324)"
+      ],
+      "gap": "Drive bundles are authored as standalone trees; a 'zero forbidden tokens' check written against that tree reads the whole estate once placed in it, where the tokens are legitimate",
+      "compensating_action": "each bundle's scan reads the files the bundle ships, listed in the test itself; the claim it makes (its own artifacts carry no retired references) is unchanged",
+      "falsifier": "python3 tests/verify_dream_portfolio_8415.py and python3 -m pytest tests/test_universal_delivery_lifecycle.py pass on the lane; on main plus the unmodified bundles the first fails on greenlane/__init__.py and the second on UnicodeDecodeError",
+      "owner": "estate-forge",
+      "surfaces": [
+        "drive-custody",
+        "bundles"
+      ],
+      "status": "fixed-pending-landing"
+    },
+    {
       "class": "tool-drift-from-documented-design",
       "first_seen": "2026-11-09",
       "instances": [
@@ -628,6 +837,18 @@
       "recurrence_checks": [
         "2026-11-09"
       ]
+    },
+    {
+      "class": "web-agent-has-no-compiled-task-door",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "Z.ai, DeepSeek and the other web agents had no door that hands them a compiled task and checks the patch they return: MERIDIAN-TASK-V1 (idp#8430) was source-only, imported by no route, so a chat that can only read a page and paste text had no path that needed neither MCP nor a laptop"
+      ],
+      "gap": "a contract was built and tested as source and counted as delivered, with no route serving it and no probe on the founder surface",
+      "compensating_action": "estate-lifeboat serves /v1/web-task, /v1/web-task/validate and /v1/web-task/openapi.json behind LIFEBOAT_KEY; sync:web-task-door on /syncs is red until the edge reports the door armed; optimus.web_agent.task_door_not_serving measures the logic",
+      "falsifier": "node platform/lifeboat/scripts/optimus-web-task.mjs prints optimus.web_agent.task_door_not_serving=0, and platform/lifeboat/test/web-task.test.mjs fails if the door is open without its secret or a proposal is not left PROPOSED_UNTRUSTED",
+      "owner": "continuity",
+      "status": "fixed"
     },
     {
       "class": "failure-without-a-class",
@@ -651,6 +872,18 @@
       "falsifier": "tests/test_portal_install_skips_vanishing_downloads.py refuses main's manifest (no dependenciesMeta), a lockfile that does not mirror the manifest, and built: true; accepts the known-good",
       "owner": "delivery",
       "status": "open"
+    },
+    {
+      "class": "optional-lane-key-fails-the-fitness-census",
+      "first_seen": "2026-11-29",
+      "instances": [
+        "lane-fitness scheduled runs 46238727130, 46307524010, 46382747940, 46560395432, 46866457448, 47134522547: census exited 1 on an unset SEED_DEEPSEEK_API_KEY, 6 of 6 red from 29 Nov to 3 Dec (#8283)"
+      ],
+      "gap": "the lane auth census failed on any unset key, while crates/meridian-fitness and admission treat an unset optional key as a notice, so the schedule that certifies lane fitness was never green and a refused key could not be told from an optional lane that was never configured",
+      "compensating_action": "the census fails on a refused key (401/403) or when no lane answers 200, reports an unset key as a notice and writes the per-lane result to the job summary",
+      "falsifier": "python3 tests/test_lane_fitness_census.py --optimus prints optimus.legion.lane_census_matches_writer=0 against the census before the change and 1 with it",
+      "owner": "greenlane",
+      "status": "fixed"
     },
     {
       "class": "dependency-pr-fan-out",
@@ -712,6 +945,18 @@
       "owner": "governance"
     },
     {
+      "class": "instruction-span-lost-in-custody",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "instruction custody could treat identical instructions given on different occasions as duplicates, drop short spans and original whitespace, and let a multi-part instruction lose a clause without the anti-dilution check noticing (idp#9172)"
+      ],
+      "gap": "custody judged an instruction by normalised content alone, so the founder's own words could be merged, trimmed or partially dropped",
+      "compensating_action": "platform/estate-live-state/src/instruction-custody.mjs preserves short and repeated spans and rejects omitted clauses",
+      "falsifier": "platform/estate-live-state/test/instruction-custody.test.mjs",
+      "owner": "founder-surface",
+      "status": "open"
+    },
+    {
       "class": "FC_PROOF_FORMAT_WITHOUT_FALSIFICATION",
       "first_seen": "2026-11-19",
       "gap": "the proof gate matched a 'N passed' line from any suite, bound to no path",
@@ -754,6 +999,18 @@
       "compensating_action": "the push path judges the same rules before it writes anything: ruff format pinned to 0.15.18, bin/language-gate's new-Python-file trailer rule, and claim path coverage; a push that would fail pre-CI is refused locally and names the file. Greenlane's autoformat repairs format-only reds in the queue",
       "falsifier": "a lane head for which `bin/language-gate origin/main <head>` exits 1 reaches Greenlane with no autoformat or local refusal ahead of it",
       "owner": "governance"
+    },
+    {
+      "class": "web-agent-cannot-bind",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "the tool gateway (live.meridianlabs.cloud/v1/mcp) admitted only GitHub OIDC, the founder session and grants minted for agents that can poll a device code, so a web agent (a chat product's remote-MCP connector) had no door: it could connect only with a pasted secret or not at all, outside Solomon (idp#8302)"
+      ],
+      "gap": "the MCP authorization flow (OAuth 2.1 with PKCE, RFC 9728 resource metadata, RFC 8414 server metadata, RFC 7591 registration) was not served, and 401 named no resource metadata",
+      "compensating_action": "src/mcp-oauth.mjs serves discovery, registration, the founder's Face ID approval page (read only or read and change) and the PKCE token exchange; the token is an ordinary Solomon-scoped, revocable mtg1_ grant under a vendor-neutral principal web-<client>",
+      "falsifier": "platform/estate-live-state/test/mcp-oauth.test.mjs AC-W1..AC-W5",
+      "owner": "continuity",
+      "status": "fixed"
     },
     {
       "class": "founder-action-without-a-sender",
@@ -1162,6 +1419,45 @@
       "status": "fixed-pending-landing"
     },
     {
+      "class": "pinless-host-refused-before-the-door",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "idp#9137: a cloud session with ruff 0.16.9 and no package network could not commit or push the Python fixes for main's hidden reds: pre-commit `BLIND ruff-format expected ruff 0.15.18; got ruff 0.16.9`, pre-push `BLIND lane-preflight ruff: Greenlane pins ruff 0.15.18 and none is installed here`; the same wall stranded #8719 (2026-11-28, 2026-12-04)"
+      ],
+      "gap": "the local gates refused a Python change for want of the pinned formatter although the submit door it is pushed to runs that exact check with the pin on the exact commit, so a session that cannot install the pin could not deliver Python at all",
+      "compensating_action": "off CI, bin/lane-preflight (and bin/idp-ci --fix, #8719) say DEFER and leave the pinned checks to submit-gate's fast-gate; in CI a missing pin is still BLIND",
+      "falsifier": "optimus.prepush.pinless_python_refusals: 1 on main 6d16b6d, 0 with the change",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
+      "class": "declared-cron-not-kept-by-the-scheduler",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "aistudio-apps-sync declared */15 and GitHub ran it at 01:25 and 09:40 only, so nine AI Studio apps pushed 15:00-16:40 sat unmirrored until a manual dispatch at 17:38"
+      ],
+      "gap": "a clock the estate does not own (GitHub schedule:) was trusted to keep a cadence, and nothing measured delivered cadence against declared",
+      "compensating_action": "the live-state worker's own minute clock dispatches the mirror at :00 :15 :30 :45 through the estate App; a refusal is logged by name and the mirror's own heartbeat on /syncs goes stale when no run arrives",
+      "falsifier": "node platform/estate-live-state/scripts/optimus-edge-cron.mjs prints optimus.edge_cron.mirror_not_dispatched=0, and platform/estate-live-state/test/edge-cron.test.mjs fails if a due workflow is not dispatched or a refusal is swallowed",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
+      "class": "actuation-endpoint-without-caller-authority",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "platform/browser-plane POST /v1/act (merged cf1bd8bb) opened a browser and navigated for any caller; the only check was a self-declared authorizationSource field in the request body (idp#9315)"
+      ],
+      "gap": "an actuation endpoint trusted a field the caller writes about itself instead of a grant the estate issued",
+      "compensating_action": "/v1/act requires a bearer grant whose SHA-256 is in agent_grants with scope browser.act, unexpired and unrevoked, before the browser is opened (401/403 otherwise)",
+      "falsifier": "platform/browser-plane/test/browser-plane.certification.test.ts::1. refuses /v1/act without a valid grant, before any browser is opened",
+      "owner": "delivery",
+      "status": "closed-by-construction",
+      "surfaces": [
+        "platform/browser-plane"
+      ]
+    },
+    {
       "class": "gate-blocks-its-own-repair",
       "first_seen": "2026-11-06",
       "instances": [
@@ -1227,6 +1523,18 @@
       "recurrence_checks": [
         "2026-11-20"
       ]
+    },
+    {
+      "class": "binding-duck-typed-as-provider",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "browser-plane browserOf() took any env.BROWSER with a callable openPage as a page provider; the production Browser Rendering binding is a Cloudflare RPC stub that answers every property with a callable, so the plane called openPage on the binding itself and /healthz stayed browserOk=false ('The RPC receiver does not implement the method openPage', release runs 47532767555 and 47538402535, idp#9315)"
+      ],
+      "gap": "a capability test by property presence (typeof x.m === 'function') cannot tell a test fake from a Workers RPC stub, and the fakes in every test were plain objects, so no test held the production shape",
+      "compensating_action": "isPageProvider() admits only a plain object that owns openPage; every other binding goes through the Browser Rendering adapter; a Proxy RPC-stub fake now sits in test/cloudflare-browser.test.ts",
+      "falsifier": "platform/browser-plane/test/cloudflare-browser.test.ts",
+      "owner": "continuity",
+      "status": "fixed"
     },
     {
       "class": "rust-image-builds-unlocked-below-floor",

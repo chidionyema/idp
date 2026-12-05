@@ -11,6 +11,10 @@ name: incident-loop
 on:
   schedule:
     - cron: "4,19,34,49 * * * *"
+  # idp#9197: GitHub fired the schedule above about once a day on 2026-12-01..04. The edge clock
+  # (platform/estate-live-state/src/incident-clock.mjs) sends this event at the same minutes.
+  repository_dispatch:
+    types: [incident-loop-tick]
   workflow_dispatch: {}
 permissions:
   contents: write   # refs/incidents/state only

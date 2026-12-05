@@ -89,6 +89,7 @@ jobs:
           oci_region: ${{ vars.OCI_REGION }}
           oci_compartment: ${{ vars.OCI_COMPARTMENT_OCID }}
       - name: land every pull request that is finished
+        id: land
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
@@ -100,8 +101,32 @@ jobs:
           MAX_PER_RUN: '6'
         run: |
           set -euo pipefail
-          gh pr list --base main --state open --limit 50 \
-            --json number,headRefName,isDraft,mergeStateStatus,labels,statusCheckRollup,baseRefName > open.json
+          # This run's own execution receipt for the trace spine (#8415), sent from this step's exit
+          # trap so the landing stays the job's last step: the edge reads the OIDC identity, run id,
+          # event and actor from the token; the body lists what this run landed. Bounded at 120 s,
+          # and it can never change the landing's exit status.
+          attest() {
+            rc=$?
+            outcome=failure; [ "$rc" -eq 0 ] && outcome=success
+            OUTCOME="$outcome" LANDED_FILE="$RUNNER_TEMP/landed.txt" timeout 120 \
+              node platform/estate-live-state/scripts/trace-attest.mjs execution \
+              || echo "ok      merge-when-green  trace receipt not delivered; the landing stands"
+            exit "$rc"
+          }
+          trap attest EXIT
+          # GitHub answers 502/503 on GraphQL a few times a day (runs 47350806438 and the 15:18 `land`
+          # on main, 2026-12-04): one bad gateway killed the tick and turned main red. A 5xx is the
+          # upstream's, not a verdict on any pull request, so the read is retried, bounded; a fourth
+          # failure is still red and names the cause.
+          for attempt in 1 2 3 4; do
+            if gh pr list --base main --state open --limit 50 \
+                --json number,headRefName,isDraft,mergeStateStatus,labels,statusCheckRollup,baseRefName > open.json; then
+              break
+            fi
+            [ "$attempt" -lt 4 ] || { echo "FAIL    merge-when-green  GitHub refused the open-PR read 4 times"; exit 1; }
+            echo "ok      merge-when-green  open-PR read failed (attempt $attempt); retrying in $((attempt * 10))s"
+            sleep $((attempt * 10))
+          done
 
           # behind_by, one compare call per pull request. `gh pr list` does not carry it, and it
           # is the only honest signal that a branch is behind main: GitHub reports UNSTABLE or
@@ -159,6 +184,7 @@ jobs:
           cat todo.txt
 
           landed=0
+          refreshed=0
           while read -r number verdict why; do
             [ -n "$number" ] || continue
             case "$verdict" in
@@ -168,6 +194,14 @@ jobs:
                   || echo "ok      merge-when-green  could not mark #$number ready"
                 ;;
               UPDATE)
+                # Only the queue head is refreshed. A merge commit on every open lane restarts
+                # every lane's CI each time main moves (idp#9412); the rest wait their turn and
+                # are refreshed one tick after the head lands.
+                if [ "$refreshed" -ge 1 ]; then
+                  echo "ok      merge-when-green  #$number is queued behind the refreshed head; it is refreshed after that one lands"
+                  continue
+                fi
+                refreshed=$((refreshed + 1))
                 gh api --method PUT "repos/$GH_REPO/pulls/$number/update-branch" --input /dev/null >/dev/null \
                   && echo "ok      merge-when-green  refreshed #$number onto main; it lands next tick" \
                   || echo "ok      merge-when-green  could not refresh #$number"
@@ -181,6 +215,7 @@ jobs:
                 # the refusal is reported rather than failing the run: the next tick takes it.
                 if gh pr merge "$number" --squash --delete-branch; then
                   echo "ok      merge-when-green  landed #$number"
+                  echo "$number" >> "$RUNNER_TEMP/landed.txt"
                   landed=$((landed + 1))
                 else
                   echo "ok      merge-when-green  #$number went stale before the merge; next tick takes it"

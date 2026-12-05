@@ -83,7 +83,10 @@ def test_the_proof_is_machine_written_for_the_exact_head_before_any_credential()
         "no credential exists while the proof runs"
     )
     proof = next(s for s in promote["steps"] if s.get("id") == "proof")["run"]
-    assert "Proof-Command:" in proof and 'bash -c "$cmd"' in proof
+    # The command is the head's Proof-Command:, run by the one contract both the door and
+    # bin/lane-preflight execute (idp#8925), which runs it with `bash -c "$cmd"`.
+    assert "Proof-Command:" in proof and "bash bin/proof-run" in proof
+    assert 'bash -c "$cmd"' in (ROOT / "bin" / "proof-run").read_text()
     assert "head: %s" in proof and '"$SHA"' in proof
     assert "exit 1" in proof, (
         "a declared proof that fails or prints no runner counts stops the promotion"

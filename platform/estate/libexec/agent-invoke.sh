@@ -5,16 +5,12 @@
 # that the thing is then FIXED, not merely reported: "anything watching critical function that
 # dies needs alert and auto invocation of agent, with structured data to resolve".
 #
-# TWO LANES, AND THE HONEST ONE IS USED.
-#   1. THE SESSION DOOR (sb start) -- the estate's own fleet-scale work plane, with its budget,
-#      its approval gates and its runner registry. It is tried FIRST, because it is the sanctioned
-#      door and it is the only one that records the work in the estate's own ledger.
-#   2. THE LOCAL LANE (claude -p) -- the founder's Claude Code subscription, run non-interactively
-#      in the background with the incident attached. It is the fallback because the session door
-#      is DOWN at the moment: sb start fails at sovereign/engine/client.py (Temporal unreachable),
-#      and nothing listens on 127.0.0.1:16223.
+# ONE LANE: THE SESSION DOOR (sb start) -- the estate's own fleet-scale work plane, with its budget,
+# its approval gates and its runner registry. It is the only door that records the work in the
+# estate's own ledger. When it is down (Temporal unreachable; nothing on 127.0.0.1:16223) the answer
+# is {"invoked": false, "invoked_via": "none"} and exit 3: no local process stands in for it.
 #
-# WHICH LANE WAS USED IS RECORDED, in the returned JSON and in the incident. A claim of "an agent
+# WHICH DOOR WAS USED IS RECORDED, in the returned JSON and in the incident. A claim of "an agent
 # was invoked" that does not say how is not a claim.
 #
 # USAGE
@@ -132,52 +128,8 @@ except Exception:
 	fi
 fi
 
-# --- lane 2: the local claude lane ----------------------------------------
-CLAUDE="${ESTATE_CLAUDE:-$HOME/.local/bin/claude}"
-[ -x "$CLAUDE" ] || CLAUDE="$(command -v claude 2>/dev/null)"
-if [ -z "$CLAUDE" ] || [ ! -x "$CLAUDE" ]; then
-	printf '{"invoked": false, "invoked_via": "none", "error": "no session door (Temporal unreachable) and no local claude lane"}\n'
-	exit 3
-fi
-
-CLAUDE_CONFIG_DIR="$HOME/.estate/harness/cc"
-FLEET_GATE="$HOME/.estate/libexec/fleet-task-budget.py"
-FLEET_SETTINGS="$LOG.settings.json"
-if ! FLEET_SECONDS=$(/usr/bin/python3 "$FLEET_GATE" init \
-  --harness "$CLAUDE_CONFIG_DIR/settings.json" --settings "$FLEET_SETTINGS" \
-  --state "$LOG.budget.json" 2>>"$LOG"); then
-    printf '{"invoked": false, "invoked_via": "local-claude", "error": "fleet budget initialization failed"}\n'
-    exit 4
-fi
-
-PROMPT="$TASK
-
-Here is the structured incident record. Resolve it with what is in here, measure the result, and
-report what you measured (not what you intended). Do not touch another agent's worktrees, claims
-or scratch, and do not hand-apply infrastructure.
-
-$INCIDENT"
-
-# The WHOLE background subshell is redirected, not just the claude command inside it. Measured
-# 2026-10-28: with only the inner command redirected, the subshell still held the caller's
-# stdout pipe open, so critical-watch.py's capture_output read blocked until its own 60s
-# timeout and recorded `invoked: false` for an agent that was in fact running. A background
-# child must never hold the pipe its caller is reading. stdin comes from /dev/null so the
-# agent cannot wait on a terminal that will never answer.
-(
-	cd "$REPO" 2>/dev/null || cd "$HOME" || exit 1
-	export CLAUDE_CONFIG_DIR
-	# idp#8611: a headless run has no one to approve, so every permission prompt is a denial.
-	# Measured 2026-11-27: under acceptEdits four incident agents were denied declare_plan, the
-	# estate-plan CLI and the evidence file, while the Bash hook refused everything until a plan
-	# was declared -- zero work. `auto` is the classifier interactive sessions are judged by; the
-	# plan doors every hook demands are allowed outright. Enforcement stays in the hooks.
-	bounded "$FLEET_SECONDS" "$CLAUDE" -p "$PROMPT" --permission-mode auto \
-		--allowedTools mcp__estate-memory "Bash($HOME/.estate/memory/bin/estate-plan *)" \
-		--max-turns 21 --settings "$FLEET_SETTINGS"
-	echo "exit=$?" >>"$LOG"
-) >>"$LOG" 2>&1 </dev/null &
-PID=$!
-printf '{"invoked": true, "invoked_via": "local-claude", "pid": %s, "log": "%s", "note": "the estate session door was unreachable (Temporal); the local claude lane was used instead"}\n' \
-	"$PID" "$LOG"
-exit 0
+# There is no second lane. The estate does not run an agent on this machine's own subscription:
+# when the session door is down the incident stays raised and the answer says so, rather than a
+# local process pretending to be the estate's work plane.
+printf '{"invoked": false, "invoked_via": "none", "error": "no session door (Temporal unreachable or sb start failed)"}\n'
+exit 3

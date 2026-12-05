@@ -7,6 +7,8 @@ workers_dev = false
 # calls, and a fault in the live-state endpoint must not be able to take it down.
 
 [vars]
+# Workflows the edge clock keeps (src/edge-cron.mjs). Their cadence is the on.schedule cron each declares.
+EDGE_CLOCKED = "aistudio-apps-sync.yml"
 COMMIT_SHA = "dev-local"
 DEPLOYMENT_ZONE = "zone-b-cloudflare-edge"
 
@@ -36,6 +38,11 @@ class_name = "FleetExchangeDO"
 name = "TOOL_GATEWAY"
 class_name = "ToolGatewayDO"
 
+# Presence core: one memory and voice-turn state for every inhabitant (src/presence.mjs).
+[[durable_objects.bindings]]
+name = "PRESENCE"
+class_name = "PresenceDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["EstateLiveStateDO"]
@@ -58,6 +65,10 @@ new_sqlite_classes = ["FleetExchangeDO"]
 [[migrations]]
 tag = "v5"
 new_sqlite_classes = ["ToolGatewayDO"]
+
+[[migrations]]
+tag = "v6"
+new_sqlite_classes = ["PresenceDO"]
 
 # The edge's own clock: redeliver lapsed fleet exchanges (src/index.mjs scheduled()). GitHub's
 # */15 schedule fired once a day on 2026-12-01..03, so recovery cannot depend on it.

@@ -1,0 +1,111 @@
+// Falsifiers for the mandatory failure lifecycle, class G2 gate-run-failed (#8415, 08:22): every
+// failed gate run gets a dependency trace, a causal trace, an owned investigation that never
+// asserts a cause, and a durable corrective obligation; an unchanged retry is named.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { tickFailures, tickSilence, lifecycle, failedStep, trailers, CLASS_G2 } from "../src/failure-lifecycle.mjs";
+import { OBL_PREFIX } from "../src/delivery-artery.mjs";
+import { traceEventProblem, stampEvent, foldTrace } from "../src/trace-spine.mjs";
+
+const NOW = Date.UTC(2026, 11, 5, 8, 30);
+const iso = (t) => new Date(t).toISOString();
+
+function memoryStorage() {
+  const m = new Map();
+  const s = {
+    get: async (k) => m.get(k),
+    put: async (k, v) => void m.set(k, structuredClone(v)),
+    delete: async (k) => void m.delete(k),
+    list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1))),
+    transaction: async (fn) => fn(s),
+  };
+  return s;
+}
+
+// Run 47498119256 as GitHub recorded it: promote failed after parity, fast-gate and rehearsal passed.
+const RUN = { id: 47498119256, run_attempt: 1, path: ".github/workflows/submit-gate.yml", head_branch: "submit/8415-trace-spine", head_sha: "4d2a857".padEnd(40, "0"), status: "completed", conclusion: "failure", updated_at: iso(NOW - 15 * 60_000), html_url: "https://github.com/chidionyema/idp/actions/runs/47498119256" };
+const JOBS = { jobs: [
+  { id: 1, name: "parity", conclusion: "success", steps: [] },
+  { id: 2, name: "fast-gate", conclusion: "success", steps: [] },
+  { id: 3, name: "rehearse", conclusion: "success", steps: [] },
+  { id: 145606202820, name: "promote", conclusion: "failure", steps: [{ name: "run the head's Proof-Command", conclusion: "failure", started_at: iso(NOW - 16 * 60_000), completed_at: iso(NOW - 15 * 60_000) }] },
+] };
+const COMMIT = { commit: { message: "docs(debug): DBG-100\n\nClaim: #8415\nAgent: voice-engine\nProof-Command: node scripts/trace-proof.mjs\n" } };
+
+function gh({ runs = [RUN], jobs = JOBS, commit = COMMIT } = {}) {
+  return {
+    failedRuns: async () => ({ ok: true, data: { workflow_runs: runs } }),
+    runJobs: async () => (jobs ? { ok: true, data: jobs } : { ok: false, error: "HTTP 404" }),
+    commit: async () => (commit ? { ok: true, data: commit } : { ok: false, error: "HTTP 404" }),
+  };
+}
+
+test("the causal trace locates the failed job and step from GitHub's job record", () => {
+  assert.deepEqual(failedStep(JOBS.jobs).job, "promote");
+  assert.equal(failedStep(JOBS.jobs).step, "run the head's Proof-Command");
+  assert.equal(failedStep([{ conclusion: "success" }]), null);
+  assert.deepEqual(trailers(COMMIT.commit.message), { claim: "#8415", agent: "voice-engine", "proof-command": "node scripts/trace-proof.mjs" });
+});
+
+test("run 47498119256 goes through D, C, R and O; nothing is orphaned and no cause is invented", async () => {
+  const storage = memoryStorage();
+  const t = await tickFailures({ storage, gh: gh(), nowMs: NOW, sinceMs: NOW - 86_400_000 });
+  assert.deepEqual([t.report.failures, t.report.obligations, t.report.orphans], [1, 1, 0]);
+  for (const e of t.events) assert.equal(traceEventProblem(e), null, e.id);
+  const [failure, inv] = t.events;
+  assert.equal(failure.kind, "workflow.failed");
+  assert.deepEqual(failure.links, [{ rel: "derived_from", to: `commit:${RUN.head_sha}` }, { rel: "part_of", to: "issue:8415" }], "D: dependency trace");
+  assert.equal(failure.value.failed.job, "promote", "C: causal trace");
+  assert.equal(inv.claim, "evaluation");
+  assert.equal(inv.value.investigation.cause, null, "R: never an unsupported root-cause certification");
+  assert.equal(inv.value.investigation.status, "located");
+  assert.equal(inv.value.owner, "voice-engine");
+  const obls = [...(await storage.list({ prefix: OBL_PREFIX })).values()];
+  assert.equal(obls.length, 1, "O: a durable corrective obligation");
+  assert.equal(obls[0].payload.class, CLASS_G2);
+  const v = foldTrace(t.events.map((e, i) => stampEvent(e, e.t.observed, e.t.observed, i + 1)), NOW + 5 * 60_000);
+  assert.equal(v.invariant.count, 0, "the failure is evaluated, not orphaned");
+  const again = await tickFailures({ storage, gh: gh(), nowMs: NOW + 60_000, sinceMs: NOW - 86_400_000 });
+  assert.equal(again.events.length, 0, "seen once, carried once");
+});
+
+test("an unchanged retry of a known deterministic failure is named and raised", async () => {
+  const storage = memoryStorage();
+  await tickFailures({ storage, gh: gh(), nowMs: NOW, sinceMs: 0 });
+  const t = await tickFailures({ storage, gh: gh({ runs: [{ ...RUN, run_attempt: 2 }] }), nowMs: NOW + 60_000, sinceMs: 0 });
+  assert.equal(t.report.unchanged_retries, 1);
+  const raised = t.events.find((e) => e.kind === "failure.unchanged_retry");
+  assert.equal(raised.consequential, true);
+  assert.equal([...(await storage.list({ prefix: OBL_PREFIX })).values()].length, 1, "same signature, same obligation");
+});
+
+test("missing evidence stays visible: no job record means unlocated, no commit means unowned", () => {
+  const lc = lifecycle(RUN, null, null, null, NOW);
+  assert.equal(lc.investigation.status, "unlocated");
+  assert.equal(lc.owner, null);
+  assert.equal(lc.investigation.cause, null);
+});
+
+test("a failed run of a workflow missing from the register is itself a failure", async () => {
+  const surfaces = [{ id: "workflow:submit-gate.yml", critical: true, capture: "gha-workflow" }];
+  const t = await tickFailures({ storage: memoryStorage(), gh: gh({ runs: [{ ...RUN, path: ".github/workflows/brand-new.yml" }] }), nowMs: NOW, sinceMs: 0, surfaces });
+  assert.equal(t.report.unmapped, 1);
+  assert.ok(t.events.some((e) => e.kind === "surface.unmapped" && e.consequential));
+  const ok = await tickFailures({ storage: memoryStorage(), gh: gh(), nowMs: NOW, sinceMs: 0, surfaces });
+  assert.equal(ok.events[0].value.surface, "workflow:submit-gate.yml");
+  assert.ok(ok.events[0].links.some((l) => l.to === "workflow:submit-gate.yml"));
+});
+
+test("G3: a silent producer gets D, C, R and O once per silence", async () => {
+  const storage = memoryStorage();
+  const stale = [{ key: "optimus:estate.x", ts: NOW - 3 * 3600_000, interval_s: 900 }];
+  const t = await tickSilence({ storage, stale, nowMs: NOW });
+  const [f, inv] = t.events;
+  assert.equal(f.kind, "producer.silent");
+  assert.equal(f.value.last_heard_ms, NOW - 3 * 3600_000, "C: when it was last heard");
+  assert.ok(f.links.length > 0, "D");
+  assert.equal(inv.kind, "failure.investigation");
+  assert.ok(inv.entity.startsWith("obl:"), "O");
+  assert.equal(inv.value.investigation.cause, null, "R without an invented cause");
+  assert.equal((await tickSilence({ storage, stale, nowMs: NOW + 60_000 })).events.length, 0);
+});
