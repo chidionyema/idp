@@ -7,6 +7,8 @@ workers_dev = false
 # calls, and a fault in the live-state endpoint must not be able to take it down.
 
 [vars]
+# Workflows the edge clock keeps (src/edge-cron.mjs). Their cadence is the on.schedule cron each declares.
+EDGE_CLOCKED = "aistudio-apps-sync.yml"
 COMMIT_SHA = "dev-local"
 DEPLOYMENT_ZONE = "zone-b-cloudflare-edge"
 
