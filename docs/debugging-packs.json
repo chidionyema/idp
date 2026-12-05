@@ -3,6 +3,16 @@
   "version": 1,
   "packs": [
     {
+      "id": "DBG-108",
+      "title": "A grant is refused with GRANT_REVOKED or GRANT_REVOCATION_UNKNOWN",
+      "symptom": "POST /v1/mcp with a Bearer mtg1_ grant answers 401 'unauthorized: GRANT_REVOKED at <time>' or 'GRANT_REVOCATION_UNKNOWN', or tools/call answers -32009 'GRANT_REVOKED: ... before this call began'.",
+      "cause": "The grant's id is in the tool-gateway journal's revocation set (POST /v1/mcp/grants/revoke), or the journal Durable Object did not answer the check, and a grant acts only when the journal says it stands.",
+      "falsifier": "platform/estate-live-state/test/tool-gateway.test.mjs AC-G14",
+      "remedy": "REVOKED: the agent re-enrols (POST /v1/mcp/enroll) and the founder approves a new grant; a revoked id never comes back. UNKNOWN: check GET /v1/mcp/health (journal) and the TOOL_GATEWAY binding; the grant works again once the journal answers.",
+      "status": "fixed",
+      "law": "idp#8302, idp#8925 (Solomon: default deny, immediate revocation and fencing)"
+    },
+    {
       "id": "DBG-087",
       "title": "lane-fitness is red on every schedule because an optional lane key is unset",
       "symptom": "lane-fitness ends `ESCALATE/1 founder secret boundary: deepseek unconfigured or refused` on every scheduled run, so no fresh fitness certification exists.",
@@ -222,6 +232,16 @@
       "remedy": "Resolve the interpreter before declaring it absent: the hook checks PATH, then ~/.nvm/versions/node/*/bin/node, /usr/local/bin/node and /opt/homebrew/bin/node, and fails only after all of them. The same resolution covers the TypeScript branch. Reproduce with `env -i HOME=\"$HOME\" PATH=\"/usr/bin:/bin\" bash -c '\"'\"'command -v node'\"'\"'`, which answers nothing while node is installed.",
       "status": "diagnosed",
       "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
+    },
+    {
+      "id": "DBG-109",
+      "title": "A web agent cannot connect to the estate's MCP gateway",
+      "symptom": "A chat product's remote-MCP connector pointed at https://live.meridianlabs.cloud/v1/mcp reports an authorization error, loops on sign-in, or its token request answers invalid_grant.",
+      "cause": "The connector follows the MCP authorization flow: 401 -> /.well-known/oauth-protected-resource -> /.well-known/oauth-authorization-server -> register -> authorize (the founder approves with his Face ID session) -> token with its PKCE verifier. invalid_grant means the code was used before, expired (5 minutes), or came back with another client id, redirect URI or verifier.",
+      "falsifier": "platform/estate-live-state/test/mcp-oauth.test.mjs AC-W1..AC-W5",
+      "remedy": "Read GET /v1/mcp/health (web_agents, journal.oauth_clients, journal.oauth_tokens). If the approval page offers only sign-in, sign in at /login with Face ID on that device and reopen the link. On invalid_grant start the connection again: a code is never reusable. A web grant is withdrawn at POST /v1/mcp/grants/revoke (DBG-108).",
+      "status": "fixed",
+      "law": "idp#8302 (every estate-connected web agent binds through Solomon), founder 2026-12-05 15:46"
     },
     {
       "id": "DBG-096",
