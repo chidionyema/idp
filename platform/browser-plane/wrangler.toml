@@ -1,6 +1,9 @@
 name = "meridian-browser-plane"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
+# @cloudflare/puppeteer needs the Node.js compatibility layer: without it every launch fails and
+# /healthz reports browserOk=false (first deploy bf13a5d, 2026-12-05 14:51).
+compatibility_flags = ["nodejs_compat"]
 workers_dev = false
 
 routes = [

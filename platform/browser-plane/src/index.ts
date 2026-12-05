@@ -118,7 +118,7 @@ async function authenticateCaller(request: Request, env: Env, nowMs: number): Pr
 }
 
 /** Readiness is a demonstrated execution: open a page, load it, hash it, close it. Binding presence is not readiness. */
-async function probeBrowserExecution(env: Env): Promise<boolean> {
+async function probeBrowserExecution(env: Env): Promise<{ ok: boolean; error: string | null }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const run = (async () => {
     const page = await browserOf(env).openPage();
@@ -132,9 +132,11 @@ async function probeBrowserExecution(env: Env): Promise<boolean> {
   })();
   const timeout = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), HEALTH_PROBE_TIMEOUT_MS); });
   try {
-    return await Promise.race([run, timeout]);
-  } catch {
-    return false;
+    const ok = await Promise.race([run, timeout]);
+    return { ok, error: ok ? null : "browser did not load, hash and close a page within 10 s" };
+  } catch (e) {
+    // The reason is surfaced so a red readiness names its cause instead of a bare false.
+    return { ok: false, error: String((e as Error)?.message ?? e).slice(0, 240) };
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -172,9 +174,10 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
         } catch {
           signerOk = false;
         }
-        const browserOk = await probeBrowserExecution(env);
+        const browser = await probeBrowserExecution(env);
+        const browserOk = browser.ok;
         const ok = sk !== null && (pk?.cnt ?? 0) >= 1 && signerOk && browserOk;
-        return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", commit: env.COMMIT_SHA ?? null, checks: { d1SchemaReady: sk !== null, passkeyAuthorityOk, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk } }, ok ? 200 : 503);
+        return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", commit: env.COMMIT_SHA ?? null, checks: { d1SchemaReady: sk !== null, passkeyAuthorityOk, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk, browserError: browser.error } }, ok ? 200 : 503);
       }
 
       if (request.method === "POST" && url.pathname === "/v1/act") {
