@@ -104,7 +104,7 @@ export async function sha256Hex(input) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function splitRequirementClauses(rawText) {
+export function splitRequirementClauses(rawText) {
   const text = String(rawText ?? "");
   const parts = [];
   const regex = /[^.!?\n]+[.!?]?/g;
@@ -126,6 +126,12 @@ function splitRequirementClauses(rawText) {
   }
   return parts;
 }
+
+// A criterion that can fail names a checkable predicate and is more than a phrase. "It works" cannot fail. This is a
+// structural test, not semantic equivalence: whether a criterion means what the founder meant stays an open question.
+const CRITERION_RE = /\b(verif|receipt|proof|evidence|independent|production|refus|reject|captur|report|exact|zero|never|only|paus|http)\w*|\b\d/i;
+const MIN_CRITERION_CHARS = 40;
+export const acceptanceCanFail = (then) => typeof then === "string" && then.trim().length >= MIN_CRITERION_CHARS && CRITERION_RE.test(then);
 
 /**
  * Check candidate text/scenarios against verbatim founder prompt for dilution defects.
@@ -177,7 +183,10 @@ export function detectDilution({ verbatimText, candidateText = "", candidateScen
         return { ok: false, error: "DILUTION_DUPLICATE_SCENARIO_ID", detail: "Scenario IDs must be unique and nonempty." };
       }
       ids.add(id);
-      if (!String(sc.kind ?? "").startsWith("anti_dilution_")) spans.push([start, end]);
+      if (!String(sc.kind ?? "").startsWith("anti_dilution_")) {
+        if (!acceptanceCanFail(sc.then)) return { ok: false, error: "DILUTION_ACCEPTANCE_WEAKENED", detail: `Scenario "${id}" has an acceptance criterion that cannot fail.` };
+        spans.push([start, end]);
+      }
     }
     // Every non-whitespace source character in every clause must be covered by
     // a positive scenario. Repeated words at different offsets are distinct.
@@ -374,8 +383,13 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
   const surface = String(body?.surface ?? "unknown").trim().slice(0, 64);
   const provider = String(body?.provider ?? "unknown").trim().slice(0, 64);
   const issuer = String(body?.issuer ?? "founder").trim().slice(0, 64);
-  const actor = String(body?.actor ?? "instruction-custody-compiler").trim().slice(0, 64);
+  // An attested raiser (a verified GitHub Actions workflow, or the edge itself) is named by the edge, never by the body.
+  const attestedIdentity = typeof body?.attested_identity === "string" && /^gha:\S+$/.test(body.attested_identity) ? body.attested_identity.slice(0, 160) : "";
+  const actor_attested = attestedIdentity !== "" || body?.attested_actor === true;
+  const actor = (attestedIdentity || String(body?.actor ?? "instruction-custody-compiler").trim()).slice(0, 160);
   const session_id = String(body?.session_id ?? "").trim().slice(0, 96);
+  const source_issue = Number.isInteger(body?.source_issue) && body.source_issue > 0 ? body.source_issue : null;
+  const source_url = typeof body?.source_url === "string" && /^https:\/\/\S+$/.test(body.source_url) ? body.source_url.slice(0, 240) : null;
 
   // If caller proposed custom clarification text or custom scenarios, enforce anti-dilution fail-closed!
   const proposedScenarios = Array.isArray(body?.scenarios) ? body.scenarios : [];
@@ -395,6 +409,12 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
   await storage.transaction(async (txn) => {
     const existing = await txn.get(`${INST_PREFIX}${instruction_id}`);
     if (existing) {
+      // The same words said again on another issue are still one instruction; remember every issue it was said on, so a
+      // claim there binds to it.
+      if (source_issue && !(Array.isArray(existing.source_issues) ? existing.source_issues : [existing.source_issue]).includes(source_issue)) {
+        existing.source_issues = [...(Array.isArray(existing.source_issues) ? existing.source_issues : existing.source_issue ? [existing.source_issue] : []), source_issue].slice(0, 20);
+        await txn.put(`${INST_PREFIX}${instruction_id}`, existing);
+      }
       outcome = {
         status: 200,
         body: {
@@ -445,9 +465,15 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
       verbatim_sha256,
       issuer,
       actor,
+      actor_attested,
+      touched_by: actor_attested && actor.startsWith("gha:") ? [actor] : [],
       surface,
       provider,
       session_id,
+      source_issue,
+      source_issues: source_issue ? [source_issue] : [],
+      source_url,
+      work_packets: [],
       status: amb.ambiguous ? "NEEDS_CLARIFICATION" : "FORMALIZED",
       ambiguity: amb,
       clarification_resolution: amb.resolved_by_precedent ?? null,
@@ -518,12 +544,15 @@ export async function clarifyInstruction(storage, instructionId, body, nowMs = D
 }
 
 export async function verifyScenario(storage, instructionId, scenarioId, body, nowMs = Date.now()) {
-  const verified_by = String(body?.verified_by ?? "").trim();
-  const receipt_sha256 = String(body?.receipt_sha256 ?? "").trim().toLowerCase();
-  const evidence_summary = String(body?.evidence_summary ?? "").trim();
-  const production_evidence_url = String(body?.production_evidence_url ?? "").trim();
+  // The verifier is the identity the edge attested (a GitHub Actions workflow on main), never a name the caller typed.
+  // Strings only: String() would let a one-element array or an object with a toString pass as a URL or a hash.
+  const str = (x) => (typeof x === "string" ? x.trim() : "");
+  const verified_by = str(body?.attested_identity);
+  const receipt_sha256 = str(body?.receipt_sha256).toLowerCase();
+  const evidence_summary = str(body?.evidence_summary);
+  const production_evidence_url = str(body?.production_evidence_url);
 
-  if (!verified_by) return { status: 422, body: { error: "VERIFIED_BY_REQUIRED" } };
+  if (!/^gha:\S+$/.test(verified_by)) return { status: 403, body: { error: "VERIFIER_NOT_ATTESTED", detail: "Verification takes a GitHub Actions OIDC identity; a typed name is not a verifier." } };
   if (!SHA256_RE.test(receipt_sha256)) return { status: 422, body: { error: "VALID_RECEIPT_SHA256_REQUIRED" } };
 
   let outcome;
@@ -543,7 +572,7 @@ export async function verifyScenario(storage, instructionId, scenarioId, body, n
       };
       return;
     }
-    if (verified_by === rec.actor) {
+    if (verified_by === rec.actor || (Array.isArray(rec.touched_by) && rec.touched_by.includes(verified_by))) {
       outcome = {
         status: 403,
         body: { error: "SELF_VERIFICATION_FORBIDDEN", actor: rec.actor, verified_by },
@@ -559,6 +588,10 @@ export async function verifyScenario(storage, instructionId, scenarioId, body, n
     const sc = (rec.scenarios || []).find((s) => s.id === scenarioId);
     if (!sc) {
       outcome = { status: 404, body: { error: "SCENARIO_NOT_FOUND", scenario_id: scenarioId } };
+      return;
+    }
+    if (!/^https:\/\/\S+$/.test(production_evidence_url)) {
+      outcome = { status: 422, body: { error: "PRODUCTION_EVIDENCE_URL_REQUIRED", detail: "Closure needs the live URL where the effect can be observed; a receipt alone is not an effect." } };
       return;
     }
     sc.status = "VERIFIED";
@@ -587,8 +620,8 @@ export async function verifyScenario(storage, instructionId, scenarioId, body, n
 export async function reportSurfaceCoverage(storage, body, nowMs = Date.now()) {
   const surface_id = String(body?.surface_id ?? "").trim();
   const status = String(body?.status ?? "").trim().toUpperCase();
-  const door = String(body?.door ?? "").trim();
-  const falsifier_receipt_sha256 = String(body?.falsifier_receipt_sha256 ?? "").trim().toLowerCase();
+  const door = typeof body?.door === "string" ? body.door.trim() : "";
+  const falsifier_receipt_sha256 = typeof body?.falsifier_receipt_sha256 === "string" ? body.falsifier_receipt_sha256.trim().toLowerCase() : "";
   if (!surface_id) return { status: 422, body: { error: "SURFACE_ID_REQUIRED" } };
   if (!["ENFORCED", "PARTIAL", "UNENFORCED"].includes(status)) {
     return { status: 422, body: { error: "INVALID_COVERAGE_STATUS", allowed: ["ENFORCED", "PARTIAL", "UNENFORCED"] } };
@@ -610,6 +643,88 @@ export async function reportSurfaceCoverage(storage, body, nowMs = Date.now()) {
   };
   await storage.put(`${COV_PREFIX}${surface_id}`, rec);
   return { status: 200, body: { ok: true, coverage: rec } };
+}
+
+/** The issues whose work packets have not yet been seen acting: oldest-observed first, so every issue is looked at in turn. */
+export async function listActionWatch(storage, limit = 5) {
+  const all = await storage.list({ prefix: INST_PREFIX });
+  const byIssue = new Map();
+  for (const rec of all.values()) {
+    if (rec.status === "VERIFIED" || !Array.isArray(rec.work_packets) || rec.work_packets.length === 0) continue;
+    for (const w of rec.work_packets) {
+      const e = byIssue.get(w.issue) ?? { issue: w.issue, paths: new Set(), observed: Infinity };
+      for (const x of w.paths ?? []) e.paths.add(x);
+      e.observed = Math.min(e.observed, Number(rec.actions_observed_at_ms ?? 0));
+      byIssue.set(w.issue, e);
+    }
+  }
+  return [...byIssue.values()].sort((a, b) => a.observed - b.observed || a.issue - b.issue).slice(0, limit).map((e) => ({ issue: e.issue, paths: [...e.paths].slice(0, 40) }));
+}
+
+/** Actions the edge itself observed on GitHub (a pull request that changes a claimed path), recorded against the instructions on that issue. */
+export async function recordActions(storage, body, nowMs = Date.now()) {
+  const issue = body?.issue;
+  if (!Number.isInteger(issue) || issue <= 0) return { status: 422, body: { error: "ISSUE_REQUIRED" } };
+  const observed = Array.isArray(body?.observed) ? body.observed.slice(0, 20) : [];
+  const clean = [];
+  for (const o of observed) {
+    if (!Number.isInteger(o?.number) || o.number <= 0 || typeof o?.url !== "string" || !/^https:\/\/\S+$/.test(o.url) || !Number.isInteger(o?.matched_paths) || o.matched_paths < 1) return { status: 422, body: { error: "ACTION_MALFORMED" } };
+    if (o.merged_at !== null && o.merged_at !== undefined && !(typeof o.merged_at === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(o.merged_at))) return { status: 422, body: { error: "ACTION_MALFORMED" } };
+    clean.push({ number: o.number, url: o.url.slice(0, 240), state: o.state === "open" ? "open" : "closed", merged_at: o.merged_at ?? null, matched_paths: o.matched_paths });
+  }
+  let touched = 0;
+  await storage.transaction(async (txn) => {
+    const all = await txn.list({ prefix: INST_PREFIX });
+    for (const rec of all.values()) {
+      if (!(Array.isArray(rec.work_packets) && rec.work_packets.some((w) => w.issue === issue))) continue;
+      rec.actions = Array.isArray(rec.actions) ? rec.actions : [];
+      for (const a of clean) {
+        const prev = rec.actions.find((x) => x.number === a.number);
+        if (prev && prev.merged_at === a.merged_at && prev.state === a.state) continue;
+        rec.actions = [...rec.actions.filter((x) => x.number !== a.number), { ...a, observed_at_ms: nowMs }].slice(-20);
+        await appendHistory(rec, { event: "action.observed", actor: "edge:action-observer", ts_ms: nowMs, detail: { issue, pull_request: a.number, state: a.state, merged: a.merged_at !== null } });
+      }
+      rec.actions_observed_at_ms = nowMs;
+      await txn.put(`${INST_PREFIX}${rec.instruction_id}`, rec);
+      touched += 1;
+    }
+  });
+  return { status: 200, body: { ok: true, instructions_touched: touched } };
+}
+
+/** Bind an agent's claim (a work packet) to every instruction captured from the same GitHub issue. Idempotent by claim URL. */
+export async function bindWorkPacket(storage, body, nowMs = Date.now()) {
+  const issue = body?.issue;
+  const agent = typeof body?.agent === "string" ? body.agent.trim().slice(0, 64) : "";
+  const claim_url = typeof body?.claim_url === "string" ? body.claim_url.trim() : "";
+  if (!Number.isInteger(issue) || issue <= 0) return { status: 422, body: { error: "ISSUE_REQUIRED" } };
+  if (!agent) return { status: 422, body: { error: "AGENT_REQUIRED" } };
+  if (!/^https:\/\/\S+$/.test(claim_url)) return { status: 422, body: { error: "CLAIM_URL_REQUIRED" } };
+  const paths = Array.isArray(body?.paths) ? body.paths.map((x) => String(x).slice(0, 180)).slice(0, 40) : [];
+  const binder = typeof body?.attested_identity === "string" && /^gha:\S+$/.test(body.attested_identity) ? body.attested_identity.slice(0, 160) : "";
+  const packet_id = `wp-${(await sha256Hex(claim_url)).slice(0, 16)}`;
+  let bound = 0;
+  await storage.transaction(async (txn) => {
+    const all = await txn.list({ prefix: INST_PREFIX });
+    for (const rec of all.values()) {
+      if (!(Array.isArray(rec.source_issues) && rec.source_issues.length ? rec.source_issues : [rec.source_issue]).includes(issue)) continue;
+      rec.work_packets = Array.isArray(rec.work_packets) ? rec.work_packets : [];
+      if (binder) {
+        rec.touched_by = Array.isArray(rec.touched_by) ? rec.touched_by : [];
+        if (!rec.touched_by.includes(binder)) rec.touched_by.push(binder);
+      }
+      if (rec.work_packets.some((w) => w.packet_id === packet_id)) {
+        if (binder) await txn.put(`${INST_PREFIX}${rec.instruction_id}`, rec);
+        continue;
+      }
+      rec.work_packets.push({ packet_id, agent, paths, claim_url, issue, bound_at_ms: nowMs });
+      rec.updated_at_ms = nowMs;
+      await appendHistory(rec, { event: "work_packet.bound", actor: agent, ts_ms: nowMs, detail: { packet_id, issue, claim_url } });
+      await txn.put(`${INST_PREFIX}${rec.instruction_id}`, rec);
+      bound += 1;
+    }
+  });
+  return { status: 200, body: { ok: true, packet_id, instructions_bound: bound } };
 }
 
 export async function getInstructionCustodySummary(storage, nowMs = Date.now()) {

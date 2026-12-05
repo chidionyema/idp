@@ -22,7 +22,7 @@
 // agrees with the effect; an HTTP 200 alone is RECONCILE_REQUIRED. A tool that does not exist is
 // recorded once as a capability gap (deduplicated by name) and answered with a structured error.
 
-import { canonicalJson, sha256Hex } from "./instruction-custody.mjs";
+import { canonicalJson, sha256Hex, CANONICAL_SURFACES } from "./instruction-custody.mjs";
 import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
 import { solomonDecide, solomonScope, vendorToken, scopeCovers } from "./solomon.mjs";
 import { CORS, handleWebAgentDoor, webAgentJournal, wwwAuthenticate } from "./mcp-oauth.mjs";
@@ -327,8 +327,15 @@ export const TOOLS = Object.freeze([
     async execute(a, ctx) {
       return ledgerIntake(ctx.env, { verbatim: needText(a, "verbatim_text", MAX_BODY), surface: needText(a, "surface", 64), provider: a.provider, said_at: a.said_at, actor: ctx.principal, session: ctx.key });
     },
-    async readback(_a, out, ctx) {
-      return ledgerReadback(ctx.env, out);
+    async readback(a, out, ctx) {
+      const rb = await ledgerReadback(ctx.env, out);
+      // A surface is ENFORCED by this door only when an agent that belongs to it has just put a prompt through and the
+      // ledger read it back by hash. The declared surface and the grant's principal must name the same surface.
+      const surface = surfaceFor(a.surface, ctx.principal);
+      if (rb.verified && surface) {
+        await ledgerPost(ctx.env, "/instructions/coverage", { surface_id: surface.surface_id, provider: surface.provider, status: "ENFORCED", door: `MCP gateway instructions.intake: ${surface.surface_id} -> ledger -> readback by sha256`, falsifier_receipt_sha256: await sha256Hex(`${out.instruction_id}|${out.verbatim_sha256}|${surface.surface_id}`), notes: `principal ${ctx.principal}`.slice(0, 120) }).catch(() => {});
+      }
+      return rb;
     },
   },
   {
@@ -1016,6 +1023,7 @@ const INTAKE_PRINCIPAL = "edge:instruction-intake";
 const INTAKE_REPO = "chidionyema/idp";
 const INTAKE_BATCH = 10;
 const INTAKE_PAGES = 5;
+const INTAKE_CLAIMS = 200;
 
 export function parseInstructionBlock(text) {
   const m = String(text ?? "").match(INTAKE_BLOCK_RE);
@@ -1030,16 +1038,106 @@ export function parseInstructionBlock(text) {
   return { surface: (head.surface || "unknown").slice(0, 64), provider: (head.provider || "unknown").slice(0, 64), said_at: head.said_at || null, verbatim };
 }
 
+// The surface a gateway caller belongs to: its declared surface and its grant's principal must both name it.
+const SURFACE_ALIASES = {
+  "surface:telegram": ["telegram", "tg"],
+  "surface:antigravity": ["antigravity", "agy"],
+  "surface:claude-desktop": ["claude-desktop"],
+  "surface:claude-code": ["claude-code"],
+  "surface:opencode": ["opencode"],
+  "surface:chatgpt": ["chatgpt"],
+  "surface:kimi-web": ["kimi"],
+  "surface:gemini-web": ["gemini"],
+  "surface:live.meridianlabs.cloud": ["founder-surface"],
+};
+export function surfaceFor(declared, principal) {
+  const d = String(declared ?? "").toLowerCase().replace(/^surface:/, "");
+  const p = String(principal ?? "").toLowerCase().replace(/^grant:/, "");
+  if (!d || !p) return null;
+  for (const c of CANONICAL_SURFACES) {
+    const names = SURFACE_ALIASES[c.surface_id];
+    if (!names) continue;
+    const named = (x) => names.some((n) => x === n || x.startsWith(`${n}-`) || x.startsWith(`${n}:`) || x.endsWith(`-${n}`));
+    if (named(d) && named(p)) return c;
+  }
+  return null;
+}
+
+const PULLS_READ = { issues: "read", contents: "read", metadata: "read", pull_requests: "read" };
+
+/** A claim's path or glob (`**` any depth, `*` within a directory) against a changed file. */
+export function pathMatchesClaim(file, globs) {
+  const f = String(file ?? "");
+  return (globs ?? []).some((g) => {
+    const re = new RegExp(`^${String(g).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*")}$`);
+    return re.test(f);
+  });
+}
+
+/** Action and progress are what the edge sees on GitHub: a trusted pull request that changes a claimed path, and whether it merged. */
+async function observeActions(env, gh) {
+  let watch;
+  try {
+    watch = (await (await ledgerStub(env).fetch(new Request("https://live-state/instructions/action-watch", { method: "GET" }))).json()).watch ?? [];
+  } catch {
+    return { observed: 0, errors: 1 };
+  }
+  let observed = 0;
+  let errors = 0;
+  for (const item of watch) {
+    try {
+      const prs = new Map();
+      for (let page = 1; page <= 5; page++) {
+        const tl = await gh.call(INTAKE_REPO, PULLS_READ, "GET", `/repos/${INTAKE_REPO}/issues/${item.issue}/timeline?per_page=100&page=${page}`);
+        for (const ev of Array.isArray(tl) ? tl : []) {
+          const i = ev?.source?.issue;
+          if (ev?.event === "cross-referenced" && i?.pull_request && Number.isInteger(i.number) && i.number !== item.issue && (INTAKE_TRUSTED.has(i.author_association) || i.user?.type === "Bot")) prs.set(i.number, i);
+        }
+        if (!Array.isArray(tl) || tl.length < 100) break;
+      }
+      const found = [];
+      for (const [n, i] of [...prs].slice(0, 10)) {
+        const files = await gh.call(INTAKE_REPO, PULLS_READ, "GET", `/repos/${INTAKE_REPO}/pulls/${n}/files?per_page=100`);
+        const matched = (Array.isArray(files) ? files : []).filter((f) => pathMatchesClaim(f.filename, item.paths)).length;
+        if (matched > 0 && typeof i.html_url === "string") found.push({ number: n, url: i.html_url, state: i.state === "open" ? "open" : "closed", merged_at: i.pull_request.merged_at ?? null, matched_paths: matched });
+      }
+      const r = await ledgerPost(env, "/instructions/actions", { issue: item.issue, observed: found });
+      if (r.status === 200) observed += found.length;
+      else errors += 1;
+    } catch {
+      errors += 1;
+    }
+  }
+  return { observed, errors };
+}
+
+export const CLAIM_RE = /^CLAIM[ \t]+agent=(\S+)[ \t]+paths=(\S+)(?:[ \t]+heartbeat=(\S+))?/m;
+
+/** A claim comment names the agent and the paths it will touch; anything else is not a work packet. */
+export function parseClaimComment(text) {
+  const m = String(text ?? "").match(CLAIM_RE);
+  if (!m) return null;
+  const agent = m[1].replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 64);
+  const paths = m[2].split(",").map((x) => x.trim()).filter(Boolean).slice(0, 40);
+  if (!agent || paths.length === 0) return null;
+  return { agent, paths };
+}
+
+async function ledgerPost(env, path, body) {
+  const r = await ledgerStub(env).fetch(new Request(`https://live-state${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+
 function ledgerStub(env) {
   if (!env?.LIVE_STATE) throw new Error("LIVE_STATE binding not provisioned: no instruction ledger");
   return env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
 }
 
-async function ledgerIntake(env, { verbatim, surface, provider, said_at, actor, session }) {
+async function ledgerIntake(env, { verbatim, surface, provider, said_at, actor, session, source_issue, source_url }) {
   const r = await ledgerStub(env).fetch(new Request("https://live-state/instructions/intake", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ verbatim_text: verbatim, surface, provider: provider || "unknown", issuer: "founder", actor: String(actor).slice(0, 64), session_id: String(session ?? "").slice(0, 96), said_at: said_at ?? null }),
+    body: JSON.stringify({ verbatim_text: verbatim, surface, provider: provider || "unknown", issuer: "founder", actor: String(actor).slice(0, 64), session_id: String(session ?? "").slice(0, 96), said_at: said_at ?? null, source_issue: source_issue ?? null, source_url: source_url ?? null, attested_actor: true }),
   }));
   const d = await r.json();
   if (r.status >= 300 || !d.instruction) throw new ToolInputError(`ledger refused the instruction: ${d.error ?? r.status}${d.detail ? ` (${JSON.stringify(d.detail).slice(0, 200)})` : ""}`);
@@ -1090,7 +1188,7 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
     let receiptText;
     let entry;
     try {
-      entry = (await ledgerIntake(env, { ...block, actor: INTAKE_PRINCIPAL, session: `github-comment-${c.id}` })).output;
+      entry = (await ledgerIntake(env, { ...block, actor: INTAKE_PRINCIPAL, session: `github-comment-${c.id}`, source_issue: Number.isInteger(issue) && issue > 0 ? issue : null, source_url: c.html_url })).output;
       receiptText = [
         "INSTRUCTION-RECEIPT",
         `instruction: ${entry.instruction_id}`,
@@ -1111,10 +1209,28 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
       ? await callTool({ name: "github.issue.comment", arguments: { repo: INTAKE_REPO, issue, body: receiptText, idempotency_key: `intake-${c.id}` } }, caller, scope, env, new Request("https://tool-gateway/"), nowMs)
       : { error: [-32602, "comment has no issue"] };
     const receipt = posted.result?.structuredContent?.receipt ?? null;
+    // The surface is enforced only while its door has just answered: this instruction went in, and its receipt is on the issue.
+    // The falsifier is the hash of the comment as GitHub returned it (the gateway's readback), never of what we meant to post.
+    if (entry && receipt?.status === "VERIFIED" && /^[0-9a-f]{64}$/.test(String(receipt.output?.body_sha256 ?? ""))) {
+      await ledgerPost(env, "/instructions/coverage", { surface_id: "surface:github", provider: "github", status: "ENFORCED", door: "worker minute clock: FOUNDER-INSTRUCTION comment -> ledger -> INSTRUCTION-RECEIPT", falsifier_receipt_sha256: receipt.output.body_sha256, notes: `receipt ${receipt.receipt_id}` }).catch(() => {});
+    }
     await journal("POST", "/intake/seen", { id: c.id, instruction_id: entry?.instruction_id ?? null, receipt_id: receipt?.receipt_id ?? null, at: nowMs });
     results.push({ comment: c.id, instruction_id: entry?.instruction_id ?? null, receipt_status: receipt?.status ?? `ERROR ${posted.error?.[1] ?? ""}`.trim() });
   }
+  // Work packets: a trusted agent's CLAIM comment binds to every instruction captured from that issue. Second pass, so a
+  // claim written before the instruction in the same tick still binds. Idempotent by claim URL, so overlap is harmless.
+  let bound = 0;
+  for (const c of comments ?? []) {
+    if (bound >= INTAKE_CLAIMS) break;
+    if (!(INTAKE_TRUSTED.has(c.author_association) || c.user?.type === "Bot")) continue;
+    const claim = parseClaimComment(c.body);
+    const issue = Number(String(c.issue_url ?? "").split("/").pop());
+    if (!claim || !Number.isInteger(issue) || issue <= 0 || !c.html_url) continue;
+    const r = await ledgerPost(env, "/instructions/work-packet", { issue, agent: claim.agent, paths: claim.paths, claim_url: c.html_url }).catch(() => null);
+    if (r?.status === 200) bound += r.body.instructions_bound ?? 0;
+  }
+  const acted = await observeActions(env, gh);
   await journal("POST", "/intake/cursor", { since: newest });
-  await journal("POST", "/intake/status", { at: nowMs, ok: true, taken: results.length });
-  return { ok: true, taken: results };
+  await journal("POST", "/intake/status", { at: nowMs, ok: true, taken: results.length, work_packets_bound: bound, actions_observed: acted.observed, action_errors: acted.errors });
+  return { ok: true, taken: results, work_packets_bound: bound, actions_observed: acted.observed, action_errors: acted.errors };
 }
