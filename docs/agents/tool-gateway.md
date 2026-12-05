@@ -88,3 +88,14 @@ Call it anyway, or ask: `{"method":"capabilities/request_missing","params":{"cap
 The gateway records one capability gap per name and counts every agent that asked
 (`GET /v1/mcp/gaps`). Building it is ordinary work through the submit door; the gateway never
 grows a tool at runtime.
+
+## Web agents and revocation (idp#8302)
+
+A web agent (a chat product's remote-MCP connector, a browser IDE) connects to
+`https://live.meridianlabs.cloud/v1/mcp` through MCP authorization: the 401 names
+`/.well-known/oauth-protected-resource`, the client registers at `/v1/mcp/oauth/register`, the
+founder approves on the Face ID page at `/v1/mcp/oauth/authorize` (read only, or read and change),
+and the PKCE token exchange at `/v1/mcp/oauth/token` returns an ordinary Solomon-scoped grant under
+the principal `web-<client>`. Any grant is withdrawn at `POST /v1/mcp/grants/revoke {grant_id}`
+(founder session or ingest credential); a revoked grant is refused on its next request and fenced
+at the journal before any effect. Debug packs: DBG-108 (revoked or unknown), DBG-109 (cannot bind).
