@@ -16,6 +16,7 @@ import { proveCloudSession } from "./prove-cloud-session.mjs";
 import { probeSyncs } from "./sync-probe-lib.mjs";
 import { SYNC_ENTITIES } from "../src/sync-entities.mjs";
 import { runDeliveryCertification } from "./certify-delivery-artery.mjs";
+import { proveIssueIntelligence } from "./prove-issue-intelligence.mjs";
 
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
@@ -25,6 +26,13 @@ const rat = args.indexOf("--registry");
 const registryPath = rat >= 0 ? args[rat + 1] : "catalog/estate-capability-registry.json";
 const base = process.env.LIVE_STATE_URL ?? "https://live.meridianlabs.cloud";
 
+// Fail before the broad sweep if the specific deployed founder capability is absent.
+if (!dry && isCloudLiveStateOrigin(base)) {
+  const expectedClasses=JSON.parse(readFileSync(new URL("../../../catalog/issue-classes.json",import.meta.url),"utf8")).classes;
+  const witness=await proveIssueIntelligence({base,readToken:process.env.LIVE_STATE_READ_TOKEN,ingestToken:process.env.LIVE_STATE_INGEST_TOKEN,expectedClasses,expectedSha:process.env.GITHUB_EVENT_NAME==="push"?process.env.GITHUB_SHA:undefined});
+  if(!witness.ok){console.error("FAIL issue-intelligence "+witness.error);process.exit(1);}
+  console.log("ok issue-intelligence "+JSON.stringify(witness));
+}
 let metrics;
 try {
   metrics = metricsOf(JSON.parse(readFileSync(catalogPath, "utf8")));

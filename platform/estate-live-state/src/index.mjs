@@ -919,6 +919,13 @@ export default {
     if (pathname === "/issue-audit" && request.method === "GET") {
       return new Response(ISSUE_AUDIT_PAGE,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","x-frame-options":"DENY"}});
     }
+    // Same ingest authority as the existing trace forced tick; no anonymous mutation.
+    if (pathname === "/api/issue-audit/tick" && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+      if (!auth.ok) return json({error:auth.error},auth.status);
+      const res=await stub.fetch(new Request("https://live-state/issue-audit/tick",{method:"POST"}));
+      return new Response(res.body,{status:res.status,headers:{"content-type":"application/json","cache-control":"no-store"}});
+    }
     if (pathname === "/api/issue-audit" && request.method === "GET") {
       const auth=await authorizeRead(request,env.LIVE_STATE_READ_TOKEN);
       if(!auth.ok)return json({error:auth.error},auth.status);
