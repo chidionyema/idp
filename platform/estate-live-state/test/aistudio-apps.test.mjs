@@ -9,12 +9,19 @@ const inst = (names) => ({ repositories: names.map((n) => ({ name: n, full_name:
 
 test("only ais-<8 hex>-slug names are AI Studio apps", () => {
   assert.equal(appId("ais-8e741d78-relayops-gateway"), "8e741d78");
+  assert.equal(appId("ais-4ce54b9b"), "4ce54b9b"); // an untitled app has no slug
+  assert.equal(appId("ais-4ce54b9bx"), null);
   assert.equal(appId("ais-XYZ-nope"), null);
   assert.equal(appId("idp"), null);
 });
 test("the App's repositories are filtered to AI Studio apps and paginated", async () => {
   const r = await listAppRepos({ fetchFn: reply(200, inst(["ais-8e741d78-a", "idp", "ais-d9222193-b"])), token: "t" });
   assert.deepEqual(r.repos.map((x) => x.id), ["8e741d78", "d9222193"]);
+});
+test("an ais- repo with no parseable id is reported, never skipped", async () => {
+  const r = await listAppRepos({ fetchFn: reply(200, inst(["ais-4ce54b9b", "ais-nothex-x", "ais-d9222193-b"])), token: "t" });
+  assert.deepEqual(r.repos.map((x) => x.id), ["4ce54b9b", "d9222193"]);
+  assert.deepEqual(r.unparsed, ["ais-nothex-x"]);
 });
 test("an unreadable or malformed installation answer is reported, never an empty pass", async () => {
   assert.equal((await listAppRepos({ fetchFn: reply(401, {}), token: "t" })).ok, false);
