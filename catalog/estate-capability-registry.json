@@ -71171,6 +71171,60 @@
       "mirrors": []
     },
     {
+      "id": "cap:workflow/gha-founder-seal-request",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "founder-seal-request -- the GitHub Actions workflow founder-seal-request.yml.",
+      "contract": {
+        "inputs": [
+          "workflow_run"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/founder-seal-request.yml",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics",
+        "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:workflow/gha-founder-sealed",
       "schema_version": 1,
       "kind": "workflow",
