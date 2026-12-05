@@ -635,6 +635,16 @@
       "law": "AGENTS.md section 3 (proof, not assertion) and section 9 R9 (fixes and rulings stay in one session)"
     },
     {
+      "id": "DBG-113",
+      "title": "A declared 15-minute schedule ran twice in nine hours and AI Studio work sat unmirrored",
+      "symptom": "apps pushed to AI Studio's private repos are absent from custody for hours, while the last aistudio-apps-sync run is old and green",
+      "cause": "GitHub's schedule: cron is best-effort and was starved on a busy runner queue; the estate trusted a clock it does not own",
+      "falsifier": "platform/estate-live-state/test/edge-cron.test.mjs",
+      "remedy": "the live-state worker's minute clock dispatches aistudio-apps-sync at :00 :15 :30 :45 with the estate App token (needs actions:write, read back from GitHub); a refusal is logged as FAIL edge-cron <name> and /syncs shows the mirror stale",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-055",
       "title": "A Cloudflare deploy says the zone is not visible to the root token",
       "symptom": "FAIL cloudflare zone meridianlabs.cloud not visible to the root token",

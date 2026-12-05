@@ -86,6 +86,11 @@ export function githubReader({ repo, appId, privateKeyPem, fetchImpl = (u, i) =>
     mergedOn: (day, after) => graphql(MERGED_ON, { q: `repo:${repo} is:pr is:merged merged:${day}`, after: after ?? null }),
     runsOn: (day, page) => rest("GET", `/repos/${repo}/actions/runs?branch=main&created=${day}&per_page=100&page=${page}&exclude_pull_requests=true`),
     pull: (n) => rest("GET", `/repos/${repo}/pulls/${n}`),
+    workflowSource: async (file) => {
+      const r = await rest("GET", `/repos/${repo}/contents/.github/workflows/${file}?ref=main`);
+      if (!r.ok) return r;
+      try { return { ok: true, data: atob(String(r.data?.content ?? "").replace(/\s/g, "")) }; } catch { return { ok: false, error: `workflow ${file} content not decodable` }; }
+    },
     dispatchWorkflow: (file) => rest("POST", `/repos/${repo}/actions/workflows/${file}/dispatches`, { ref: "main" }),
     workflowRuns: (file, sinceIso) => rest("GET", `/repos/${repo}/actions/workflows/${file}/runs?created=%3E%3D${encodeURIComponent(sinceIso)}&per_page=30`),
     repoInfo: () => rest("GET", `/repos/${repo}`),
