@@ -344,6 +344,16 @@
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
     },
     {
+      "id": "DBG-100",
+      "title": "A piece of work cannot be traced from the founder's words to yield",
+      "symptom": "/trace shows a parcel with dashed (unobserved) stages, an ETA BLIND, a deploy among the orphans, or 'Deploys traced to your words' below 100%; or the Generaliser loop shows a refusal.",
+      "cause": "A link in the lineage was never recorded: a PR names no obligation in its title or Claim line, a deploy run's head is not a landed merge commit, an instruction entered custody without its obligation, or the edge tick could not read GitHub (the report names the HTTP status).",
+      "falsifier": "platform/estate-live-state/test/trace-spine.test.mjs, test/trace-routes.test.mjs, test/generaliser.test.mjs; node platform/estate-live-state/scripts/trace-proof.mjs --live",
+      "remedy": "Open the parcel on /trace: the waterfall shows the last recorded step and its source. A missing PR->obligation link is fixed at the source (title '(#N)' or 'Claim: #N'). A hold names its reason: DoF lease unknown (the release workflow has not attested a fresh lease), runner saturation (waking would add load), or Solomon. A request with no execution receipt is raised after 15 minutes; a merge no receipt accounts for is external convergence. Certification: node platform/estate-live-state/scripts/trace-proof.mjs --live.",
+      "status": "open",
+      "law": "founder 2026-12-05 07:44-07:54 (track and trace, the Generaliser loop); idp#8415"
+    },
+    {
       "id": "DBG-054",
       "title": "A founder approval exists that the founder never gave",
       "symptom": "a batch grant shows on /auth/passkey/grant/status with no Face ID tap behind it",
