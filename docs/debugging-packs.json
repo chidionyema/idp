@@ -154,6 +154,16 @@
       "law": "LAW 46, and AGENTS.md section 10 (never grade a proxy)"
     },
     {
+      "id": "DBG-102",
+      "title": "Browser plane acts for an unauthenticated caller, replays a consequential skill, or reports a browser it never ran",
+      "symptom": "/v1/act answers 200 without an Authorization grant; a replayed skill completes a POST/payment step with no escrow; /healthz says browserOk with no browser session",
+      "cause": "Seen 2026-12-05 on the plane as merged (cf1bd8bb): no caller authentication on /v1/act; the replay loop skipped the consequential check; readiness was Boolean(env.BROWSER).",
+      "falsifier": "node platform/browser-plane/scripts/optimus.mjs (certification suite)",
+      "remedy": "Grant-gated /v1/act (agent_grants, migration 0002); isConsequentialStep on replay and fresh paths; /healthz opens, loads, hashes and closes a page within 10 s.",
+      "law": "Default Denial and Causal Reachability (2026-12-03)",
+      "status": "active"
+    },
+    {
       "id": "DBG-060",
       "title": "A failure in the estate has no class, or the same class fails twice",
       "symptom": "an incident titled 'UNCLASSIFIED <workflow> failed on <branch>' or 'class <name>: N failing workflow run(s) -- RECURRENT'; or optimus.incidents.failures_without_a_class > 0",
