@@ -24,7 +24,7 @@
 
 import { canonicalJson, sha256Hex } from "./instruction-custody.mjs";
 import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
-import { solomonDecide, solomonScope, vendorToken } from "./solomon.mjs";
+import { solomonDecide, solomonScope, vendorToken, scopeCovers } from "./solomon.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
 
 export const GATEWAY_SCHEMA = "estate-tool-gateway.v1";
@@ -403,7 +403,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   } catch (e) {
     return { error: [-32602, e.message] };
   }
-  if (target !== "gateway" && target !== "ledger" && target !== "presence" && !target.startsWith(scope.prefix)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
+  if (target !== "gateway" && target !== "ledger" && target !== "presence" && !scopeCovers(scope.prefix, target)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
   // Complete mediation: the policy is asked again with the exact tool and resource of this call.
   const solomon = solomonDecide(caller, tool, target);
   if (!solomon.allow) return { error: [-32003, solomon.reason] };

@@ -2,7 +2,7 @@
 // "a mandatory, non-bypassable authority boundary for every estate-connected web and app agent").
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SOLOMON_RULES, solomonDecide, solomonScope, vendorToken } from "../src/solomon.mjs";
+import { parseScope, scopeCovers, scopeWithin, SOLOMON_RULES, solomonDecide, solomonScope, vendorToken } from "../src/solomon.mjs";
 import { TOOLS, TIER } from "../src/tool-gateway.mjs";
 
 const tool = (name) => TOOLS.find((t) => t.name === name);
@@ -51,7 +51,8 @@ test("property: over 2,000 random grants the admitted scope is always inside bot
   let seed = 9364;
   const r = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
   const pick = (xs) => xs[Math.floor(r() * xs.length)];
-  const prefixes = ["chidionyema/", "chidionyema/idp", "chidionyema/argon", "evil/", "", "chidionyem", undefined, 7];
+  const prefixes = ["chidionyema/", "chidionyema/idp", "chidionyema/argon", "chidionyema/idp-other", "evil/", "", "chidionyem", "chidionyema", "chidionyema//idp", "chidionyema/../idp", "/chidionyema/idp", undefined, 7];
+  const targets = ["chidionyema/idp", "chidionyema/idp-other", "chidionyema/idpx", "chidionyema/argon", "chidionyema/idp/.github/workflows/x.yml", "chidionyem/idp", "evil/idp"];
   const toolSets = [["*"], ["github.repo.read"], ["github.issue.comment", "github.repo.read"], [], undefined, ["nope.tool"]];
   const tiers = [0, 1, 2, 9, -1, undefined, 0.5];
   let admitted = 0;
@@ -60,12 +61,14 @@ test("property: over 2,000 random grants the admitted scope is always inside bot
     const s = solomonScope(g);
     if (s.deny) continue;
     admitted++;
-    assert.ok(typeof g.prefix === "string" && s.prefix.startsWith(g.prefix) && s.prefix.startsWith("chidionyema/"), JSON.stringify(g));
+    assert.ok(typeof g.prefix === "string" && s.prefix === g.prefix && scopeWithin(s.prefix, "chidionyema/"), JSON.stringify(g));
     assert.ok(s.tier <= g.tier && s.tier <= 1, JSON.stringify(g));
     assert.ok(g.tools.includes("*") || s.tools.every((t) => g.tools.includes(t)), JSON.stringify(g));
     for (const t of TOOLS) {
-      const d = solomonDecide(g, t, "chidionyema/idp");
-      if (d.allow) assert.ok((g.tools.includes("*") || g.tools.includes(t.name)) && t.tier <= g.tier && "chidionyema/idp".startsWith(g.prefix), `${t.name} ${JSON.stringify(g)}`);
+      for (const target of targets) {
+        const d = solomonDecide(g, t, target);
+        if (d.allow) assert.ok((g.tools.includes("*") || g.tools.includes(t.name)) && t.tier <= g.tier && scopeCovers(g.prefix, target), `${t.name} ${target} ${JSON.stringify(g)}`);
+      }
     }
   }
   assert.ok(admitted > 50, "the property was exercised on admitted grants");
@@ -92,4 +95,52 @@ test("no rule reaches tier 2 and every registered tool is decided by a rule", ()
   assert.ok(SOLOMON_RULES.every((r) => r.max_tier <= TIER.MUTATE));
   const founder = { kind: "founder", principal: "founder:passkey" };
   for (const t of TOOLS) assert.equal(typeof solomonDecide(founder, t, REPO).allow, "boolean", t.name);
+});
+
+// Review of #9364 at d798d06 (07:52): component boundaries, never characters.
+test("an exact repository scope never admits a sibling that shares its leading characters", () => {
+  const g = { kind: "grant", principal: "grant:scout-agent", tools: ["*"], tier: 1, prefix: "chidionyema/idp" };
+  assert.equal(solomonDecide(g, tool("github.repo.read"), "chidionyema/idp").allow, true, "the exact repository");
+  assert.equal(solomonDecide(g, tool("github.repo.read"), "chidionyema/idp/.github/workflows/ci.yml").allow, true, "a path inside it");
+  for (const sibling of ["chidionyema/idp-other", "chidionyema/idpx", "chidionyema/idp.git", "chidionyema/id", "chidionyema/argon"]) {
+    assert.equal(solomonDecide(g, tool("github.repo.read"), sibling).allow, false, sibling);
+  }
+});
+
+test("an owner namespace (trailing slash) admits that owner's repositories and no other owner", () => {
+  const g = { kind: "grant", principal: "grant:scout-agent", tools: ["*"], tier: 1, prefix: "chidionyema/" };
+  assert.equal(solomonDecide(g, tool("github.repo.read"), "chidionyema/argon").allow, true);
+  assert.equal(solomonDecide(g, tool("github.repo.read"), "chidionyema-evil/idp").allow, false);
+  assert.equal(solomonDecide(g, tool("github.repo.read"), "chidionyem/idp").allow, false);
+});
+
+test("malformed or partial scopes admit nothing, as grants and as targets", () => {
+  for (const bad of ["", "chidionyema", "chidionyema//idp", "chidionyema/../idp", "/chidionyema/idp", "chidionyema/ idp", "chidionyema/./idp", "chidionyema/idp/"]) {
+    assert.equal(parseScope(bad), null, bad);
+    const g = { kind: "grant", principal: "grant:scout-agent", tools: ["*"], tier: 1, prefix: bad };
+    assert.ok(solomonScope(g).deny, `grant prefix '${bad}'`);
+  }
+  const ok = { kind: "grant", principal: "grant:scout-agent", tools: ["*"], tier: 1, prefix: "chidionyema/idp" };
+  for (const bad of ["chidionyema/idp/../argon", "chidionyema//idp", "", "chidionyema/"]) assert.equal(solomonDecide(ok, tool("github.repo.read"), bad).allow, false, `target '${bad}'`);
+});
+
+test("internal resources are decided apart from repository scopes", () => {
+  const g = { kind: "grant", principal: "grant:scout-agent", tools: ["*"], tier: 1, prefix: "chidionyema/idp" };
+  for (const internal of ["gateway", "ledger", "presence"]) assert.equal(solomonDecide(g, tool("github.repo.read"), internal).allow, true, internal);
+  assert.equal(scopeCovers("chidionyema/idp", "gateway"), false, "an internal name is not a repository path");
+});
+
+test("read versus mutation: a read-only grant never reaches a tier-1 mutation, inside its own repository", () => {
+  const g = { kind: "grant", principal: "grant:scout-agent", tools: ["github.repo.read"], tier: 0, prefix: "chidionyema/idp" };
+  assert.equal(solomonDecide(g, { name: "github.repo.read", tier: 0 }, "chidionyema/idp").allow, true);
+  assert.equal(solomonDecide(g, { name: "github.issue.comment", tier: 1 }, "chidionyema/idp").allow, false);
+  assert.equal(solomonDecide({ ...g, tools: ["*"] }, { name: "github.issue.comment", tier: 1 }, "chidionyema/idp").allow, false, "tier 0 caps a wildcard");
+});
+
+test("a legitimate narrow grant keeps exactly its narrowing", () => {
+  const s = solomonScope({ kind: "grant", principal: "grant:scout-agent", tools: ["github.repo.read"], tier: 1, prefix: "chidionyema/idp/docs" });
+  assert.deepEqual([s.prefix, s.tools, s.tier], ["chidionyema/idp/docs", ["github.repo.read"], 1]);
+  assert.equal(scopeWithin("chidionyema/idp/docs", "chidionyema/"), true);
+  assert.equal(scopeWithin("chidionyema/", "chidionyema/idp"), false, "a namespace is wider than a repository");
+  assert.equal(scopeWithin("chidionyema/idp-other", "chidionyema/idp"), false);
 });

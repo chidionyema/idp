@@ -49,6 +49,44 @@ export function vendorToken(principal) {
   return "";
 }
 
+// Scopes are compared on path components, never on characters (review of #9364, 07:52: a grant
+// scoped to chidionyema/idp admitted chidionyema/idp-other through a raw startsWith).
+//   "owner/"              the owner's namespace: every repository of that owner
+//   "owner/repo"          exactly that repository, and paths inside it ("owner/repo/...")
+//   "owner/repo/a/b.yml"  exactly that path, and paths below it
+// Anything else (empty, a leading slash, "//", ".." or ".", whitespace, a bare owner without its
+// slash) is malformed, and a malformed scope admits nothing.
+const SEGMENT = /^[A-Za-z0-9_.-]+$/;
+
+/** The scope's canonical form, or null when it is malformed. */
+export function parseScope(scope) {
+  if (typeof scope !== "string" || scope.length === 0 || scope.length > 300) return null;
+  const namespace = scope.endsWith("/");
+  const parts = (namespace ? scope.slice(0, -1) : scope).split("/");
+  if (parts.some((p) => !SEGMENT.test(p) || p === "." || p === "..")) return null;
+  if (namespace ? parts.length !== 1 : parts.length < 2) return null;
+  return { parts, namespace };
+}
+
+/** Does `scope` cover `target`, component by component? A malformed side covers nothing. */
+export function scopeCovers(scope, target) {
+  const s = parseScope(scope);
+  const t = parseScope(target);
+  if (!s || !t || t.namespace) return false;
+  if (t.parts.length < s.parts.length) return false;
+  return s.parts.every((p, i) => p === t.parts[i]);
+}
+
+/** Is scope `inner` (a grant) within scope `outer` (its rule)? Equal or strictly narrower only. */
+export function scopeWithin(inner, outer) {
+  const i = parseScope(inner);
+  const o = parseScope(outer);
+  if (!i || !o) return false;
+  if (o.namespace) return i.parts[0] === o.parts[0];
+  if (i.namespace) return false;
+  return i.parts.length >= o.parts.length && o.parts.every((p, k) => p === i.parts[k]);
+}
+
 /** The rule that admits this caller, or null. */
 export function solomonRule(caller, rules = SOLOMON_RULES) {
   if (!caller || typeof caller.kind !== "string" || typeof caller.principal !== "string") return null;
@@ -74,7 +112,7 @@ export function solomonScope(caller, rules = SOLOMON_RULES) {
     const own = caller.tools;
     if (!Array.isArray(own) || own.length === 0 || own.some((t) => typeof t !== "string")) return { deny: `solomon ${rule.id}: grant names no tools` };
     if (!Number.isInteger(caller.tier) || caller.tier < 0) return { deny: `solomon ${rule.id}: grant tier is missing or invalid` };
-    if (typeof caller.prefix !== "string" || !caller.prefix.startsWith(rule.prefix)) {
+    if (!scopeWithin(caller.prefix, rule.prefix)) {
       return { deny: `solomon ${rule.id}: grant prefix '${String(caller.prefix).slice(0, 80)}' is outside '${rule.prefix}'; a grant can only narrow` };
     }
     tools = rule.tools.includes("*") ? own : own.includes("*") ? rule.tools : own.filter((t) => rule.tools.includes(t));
@@ -91,6 +129,6 @@ export function solomonDecide(caller, tool, target, rules = SOLOMON_RULES) {
   if (!(s.tools.includes("*") || s.tools.includes(tool.name))) return { allow: false, reason: `solomon ${s.rule}: tool '${tool.name}' is not in this caller's scope` };
   if (!(Number.isInteger(tool.tier) && tool.tier <= s.tier)) return { allow: false, reason: `solomon ${s.rule}: tool '${tool.name}' is tier ${tool.tier}, above this caller's ${s.tier}` };
   const internal = target === "gateway" || target === "ledger" || target === "presence";
-  if (!internal && !(typeof target === "string" && target.startsWith(s.prefix))) return { allow: false, reason: `solomon ${s.rule}: resource '${String(target).slice(0, 120)}' is outside '${s.prefix}'` };
+  if (!internal && !scopeCovers(s.prefix, target)) return { allow: false, reason: `solomon ${s.rule}: resource '${String(target).slice(0, 120)}' is outside '${s.prefix}'` };
   return { allow: true, rule: s.rule };
 }
