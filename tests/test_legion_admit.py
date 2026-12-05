@@ -1429,3 +1429,32 @@ def test_auto_failover_selects_distinct_provider_backup_and_recovers_on_timeout(
     rc = mod.auto_launch(reg, rec, "do task", tmp_path / "sess", launch_env)
     assert rc == 0
     assert models_tried == [primary["model"], backup["model"]]
+
+
+def test_a_named_provider_is_the_only_route_admitted(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "zai", cls="paid", price=1, billing="subscription")
+    _registry(tmp_path, "north")
+    env = {"ZAI_API_KEY": "z", "NORTH_API_KEY": "n"}
+    routes = mod.select_named(mod.auto_candidates(tmp_path, env), "zai", "backup")
+    assert [(r["provider"], r["model"]) for r in routes] == [("zai", "backup")]
+    selected, _ = mod.auto_select(routes, env, lambda r, e: {"verdict": "capacity"})
+    assert selected["provider"] == "zai"
+
+
+def test_a_named_provider_cannot_widen_what_the_registry_admits(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "zai", cls="paid", price=1)
+    env = {"ZAI_API_KEY": "z"}
+    candidates = mod.auto_candidates(tmp_path, env)
+    assert candidates == []
+    assert mod.select_named(candidates, "zai") == []
+    assert mod.select_named(candidates, "ghost") == []
+
+
+def test_no_name_leaves_the_candidates_untouched(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "north")
+    env = {"NORTH_API_KEY": "n"}
+    routes = mod.auto_candidates(tmp_path, env)
+    assert mod.select_named(routes, "") == routes

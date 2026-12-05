@@ -565,6 +565,23 @@ def auto_candidates(directory: Path, env: dict) -> list[dict]:
     )
 
 
+def select_named(routes: list[dict], provider: str, model: str = "") -> list[dict]:
+    """The routes the operator named, and only those.
+
+    An explicit provider (and model) narrows the candidates BEFORE the fresh FIT filter, the
+    probe, the cooldown and the failover chain, so a named route is admitted by exactly the
+    checks every other route faces. It never widens: a name that matches no registered, funded,
+    eligible route leaves nothing to admit, and the mission is refused before inference.
+    """
+    if not provider:
+        return routes
+    return [
+        r
+        for r in routes
+        if r["provider"] == provider and (not model or r["model"] == model)
+    ]
+
+
 def auto_probe(route: dict, env: dict) -> dict:
     if not admissible_cost(route):
         return {
@@ -1072,6 +1089,11 @@ def main() -> int:
     )
     ap.add_argument("--harness", default=os.environ.get("HARNESS", "gemini"))
     ap.add_argument("--model", default=os.environ.get("MODEL", ""))
+    ap.add_argument(
+        "--provider",
+        default=os.environ.get("LEGION_PROVIDER", ""),
+        help="with --harness auto, admit only this registry provider (and --model, if given)",
+    )
     ap.add_argument("--failover", default=os.environ.get("LEGION_FAILOVER", "0"))
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--launch-admitted", type=Path)
@@ -1170,7 +1192,11 @@ def main() -> int:
         now = time.time()
         cooldown = load_cooldown(args.cooldown_file, now)
         try:
-            routes = auto_candidates(registry, dict(os.environ))
+            routes = select_named(
+                auto_candidates(registry, dict(os.environ)),
+                args.provider,
+                args.model,
+            )
             routes, unfit = fitness_filter(routes, args.fitness_dir, now)
             chosen, backup, probes = auto_select_with_backup(
                 routes,
