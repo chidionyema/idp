@@ -1210,6 +1210,22 @@
       "description": "1 when any of git worktree add, git -C worktree add or git clone reaches git through the tracked shell door estate/gates/shell-guard.sh, 0 when the door refuses all of them. 1 on main (the door judged kills only), 0 with the zero-worktree judge wired in (#8725)."
     },
     {
+      "name": "aistudio.items_not_merged",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/aistudio-ledger.mjs",
+        "build",
+        "--custody",
+        "<custody checkout>",
+        "--repo",
+        "."
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate-forge",
+      "description": "items of AI Studio work (apps from AI Studio's own index, saved prompts, Drive bundles) that are not on idp main: not captured, edited since captured, or captured and not merged (idp#9317). 15 on 2026-12-05: 12 apps never captured, 3 edited since capture."
+    },
+    {
       "name": "founder.grants_mintable_without_passkey",
       "measure": [
         "node",

@@ -236,16 +236,47 @@ def walk(custody: str):
                 yield os.path.join(dp, fn)
 
 
+SYNC_STATE_FILE = "_sync-state.json"
+SYNC_STATE_FIELDS = {
+    "cursor_before": str, "cursor_after": str, "cursor": str, "window_hours": (int, float), "window_end": str,
+    "scanned_in_window": int, "scanned": int, "candidates_in_window": int, "committed": int,
+    "window_drained": bool, "at_head": bool, "backlog_remaining_in_window": int, "run_at": str, "schema": str,
+    "note": str, "error": str,
+}
+
+
+def read_sync_state(custody: str):
+    """The Drive sync's own ledger, copied field by field: only the known fields with the right types,
+    strings capped. Anything else (or an unreadable file) reads as None, never as healthy."""
+    try:
+        with open(os.path.join(custody, SYNC_STATE_FILE), encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for key, kind in SYNC_STATE_FIELDS.items():
+        v = raw.get(key)
+        if v is None or isinstance(v, bool) != (kind is bool):
+            continue
+        if isinstance(v, kind):
+            out[key] = v[:200] if isinstance(v, str) else v
+    return out or None
+
+
 def operate(custody: str, repo: str, prove: bool = True) -> dict:
     prefixes = guarded_prefixes(repo)
     receipts = []
     for path in walk(custody):
         rel = os.path.relpath(path, custody)
+        if rel == SYNC_STATE_FILE:
+            continue  # the sync's ledger, not an artifact: it is graded as the sync's own verdict
         one = judge_bundle(path, repo, prefixes, prove) if path.lower().endswith(".zip") else judge_reference(path)
         one["artifact"] = rel
         receipts.append(one)
     counts = {s: sum(1 for r in receipts if r["status"] == s) for s in STATUSES}
-    return {"artifacts": len(receipts), "counts": counts, "receipts": receipts}
+    return {"artifacts": len(receipts), "counts": counts, "receipts": receipts, "sync_state": read_sync_state(custody)}
 
 
 def main(argv: list[str]) -> int:

@@ -1037,6 +1037,13 @@
       "critical": false,
       "capture": "gha-workflow",
       "ref": ".github/workflows/drive-custody-operate.yml"
+    },
+    {
+      "id": "workflow:aistudio-argon-intake.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/aistudio-argon-intake.yml"
     }
   ]
 }

@@ -59,6 +59,8 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 8px}.sub{color:
 .chip{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px;margin-left:6px}
 .chip.ANOMALY{color:var(--bad);border-color:var(--bad)}.chip.BLIND{color:var(--blind)}.chip.STALE{color:var(--stale)}.chip.PROVISIONAL,.chip.ILLUMINATED{color:var(--ok);border-color:var(--ok)}
 .why{margin-top:4px;color:var(--mute);font-size:12px}
+.card.UNCAPTURED,.card.STALE_ITEM,.card.CAPTURED{border-left-color:var(--bad)}.card.MERGED{border-left-color:var(--warn)}.card.LIVE{border-left-color:var(--ok)}
+.chip.UNCAPTURED,.chip.STALE_ITEM,.chip.CAPTURED{color:var(--bad);border-color:var(--bad)}.chip.MERGED{color:var(--warn);border-color:var(--warn)}.chip.LIVE{color:var(--ok);border-color:var(--ok)}
 </style></head><body><main>
 <div class="nav"><a class="btn" href="/">Founder surface</a><a class="btn" href="/syncs">Syncs</a></div>
 <h1>Google AI Studio</h1>
@@ -67,6 +69,9 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 8px}.sub{color:
 <div class="tiles" id="tiles"></div>
 <h2>Custody: AI Studio work into the estate (live)</h2>
 <div class="grid" id="custody"></div>
+<h2>Every item of AI Studio work, one row each (live)</h2>
+<div class="tiles" id="itemtiles"></div>
+<div class="grid" id="items"></div>
 <h2>Not yet visible to the estate</h2>
 <div class="grid" id="unsourced"></div>
 </main>
@@ -92,7 +97,36 @@ function renderUnsourced() {
     box.appendChild(card);
   }
 }
+// Stages in the order the founder acts on them: what is not even captured first, running last.
+const STAGE_ORDER = ['UNCAPTURED', 'STALE', 'CAPTURED', 'MERGED', 'LIVE'];
+const STAGE_LABEL = { UNCAPTURED: 'not captured', STALE: 'edited since captured', CAPTURED: 'captured, not merged', MERGED: 'merged, not running', LIVE: 'live' };
+function renderItems(report) {
+  const items = (report.entities || []).filter((e) => /^item:aistudio:/.test(e.entity_id || ''));
+  const stageOf = (e) => (e.metrics || {}).stage || e.verdict || 'UNCAPTURED';
+  const n = (s) => items.filter((e) => stageOf(e) === s).length;
+  $('itemtiles').replaceChildren(tile('items', items.length), ...STAGE_ORDER.map((s) => tile(STAGE_LABEL[s], n(s))));
+  const box = $('items'); box.replaceChildren();
+  if (!items.length) { const c = el('div', 'card BLIND'); c.appendChild(el('div', 'why', 'No item ledger has been posted yet: the drive-custody-operate workflow posts one per item every 15 minutes.')); box.appendChild(c); return 0; }
+  const sorted = items.slice().sort((a, b) => STAGE_ORDER.indexOf(stageOf(a)) - STAGE_ORDER.indexOf(stageOf(b)) || String((a.metrics || {}).name).localeCompare(String((b.metrics || {}).name)));
+  for (const e of sorted) {
+    const m = e.metrics || {}; const st = stageOf(e); const cls = st === 'STALE' ? 'STALE_ITEM' : st;
+    const card = el('div', 'card ' + cls);
+    const top = el('div', 'row'); const name = el('span', 'name', m.name || e.entity_id);
+    name.appendChild(el('span', 'chip ' + cls, STAGE_LABEL[st] || st)); top.appendChild(name);
+    top.appendChild(el('span', 'meta', (m.item_kind || '') + (m.last_worked ? ' \u00b7 last worked ' + String(m.last_worked).slice(0, 16).replace('T', ' ') : '')));
+    card.appendChild(top);
+    if (m.about) card.appendChild(el('div', 'flow', m.about));
+    const where = [];
+    if (m.captured_where) where.push('captured: ' + m.captured_where + (m.captured_at ? ' (' + String(m.captured_at).slice(0, 10) + ')' : ''));
+    if (m.merged_where) where.push('merged: ' + m.merged_where);
+    if (where.length) card.appendChild(el('div', 'meta', where.join(' \u00b7 ')));
+    if (m.next) card.appendChild(el('div', 'why', 'Next: ' + m.next));
+    box.appendChild(card);
+  }
+  return n('UNCAPTURED') + n('STALE') + n('CAPTURED');
+}
 function render(report) {
+  const notMerged = renderItems(report);
   const syncs = (report.entities || []).filter((e) => e.kind === 'sync' && AISTUDIO_SYNC.test(e.entity_id || ''));
   const count = (f) => syncs.filter(f).length;
   const last = lastDelivery(syncs);
@@ -127,9 +161,10 @@ function render(report) {
   }
   const bad = count((e) => e.illumination === 'ANOMALY');
   const banner = $('banner'); banner.className = (bad || syncs.length === 0) ? 'bad' : '';
-  banner.textContent = syncs.length === 0
+  if (notMerged) banner.className = 'bad';
+  banner.textContent = (notMerged ? notMerged + ' item(s) of AI Studio work are not on main. ' : '') + (syncs.length === 0
     ? 'No AI Studio sync is registered. That is a defect: AI Studio work has no way into the estate.'
-    : count(healthy) + ' of ' + syncs.length + ' AI Studio syncs observed healthy, ' + bad + ' failing, ' + count((e) => e.illumination === 'BLIND') + ' blind. ' + UNSOURCED.length + ' parts of the programme have no source yet. Updated ' + new Date().toLocaleTimeString() + '.';
+    : count(healthy) + ' of ' + syncs.length + ' AI Studio syncs observed healthy, ' + bad + ' failing, ' + count((e) => e.illumination === 'BLIND') + ' blind. ' + UNSOURCED.length + ' parts of the programme have no source yet. Updated ' + new Date().toLocaleTimeString() + '.');
 }
 async function load() {
   try {

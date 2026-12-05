@@ -745,6 +745,16 @@
       "law": "AGENTS.md section 3 (proof, not assertion) and section 9 R9 (fixes and rulings stay in one session)"
     },
     {
+      "id": "DBG-120",
+      "title": "Work is in Drive but not in custody, or in custody with no verdict",
+      "symptom": "A bundle or document the founder saved in Drive is missing from chidionyema/gemini-sync drive-custody/, or present there with nothing on /aistudio saying whether it is landed, failing or awaiting a decision.",
+      "cause": "Either the Drive sync is stalled, erroring or queued behind bulk files (read drive-custody/_sync-state.json: run_at age, note, head/work/backfill cursors, top_dirs), or the judge has not run since it landed (sync:aistudio-drive-operate).",
+      "falsifier": "platform/estate-live-state/test/drive-custody-sync.test.mjs (newest 48 h first; bundles before a flood; every file once) and test/drive-custody.test.mjs (STALLED, DRIVE_ERROR, NO_PROGRESS, CANNOT_SCAN_WINDOW, UNCONFIGURED are anomalies, never healthy)",
+      "remedy": "Read sync:aistudio-drive-sync on /aistudio: STALLED means the Apps Script trigger is not running; DRIVE_ERROR carries the Drive API error; DRAINING shows lag_hours and backlog. Then sync:aistudio-drive-operate gives each landed artifact its verdict.",
+      "law": "AGENTS.md section 3 (proof, not assertion); idp#9317",
+      "status": "fixed"
+    },
+    {
       "id": "DBG-113",
       "title": "A declared 15-minute schedule ran twice in nine hours and AI Studio work sat unmirrored",
       "symptom": "apps pushed to AI Studio's private repos are absent from custody for hours, while the last aistudio-apps-sync run is old and green",
