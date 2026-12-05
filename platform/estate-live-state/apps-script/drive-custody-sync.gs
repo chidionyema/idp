@@ -19,6 +19,9 @@ const DEFAULT_BRANCH = 'main';
 const INITIAL_CUTOFF_ISO = '2026-11-19T00:00:00.000Z';
 const SCHEMA_VERSION = 'v3';
 const HEAD_LOOKBACK_HOURS = 48;
+// The bundles-and-documents lane reaches back to here, before the 19 Nov start of the bulk sync:
+// AI Studio prompts saved from 30 Oct were never copied because they predate it (idp#9317).
+const WORK_START_ISO = '2026-10-01T00:00:00.000Z';
 const MAX_FILES_PER_RUN = 40;
 const MAX_FILE_BYTES = 9 * 1024 * 1024;
 const MAX_RUN_PAYLOAD_BYTES = 28 * 1024 * 1024;
@@ -87,6 +90,7 @@ function syncDriveToGitHub() {
 
     migrateToV2_(props);
     migrateToV3_(props);
+    migrateWorkStart_(props);
 
     const ctx = { props: props, driveToken: ScriptApp.getOAuthToken(), startedMs: startedMs, folderIndex: null, folderMs: 0, foldersIndexed: 0 };
     const head = scanLane_(ctx, LANES.head, 0);
@@ -162,7 +166,7 @@ const LANES = {
   // Bundles and documents only (zips, Docs, markdown): the founder's work products, swept across the
   // whole backlog ahead of the bulk files, so no bundle waits behind thousands of small ones.
   work: { name: 'work', cursorKey: 'WORK_CURSOR', windowKey: 'WORK_WINDOW_HOURS', isHead: false, defaultWindow: MAX_WINDOW_HOURS,
-    extraQ: " and (mimeType = 'application/zip' or mimeType = 'application/x-zip-compressed' or mimeType = 'application/vnd.google-apps.document' or mimeType = 'text/markdown' or name contains '.zip')",
+    extraQ: " and (mimeType = 'application/zip' or mimeType = 'application/x-zip-compressed' or mimeType = 'application/vnd.google-apps.document' or mimeType = 'text/markdown' or mimeType contains 'makersuite' or name contains '.zip')",
     // A computer backup holds copies of repository worktrees (2036 of 2092 work candidates on
     // 4 Dec): those are already in git, so this lane leaves them to the bulk backlog.
     skipTops: ['My_MacBook_Pro'] },
@@ -323,6 +327,15 @@ function migrateToV3_(props) {
   props.setProperty('HEAD_WINDOW_HOURS', String(HEAD_LOOKBACK_HOURS));
   props.setProperty('BACK_END_MS', String(headStart));
   props.setProperty('SCHEMA', SCHEMA_VERSION);
+}
+
+/** Once per WORK_START_ISO: the bundles-and-documents lane restarts from it. Per-file marks keep
+ * anything already copied from being copied again. */
+function migrateWorkStart_(props) {
+  if (props.getProperty('WORK_START') === WORK_START_ISO) return;
+  props.setProperty('WORK_CURSOR', WORK_START_ISO);
+  props.setProperty('WORK_WINDOW_HOURS', String(MAX_WINDOW_HOURS));
+  props.setProperty('WORK_START', WORK_START_ISO);
 }
 
 /**

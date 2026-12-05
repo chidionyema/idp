@@ -29,7 +29,7 @@ function run({ breakList = false, files, startCursor = '2026-11-19T00:00:00.000Z
     if (q.includes("mimeType = 'application/vnd.google-apps.folder'")) return resp(200, { files: Object.values(folders).map((f) => ({ id: f.id, name: f.name, parents: f.parents })) });
     const ge = /modifiedTime >= '([^']+)'/.exec(q)[1], lt = /modifiedTime < '([^']+)'/.exec(q)[1];
     let hit = files.filter((f) => f.ms >= Date.parse(ge) && f.ms < Date.parse(lt)).sort((a, b) => a.ms - b.ms);
-    if (q.includes("mimeType = 'application/zip'")) hit = hit.filter((f) => ['application/zip', 'application/vnd.google-apps.document', 'text/markdown'].includes(f.mime || 'text/markdown') || f.name.endsWith('.zip'));
+    if (q.includes("mimeType = 'application/zip'")) hit = hit.filter((f) => ['application/zip', 'application/vnd.google-apps.document', 'text/markdown'].includes(f.mime || 'text/markdown') || (f.mime || '').includes('makersuite') || f.name.endsWith('.zip'));
     clock += scanCost + perItemMs * hit.length;
     const start = Number(u.searchParams.get('pageToken') || 0), page = 300;
     const rows = hit.slice(start, start + page).map((f) => ({ id: f.id, name: f.name, mimeType: f.mime || 'text/markdown', size: String(f.size || 10), modifiedTime: new Date(f.ms).toISOString(), parents: f.parent ? [f.parent] : ['root'] }));
@@ -161,7 +161,7 @@ test("bundles and documents in the old backlog land before a flood of small file
     { id: "z1", name: "MERIDIAN_TEMPO_AND_TEMP_CLASS_IMMUNITY_V1.zip", mime: "application/zip", ms: D + 13 * 3600000 },
     { id: "z2", name: "Gemini_3D_Estate_Audit", mime: "application/vnd.google-apps.document", ms: D + 9 * 86400000 },
   ];
-  const r = run({ files, nowMs: now, maxRuns: 2 });
+  const r = run({ files, nowMs: now, maxRuns: 6 });
   assert.ok(r.committed["drive-custody/_root/MERIDIAN_TEMPO_AND_TEMP_CLASS_IMMUNITY_V1.zip"] === 1, JSON.stringify(Object.keys(r.committed).slice(0, 5)));
   assert.ok(r.committed["drive-custody/_root/Gemini_3D_Estate_Audit.md"] === 1);
   assert.ok(Object.keys(r.committed).filter((k) => k.includes("session-")).length < 900, "the flood has not all landed before the bundles");
@@ -173,7 +173,7 @@ test("the work lane leaves a computer backup's markdown to the bulk backlog, so 
     ...mk(200, (i) => ({ id: "m" + i, name: "README" + i + ".md", ms: D + 3600000 + i * 1000, parent: "mac" })),
     { id: "z9", name: "MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V2.zip", mime: "application/zip", ms: D + 5 * 86400000 },
   ];
-  const r = run({ files, nowMs: now, maxRuns: 2 });
+  const r = run({ files, nowMs: now, maxRuns: 6 });
   assert.equal(r.committed["drive-custody/_root/MERIDIAN_GEOMETRY_TOPOLOGY_CHRONOS_INTEGRATION_V2.zip"], 1);
   const st = r.states.find((s) => s.work && s.work.committed > 0);
   assert.ok(st && st.work.excluded_in_window >= 200, "the backup's files were excluded from the work lane");
@@ -189,4 +189,11 @@ test("a file that changes every run never starves the bundles lane", () => {
   const r = run({ files, nowMs: now, maxRuns: 3 });
   const zips = Object.keys(r.committed).filter((k) => k.endsWith(".zip"));
   assert.equal(zips.length, 30, "every bundle lands although head always has the log to take");
+});
+
+test("AI Studio prompts saved before the bulk sync's start date are captured by the bundles lane", () => {
+  const now = D + 20 * 86400000;
+  const files = [{ id: "p1", name: "Project Crescendo: Operational Orchestration", mime: "application/vnd.google-makersuite.prompt", ms: Date.parse("2026-11-16T10:00:00Z") }];
+  const r = run({ files, nowMs: now, maxRuns: 6 });
+  assert.equal(Object.keys(r.committed).filter((k) => k.includes("Project_Crescendo")).length, 1, JSON.stringify(Object.keys(r.committed)));
 });
