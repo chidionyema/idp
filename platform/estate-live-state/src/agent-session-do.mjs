@@ -14,6 +14,7 @@ const EV_PREFIX = "ev:";
 const STEER_KEY = "steer_queue";
 const MAX_EVENTS = 500;
 const ALLOWED_AUTHORITIES = new Set(["read-only", "supervised", "autonomous-bounded"]);
+const TERMINAL = new Set(["COMPLETED", "FAILED"]);
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -189,6 +190,7 @@ export class AgentSessionDO {
     }
     const actor = quad.verified ? quad.agent : bodyActor || "worker";
 
+    if (TERMINAL.has(meta.status)) return json({ error: "SESSION_TERMINAL", status: meta.status }, 409);
     if (meta.status === "INTERRUPTED" && kind !== "session.paused_ack") {
       return json(
         { error: "session is INTERRUPTED; worker must halt until resumed", status: meta.status },
@@ -214,6 +216,7 @@ export class AgentSessionDO {
   async _applySteer(message, actor = "founder") {
     const meta = await this.state.storage.get(META_KEY);
     if (!meta) return { ok: false, status: 404, error: "session not found" };
+    if (TERMINAL.has(meta.status)) return { ok: false, status: 409, error: "SESSION_TERMINAL" };
     const clean = String(message ?? "").trim();
     if (!clean) return { ok: false, status: 422, error: "message is required" };
 
@@ -241,13 +244,14 @@ export class AgentSessionDO {
     } catch {
       return json({ error: "body is not JSON" }, 400);
     }
-    const res = await this._applySteer(body?.message, String(body?.actor ?? "founder"));
+    const res = await this._applySteer(body?.message, "authorized-session-controller");
     return res.ok ? json(res, 200) : json({ error: res.error }, res.status);
   }
 
   async setControl(newStatus, eventKind, request) {
     const meta = await this.state.storage.get(META_KEY);
     if (!meta) return json({ error: "session not found" }, 404);
+    if (TERMINAL.has(meta.status)) return json({ error: "SESSION_TERMINAL", status: meta.status }, 409);
     let reason = "";
     try {
       const b = await request.json();
@@ -272,7 +276,8 @@ export class AgentSessionDO {
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
-    this.state.acceptWebSocket(server);
+    // The edge overwrites the header after authentication; persist authority across hibernation.
+    this.state.acceptWebSocket(server, [request.headers.get("x-estate-session-control") === "1" ? "control" : "observe"]);
     server.send(JSON.stringify({ type: "session.snapshot", ...snap }));
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -289,8 +294,13 @@ export class AgentSessionDO {
       ws.send(JSON.stringify({ type: "error", error: "invalid JSON frame" }));
       return;
     }
+    const controlFrame = ["session.steer", "session.interrupt", "session.resume"].includes(frame?.type);
+    if (controlFrame && !this.state.getTags?.(ws)?.includes("control")) {
+      ws.send(JSON.stringify({ type: "error", error: "SESSION_CONTROL_AUTHORITY_REQUIRED" }));
+      return;
+    }
     if (frame?.type === "session.steer") {
-      const res = await this._applySteer(frame.message, String(frame.actor ?? "founder"));
+      const res = await this._applySteer(frame.message, "authorized-session-controller");
       if (!res.ok) ws.send(JSON.stringify({ type: "error", error: res.error }));
       return;
     }
@@ -298,6 +308,10 @@ export class AgentSessionDO {
       const nextStatus = frame.type === "session.interrupt" ? "INTERRUPTED" : "RUNNING";
       const kind = frame.type === "session.interrupt" ? "session.interrupted" : "session.resumed";
       const meta = await this.state.storage.get(META_KEY);
+      if (meta && TERMINAL.has(meta.status)) {
+        ws.send(JSON.stringify({ type: "error", error: "SESSION_TERMINAL" }));
+        return;
+      }
       if (meta) {
         meta.status = nextStatus;
         meta.updated_at = new Date().toISOString();

@@ -46,7 +46,7 @@ function makeRig({ read = "r-secret", ingest = "i-secret" } = {}) {
     if (!sessions.has(name)) {
       const socks = [];
       const inst = new AgentSessionDO(
-        { storage: makeStorage(), getWebSockets: () => socks, acceptWebSocket(s) { socks.push(s); } },
+        { storage: makeStorage(), getWebSockets: () => socks, acceptWebSocket(s, tags = []) { s.tags = tags; socks.push(s); }, getTags(s) { return s.tags ?? []; } },
         {},
       );
       sessions.set(name, { inst, socks });
@@ -190,9 +190,15 @@ test("AC-S2..AC-S6: end-to-end live session admission, real-time WS push, mid-fl
     assert.equal(evRes.status, 200);
     assert.equal(phone1.inbox.at(-1).event.kind, "tool.call");
 
-    // AC-S4: founder steers mid-flight over WS -> broadcast live AND delivered to worker on next event
+    // AC-S4: observers cannot steer, including when their frame claims founder identity.
     const doRef = getSessionDO("sess-alpha").inst;
-    await doRef.webSocketMessage(phone1, JSON.stringify({ type: "session.steer", message: "Check voice_endpoints.py next" }));
+    await doRef.webSocketMessage(phone1, JSON.stringify({ type: "session.steer", message: "unauthorized", actor: "founder" }));
+    assert.equal(phone1.inbox.at(-1).error, "SESSION_CONTROL_AUTHORITY_REQUIRED");
+    const controller = await worker.fetch(new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/ws", {
+      headers: { upgrade: "websocket", "sec-websocket-protocol": `${WS_AUTH_PROTOCOL}, i-secret` },
+    }), env);
+    assert.equal(controller.status, 101);
+    await doRef.webSocketMessage(controller.webSocket.server, JSON.stringify({ type: "session.steer", message: "Check voice_endpoints.py next" }));
     assert.equal(phone1.inbox.at(-1).event.kind, "session.steer");
 
     const nextEv = await (
@@ -251,6 +257,8 @@ test("AC-S2..AC-S6: end-to-end live session admission, real-time WS push, mid-fl
     assert.equal(snap2.type, "session.snapshot");
     assert.equal(snap2.meta.status, "RUNNING");
     assert.ok(snap2.events.length >= 5, "reconnected device must receive complete durable event history");
+    await doRef.webSocketMessage(ws2Res.webSocket.server, JSON.stringify({ type: "session.interrupt" }));
+    assert.equal(ws2Res.webSocket.server.inbox.at(-1).error, "SESSION_CONTROL_AUTHORITY_REQUIRED");
   });
 });
 
