@@ -184,3 +184,22 @@ def test_the_door_reads_the_whole_range_and_never_promotes_unproven():
     assert "the PR carries no machine proof" not in proof, (
         "an unproven head was promoted"
     )
+
+
+def test_existing_pr_proof_precedes_leased_ref_update():
+    promote = _flow()["jobs"]["promote"]
+    script = next(
+        s["run"] for s in promote["steps"] if "Publish proof" in s.get("name", "")
+    )
+    assert script.index("gh api -X PATCH") < script.index(
+        " push -q --force-with-lease="
+    )
+    assert '--force-with-lease="$lane_ref:$prior"' in script
+    assert 'origin "+$SHA:' not in script
+    assert script.count('remote_sha "$submit_ref"') == 2
+    assert '[ "$prior" != "$SHA" ]' in script
+    assert "final proof mismatch" in script
+    assert "final PR head mismatch" in script
+    assert script.index("proof readback mismatch") < script.index(
+        " push -q --force-with-lease="
+    )
