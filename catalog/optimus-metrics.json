@@ -776,6 +776,17 @@
       "description": "Of the DoF repair lock, the founder's governance and the pin, how many a copy of bin/estate-memory-enforce deployed alone (as bin/estate-memory-install deploys it) cannot read when it judges a path in an idp checkout. 3 on main 0f9d86375, 0 with idp#8660's sweep."
     },
     {
+      "name": "instructions.conservation_falsifiers_missed",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-conservation-trace.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many of four seeded conservation breaches (an omitted requirement, a weakened acceptance criterion, a settlement with a receipt but no production URL, a self-verification) the instruction-custody audit fails to flag (idp#9172, parent #8415). 0 when all four are caught; the audit disabled scores 4."
+    },
+    {
       "name": "legion.launch_refusals_named",
       "measure": [
         "python3",
