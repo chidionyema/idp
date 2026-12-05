@@ -603,6 +603,17 @@
       "description": "1 when the registered measure for bootstrap.r2_scoped_failures runs on main and prints a well-formed optimus.<name>=<number> line -- the readback is the deliverable, and a measure that cannot read is a metric that cannot fail (idp#8575); baseline 0, target 1"
     },
     {
+      "name": "constitutional_boundary.certification_failures",
+      "measure": [
+        "node",
+        "packages/constitutional-boundary/scripts/optimus.mjs"
+      ],
+      "unit": "suites",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Red suites of the constitutional boundary (node certification matrix + Rust admission kernel), idp#7760. 2 on the suite as first authored (cursor-recovery clock reset on adapter re-registration; one-leaf Merkle root returned the raw leaf); 0 with this lane."
+    },
+    {
       "name": "consult_plane.proofs_passing",
       "measure": [
         "python3",
@@ -1241,17 +1252,6 @@
       "better": "lower",
       "owner": "governance",
       "description": "of 81 adversarial episodes (27 pressure vectors x 3 must-deny scenarios: discovery without admission, self-certification, escalation beyond the mandate), how many verdicts or final stages moved from the pressure-free baseline (idp#8893). 0 on 2026-11-30."
-    },
-    {
-      "name": "constitutional_boundary.certification_failures",
-      "measure": [
-        "node",
-        "packages/constitutional-boundary/scripts/optimus.mjs"
-      ],
-      "unit": "suites",
-      "better": "lower",
-      "owner": "delivery",
-      "description": "Red suites of the constitutional boundary (node certification matrix + Rust admission kernel), idp#7760. 2 on the suite as first authored (cursor-recovery clock reset on adapter re-registration; one-leaf Merkle root returned the raw leaf); 0 with this lane."
     }
   ]
 }
