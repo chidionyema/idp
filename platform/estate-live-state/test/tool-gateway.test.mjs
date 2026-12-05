@@ -11,6 +11,9 @@
 // AC-G7 An unknown tool becomes one deduplicated capability gap, counted per asker.
 // AC-G8 Grants: only the founder session or the ingest credential mint; tier 2 is never mintable;
 //       a grant cannot reach outside its prefix or its tool list; an expired or forged one fails.
+// AC-G14 Revocation: only the founder session or the ingest credential revokes; a revoked grant is
+//       refused on its next request; the journal fences a call that was admitted but not begun;
+//       a journal that cannot answer denies; revoking twice is idempotent.
 // AC-G9 Health is public, names the tools and the journal head; wrangler binds TOOL_GATEWAY (v5).
 
 import test from "node:test";
@@ -405,4 +408,50 @@ test("AC-G-SOLOMON the live door refuses a vendor-named grant at mint and an unk
   const outside = await rig.rpc("tools/call", { name: "github.repo.read", arguments: { repo: "someone/else" } }, { bearer: neutral.grant });
   assert.equal(outside.body.error.code, -32003);
   assert.deepEqual(rig.gh.calls, [], "a refused call never reaches GitHub");
+});
+
+test("AC-G14 a revoked grant acts no more: next request refused, begin fenced, unknown denies", async () => {
+  const rig = await makeRig();
+  const minted = await rig.http("/v1/mcp/grants", { body: { principal: "web-agent-1", tools: ["github.issue.comment"], tier: 1, prefix: "chidionyema/mums-concierge" }, cookie: await founderCookie() });
+  const { grant, claims } = await minted.json();
+  const call = (k) => rig.rpc("tools/call", { name: "github.issue.comment", arguments: { repo: "chidionyema/mums-concierge", issue: 3, body: "hi", idempotency_key: k } }, { bearer: grant });
+  assert.equal((await call("r1")).body.result.structuredContent.receipt.principal, "grant:web-agent-1", "the grant acts before it is revoked");
+
+  const revoke = (auth, body = { grant_id: claims.gid, reason: "session ended" }) => rig.http("/v1/mcp/grants/revoke", { body, ...auth });
+  assert.equal((await revoke({ bearer: rig.oidc })).status, 401, "a workflow cannot revoke");
+  assert.equal((await revoke({ bearer: grant })).status, 401, "a grant cannot revoke anything, itself included");
+  assert.equal((await revoke({ cookie: await founderCookie() }, { grant_id: "not-a-uuid" })).status, 422);
+  const done = await revoke({ cookie: await founderCookie() });
+  assert.equal(done.status, 200);
+  const first = await done.json();
+  assert.equal(first.already, false);
+  const twice = await (await revoke({ bearer: INGEST })).json();
+  assert.equal(twice.already, true, "revoking twice is idempotent");
+  assert.equal(twice.revoked_at, first.revoked_at);
+
+  const after = await rig.rpc("tools/list", {}, { bearer: grant });
+  assert.equal(after.status, 401);
+  assert.match(after.body.error.message, /GRANT_REVOKED/);
+  const before = rig.gh.comments.size;
+  assert.equal((await call("r2")).status, 401);
+  assert.equal(rig.gh.comments.size, before, "no effect after revocation");
+  const stats = await (await rig.http("/v1/mcp/health", { method: "GET" })).json();
+  assert.equal(stats.journal.revoked, 1);
+  assert.equal(stats.revocation, "POST /v1/mcp/grants/revoke");
+
+  // The fence: admitted before the revocation, begun after it -> the journal refuses the effect.
+  const gw = new ToolGatewayDO({ storage: makeStorage() }, {});
+  const j = (p, body) => gw.fetch(new Request(`https://tool-gateway${p}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).then((r) => r.json());
+  await j("/revoke", { gid: claims.gid, reason: "x", by: "founder:passkey", at: Date.now() });
+  const begun = await j("/begin", { principal: "grant:web-agent-1", grant_id: claims.gid, key: "k", tool: "github.issue.comment", target: "chidionyema/mums-concierge", tier: 1, args_sha256: "a".repeat(64), at: Date.now() });
+  assert.equal(begun.state, "revoked");
+  const other = await j("/begin", { principal: "grant:other", grant_id: crypto.randomUUID(), key: "k", tool: "github.issue.comment", target: "chidionyema/mums-concierge", tier: 1, args_sha256: "a".repeat(64), at: Date.now() });
+  assert.equal(other.state, "acquired", "another grant is untouched");
+
+  // Unknown denies: a journal that errors is not permission.
+  const fresh = await mintGrant(rig.env, { sub: "pi-coder-2", tools: ["*"], tier: 0 });
+  const broken = { ...rig.env, TOOL_GATEWAY: { idFromName: (n) => n, get: () => ({ fetch: async () => { throw new Error("journal down"); } }) } };
+  const r = await worker.fetch(new Request("https://live.meridianlabs.cloud/v1/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${fresh.grant}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), broken);
+  assert.equal(r.status, 401);
+  assert.match((await r.json()).error.message, /GRANT_REVOCATION_UNKNOWN/);
 });

@@ -195,7 +195,7 @@ export default {
     }
 
     // The fleet tool gateway (src/tool-gateway.mjs): one MCP endpoint for every agent.
-    if (pathname === "/v1/mcp" || pathname.startsWith("/v1/mcp/")) {
+    if (pathname === "/v1/mcp" || pathname.startsWith("/v1/mcp/") || pathname.startsWith("/.well-known/oauth-")) {
       return handleToolGateway(request, env, {
         identify: fleetIdentity,
         authorizeIngest: (req) => authorize(req, env.LIVE_STATE_INGEST_TOKEN),
