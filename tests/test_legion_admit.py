@@ -1577,6 +1577,35 @@ def test_an_empty_patch_on_a_dirty_tree_is_not_retried(tmp_path, monkeypatch):
     assert tried == [primary["model"]]
 
 
+def test_a_named_provider_is_the_only_route_admitted(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "zai", cls="paid", price=1, billing="subscription")
+    _registry(tmp_path, "north")
+    env = {"ZAI_API_KEY": "z", "NORTH_API_KEY": "n"}
+    routes = mod.select_named(mod.auto_candidates(tmp_path, env), "zai", "backup")
+    assert [(r["provider"], r["model"]) for r in routes] == [("zai", "backup")]
+    selected, _ = mod.auto_select(routes, env, lambda r, e: {"verdict": "capacity"})
+    assert selected["provider"] == "zai"
+
+
+def test_a_named_provider_cannot_widen_what_the_registry_admits(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "zai", cls="paid", price=1)
+    env = {"ZAI_API_KEY": "z"}
+    candidates = mod.auto_candidates(tmp_path, env)
+    assert candidates == []
+    assert mod.select_named(candidates, "zai") == []
+    assert mod.select_named(candidates, "ghost") == []
+
+
+def test_no_name_leaves_the_candidates_untouched(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "north")
+    env = {"NORTH_API_KEY": "n"}
+    routes = mod.auto_candidates(tmp_path, env)
+    assert mod.select_named(routes, "") == routes
+
+
 def _optimus_empty_patch_failover() -> int:
     """optimus.legion.empty_patch_failover (idp#8283): 1 when a first worker that leaves an
     empty patch on a clean tree hands the mission to the second admitted route and the launch
