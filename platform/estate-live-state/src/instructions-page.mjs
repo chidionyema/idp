@@ -46,11 +46,22 @@ export const INSTRUCTIONS_PAGE = `<!doctype html>
 </header>
 <main>
   <div class="banner gap" id="verdictBanner">Loading live Instruction Custody state from EstateLiveStateDO...</div>
+  <section class="card">
+    <div class="k">Say it here: every prompt typed on this surface enters the ledger verbatim</div>
+    <textarea id="capText" rows="4" style="width:100%" aria-label="Founder instruction"></textarea>
+    <div><button id="capGo" type="button">Capture instruction</button> <span id="capOut" class="mono" role="status"></span></div>
+  </section>
   <section class="kpis">
     <div class="card"><div class="k">Instructions Captured</div><div class="v" id="kInst">0</div></div>
     <div class="card"><div class="k">Scenarios Verified</div><div class="v" id="kScen">0 / 0</div></div>
     <div class="card"><div class="k">Missing Prod Checks</div><div class="v" id="kMiss">0</div></div>
     <div class="card"><div class="k">Surface Enforcement</div><div class="v" id="kSurf">0 / 10</div></div>
+    <div class="card"><div class="k">Unaccounted Requirements</div><div class="v" id="kUnacc">0</div></div>
+    <div class="card"><div class="k">Settled Without Effect / Self-Verified / Independence Unproven</div><div class="v" id="kBreach">0 / 0</div></div>
+    <div class="card"><div class="k">Requirements Without Work Packet</div><div class="v" id="kW">0</div></div>
+    <div class="card"><div class="k">Without Action / Action Unmerged</div><div class="v" id="kAct">0 / 0</div></div>
+    <div class="card"><div class="k">Adversarial Scenarios Missing Or Altered</div><div class="v" id="kAdv">0</div></div>
+    <div class="card"><div class="k">Decisions Without Memory</div><div class="v" id="kDec">0 of 0</div></div>
   </section>
   <section class="card">
     <div class="k">Cross-Surface &amp; Third-Party Provider Enforcement Coverage (Unenforced Surfaces Never Hidden)</div>
@@ -89,6 +100,13 @@ async function loadCustody() {
     $('kScen').textContent = (d.scenarios_verified || 0) + ' / ' + (d.scenarios_total || 0);
     $('kMiss').textContent = String(d.missing_production_checks || 0);
     $('kSurf').textContent = (d.surfaces_enforced || 0) + ' / ' + (d.surfaces_total || 0);
+    const c = d.conservation || {};
+    $('kUnacc').textContent = String(c.requirements_unaccounted || 0) + ' of ' + String(c.requirements_total || 0);
+    $('kBreach').textContent = (c.requirements_settled_without_effect || 0) + ' / ' + (c.requirements_self_verified || 0) + ' / ' + (c.requirements_independence_unproven || 0);
+    $('kW').textContent = String(c.requirements_without_work_packet || 0);
+    $('kAct').textContent = (c.requirements_without_action || 0) + ' / ' + (c.requirements_action_unmerged || 0);
+    $('kAdv').textContent = String(c.requirements_adversarial_gap || 0);
+    $('kDec').textContent = (c.decisions_without_memory || 0) + ' of ' + (c.decisions_total || 0);
 
     $('surfBody').innerHTML = (d.surfaces || []).map((s) =>
       '<tr><td class="mono">' + esc(s.surface_id) + '</td><td>' + esc(s.provider) + '</td><td>' + esc(s.kind) + '</td>' +
@@ -119,6 +137,18 @@ async function loadCustody() {
     $('verdictBanner').textContent = 'Error loading Instruction Custody: ' + String(err);
   }
 }
+$('capGo').addEventListener('click', async () => {
+  const text = $('capText').value;
+  if (!text.trim()) { $('capOut').textContent = 'Nothing to capture.'; return; }
+  $('capGo').disabled = true; $('capOut').textContent = 'Capturing...';
+  try {
+    const r = await fetch('/api/instructions/founder', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    const d = await r.json();
+    if (r.ok) { $('capOut').textContent = 'Captured ' + d.instruction_id + ' sha256 ' + String(d.verbatim_sha256).slice(0, 12) + ' with ' + d.scenarios + ' scenarios' + (d.deduplicated ? ' (already in the ledger)' : ''); $('capText').value = ''; loadCustody(); }
+    else { $('capOut').textContent = 'Refused ' + r.status + ': ' + (d.error || 'unknown'); }
+  } catch (err) { $('capOut').textContent = 'Failed: ' + String(err); }
+  $('capGo').disabled = false;
+});
 $('refreshBtn').addEventListener('click', loadCustody);
 loadCustody();
 </script>

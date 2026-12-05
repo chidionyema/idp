@@ -584,6 +584,17 @@
       "description": "of the two doors the plan lock's refusal sends an agent to (the estate-memory MCP plan tools, and the estate-plan shell fallback), how many the installer does NOT write into permissions.allow beside the lock: 2 before idp#8762, 0 after. Measured 2026-11-28: 55 of 523 Claude sessions in 3 days ended handing the turn to the founder on this deadlock."
     },
     {
+      "name": "instructions.estate_failure_classes_without_probe",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-adversarial-coverage.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many failure classes recorded in catalog/issue-classes.json are routed to no adversarial probe family in the instruction-entry catalogue (idp#9172), so a class the estate has already paid for could pass entry untested. 0 when every recorded class has a probe; BLIND if the catalog is unreadable or empty."
+    },
+    {
       "name": "consult_plane.dream_vip_proofs_passing",
       "measure": [
         "python3",
@@ -774,6 +785,17 @@
       "better": "lower",
       "owner": "governance",
       "description": "Of the DoF repair lock, the founder's governance and the pin, how many a copy of bin/estate-memory-enforce deployed alone (as bin/estate-memory-install deploys it) cannot read when it judges a path in an idp checkout. 3 on main 0f9d86375, 0 with idp#8660's sweep."
+    },
+    {
+      "name": "instructions.conservation_falsifiers_missed",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-conservation-trace.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many of eleven seeded breaches the instruction-custody audit and write path fail to catch (idp#9172, parent #8415): in the audit an omitted requirement, a weakened acceptance criterion, a settlement with a receipt but no production URL, a self-verification, a verifier that cannot be proven independent of an unattested raiser, a workflow verifying what it claimed, a precedent that is not in memory, and a claim nobody acted on; at the door a criterion that cannot fail accepted at intake, a closure by a typed name, and a closure with no production URL. 0 when all eleven are caught."
     },
     {
       "name": "legion.launch_refusals_named",
@@ -1038,6 +1060,17 @@
       "better": "lower",
       "owner": "governance",
       "description": "Parts of the AI Studio programme (identity and mandate, candidate submission and feedback, Legion allocation, mission #7838) that no source in the estate reports, so /aistudio shows them BLIND. 4 on 2026-12-04 (idp#9302); each moves to 0 only when a live source for it exists."
+    },
+    {
+      "name": "instructions.custody_mutants_surviving",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-custody-mutants.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many of thirteen single-guard deletions in the instruction-custody write path (verifier identity, receipt hash, self-verification, touched-by, production URL, the two adversarial receipts, criterion that cannot fail, exact span, duplicate id, dropped requirement, caller-supplied adversarial scenarios, body-named attestation) the custody suites still pass (idp#9172). Deterministic: fixed list, fixed order, scratch copy. 0 when every deleted guard fails a test; BLIND if the unmutated control fails or a target text is stale."
     },
     {
       "name": "gemini_outbox.verifier_falsifiers_declared",
