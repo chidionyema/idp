@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""Deploy rehearsal door: no deploy surface is admitted until its exact head ran and answered (idp#9198).
+
+The founder's invariant (2026-12-04): nothing that deploys is admitted into a pull request, or
+landed, on assertion. mumchimp-deploy failed three times in production in one morning, each time
+on a defect a rehearsal of the same commit would have shown before admission: a Modal secret no
+step created (run 47271413022), images with no Python for Modal's wrapper (run 47283207541), and a
+probe on /health, a route Store.Api never mapped.
+
+Model. Let W be the set of workflows under .github/workflows whose non-comment lines run a deploy
+command (DEPLOY_MARKERS). catalog/deploy-rehearsals.json partitions W exactly:
+    W = covered(surfaces) disjoint-union uncovered
+`coverage` refuses any difference in either direction, so a new deploy workflow cannot appear
+unlisted, and an entry cannot leave `uncovered` without a surface that rehearses it. |uncovered|
+is the founder-surface metric: every member is a component that deploys with no proof before
+admission (target 0).
+
+For a change C = files(base..head), the surfaces to rehearse are those whose `paths` globs match a
+file in C, plus every surface when the catalog or this tool changes (the judge cannot change its
+own rules unjudged). A rehearsal of surface s at head h:
+  1. runs s.deploy, which deploys h's files under rehearsal names and prints `origin <label> <url>`
+  2. this tool, not the surface script, probes every (label, path) in s.probes for status and response contract until
+     s.deadline_s; a surface script that lies about success still has to serve the probes
+  3. runs s.teardown (always)
+  4. writes a receipt binding {surface, head, digest(sha256 over s.paths at h), probes} to the
+     result, so a proof for one head or one set of bytes is never read as proof for another.
+
+Usage:
+  bin/idp-deploy-rehearsal coverage [--json]
+  bin/idp-deploy-rehearsal plan --base REF --head REF          one surface name per line
+  bin/idp-deploy-rehearsal run SURFACE --head SHA [--receipt PATH]
+  bin/idp-deploy-rehearsal events [--receipts DIR] [--run-url URL]   live-state events (JSON)
+Exit: 0 ok, 1 FAIL, 2 BLIND.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+import shutil
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CATALOG = ROOT / "catalog" / "deploy-rehearsals.json"
+WORKFLOWS = ROOT / ".github" / "workflows"
+SELF = "bin/idp-deploy-rehearsal"
+DEPLOY_MARKERS = (
+    r"\bmodal deploy\b",
+    r"\bwrangler(@[0-9]+)? deploy\b",
+    r"\bfly(ctl)? deploy\b",
+    r"\bkubectl apply\b",
+    r"\bhelm (upgrade|install)\b",
+    r"\bgcloud run deploy\b",
+)
+MARKER_RE = re.compile("|".join(DEPLOY_MARKERS))
+GIT = shutil.which("git") or "/usr/bin/git"
+BASH = shutil.which("bash") or "/bin/bash"
+ORIGIN_RE = re.compile(r"^origin\s+([a-z0-9_-]+)\s+(https://\S+)\s*$")
+
+
+def line(state: str, msg: str) -> None:
+    print(f"{state:<8}deploy-rehearsal  {msg}", flush=True)
+
+
+def load_catalog() -> dict:
+    return json.loads(CATALOG.read_text(encoding="utf-8"))
+
+
+def deploying_workflows(root: Path = ROOT) -> list[str]:
+    out = []
+    for wf in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        for raw in wf.read_text(encoding="utf-8", errors="replace").splitlines():
+            if raw.lstrip().startswith("#"):
+                continue
+            if MARKER_RE.search(raw):
+                out.append(wf.relative_to(root).as_posix())
+                break
+    return out
+
+
+def coverage(cat: dict, root: Path = ROOT) -> dict:
+    deploying = set(deploying_workflows(root))
+    covered = {s["workflow"] for s in cat["surfaces"]}
+    listed = set(cat["uncovered"])
+    return {
+        "deploying": sorted(deploying),
+        "covered": sorted(covered & deploying),
+        "uncovered": sorted(deploying - covered),
+        "unlisted": sorted(
+            deploying - covered - listed
+        ),  # deploys with no entry at all
+        "stale": sorted(
+            listed - (deploying - covered)
+        ),  # listed as uncovered but covered or gone
+        "phantom": sorted(
+            covered - deploying
+        ),  # a surface naming a workflow that deploys nothing
+        "overlap": sorted(covered & listed),
+    }
+
+
+def match(path: str, globs: list[str]) -> bool:
+    return any(
+        fnmatch.fnmatchcase(path, g) or (g.endswith("/**") and path.startswith(g[:-2]))
+        for g in globs
+    )
+
+
+def changed(base: str, head: str) -> list[str]:
+    mb = subprocess.run(
+        [GIT, "merge-base", base, head], capture_output=True, text=True, check=False
+    )
+    if mb.returncode != 0:
+        line(
+            "BLIND",
+            f"no merge base between {base} and {head}: {mb.stderr.strip()[:120]}",
+        )
+        raise SystemExit(2)
+    out = subprocess.run(
+        [GIT, "diff", "--name-only", mb.stdout.strip(), head],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if out.returncode != 0:
+        line("BLIND", f"git diff failed: {out.stderr.strip()[:120]}")
+        raise SystemExit(2)
+    return [p for p in out.stdout.splitlines() if p]
+
+
+def plan(cat: dict, files: list[str]) -> list[str]:
+    blocked = sorted(set(cat["uncovered"]) & set(files))
+    if blocked:
+        raise ValueError("UNREHEARSED_DEPLOY_CHANGE: " + ", ".join(blocked))
+    if any(f in (SELF, "catalog/deploy-rehearsals.json") for f in files):
+        return [s["name"] for s in cat["surfaces"]]
+    return [
+        s["name"]
+        for s in cat["surfaces"]
+        if any(match(f, s["paths"] + [s["workflow"]]) for f in files)
+    ]
+
+
+def digest(globs: list[str], root: Path = ROOT) -> str:
+    h = hashlib.sha256()
+    files = subprocess.run(
+        [GIT, "ls-files"], cwd=root, capture_output=True, text=True, check=False
+    ).stdout
+    for p in sorted(x for x in files.splitlines() if match(x, globs)):
+        h.update(p.encode() + b"\0" + (root / p).read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+MAX_PROBE_BODY = 2 * 1024 * 1024
+
+
+def probe_contract(surface: dict, probe_spec: dict) -> dict:
+    """Derive minimum assertions from the existing deployment catalogue."""
+    spec = dict(probe_spec)
+    expected = dict(spec.get("expect_json", {}))
+    if spec["path"].endswith("/health"):
+        spec["expect_json_type"] = "object"
+        if "cloudflare" in surface.get("needs", []):
+            expected["commit_sha"] = "$HEAD"
+        else:
+            expected["ok"] = True
+    if spec["path"] == "/catalog":
+        spec["expect_json_type"] = "array"
+    if expected:
+        spec["expect_json"] = expected
+    return spec
+
+
+def response_problem(body: bytes, spec: dict, head: str) -> str:
+    """Check declared response semantics, not merely a successful status."""
+    if not body:
+        return "EMPTY_RESPONSE"
+    if len(body) > MAX_PROBE_BODY:
+        return "RESPONSE_TOO_LARGE"
+    expected = spec.get("expect_json")
+    shape = spec.get("expect_json_type")
+    if expected is not None or shape is not None:
+        try:
+            value = json.loads(body)
+        except (ValueError, UnicodeError):
+            return "INVALID_JSON"
+        if shape == "array" and not isinstance(value, list):
+            return "WRONG_JSON_SHAPE"
+        if shape == "object" and not isinstance(value, dict):
+            return "WRONG_JSON_SHAPE"
+        if isinstance(value, dict) and "ok" in value and value["ok"] is not True:
+            return "RESPONSE_CONTRACT_MISMATCH:ok"
+        if expected is not None:
+            if (
+                not isinstance(value, dict)
+                or not isinstance(expected, dict)
+                or not expected
+            ):
+                return "WRONG_JSON_CONTRACT"
+            for key, wanted in expected.items():
+                wanted = head if wanted == "$HEAD" else wanted
+                actual = value.get(key)
+                if (
+                    key not in value
+                    or type(actual) is not type(wanted)
+                    or actual != wanted
+                ):
+                    return f"RESPONSE_CONTRACT_MISMATCH:{key}"
+    return ""
+
+
+def probe(
+    url: str, deadline: float, spec: dict | None = None, head: str = ""
+) -> tuple[int, str]:
+    if not url.startswith("https://"):
+        return (0, "not an https origin")
+    last = (0, "never answered")
+    while time.monotonic() < deadline:
+        try:
+            ua = {"User-Agent": "idp-deploy-rehearsal"}
+            req = urllib.request.Request(url, headers=ua)  # noqa: S310 -- https only
+            with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 -- https only
+                last = (r.status, "")
+                if r.status == 200:
+                    if r.geturl() != url:
+                        return (200, "RESPONSE_REDIRECTED")
+                    return (
+                        200,
+                        response_problem(r.read(MAX_PROBE_BODY + 1), spec or {}, head),
+                    )
+        except urllib.error.HTTPError as e:
+            last = (e.code, e.reason or "")
+        except Exception as e:  # noqa: BLE001 -- a cold container refuses or resets
+            last = (0, type(e).__name__)
+        time.sleep(10)
+    return last
+
+
+def run(cat: dict, name: str, head: str, receipt_path: str | None) -> int:
+    s = next((x for x in cat["surfaces"] if x["name"] == name), None)
+    if s is None:
+        line("FAIL", f"no surface named {name} in {CATALOG.name}")
+        return 1
+    if not s.get("probes"):
+        line("FAIL", f"{name}: no rehearsal probes declared")
+        return 1
+    actual = subprocess.run(
+        [GIT, "rev-parse", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if actual.stdout.strip() != head:
+        line(
+            "FAIL",
+            f"{name}: checkout is {actual.stdout.strip()[:12]}, not the head {head[:12]} being judged",
+        )
+        return 1
+    receipt = {
+        "surface": name,
+        "head": head,
+        "digest": digest(s["paths"] + [s["workflow"]]),
+        "probes": [],
+        "ok": False,
+        "started": int(time.time()),
+    }
+    t0 = time.monotonic()
+    dep = subprocess.run(
+        [BASH, "-c", s["deploy"]],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    sys.stdout.write(dep.stdout)
+    sys.stderr.write(dep.stderr[-4000:])
+    origins = dict(
+        m.groups() for m in (ORIGIN_RE.match(x) for x in dep.stdout.splitlines()) if m
+    )
+    try:
+        if dep.returncode != 0:
+            receipt["reason"] = f"deploy exited {dep.returncode}"
+        elif set(origins) != {p["origin"] for p in s["probes"]}:
+            receipt["reason"] = (
+                f"deploy printed origins {sorted(origins)}, surface probes {sorted({p['origin'] for p in s['probes']})}"
+            )
+        else:
+            deadline = time.monotonic() + int(s.get("deadline_s", 300))
+            for p in s["probes"]:
+                url = origins[p["origin"]].rstrip("/") + p["path"]
+                spec = probe_contract(s, p)
+                status, why = probe(url, deadline, spec, head)
+                receipt["probes"].append(
+                    {
+                        "url": url,
+                        "status": status,
+                        "why": why,
+                        "ok": status == 200 and not why,
+                    }
+                )
+                line(
+                    "ok" if status == 200 and not why else "FAIL",
+                    f"{name}: {url} HTTP {status} {why}".rstrip(),
+                )
+            receipt["ok"] = bool(receipt["probes"]) and all(
+                p["ok"] for p in receipt["probes"]
+            )
+            if not receipt["ok"]:
+                receipt["reason"] = "a probe failed its status or response contract"
+    finally:
+        td = subprocess.run(
+            [BASH, "-c", s["teardown"]],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        receipt["teardown_rc"] = td.returncode
+        if td.returncode != 0:
+            line(
+                "FAIL",
+                f"{name}: teardown exited {td.returncode}: "
+                + " ".join((td.stdout + " " + td.stderr).split())[-240:],
+            )
+            receipt["ok"] = False
+            receipt.setdefault(
+                "reason", "teardown failed; the rehearsal app may still be running"
+            )
+    receipt["elapsed_s"] = round(time.monotonic() - t0, 1)
+    if receipt_path:
+        Path(receipt_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(receipt_path).write_text(
+            json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
+        )
+    if receipt["ok"]:
+        line(
+            "ok",
+            f"{name} rehearsed at {head[:12]} digest={receipt['digest'][:16]} in {receipt['elapsed_s']}s",
+        )
+        return 0
+    line("FAIL", f"{name} at {head[:12]}: {receipt.get('reason')}")
+    return 1
+
+
+def events(cat: dict, receipts_dir: str | None, run_url: str) -> list[dict]:
+    now = int(time.time() * 1000)
+    out = []
+    cov = coverage(cat)
+    for wf in cov["uncovered"]:
+        out.append(
+            {
+                "source": "deploy-rehearsal",
+                "kind": "coverage",
+                "subject": f"unrehearsed:{wf}",
+                "status": "BLIND",
+                "ts": now,
+                "interval_s": 86_400,
+                "value": None,
+                "reason": "deploys with no rehearsal before admission",
+                "evidence": run_url,
+            }
+        )
+    for p in sorted(Path(receipts_dir).glob("*.json")) if receipts_dir else []:
+        r = json.loads(p.read_text(encoding="utf-8"))
+        out.append(
+            {
+                "source": "deploy-rehearsal",
+                "kind": "rehearsal",
+                "subject": r["surface"],
+                "status": "DIRECT" if r["ok"] else "BLIND",
+                "ts": now,
+                "interval_s": 86_400,
+                # live-state's contract (fold.mjs eventProblem): BLIND carries no value. A failed
+                # rehearsal names its probes in the reason, or /append refuses the whole batch and
+                # the founder feed never hears of the failure (submit-gate run 47425636649: 422).
+                "value": (
+                    {
+                        "head": r["head"],
+                        "digest": r["digest"],
+                        "probes": r["probes"],
+                        "elapsed_s": r.get("elapsed_s"),
+                    }
+                    if r["ok"]
+                    else None
+                ),
+                **(
+                    {}
+                    if r["ok"]
+                    else {
+                        "reason": (
+                            f"{r.get('reason', 'rehearsal failed')} at {str(r['head'])[:12]}: "
+                            + "; ".join(
+                                f"{p.get('url', '?')} HTTP {p.get('status', '?')} {p.get('why', '')}".rstrip()
+                                for p in r.get("probes", [])
+                            )
+                        )[:900]
+                    }
+                ),
+                "evidence": run_url,
+            }
+        )
+    return out
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cat = load_catalog()
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "coverage":
+        c = coverage(cat)
+        if "--json" in rest:
+            print(json.dumps(c, indent=2))
+        if "--optimus" in rest:
+            print(f"optimus.estate.deploy_surfaces_unrehearsed={len(c['uncovered'])}")
+        bad = {k: c[k] for k in ("unlisted", "stale", "phantom", "overlap") if c[k]}
+        if bad:
+            for k, v in bad.items():
+                line("FAIL", f"coverage {k}: {', '.join(v)}")
+            return 1
+        line(
+            "ok",
+            f"coverage {len(c['covered'])}/{len(c['deploying'])} deploying workflows rehearse before admission; unrehearsed: {len(c['uncovered'])}",
+        )
+        return 0
+    if cmd == "plan":
+        a = dict(zip(rest[::2], rest[1::2], strict=False))
+        try:
+            surfaces = plan(cat, changed(a["--base"], a["--head"]))
+        except ValueError as exc:
+            print(f"FAIL    deploy-rehearsal  {exc}", file=sys.stderr)
+            return 1
+        for name in surfaces:
+            print(name)
+        return 0
+    if cmd == "run":
+        name = rest[0]
+        a = dict(zip(rest[1::2], rest[2::2], strict=False))
+        return run(cat, name, a["--head"], a.get("--receipt"))
+    if cmd == "events":
+        a = dict(zip(rest[::2], rest[1::2], strict=False))
+        print(json.dumps(events(cat, a.get("--receipts"), a.get("--run-url", ""))))
+        return 0
+    line("FAIL", f"unknown command {cmd}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

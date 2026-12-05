@@ -33,14 +33,20 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+# The floor, in parity with platform/lightspeed-promoter/src/core.ts (idp#8986, 2026-12-04):
+# .github/ (workflows and the actions they run), every bin/ gate, Lightspeed's own source,
+# the estate governance and cage. Configuration may add prefixes, never remove one.
 GUARDED_PREFIXES = (
-    ".github/workflows/",
+    ".github/",
     "policy/",
     "bin/",
     "platform/lifeboat/",
     "rulesets/",
+    "platform/lightspeed-promoter/",
+    "platform/estate/governance/",
+    "cage/",
 )
-GUARDED_EXACT = frozenset({"AGENTS.md"})
+GUARDED_EXACT = frozenset({"AGENTS.md", "GENESIS_SPORE.dna"})
 MUTABLE_RUNTIME_PATHS = frozenset({"docs/scheduling/CLOCKS.md"})
 FORBIDDEN_TOKENS = (
     "~/.estate",
@@ -414,8 +420,23 @@ class LightspeedControlPlane:
 
     @staticmethod
     def is_guarded_path(path: str) -> bool:
-        return path in GUARDED_EXACT or any(
-            path.startswith(p) for p in GUARDED_PREFIXES
+        """Parity with core.ts isGuardedPath: one canonical spelling, and a path that cannot be
+        normalised (absolute, `..`, backslash, NUL) is guarded -- unknown input is never a pass.
+        """
+        if (
+            not isinstance(path, str)
+            or not path
+            or path.startswith("/")
+            or "\\" in path
+            or "\0" in path
+        ):
+            return True
+        parts = [s for s in path.split("/") if s not in ("", ".")]
+        if not parts or ".." in parts:
+            return True
+        canon = "/".join(parts)
+        return canon in GUARDED_EXACT or any(
+            canon.startswith(p) for p in GUARDED_PREFIXES
         )
 
     def admit_candidate(

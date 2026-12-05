@@ -85,6 +85,9 @@ def test_main_moving_on_does_not_widen_the_grade(clone):
     # Someone else lands on main after this branch was cut; the diff is still b.txt alone.
     other = clone.parent / "other"
     git(clone.parent, "clone", "-q", str(clone.parent / "origin.git"), str(other))
+    # A CI runner has no global git identity; without its own, this clone's commit exits 128.
+    git(other, "config", "user.email", "t@example.com")
+    git(other, "config", "user.name", "t")
     commit(other, "c.txt")
     git(other, "push", "-q", "origin", "HEAD:main")
     git(clone, "fetch", "-q", "origin")

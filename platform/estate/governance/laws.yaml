@@ -364,3 +364,48 @@ laws:
         cwd: "."
         argv: ["python3", "estate/gates/tests/api-port-guard.test.py",
                "--guard", "estate/gates/tests/fixtures/allow-all-guard"]
+
+  - id: GOV-016
+    law: >-
+      A message to the founder leaves through one door per runtime. No file outside
+      catalog/founder-telegram-senders.json names the Telegram Bot API; a sender builds its URL
+      from bin/estate-fleet-telegram (Python) or platform/lifeboat/src/telegram.js (JavaScript).
+      Decided here, in law-gate, because ci-success needs law-gate: the same test living only in
+      lane-tests, which nothing requires, let nine senders merge past it.
+    source: >-
+      founder, 2026-11-28 (the ratchet) and 2026-12-04 ("no failure without class and root
+      cause ... im not relying on agents to enforce that"). Measured 2026-12-04 on main
+      d4a747301: 9 files outside the allowlist, lane-tests red on every pull request (idp#9228).
+    severity: block
+    check:
+      type: command
+      argv: ["python3", "tests/test_founder_telegram_ratchet.py"]
+    falsifier:
+      files: {}
+      check:
+        type: command
+        cwd: "."
+        argv: ["python3", "tests/test_founder_telegram_ratchet.py", "--allow-none"]
+
+  - id: GOV-017
+    law: >-
+      A committed page that a generator writes is current when the change that moves its sources
+      merges. docs/scheduling/CLOCKS.md follows scheduler/schedule.yml, every CronJob under
+      platform/ and every workflow schedule; bin/idp-ci --fix writes it before the gate judges,
+      and this law refuses a change that touched those sources and left the page stale. Scoped to
+      the change on purpose: main's own debt must not turn every unrelated lane red.
+    source: >-
+      founder, 2026-12-04 ("fix root cuse tyht brittle"). Measured the same day: the page was
+      refreshed by hand, a cron change merged without it with lane-tests (which no ruleset
+      requires) red, and tests/test_estate_clocks.py failed on main's tree for every lane after it
+      (idp#9221).
+    severity: block
+    check:
+      type: command
+      argv: ["python3", "tests/test_generated_pages_current.py", "--scoped"]
+    falsifier:
+      files: {}
+      check:
+        type: command
+        cwd: "."
+        argv: ["python3", "tests/test_generated_pages_current.py", "--falsify"]

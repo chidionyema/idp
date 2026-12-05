@@ -292,3 +292,69 @@ test("staged and active public-sites-edge + mumchimp-deploy workflows wire LIVE_
   assert.match(yml, /bin\/idp-cf-token-lease\.mjs release --id/);
   assert.doesNotMatch(yml, /WARN\s+cloudflare\s+token delete/);
 });
+
+// ---- idp#9048 release assurance: strict configured upstream-origin preservation ----
+import { buildUpstreamUrl, strictOrigin } from "../src/index.mjs";
+import { ADVERSARIAL_PATHS, countEscapes } from "../scripts/origin-escape-probe.mjs";
+
+test("falsifier #9048: adversarial request paths never leave the configured upstream origin", async () => {
+  assert.ok(ADVERSARIAL_PATHS.length >= 13);
+  const escapes = await countEscapes();
+  assert.deepEqual(escapes, [], JSON.stringify(escapes));
+  // The routes still serve (fail-closed would also be 0 escapes; serving proves preservation, not refusal).
+  for (const p of ADVERSARIAL_PATHS) {
+    const res = await handleRequest(new Request(`https://example-meridian.test${p}`), TEST_ENV, async () =>
+      new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } }));
+    assert.equal(res.status, 200, p);
+  }
+});
+
+test("falsifier #9048: buildUpstreamUrl preserves origin, path bytes and query; root rewrite only at /", () => {
+  const u = buildUpstreamUrl("https://example-meridian.test//evil.example/a?b=1", "https://origin-primary.test");
+  assert.equal(u.origin, "https://origin-primary.test");
+  assert.equal(u.pathname, "//evil.example/a");
+  assert.equal(u.search, "?b=1");
+  assert.equal(
+    buildUpstreamUrl("https://c.test/", "https://concierge-modal.test", "/concierge/surface").href,
+    "https://concierge-modal.test/concierge/surface",
+  );
+  assert.equal(
+    buildUpstreamUrl("https://c.test/x", "https://concierge-modal.test", "/concierge/surface").href,
+    "https://concierge-modal.test/x",
+  );
+});
+
+test("falsifier #9048: only bare https origins are admitted from configuration", () => {
+  assert.equal(strictOrigin("https://origin-primary.test/"), "https://origin-primary.test");
+  assert.equal(strictOrigin("HTTPS://Origin-Primary.test"), "https://origin-primary.test");
+  for (const bad of [
+    "http://origin-primary.test",
+    "https://user:pw@origin-primary.test",
+    "https://origin-primary.test/base",
+    "https://origin-primary.test/?x=1",
+    "https://origin-primary.test/#f",
+    "javascript:alert(1)",
+    "//origin-primary.test",
+    "https://",
+    "",
+  ]) {
+    assert.equal(strictOrigin(bad), null, bad);
+  }
+  // A hostile entry in the list is dropped; the valid one survives.
+  const route = resolveSiteRoute("example-meridian.test", {
+    ...TEST_ENV,
+    MERIDIAN_ORIGINS: "https://a:b@evil.example,https://origin-primary.test,https://evil.example/p",
+  });
+  assert.deepEqual(route.origins, ["https://origin-primary.test"]);
+});
+
+test("falsifier #9048: upstream Location is rewritten to the public host only for the same upstream origin", async () => {
+  const fetchImpl = async () =>
+    new Response(null, { status: 302, headers: { location: "https://origin-primary.test/next" } });
+  const r1 = await handleRequest(new Request("https://example-meridian.test/a"), TEST_ENV, fetchImpl);
+  assert.equal(r1.headers.get("location"), "https://example-meridian.test/next");
+  const fetchOther = async () =>
+    new Response(null, { status: 302, headers: { location: "https://elsewhere.test/next" } });
+  const r2 = await handleRequest(new Request("https://example-meridian.test/a"), TEST_ENV, fetchOther);
+  assert.equal(r2.headers.get("location"), "https://elsewhere.test/next");
+});

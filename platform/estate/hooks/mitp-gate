@@ -59,11 +59,24 @@ READ_ONLY_BASH = (
 ZERO_DISK_REPAIR_RE = re.compile(
     r"(^|\s)(disk-reclaim|disk-cleanup\.sh|estate-cache-trim)(\s|$)"
 )
-FORBIDDEN_LOOP_RE = re.compile(
-    r"(gh\s+run\s+watch\b|"
+# Polling: spending a turn to wait on state another machine owns. Its own pattern, so the same
+# definition both refuses the call here and is counted from transcripts by
+# bin/estate-friction-measure (friction.ci_poll_calls_24h): one source, never two drifting copies.
+POLL_PATTERN = (
+    r"gh\s+run\s+watch\b|"
     # A shell loop always has `;` or a newline before `do`, so the body is matched up to its
     # `done`, not up to the first `;` (which admitted `while true; do ...; sleep 30; done`).
     r"\b(for|while|until)\b(?:(?!\bdone\b)[\s\S])*?\bsleep\s+[\d.$]|"
+    # Polling ACROSS tool calls (idp#9279, 2026-12-04): no shell loop, the agent is the loop --
+    # one call per tick of `sleep N; gh api .../check-runs` or `gh pr checks`. A session spent a
+    # day of inference this way while merge-when-green and the submit door own delivery custody.
+    # A wait followed by any read of CI or PR state is a poll, whatever the separator.
+    r"\bsleep\s+[\d.$][\s\S]*?\b(gh\s+(api|run|pr)\b|curl\b[^\n]*api\.github\.com)|"
+    r"\bgh\s+pr\s+checks\b[^\n]*--watch"
+)
+POLL_RE = re.compile(POLL_PATTERN, re.I)
+FORBIDDEN_LOOP_RE = re.compile(
+    r"(" + POLL_PATTERN + r"|"
     r"\bopencode(\.real)?\s+serve\b|"
     r"\bgit\s+worktree\s+add\b|"
     r"\bcargo\s+(build|test|check)\b|"

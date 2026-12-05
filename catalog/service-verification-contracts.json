@@ -1,0 +1,276 @@
+{
+  "schema_version": "meridian.lightspeed.verification-contracts.v1",
+  "constitutional_law": "MERIDIAN-2300-DELIVERY-TO-VERIFIED-EFFECT",
+  "ordering": "sha256(id)",
+  "contracts": [
+    {
+      "id": "svc-class:apis",
+      "service_class": "apis",
+      "rehearsal_driver": "bin/idp-rehearse-worker",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#sovereign-v1-doors",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "runtime_attestation_header",
+          "assertion": "deployed_bundle_digest == candidate_bundle_digest and exact_tree_sha_match == true"
+        },
+        "operational_behaviour": {
+          "plane": "openapi_schema_and_auth_verifier",
+          "assertion": "unauthenticated_401_403_fail_closed == true and contract_conformance_pass == true"
+        },
+        "independent_effect": {
+          "plane": "out_of_band_client_probe",
+          "assertion": "real_request_response_side_effect_persisted_and_verified == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-api-verifier",
+      "chronos_sustain_clock": "clock:sovereign-doors-probe-5m",
+      "karma_recovery_controller": "controller:worker-version-rollback-and-ca1-ca5"
+    },
+    {
+      "id": "svc-class:databases",
+      "service_class": "databases",
+      "rehearsal_driver": "bin/idp-rehearse-d1-sqlite-migration",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#state-stores",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "schema_migration_ledger",
+          "assertion": "applied_migration_tree_hash == exact_tree_sha_migration_hash"
+        },
+        "operational_behaviour": {
+          "plane": "acid_rw_invariant_suite",
+          "assertion": "read_write_roundtrip_ok == true and foreign_key_and_wal_integrity_ok == true"
+        },
+        "independent_effect": {
+          "plane": "pitr_restore_observer",
+          "assertion": "snapshot_persistence_and_bounded_recovery_drill_verified == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-storage-verifier",
+      "chronos_sustain_clock": "clock:storage-integrity-30m",
+      "karma_recovery_controller": "controller:reversible-state-journal-rollback"
+    },
+    {
+      "id": "svc-class:chronos",
+      "service_class": "chronos",
+      "rehearsal_driver": "bin/idp-rehearse-chronos-schedule",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#chronos-scheduler",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "scheduler_manifest_attestation",
+          "assertion": "loaded_clocks_digest == exact_tree_clocks_digest"
+        },
+        "operational_behaviour": {
+          "plane": "cadence_and_jitter_verifier",
+          "assertion": "scheduled_fire_within_sla == true and missed_event_catchup_verified == true"
+        },
+        "independent_effect": {
+          "plane": "external_heartbeat_witness",
+          "assertion": "downstream_target_observed_scheduled_invocation == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "otto-lifeboat-external-witness",
+      "chronos_sustain_clock": "clock:dead-mans-snitch-external-5m",
+      "karma_recovery_controller": "controller:scheduler-failover-and-ca1-ca5"
+    },
+    {
+      "id": "svc-class:battalion",
+      "service_class": "battalion",
+      "rehearsal_driver": "bin/idp-rehearse-battalion",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#battalion-workforce",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "crew_formation_manifest_probe",
+          "assertion": "admitted_formation_spec_sha == exact_tree_sha"
+        },
+        "operational_behaviour": {
+          "plane": "lease_and_capacity_gate_verifier",
+          "assertion": "workforce_admission_attenuation_valid == true and capacity_credits_positive == true"
+        },
+        "independent_effect": {
+          "plane": "end_to_end_task_settlement_witness",
+          "assertion": "canary_work_unit_settled_with_independent_receipt == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-battalion-verifier",
+      "chronos_sustain_clock": "clock:battalion-settlement-15m",
+      "karma_recovery_controller": "controller:lease-revocation-and-reassignment"
+    },
+    {
+      "id": "svc-class:synapse",
+      "service_class": "synapse",
+      "rehearsal_driver": "bin/idp-rehearse-worker",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#fleet-exchange-synapse",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "durable_object_script_attestation",
+          "assertion": "fleet_exchange_do_sha == exact_tree_sha"
+        },
+        "operational_behaviour": {
+          "plane": "merkle_wal_bus_verifier",
+          "assertion": "publish_consume_ack_seq_monotonic == true and after_seq_replay_lossless == true"
+        },
+        "independent_effect": {
+          "plane": "cross_surface_peer_witness",
+          "assertion": "independent_subscriber_observed_and_acknowledged_frame == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-synapse-verifier",
+      "chronos_sustain_clock": "clock:synapse-bus-continuity-5m",
+      "karma_recovery_controller": "controller:do-breaker-and-replay-recovery"
+    },
+    {
+      "id": "svc-class:deep_learning_models",
+      "service_class": "deep_learning_models",
+      "rehearsal_driver": "bin/idp-rehearse-onnx-gguf-airlock",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#airlocked-model-artifacts",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "model_weights_and_runtime_attestation",
+          "assertion": "onnx_or_gguf_sha256 == admitted_model_manifest_sha and zero_python_in_runtime == true"
+        },
+        "operational_behaviour": {
+          "plane": "optimus_bitemporal_eval_gate",
+          "assertion": "beats_tabular_statistical_baseline == true and calibration_ece_within_bound == true and cpu_memory_budget_ok == true"
+        },
+        "independent_effect": {
+          "plane": "conscience_shadow_inference_witness",
+          "assertion": "live_shadow_predictions_bounded_by_architectural_invariants_with_zero_drift_breach == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-conscience-model-admission",
+      "chronos_sustain_clock": "clock:model-drift-and-calibration-60m",
+      "karma_recovery_controller": "controller:baseline-fallback-and-weight-quarantine"
+    },
+    {
+      "id": "svc-class:websites",
+      "service_class": "websites",
+      "rehearsal_driver": "bin/idp-rehearse-worker",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#public-sites-edge",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "edge_manifest_probe",
+          "assertion": "x-meridian-build-sha == exact_tree_sha and valid_tls_chain == true"
+        },
+        "operational_behaviour": {
+          "plane": "headless_browser_contract",
+          "assertion": "all_routes_200 == true and wcag_aa_axe_violations == 0 and console_errors == 0"
+        },
+        "independent_effect": {
+          "plane": "external_synthetic_canary",
+          "assertion": "conversion_and_enquiry_roundtrip_verified == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-release-assurance",
+      "chronos_sustain_clock": "clock:public-release-assurance-15m",
+      "karma_recovery_controller": "controller:edge-rollback-and-ca1-ca5"
+    },
+    {
+      "id": "svc-class:lightspeed_self",
+      "service_class": "lightspeed_self",
+      "rehearsal_driver": "bin/idp-rehearse-worker",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#lightspeed-promoter",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "external_cloudflare_deployment_audit",
+          "assertion": "lightspeed_promoter_worker_sha == exact_tree_sha and split_github_app_permissions_verified == true"
+        },
+        "operational_behaviour": {
+          "plane": "sovereign_oneshot_external_certifier",
+          "assertion": "admission_promotion_cas_and_rollback_drill_passed == true and v1_doors_jwk_probe_passed == true"
+        },
+        "independent_effect": {
+          "plane": "otto_lifeboat_independent_witness",
+          "assertion": "es256_certificate_chain_verified_out_of_band_by_non_lightspeed_authority == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "forbid_verifier_ids": [
+        "lightspeed",
+        "lightspeed-promoter",
+        "lightspeed-dispatcher"
+      ],
+      "external_verifier": "sovereign-oneshot-certifier+otto-lifeboat",
+      "chronos_sustain_clock": "clock:lightspeed-external-audit-5m",
+      "karma_recovery_controller": "controller:lifeboat-freeze-rollback-and-telegram-3327"
+    },
+    {
+      "id": "svc-class:tempo",
+      "service_class": "tempo",
+      "rehearsal_driver": "bin/idp-rehearse-tempo",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#tempo-control-plane",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "tempo_binary_digest_probe",
+          "assertion": "running_tempo_elf_or_worker_sha == exact_tree_sha"
+        },
+        "operational_behaviour": {
+          "plane": "slo_latency_and_deadline_harness",
+          "assertion": "p99_latency_within_budget == true and deadline_miss_rate == 0.0"
+        },
+        "independent_effect": {
+          "plane": "external_load_telemetry_witness",
+          "assertion": "sustained_throughput_settled_without_backpressure_stall == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-tempo-verifier",
+      "chronos_sustain_clock": "clock:tempo-slo-certification-10m",
+      "karma_recovery_controller": "controller:hysteresis-shedding-and-rollback"
+    },
+    {
+      "id": "svc-class:workers",
+      "service_class": "workers",
+      "rehearsal_driver": "bin/idp-rehearse-worker",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#cloudflare-workers",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "cloudflare_versions_api",
+          "assertion": "active_worker_version_metadata_sha == exact_tree_sha"
+        },
+        "operational_behaviour": {
+          "plane": "queue_consumer_harness",
+          "assertion": "synthetic_task_consumed == true and dead_letter_count == 0"
+        },
+        "independent_effect": {
+          "plane": "downstream_sink_observer",
+          "assertion": "verified_output_artifact_and_es256_receipt_written == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-worker-verifier",
+      "chronos_sustain_clock": "clock:worker-consumption-fitness-10m",
+      "karma_recovery_controller": "controller:worker-version-rollback-and-ca1-ca5"
+    },
+    {
+      "id": "svc-class:intercloud",
+      "service_class": "intercloud",
+      "rehearsal_driver": "bin/idp-rehearse-intercloud",
+      "rehearsal_registry_ref": "catalog/deploy-rehearsals.json#dual-home-topology",
+      "three_proofs": {
+        "artifact_identity": {
+          "plane": "dual_home_topology_attestation",
+          "assertion": "lane1_cf_and_lane2_oci_arm_digests_match_exact_tree == true"
+        },
+        "operational_behaviour": {
+          "plane": "cross_cloud_mesh_probe",
+          "assertion": "provisioning_quota_ok == true and mTLS_wire_connectivity_verified == true"
+        },
+        "independent_effect": {
+          "plane": "active_failover_drill_observer",
+          "assertion": "simulated_primary_impairment_rerouted_within_rto == true"
+        }
+      },
+      "self_certification_allowed": false,
+      "external_verifier": "optimus-intercloud-verifier",
+      "chronos_sustain_clock": "clock:dual-home-failover-readiness-30m",
+      "karma_recovery_controller": "controller:dual-home-route-evacuation"
+    }
+  ]
+}

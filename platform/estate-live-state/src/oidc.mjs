@@ -97,6 +97,6 @@ export async function verifyGithubOidc(token, { jwks, repository, audience = OID
   return {
     ok: true,
     identity: `gha:${m[1]}/${m[2]}`,
-    claims: { run_id: String(claims.run_id ?? ""), sha: String(claims.sha ?? ""), workflow: m[2], actor: String(claims.actor ?? "") },
+    claims: { run_id: String(claims.run_id ?? ""), sha: String(claims.sha ?? ""), workflow: m[2], actor: String(claims.actor ?? ""), event_name: String(claims.event_name ?? ""), run_attempt: String(claims.run_attempt ?? "") },
   };
 }

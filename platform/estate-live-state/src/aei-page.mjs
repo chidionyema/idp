@@ -6,6 +6,73 @@
 // - Tokens match packages/estate-ui-kit/tokens.json verbatim; pure 7-bit ASCII; zero setInterval
 //   polling; zero localhost/loopback; zero inline onclick or rgba(); fail-closed HttpOnly cookie auth.
 
+export function projectResearchDreams(snap, verified, wsAlive, now) {
+  const groups = { dreams: [], simulations: [], coaching: [], consultation: [], research: [], memory: [], cadence: [] };
+  if (!verified || !wsAlive || !snap || !snap.subjects || typeof snap.subjects !== "object" || !Number.isFinite(now)) return { connected:false, groups };
+  const clip = v => typeof v === "string" ? v.slice(0,240) : typeof v === "number" && Number.isFinite(v) ? String(v) : "";
+  for (const [key,r] of Object.entries(snap.subjects)) {
+    if (!r || typeof r !== "object") continue;
+    const kind = key.split(":")[0].toLowerCase(), v = r.value && typeof r.value === "object" ? r.value : {};
+    const group = /^(dream[.-](coach|founder_visible_ack|intervention)|coaching)([.-]|$)/.test(kind) ? "coaching"
+      : /^(dream|dro)([.-]|$)/.test(kind) ? "dreams"
+      : /^(simulation|echo|eidolon|triad)([.-]|$)/.test(kind) ? "simulations"
+      : /^(consult|consultation|consult-plane|telegram-vip)([.-]|$)/.test(kind) ? "consultation"
+      : /^(research|experiment|study|hypothesis)([.-]|$)/.test(kind) ? "research"
+      : /^(memory|memobs)([.-]|$)/.test(kind) ? "memory"
+      : /^(chronos)([.-]|$)/.test(kind) && /dream|research|science/i.test(key) ? "cadence" : null;
+    if (!group) continue;
+    const ts = Number(r.last_seen_ts || r.ts), interval = Number(r.interval_s);
+    const ttl = Math.min(7200000,Number.isFinite(interval)&&interval>0?interval*2000:900000);
+    const evidence = clip(r.evidence);
+    const mode = [r.status,v.mode,v.environment,v.epistemic_status,v.status,v.data_origin].map(clip).join(" ");
+    const status = /simulat|fixture|synthetic|replay|shadow|test/i.test(mode) ? "SIMULATED / NON-PRODUCTION" : !Number.isFinite(ts)||ts<=0||now-ts<0||now-ts>ttl||r.status==="BLIND"||r.status==="STALE" ? "BLIND / STALE" : evidence ? "OBSERVED RECORD" : "UNVERIFIED RECORD";
+    const detail = ["agent","squad","dream_id","frame_id","parent_id","depth","state","run_id","obligation_id","intent_id","claim","dataset","sample_size","mission_envelopes","skill_promotions","reflections","facts_current","effect_receipt"].map(k=>[k,clip(v[k])]).filter(([,value])=>value!=="");
+    groups[group].push({key:clip(key),status,ts:Number.isFinite(ts)?ts:0,evidence,source:clip(r.source),detail});
+  }
+  for (const rows of Object.values(groups)) rows.sort((x,y)=>y.ts-x.ts||x.key.localeCompare(y.key));
+  return {connected:true,groups};
+}
+
+// Label layout for the spatial lenses (founder 2026-12-04 23:41, four phone screenshots: labels piled
+// on each other, on ring captions and on the Home cards). Greedy by priority: each label tries below,
+// above, right and left of its node, slides horizontally inside the frame, and is DROPPED (its node
+// stays tappable) rather than placed over a label, a node, a caption or the header and voice dock.
+// Overlap is impossible by construction; test/aei-layout.test.mjs proves it over random scenes at
+// phone, tablet and desktop sizes, and the page reports window.__AEI_LAYOUT__ for a browser check.
+export function placeLabels(cands, frame) {
+  const pad = 4, placed = [], dropped = [];
+  const obstacles = (frame.reserved || []).map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h }));
+  const hits = (b) => obstacles.some((o) => b.x < o.x + o.w + pad && b.x + b.w + pad > o.x && b.y < o.y + o.h + pad && b.y + b.h + pad > o.y);
+  const inside = (b) => b.x >= frame.minX && b.x + b.w <= frame.maxX && b.y >= frame.minY && b.y + b.h <= frame.maxY;
+  const order = cands.map((c, i) => ({ c, i })).sort((a, b) => (b.c.prio - a.c.prio) || (a.i - b.i));
+  for (const { c } of order) {
+    const g = c.gap === undefined ? 6 : c.gap, r = c.r || 0;
+    const spots = c.fixed ? [{ x: c.ax, y: c.ay }] : [
+      { x: c.ax - c.w / 2, y: c.ay + r + g },
+      { x: c.ax - c.w / 2, y: c.ay - r - g - c.h },
+      { x: c.ax + r + g, y: c.ay - c.h / 2 },
+      { x: c.ax - r - g - c.w, y: c.ay - c.h / 2 },
+    ];
+    let got = null;
+    for (const sp of spots) {
+      const b = { x: Math.round(sp.x), y: Math.round(sp.y), w: Math.ceil(c.w), h: Math.ceil(c.h) };
+      b.x = Math.max(frame.minX, Math.min(frame.maxX - b.w, b.x));
+      if (inside(b) && !hits(b)) { got = b; break; }
+    }
+    if (got) { obstacles.push(got); placed.push({ ...got, c }); } else dropped.push(c);
+  }
+  return { placed, dropped };
+}
+
+export function countOverlaps(boxes) {
+  let n = 0;
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) n++;
+  }
+  return n;
+}
+
 export const AEI_PAGE = `<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -57,6 +124,7 @@ a{color:var(--ac);text-decoration:none} a:hover{text-decoration:underline}
 .hidden{display:none !important}
 button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .dock-btn:hover{text-decoration:none}
+.research-records{padding-inline-start:20px;overflow-wrap:anywhere}.research-records li{margin-block:8px}.research-records p{margin-block:4px}
 /* ---- Founder Home (idp#7481 E5): four questions, plain words, freshness before reassurance ---- */
 .home{position:fixed;top:136px;left:20px;right:20px;bottom:104px;z-index:30;pointer-events:auto;overflow-y:auto;border-radius:var(--r-lg);padding:22px 24px;display:flex;flex-direction:column;gap:18px}
 .home-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
@@ -66,7 +134,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 .home-ask[disabled]{opacity:0.6;cursor:progress}
 .home-ask-note{font-size:var(--xs);color:var(--tx2);margin-top:6px;text-align:right;min-height:1.2em}
 .home-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.home-card{background:color-mix(in srgb,var(--s2) 82%,transparent);border:1px solid color-mix(in srgb,var(--tx) 9%,var(--bd));border-radius:var(--r-md);padding:16px 18px;min-width:0}
+.home-card{background:var(--s2);border:1px solid color-mix(in srgb,var(--tx) 9%,var(--bd));border-radius:var(--r-md);padding:16px 18px;min-width:0}
 .home-card h2{margin:0 0 10px;font-size:var(--md);font-weight:700;display:flex;align-items:center;gap:8px}
 .home-count{font:600 var(--xs) var(--mono);padding:2px 8px;border-radius:var(--r-pill);background:var(--s3);color:var(--tx2)}
 .home-card ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
@@ -267,6 +335,43 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
   .s-grid,.s-grid-2{grid-template-columns:1fr}
   .in-sm,.in-md,.in-lg{width:100%}
 }
+/* ---- 2026-12-04 founder: "Ui looks terrible": phone first, one quiet status line, Kokoro state ---- */
+.chip{font-family:var(--sans);font-weight:600;letter-spacing:0}
+.hud-menu{position:relative}
+.hud-menu > summary{list-style:none;font-size:var(--md);padding:0 14px}
+.hud-menu > summary::-webkit-details-marker{display:none}
+.hud-menu-pop{position:absolute;right:0;top:calc(100% + 8px);min-width:180px;border-radius:var(--r-md);padding:6px;display:flex;flex-direction:column;z-index:70}
+.menu-item{display:flex;align-items:center;min-height:var(--tap-min);padding:0 14px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--tx);font:500 var(--sm) var(--sans);text-align:left;cursor:pointer}
+.menu-item:hover{background:color-mix(in srgb,var(--tx) 7%,transparent);text-decoration:none}
+.voice-mid{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+.voice-mid .voice-input{min-height:28px}
+.voice-state{align-self:flex-start;border:0;background:transparent;padding:0 4px;font:600 0.6875rem var(--sans);letter-spacing:0.02em;color:var(--txm);cursor:pointer;min-height:18px}
+.voice-state::before{content:"";display:inline-block;width:6px;height:6px;border-radius:var(--r-pill);margin-right:6px;vertical-align:middle;background:var(--txm)}
+.voice-state.ready{color:var(--good-ink)} .voice-state.ready::before{background:var(--good-ink)}
+.voice-state.waking{color:var(--need-ink)} .voice-state.waking::before{background:var(--need-ink);animation:vs-pulse 1.2s var(--ease) infinite}
+.voice-state.off{color:var(--red-ink)} .voice-state.off::before{background:var(--red-ink)}
+@keyframes vs-pulse{50%{opacity:0.3}}
+.home-card li{border-radius:var(--r-md)}
+@media (max-width:760px){
+  .brand-era,.status-whisper{display:none}
+  .hud-top{top:max(10px,env(safe-area-inset-top));row-gap:8px}
+  .brand-name{font-size:var(--md)}
+  .hud-right{flex:0 0 auto;order:1;overflow:visible;gap:6px;margin-left:auto}
+  .hud-top{flex-wrap:wrap}
+  .brand-cluster{flex:1 1 auto;min-width:0;gap:8px}
+  .hud-right .chip{min-height:36px;padding:0 10px;font-size:0.75rem}
+  .hud-right .chip,.hud-right .chip *{font-family:var(--sans) !important;text-transform:none}
+  #wsChip{padding:0 12px} #wsChipTxt{display:none}
+  .lens-bar{order:3;border-radius:var(--r-md);-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 16px,#000 calc(100% - 28px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 16px,#000 calc(100% - 28px),transparent 100%)}
+  .lens-btn{min-height:38px;font-size:0.8125rem;padding:0 12px}
+  .home{top:122px;left:0;right:0;bottom:92px;padding:6px 16px 20px;border:0;border-radius:0;background:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .home-top{flex-direction:column;align-items:stretch;gap:12px}
+  .home-ask{width:100%;min-height:52px;border-radius:var(--r-md)}
+  .home-card{padding:14px 14px}
+  .voice-stage{bottom:max(12px,env(safe-area-inset-bottom));width:calc(100vw - 20px)}
+  .voice-dock{border-radius:var(--r-lg);padding:6px 8px}
+  #refreshBtn{display:none}
+}
 </style>
 </head>
 <body>
@@ -315,6 +420,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="lens-btn" data-lens="sessions"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-otto"/></svg>Sessions</button>
       <button class="lens-btn" data-lens="delivery"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-hermes"/></svg>Delivery</button>
       <button class="lens-btn" data-lens="commerce"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-optimus"/></svg>Commerce</button>
+      <button class="lens-btn" data-lens="research"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-io"/></svg>Research &amp; Dreams</button>
       <button class="lens-btn" data-lens="systems"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-genesis"/></svg>Systems</button>
       <button class="lens-btn" data-lens="heartbeats"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-tempo"/></svg>Heartbeats</button>
       <button class="lens-btn" data-lens="subjects"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-io"/></svg>Subjects</button>
@@ -323,9 +429,14 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
     <div class="hud-right">
       <button class="chip glass" id="wsChip"><span class="chip-dot"></span><span id="wsChipTxt">WS</span></button>
       <button class="chip glass" id="blindChip"><span class="chip-dot"></span><span id="blindChipTxt">0 BLIND</span></button>
-      <a class="chip glass" href="/registry">Registry</a>
-      <button class="chip glass" id="themeBtn">Theme</button>
-      <button class="chip glass" id="logoutBtn">Sign out</button>
+      <details class="hud-menu">
+        <summary class="chip glass" aria-label="More">&#x22EF;</summary>
+        <div class="hud-menu-pop glass">
+          <a class="menu-item" href="/registry">Registry</a>
+          <button class="menu-item" id="themeBtn" type="button">Theme</button>
+          <button class="menu-item" id="logoutBtn" type="button">Sign out</button>
+        </div>
+      </details>
     </div>
   </header>
 
@@ -341,6 +452,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <article class="home-card"><h2>Broken <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
       <article class="home-card"><h2>Fleet now <span class="home-count" id="homeFleetN">&#x2014;</span></h2><ul id="homeFleet"></ul></article>
     </div>
+    <article class="home-card"><h2>Research &amp; Dreams</h2><p class="home-meta">Dreams, simulations and research evidence.</p><button class="home-ask" id="homeResearch" type="button">Open Research &amp; Dreams</button></article>
     <div class="home-foot">Every line comes from a signed receipt or a live feed. The other tabs are the engineering views.</div>
   </section>
 
@@ -376,7 +488,10 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <button class="orb-btn" id="voiceBtn" aria-label="Voice Command Core" aria-pressed="false">
         <canvas id="voiceOrb" width="92" height="92"></canvas>
       </button>
-      <input class="voice-input" id="cmdInput" autocomplete="off" aria-label="Speak or type command" placeholder="Hold Space or speak&#x2026; Brief me, 5D Flow, Capabilities, Sessions, Commerce, Systems">
+      <div class="voice-mid">
+        <input class="voice-input" id="cmdInput" autocomplete="off" enterkeyhint="go" aria-label="Speak or type command" placeholder="Ask, or say &#x201C;brief me&#x201D;">
+        <button class="voice-state unknown" id="voiceState" type="button" aria-label="Change voice">Kokoro</button>
+      </div>
       <button class="dock-btn primary" id="briefBtn" type="button">Brief</button>
       <button class="dock-btn" id="refreshBtn" type="button">Sync</button>
     </div>
@@ -400,6 +515,12 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
     <button class="dock-btn" id="sheetClose" type="button">Close (Esc)</button>
   </div>
   <div class="sheet-body">
+    <section class="sheet-pane" id="view-research" aria-label="Research and Dreams">
+      <div class="banner blind" id="researchBanner" role="status">BLIND: awaiting authenticated snapshot.</div>
+      <div class="s-card"><div class="s-k">Founder interventions</div><p class="s-sub">Coaching and consultant execution require certified scoped authority and agent-consumption receipts. No simulated acknowledgements.</p></div>
+      <div class="s-grid-2" id="researchGrid"></div>
+      <div class="s-card"><div class="s-k">Canonical research obligations</div><p class="s-sub">Source links only; not current completion statuses.</p><ul class="research-records"><li><a href="https://github.com/chidionyema/idp/issues/8777">Dream / VIP</a></li><li><a href="https://github.com/chidionyema/idp/issues/8844">Behavioural twins</a></li><li><a href="https://github.com/chidionyema/idp/issues/7908">Structural transfer</a></li><li><a href="https://github.com/chidionyema/idp/issues/8818">Collective learning</a></li><li><a href="https://github.com/chidionyema/idp/issues/7495">Consultant</a></li><li><a href="https://github.com/chidionyema/idp/issues/7471">Consultation</a></li><li><a href="https://github.com/chidionyema/estate-graph/issues/11">Memory Observatory</a></li><li><a href="https://github.com/chidionyema/idp/issues/8414">Adaptive cognition</a></li><li><a href="https://github.com/chidionyema/idp/issues/7799">Cadence</a></li><li><a href="https://github.com/chidionyema/idp/issues/8415">Intent conservation</a></li></ul></div>
+    </section>
     <section class="sheet-pane" id="view-work5d">
       <div class="banner" id="attCrossBanner">Cross-surface attention (&#x00B1;15m window): checking&#x2026;</div>
       <div class="s-grid-2">
@@ -596,6 +717,7 @@ async function computeHash(snap) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
+function capName(id) { const tail = String(id || '').split('/').pop() || String(id || ''); return tail.split(/[-_.]+/).filter(Boolean).join(' ') || tail; }
 function kindOf(k) { const i = k.indexOf(':'); return i >= 0 ? k.slice(0, i) : 'other'; }
 function subjOf(k) { const i = k.indexOf(':'); return i >= 0 ? k.slice(i + 1) : k; }
 function stCol(st) {
@@ -724,10 +846,10 @@ function buildScene() {
       const rad = 300 - si * 44, y = (2.5 - si) * 42;
       arr.forEach((c, i) => {
         const a = (i / Math.max(1, arr.length)) * Math.PI * 2 + si * 0.6;
-        nodes.push({ id: c.key, label: c.id + ' (' + c.stage_code + ')', layer: si, x: Math.cos(a) * rad, y, z: Math.sin(a) * rad * 0.72, r: 9 + si * 1.2, status: c.do_status === 'BLIND' ? 'BLIND' : (si >= 4 ? 'DIRECT' : (si >= 2 ? 'ESTIMATED' : 'KNOWLEDGE')) });
+        nodes.push({ id: c.key, label: capName(c.id), layer: si, x: Math.cos(a) * rad, y, z: Math.sin(a) * rad * 0.72, r: 9 + si * 1.2, status: c.do_status === 'BLIND' ? 'BLIND' : (si >= 4 ? 'DIRECT' : (si >= 2 ? 'ESTIMATED' : 'KNOWLEDGE')) });
       });
     });
-    nodes.push({ id: 'cap_apex', label: 'Yielding Core (' + f.opY + '/' + f.capItems.length + ')', layer: 5, x: 0, y: -115, z: 0, r: 15, status: f.opY ? 'DIRECT' : 'ESTIMATED' });
+    nodes.push({ id: 'cap_apex', label: 'Operational ' + f.opY + '/' + f.capItems.length, layer: 5, x: 0, y: -115, z: 0, r: 15, status: f.opY ? 'DIRECT' : 'ESTIMATED' });
     for (const n of nodes) if (n.id !== 'cap_apex' && n.layer >= 3) edges.push({ from: n.id, to: 'cap_apex' });
     return { nodes, edges, rings: ['01 Discovered', '02 Constructed', '03 Verified', '04 Connected', '05 Operational', '06 Yielding'] };
   }
@@ -749,7 +871,7 @@ function buildScene() {
     const directN = list.filter(([, v]) => v.status === 'DIRECT').length;
     const declOnly = kind === 'capability' && f.declOnlyN === list.length && list.length > 0;
     const status = blindN === list.length ? 'BLIND' : ((blindN > 0 || declOnly) ? 'ESTIMATED' : 'DIRECT');
-    byL[layerFor(kind)].push({ id: 'k_' + kind, kind, label: kind + ' (' + directN + '/' + list.length + ')', layer: layerFor(kind), status, atoms: list.length, keys: list.map(([x]) => x) });
+    byL[layerFor(kind)].push({ id: 'k_' + kind, kind, label: kind + ' ' + directN + '/' + list.length + ' seen', layer: layerFor(kind), status, atoms: list.length, keys: list.map(([x]) => x) });
   }
   byL[4].push({ id: 'edge_do', kind: 'estate-live-state', label: 'live.meridianlabs.cloud DO', layer: 4, status: S.verified ? 'DIRECT' : 'BLIND', atoms: Object.keys(subjects).length, keys: [] });
   const nodes = [], edges = [];
@@ -764,39 +886,22 @@ function buildScene() {
   return { nodes, edges, rings: ['0 \\u00b7 Sessions & 5D', '1 \\u00b7 Authority & Legion', '2 \\u00b7 Capabilities (01-06)', '3 \\u00b7 Commerce & Telemetry', '4 \\u00b7 Cloud Edge DO'] };
 }
 
+const VIEW = { cx: null, cy: null };
+function viewFrame(w, h) {
+  const bar = document.querySelector('.lens-bar'), dock = document.querySelector('.voice-stage');
+  const top = bar ? Math.ceil(bar.getBoundingClientRect().bottom) + 10 : 78;
+  const bottom = dock ? Math.floor(dock.getBoundingClientRect().top) - 10 : h - 104;
+  const minX = w < 1080 ? 10 : 268, maxX = w - 10;
+  VIEW.cy = Math.round((top + bottom) / 2);
+  VIEW.cx = w < 1080 ? Math.round(w / 2) : null;
+  return { minX, maxX, minY: top, maxY: bottom };
+}
 function project3D(x, y, z, w, h) {
   const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
   const x1 = (x - cam.tx) * cy - z * sy, z1 = (x - cam.tx) * sy + z * cy;
   const y2 = (y - cam.ty) * cp - z1 * sp, z2 = (y - cam.ty) * sp + z1 * cp;
   const scale = (840 * cam.zoom * Math.min(1.1, Math.max(0.65, w / 1200))) / Math.max(240, 900 + z2);
-  return { sx: w * 0.52 + x1 * scale, sy: h * 0.47 + y2 * scale, scale, depth: z2 };
-}
-
-function resolveLabelOverlaps(boxes, w, h) {
-  const pad = 5, minX = w < 1080 ? 12 : 268, maxX = w - 20, minY = 78, maxY = h - 104;
-  for (let it = 0; it < 40; it++) {
-    let any = false;
-    for (let i = 0; i < boxes.length; i++) {
-      for (let j = i + 1; j < boxes.length; j++) {
-        const a = boxes[i], b = boxes[j];
-        const ox = Math.min(a.x + a.w + pad, b.x + b.w + pad) - Math.max(a.x, b.x);
-        const oy = Math.min(a.y + a.h + pad, b.y + b.h + pad) - Math.max(a.y, b.y);
-        if (ox > 0 && oy > 0) {
-          any = true;
-          if (oy <= ox) { const dy = oy * 0.5 + 1.2; if (a.y <= b.y) { a.y -= dy; b.y += dy; } else { a.y += dy; b.y -= dy; } }
-          else { const dx = ox * 0.5 + 1.2; if (a.x <= b.x) { a.x -= dx; b.x += dx; } else { a.x += dx; b.x -= dx; } }
-        }
-      }
-    }
-    for (const b of boxes) { b.x = Math.max(minX, Math.min(maxX - b.w, b.x)); b.y = Math.max(minY, Math.min(maxY - b.h, b.y)); }
-    if (!any) break;
-  }
-  let ov = 0;
-  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
-    const a = boxes[i], b = boxes[j];
-    if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) ov++;
-  }
-  window.__AEI_LABEL_OVERLAPS__ = ov;
+  return { sx: (VIEW.cx === null ? w * 0.52 : VIEW.cx) + x1 * scale, sy: (VIEW.cy === null ? h * 0.47 : VIEW.cy) + y2 * scale, scale, depth: z2 };
 }
 
 let fpsN = 0, fpsTs = performance.now();
@@ -821,9 +926,19 @@ function renderUniverse(now) {
   }
   ctx.globalAlpha = 1;
 
+  // Home is cards only: the universe never draws through them (founder screenshot 4, 2026-12-04).
+  if (S.lens === 'home') {
+    S.hitBoxes = [];
+    window.__AEI_LAYOUT__ = { lens: 'home', placed: 0, dropped: 0, overlaps: 0, offFrame: 0 };
+    renderVoiceOrb(now);
+    requestAnimationFrame(renderUniverse);
+    return;
+  }
+  const frame = viewFrame(w, h);
   const scene = buildScene();
   const byId = new Map(scene.nodes.map(n => [n.id, n]));
   const rCount = scene.rings.length;
+  const captions = [];
   for (let l = 0; l < rCount; l++) {
     const rad = S.mode === 'capabilities' ? (300 - l * 44) : (280 - Math.abs(l - 2) * 28);
     const y = S.mode === 'capabilities' ? ((2.5 - l) * 42) : (S.mode === 'flow5d' ? ((1 - l) * 95) : ((2 - l) * 64));
@@ -837,8 +952,9 @@ function renderUniverse(now) {
     ctx.globalAlpha = l === rCount - 1 ? 0.3 : 0.2;
     ctx.stroke();
     const lp = project3D(-rad - 24, y, 0, w, h);
-    ctx.globalAlpha = 0.55; ctx.fillStyle = THEME['--txm']; ctx.font = '600 10.5px ui-monospace, Menlo, monospace'; ctx.textAlign = 'right';
-    ctx.fillText(scene.rings[l], Math.max(305, lp.sx), lp.sy + 3); ctx.textAlign = 'left';
+    ctx.font = '600 10.5px ui-monospace, Menlo, monospace';
+    const cw = ctx.measureText(scene.rings[l]).width + 4;
+    captions.push({ key: 'ring' + l, text: scene.rings[l], fixed: true, ax: Math.max(frame.minX, lp.sx - cw), ay: lp.sy - 8, w: cw, h: 14, prio: -1 });
   }
   ctx.globalAlpha = 1;
 
@@ -866,7 +982,7 @@ function renderUniverse(now) {
   }
 
   const proj = scene.nodes.map(n => ({ n, p: project3D(n.x, n.y, n.z, w, h) })).sort((a, b) => b.p.depth - a.p.depth);
-  const labelBoxes = [], hitBoxes = [];
+  const labelBoxes = [], hitBoxes = [], discs = [];
   ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
   for (const { n, p } of proj) {
     const col = stCol(n.status);
@@ -878,13 +994,25 @@ function renderUniverse(now) {
     ctx.globalAlpha = 0.6; ctx.fillStyle = THEME['--tx']; ctx.beginPath(); ctx.arc(p.sx - r * 0.3, p.sy - r * 0.3, Math.max(1.8, r * 0.26), 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
     const tw = ctx.measureText(n.label).width;
-    labelBoxes.push({ x: p.sx - (tw + 14) / 2, y: p.sy + r + 8, w: tw + 14, h: 20, sx: p.sx, sy: p.sy + r, n, col });
+    const prio = n.id === 'cap_apex' || n.id === 'edge_do' ? 100 : (n.status === 'BLIND' ? 30 : n.status === 'ESTIMATED' ? 20 : 10) + Math.min(9, Math.log2(1 + (n.atoms || 0)));
+    labelBoxes.push({ key: n.id, ax: p.sx, ay: p.sy, r, w: tw + 14, h: 20, prio, n, col });
+    discs.push({ x: p.sx - r, y: p.sy - r, w: 2 * r, h: 2 * r });
     hitBoxes.push({ cx: p.sx, cy: p.sy, r: r + 10, n });
   }
-  resolveLabelOverlaps(labelBoxes, w, h);
-  for (const b of labelBoxes) {
-    ctx.globalAlpha = 0.32; ctx.strokeStyle = b.col; ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(b.x + b.w / 2, b.y); ctx.stroke();
-    ctx.globalAlpha = 0.86; ctx.fillStyle = THEME['--s1']; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 6); ctx.fill();
+  // Labels first (they carry meaning), ring captions only where space is left.
+  const lay = placeLabels(labelBoxes, { ...frame, reserved: discs });
+  const capLay = placeLabels(captions, { ...frame, reserved: discs.concat(lay.placed) });
+  ctx.font = '600 10.5px ui-monospace, Menlo, monospace'; ctx.fillStyle = THEME['--txm']; ctx.globalAlpha = 0.55;
+  for (const b of capLay.placed) ctx.fillText(b.c.text, b.x + 2, b.y + 11);
+  ctx.globalAlpha = 1; ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
+  const drawn = lay.placed.concat(capLay.placed);
+  window.__AEI_LABEL_OVERLAPS__ = countOverlaps(drawn);
+  window.__AEI_LAYOUT__ = { lens: S.mode, placed: lay.placed.length, dropped: lay.dropped.length, captions: capLay.placed.length, overlaps: window.__AEI_LABEL_OVERLAPS__,
+    offFrame: drawn.filter((b) => b.x < frame.minX || b.x + b.w > frame.maxX || b.y < frame.minY || b.y + b.h > frame.maxY).length, frame };
+  for (const pb of lay.placed) {
+    const b = { x: pb.x, y: pb.y, w: pb.w, h: pb.h, sx: pb.c.ax, sy: pb.c.ay, n: pb.c.n, col: pb.c.col };
+    ctx.globalAlpha = 0.32; ctx.strokeStyle = b.col; ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(Math.max(b.x, Math.min(b.x + b.w, b.sx)), b.sy < b.y ? b.y : b.y + b.h); ctx.stroke();
+    ctx.globalAlpha = 0.94; ctx.fillStyle = THEME['--s1']; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 6); ctx.fill();
     ctx.strokeStyle = THEME['--bd2']; ctx.stroke();
     ctx.globalAlpha = 1; ctx.fillStyle = THEME['--tx']; ctx.textAlign = 'center'; ctx.fillText(b.n.label, b.x + b.w / 2, b.y + 13.5); ctx.textAlign = 'left';
     hitBoxes.push({ rx: b.x, ry: b.y, rw: b.w, rh: b.h, n: b.n });
@@ -943,6 +1071,7 @@ function setLens(lens) {
     S.mode = lens; closeSheet(); cam.tTx = 0; cam.tTy = 0; cam.tZoom = 1.0; return;
   }
   const seqSub = S.snap ? ('seq #' + S.snap.seq + ' \\u00b7 sha256:' + S.computedHash.slice(0, 14)) : 'awaiting snapshot';
+  if (lens === 'research') { openPane('view-research', 'Research & Dreams', seqSub); renderResearch(); return; }
   if (lens === 'work5d') openPane('view-work5d', '5D Work & Cross-Surface Attention (#8415)', seqSub);
   else if (lens === 'sessions') openPane('view-sessions', 'Live Cloud Agent Sessions (AgentSessionDO) & Legion', seqSub);
   else if (lens === 'delivery') { openPane('view-delivery', 'Universal Fleet Delivery Artery (6-Stage Lifecycle & 7-Test Certification)', seqSub); loadDeliverySummary(); }
@@ -952,6 +1081,38 @@ function setLens(lens) {
   else if (lens === 'subjects') openPane('view-subjects', 'Molecular Event Store (EstateLiveStateDO)', seqSub);
 }
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
+
+${projectResearchDreams.toString()}
+${placeLabels.toString()}
+${countOverlaps.toString()}
+const RESEARCH_GROUPS = [['dreams','Dream topology'],['simulations','ECHO / EIDOLON / TRIAD'],['coaching','Founder coaching receipts'],['consultation','Consultant / VIP'],['research','Research experiments'],['memory','Memory & inherited learning'],['cadence','Chronos delivered cadence']];
+function renderResearch() {
+  if (S.lens !== 'research') return;
+  const result = projectResearchDreams(S.snap, Boolean(S.verified && S.snap && S.computedHash === S.snap.hash), S.wsAlive, Date.now());
+  const banner = $('researchBanner');
+  banner.className = 'banner ' + (result.connected ? 'need' : 'blind');
+  banner.textContent = result.connected ? 'Authenticated snapshot records. Observation is not independent effect certification.' : 'BLIND: no verified connected snapshot.';
+  const grid = $('researchGrid');
+  grid.replaceChildren();
+  for (const [group,label] of RESEARCH_GROUPS) {
+    const card = document.createElement('article'); card.className='s-card';
+    const title = document.createElement('h3'); title.className='s-k'; title.textContent=label; card.append(title);
+    const rows=result.groups[group];
+    const note=document.createElement('p'); note.className='s-sub'; note.textContent=rows.length ? rows.length+' record(s); showing up to 20. Not a capacity count.' : 'BLIND: no matching producer records observed.'; card.append(note);
+    if(rows.length) {
+      const ul=document.createElement('ul'); ul.className='research-records';
+      for(const row of rows.slice(0,20)) {
+        const li=document.createElement('li');
+        const title=document.createElement('strong'); title.textContent=row.key+' | '+row.status; li.append(title);
+        const meta=document.createElement('p'); meta.className='s-sub'; meta.textContent=[row.source,row.ts?fmtAge(row.ts):'time unknown',row.evidence||'no evidence reference'].filter(Boolean).join(' | '); li.append(meta);
+        const detail=document.createElement('p'); detail.className='s-sub'; detail.textContent=row.detail.map(([k,v])=>k+': '+v).join(' | '); li.append(detail); ul.append(li);
+      }
+      card.append(ul);
+    }
+    grid.append(card);
+  }
+}
+$('homeResearch').addEventListener('click', () => setLens('research'));
 
 /* ---- FOUNDER HOME (idp#7481 E5) ----
    Needs you: decisions only the founder can make. Landed today: outcomes a second identity verified.
@@ -1008,8 +1169,14 @@ function renderHome() {
   ex.filter((x) => x.state === 'VERIFY_FAILED').forEach((x) => needs.push(homeItem('need', 'An answer did not check out: ' + x.question, 'Asked ' + agoText(x.age_ms) + ' \\u00b7 answered by ' + whoText(x.answered_by) + ', checked by ' + whoText(x.checked_by))));
   homeList('homeNeeds', 'homeNeedsN', needs, freshAll ? 'Nothing needs you.' : 'Can\\u2019t confirm yet: ' + (quiet.length ? quiet.length + ' feed(s) quiet, oldest last heard ' + agoText(quiet[0].age) : 'the fleet feed has not loaded') + '.');
   $('homeHello').textContent = needs.length ? (needs.length === 1 ? 'One thing needs you' : needs.length + ' things need you') : (freshAll ? 'Nothing needs you' : 'Checking what needs you');
-  const landed = ex.filter((x) => x.state === 'VERIFIED' && x.age_ms != null && x.age_ms < HOME_DAY_MS).map((x) =>
-    homeItem('good', x.headline + ': ' + x.question, 'Answered by ' + whoText(x.answered_by) + ', checked by ' + whoText(x.checked_by) + ' \\u00b7 ' + durText(x.elapsed_ms && x.elapsed_ms.verified) + (x.redeliveries ? ' \\u00b7 recovered after ' + durText(x.outage_ms) + ' outage' : '') + ' \\u00b7 ' + agoText(x.age_ms)));
+  // One row per question: a repeated verified answer shows once with its count (founder screenshot, 2026-12-04).
+  const seenQ = new Map();
+  for (const x of ex) if (x.state === 'VERIFIED' && x.age_ms != null && x.age_ms < HOME_DAY_MS) {
+    const q = x.headline + ': ' + x.question, prev = seenQ.get(q);
+    if (!prev) seenQ.set(q, { x, n: 1 }); else { prev.n++; if (x.age_ms < prev.x.age_ms) prev.x = x; }
+  }
+  const landed = [...seenQ.entries()].map(([q, { x, n }]) =>
+    homeItem('good', q + (n > 1 ? ' (x' + n + ')' : ''), 'Answered by ' + whoText(x.answered_by) + ', checked by ' + whoText(x.checked_by) + ' \\u00b7 ' + durText(x.elapsed_ms && x.elapsed_ms.verified) + (x.redeliveries ? ' \\u00b7 recovered after ' + durText(x.outage_ms) + ' outage' : '') + ' \\u00b7 ' + agoText(x.age_ms)));
   homeList('homeLanded', 'homeLandedN', landed, S.home.exLoaded ? 'No verified answers in the last 24 hours.' : 'Loading\\u2026');
   const broken = [];
   ex.filter((x) => x.state !== 'VERIFIED' && (x.state === 'EXPIRED' || x.state === 'VERIFY_FAILED' || (x.age_ms || 0) > 5 * 60 * 1000)).forEach((x) => {
@@ -1055,10 +1222,11 @@ $('homeAsk').addEventListener('click', async () => {
   } catch (e) { note.textContent = 'Not asked: ' + (e && e.message ? e.message : e) + '. Nothing was recorded.'; }
   b.disabled = false; b.textContent = 'Ask the fleet a question';
 });
-(function homeTick() { if (S.lens === 'home') renderHome(); setTimeout(homeTick, 1000); })();
+(function homeTick() { if (S.lens === 'home') renderHome(); if (S.lens === 'research') renderResearch(); setTimeout(homeTick, 1000); })();
 
 /* ---- RENDER ALL PANES FROM LIVE SNAPSHOT ---- */
 function renderAll() {
+  if (S.lens === 'research') renderResearch();
   const snap = S.snap, f = S.f5d; if (!snap || !f) return;
   const entries = Object.entries(snap.subjects || {});
   const blindKeys = snap.blind || [];
@@ -1289,18 +1457,96 @@ $('resumeBtn').addEventListener('click', () => { if (sessWs && sessWs.readyState
 const VoiceCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
 let voiceRec = null, haloTimer = null;
 function showHalo(text, ms = 5000) { const el = $('voiceHalo'); el.textContent = text; el.classList.add('show'); if (haloTimer) clearTimeout(haloTimer); if (ms > 0) haloTimer = setTimeout(() => el.classList.remove('show'), ms); }
-function speak(text) {
-  showHalo(text, 7000);
-  if (!window.speechSynthesis) return;
-  try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-GB'; u.onstart = () => { S.voiceState = 'speaking'; }; u.onend = () => { S.voiceState = 'idle'; }; window.speechSynthesis.speak(u); } catch (_) {}
+/* Kokoro voice (src/kokoro-voice.mjs): the edge speaks, the browser only plays. No robot voice. */
+const KOKORO = { ctx: null, gen: 0, state: 'unknown', voice: 'af_heart' };
+try { const v = localStorage.getItem('aei.voice'); if (v) KOKORO.voice = v; } catch (_) {}
+function voiceStatus(state, note) {
+  KOKORO.state = state;
+  const el = $('voiceState'); if (!el) return;
+  el.className = 'voice-state ' + state;
+  el.textContent = note;
+}
+function audioCtx() {
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!C) return null;
+  if (!KOKORO.ctx) KOKORO.ctx = new C();
+  if (KOKORO.ctx.state === 'suspended') KOKORO.ctx.resume().catch(() => {});
+  return KOKORO.ctx;
+}
+function sentences(text) {
+  const out = [];
+  for (const part of String(text || '').match(/[^.!?;]+[.!?;]*/g) || []) {
+    const t = part.trim(); if (!t) continue;
+    if (out.length && (out[out.length - 1].length < 40)) out[out.length - 1] += ' ' + t; else out.push(t);
+  }
+  return out.slice(0, 12);
+}
+async function sayClause(clause) {
+  const r = await fetch('/voice/say', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: clause, voice: KOKORO.voice }) });
+  if (!r.ok) throw new Error('voice ' + r.status);
+  return r.arrayBuffer();
+}
+async function speak(text) {
+  showHalo(text, 9000);
+  const ctx = audioCtx(); if (!ctx) { voiceStatus('off', 'No audio on this device'); return; }
+  const gen = ++KOKORO.gen;
+  const parts = sentences(text); if (!parts.length) return;
+  if (KOKORO.state !== 'ready') voiceStatus('waking', 'Kokoro waking\\u2026');
+  let next = sayClause(parts[0]);
+  let at = ctx.currentTime;
+  try {
+    for (let i = 0; i < parts.length; i++) {
+      const buf = await next;
+      if (gen !== KOKORO.gen) return;
+      if (i + 1 < parts.length) next = sayClause(parts[i + 1]);
+      const audio = await ctx.decodeAudioData(buf);
+      const src = ctx.createBufferSource(); src.buffer = audio; src.connect(ctx.destination);
+      at = Math.max(at, ctx.currentTime + 0.02);
+      src.start(at); at += audio.duration;
+      S.voiceState = 'speaking'; $('voiceDock').classList.add('speaking');
+      voiceStatus('ready', 'Kokoro \\u00B7 ' + KOKORO.voice.replace(/^[ab][fm]_/, ''));
+      src.onended = () => { if (gen === KOKORO.gen && ctx.currentTime >= at - 0.05) { S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); } };
+    }
+  } catch (_) {
+    if (gen === KOKORO.gen) { S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); voiceStatus('off', 'Kokoro offline \\u00B7 text only'); }
+  }
+}
+function stopSpeaking() { KOKORO.gen++; if (KOKORO.ctx) { KOKORO.ctx.close().catch(() => {}); KOKORO.ctx = null; } S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); }
+/* Presence core (src/presence.mjs via /v1/mcp, founder session): every spoken turn enters Otto's memory with the founder's authority, an answer comes from grounded memory, and speaking over a reply fences it. */
+const PRESENCE = { sid: 'face-' + crypto.randomUUID().slice(0, 8), token: null, n: 0 };
+async function presenceCall(name, args) {
+  const r = await fetch('/v1/mcp', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++PRESENCE.n, method: 'tools/call', params: { name: name, arguments: args } }) });
+  const j = await r.json();
+  if (!r.ok || j.error) throw new Error((j.error && j.error.message) || ('presence ' + r.status));
+  const sc = j.result.structuredContent;
+  return sc.receipt ? sc.receipt.output : sc;
+}
+async function presenceTurn(text) {
+  try {
+    const out = await presenceCall('voice.turn', { inhabitant_id: 'otto', session_id: PRESENCE.sid, surface: 'WEB_PWA', modality: 'VOICE', utterance: text, idempotency_key: PRESENCE.sid + '-t' + (++PRESENCE.n) });
+    PRESENCE.token = out.speech_token;
+    return out;
+  } catch (_) { return null; }
+}
+function presenceBargeIn() {
+  if (!PRESENCE.token) return;
+  PRESENCE.token = null;
+  presenceCall('voice.barge_in', { inhabitant_id: 'otto', session_id: PRESENCE.sid, idempotency_key: PRESENCE.sid + '-b' + (++PRESENCE.n) }).catch(() => {});
+}
+function warmVoice() {
+  voiceStatus('waking', 'Kokoro waking\\u2026');
+  fetch('/voice/health', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).then((j) => {
+    if (j && j.ok) voiceStatus('ready', 'Kokoro \\u00B7 ' + KOKORO.voice.replace(/^[ab][fm]_/, '')); else voiceStatus('off', 'Kokoro offline \\u00B7 text only');
+  }).catch(() => voiceStatus('off', 'Kokoro offline \\u00B7 text only'));
 }
 function briefText() {
   if (!S.snap || !S.f5d) return 'No verified snapshot loaded.';
   const f = S.f5d, total = Object.keys(S.snap.subjects || {}).length, blind = (S.snap.blind || []).length;
   return 'Meridian cloud edge sequence ' + S.snap.seq + ', ' + (S.verified ? 'hash verified' : 'hash mismatch') + '. ' + total + ' subjects, ' + blind + ' blind. ' + f.committed.length + ' committed obligations, ' + f.knowledge.length + ' zero-authority knowledge items, ' + f.opY + ' of ' + f.capItems.length + ' capabilities operational or yielding, concierge ' + f.commerceLive + ' of 3 live.';
 }
-function execCmd(raw) {
+async function execCmd(raw) {
   const t = String(raw || '').toLowerCase().trim(); if (!t) return;
+  const turn = presenceTurn(String(raw).trim());
   if (t.includes('brief') || t.includes('status')) { speak(briefText()); return; }
   if (t.includes('5d flow') || t.includes('flow')) { setLens('flow5d'); speak('Showing 5D spatial flow.'); return; }
   if (t.includes('work') || t.includes('attention')) { setLens('work5d'); speak('Opening 5D work and cross-surface attention.'); return; }
@@ -1313,11 +1559,16 @@ function execCmd(raw) {
   if (t.includes('blind')) { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); speak('Showing blind and stale subjects.'); return; }
   if (t.includes('theme')) { $('themeBtn').click(); speak('Theme toggled.'); return; }
   if (t.includes('universe') || t.includes('reset')) { setLens('universe'); speak('Reset to full cloud constellation.'); return; }
+  const out = await turn;
+  const hit = out && Array.isArray(out.recalled) ? out.recalled.find((i) => i.layer === 'L3_CANONICAL_WIKI') : null;
+  if (hit) { speak(hit.title + '. ' + hit.summary); return; }
   speak(briefText());
 }
 function startVoice() {
   if (!VoiceCtor) { showHalo('Voice recognition unavailable in this browser; type a command below.'); $('cmdInput').focus(); return; }
   if (S.voiceState === 'listening' && voiceRec) { voiceRec.stop(); return; }
+  if (S.voiceState === 'speaking') presenceBargeIn();
+  stopSpeaking();
   voiceRec = new VoiceCtor(); voiceRec.lang = 'en-GB'; voiceRec.interimResults = true; voiceRec.continuous = false;
   S.voiceState = 'listening'; $('voiceBtn').setAttribute('aria-pressed', 'true'); $('voiceDock').classList.add('listening');
   showHalo('Listening\\u2026', 0);
@@ -1371,7 +1622,7 @@ function showAuthGate(err = '') {
   $('authErr').textContent = err;
   prefetchPasskeyChallenge();
 }
-function showWorkspace() { $('authGate').classList.add('hidden'); $('appWorkspace').classList.remove('hidden'); }
+function showWorkspace() { $('authGate').classList.add('hidden'); $('appWorkspace').classList.remove('hidden'); if (KOKORO.state === 'unknown') warmVoice(); }
 async function fetchSnapshot() {
   const res = await fetch('/snapshot', { cache: 'no-store', credentials: 'same-origin' });
   if (res.status === 401) { showAuthGate(); return false; }
@@ -1523,6 +1774,14 @@ $('logoutBtn').addEventListener('click', async () => { await fetch('/auth/logout
 $('themeBtn').addEventListener('click', () => { const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', next); try { localStorage.setItem('aei_edge_theme', next); } catch (_) {} refreshTheme(); });
 $('refreshBtn').addEventListener('click', fetchSnapshot);
 $('voiceBtn').addEventListener('click', startVoice);
+const VOICE_CYCLE = ['af_heart', 'bf_emma', 'bm_george', 'am_michael'];
+$('voiceState').addEventListener('click', () => {
+  const i = VOICE_CYCLE.indexOf(KOKORO.voice);
+  KOKORO.voice = VOICE_CYCLE[(i + 1) % VOICE_CYCLE.length];
+  try { localStorage.setItem('aei.voice', KOKORO.voice); } catch (_) {}
+  speak('This is ' + KOKORO.voice.replace(/^[ab][fm]_/, '') + '.');
+});
+window.addEventListener('pointerdown', () => { audioCtx(); }, { once: true });
 $('briefBtn').addEventListener('click', () => speak(briefText()));
 $('cmdInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const v = $('cmdInput').value; $('cmdInput').value = ''; execCmd(v); } });
 $('blindChip').addEventListener('click', () => { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); });

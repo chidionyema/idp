@@ -33,7 +33,8 @@ TOKEN = "123456:TEST-token-never-printed"  # noqa: S105 - a fixture token, never
 SECRET = "sk-" + "A" * 24
 REPLY_HINT = "\n\n↩ Reply to this message to answer the agent.\nref: "
 # platform/lifeboat/src/replies.js REF_RE, the reader of the footer: the two must agree.
-EDGE_REF_RE = r"(?:^|\n)ref: ([A-Za-z0-9][A-Za-z0-9._:/-]{2,119})\s*$"
+# The edge reads the ref line wherever it sits (#9077 lets a `session:` line follow it).
+EDGE_REF_RE = r"(?:^|\n)ref: ([A-Za-z0-9][A-Za-z0-9._:/-]{2,119})\s*(?:\n|$)"
 
 
 class FakeTelegram:

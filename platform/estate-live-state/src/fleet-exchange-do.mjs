@@ -20,9 +20,13 @@ import { githubDispatcher } from "./github-dispatch.mjs";
 
 export const WORKER_WORKFLOW = ".github/workflows/fleet-exchange-worker.yml";
 export const OBSERVER_WORKFLOW = ".github/workflows/fleet-exchange-observer.yml";
-export const DELIVER_TIMEOUT_MS = 5 * 60 * 1000;
+// A delivery is a repository_dispatch, so its latency is the hosted-runner queue, not the edge.
+// Release run 47273746497 (2026-12-04): the worker run sat queued behind ~150 runs for 10+ minutes;
+// a 5-minute redeliver only stacked a second queued worker run behind the first. 8 minutes x 3
+// attempts keeps the exchange alive 24 minutes, longer than the release proof waits (19 minutes).
+export const DELIVER_TIMEOUT_MS = 8 * 60 * 1000;
 export const LEASE_MS = 10 * 60 * 1000;
-export const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 3;
 const REQ_PREFIX = "req:";
 const PATH_RE = /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -45,12 +49,18 @@ export function canonicalQuestion(q) {
   return { question: { kind: q.kind, path: q.path } };
 }
 
-/** An OIDC identity is `gha:<owner>/<repo>/<workflow path>`; its role is the workflow it ran. */
-export function roleOf(identity) {
+export const FLEET_REPO_DEFAULT = "chidionyema/idp";
+
+/**
+ * An OIDC identity is `gha:<owner>/<repo>/<workflow path>`; its role is the workflow it ran, in the
+ * fleet's own repository and nowhere else (idp#7481 N4). The edge verifies the token, but the role
+ * is the authority the exchange acts on, so it is bound here too: a workflow of the same name in a
+ * fork or another repository is "other", never the worker or the observer.
+ */
+export function roleOf(identity, repo = FLEET_REPO_DEFAULT) {
   const id = String(identity ?? "");
-  if (!id.startsWith("gha:")) return "other";
-  if (id.endsWith(`/${WORKER_WORKFLOW}`)) return "worker";
-  if (id.endsWith(`/${OBSERVER_WORKFLOW}`)) return "observer";
+  if (id === `gha:${repo}/${WORKER_WORKFLOW}`) return "worker";
+  if (id === `gha:${repo}/${OBSERVER_WORKFLOW}`) return "observer";
   return "other";
 }
 
@@ -81,6 +91,7 @@ export function summarise(rec, now) {
     answer: rec.result ? { commit: rec.result.commit, sha256: rec.result.sha256, name: rec.result.name } : null,
     elapsed_ms: { delivered: ms(at("DELIVERED")), answered: ms(at("RESULT_RECORDED")), verified: ms(at("INDEPENDENT_EFFECT_VERIFIED")) },
     redeliveries,
+    attempts: rec.attempts,
     duplicates: rec.duplicates,
     outage_ms: rec.outage_ms ?? null,
     age_ms: asked ? now - asked : null,
@@ -93,6 +104,11 @@ export class FleetExchangeDO {
     this.state = state;
     this.env = env;
     this.now = env?.__now ?? Date.now;
+    this.repo = env?.FLEET_REPO ?? FLEET_REPO_DEFAULT;
+  }
+
+  roleOf(identity) {
+    return roleOf(identity, this.repo);
   }
 
   async fetch(request) {
@@ -165,6 +181,10 @@ export class FleetExchangeDO {
 
   async deliver(rec, stage) {
     rec.attempts += 1;
+    // Write-ahead (idp#7481 N2): the attempt and its deadline are durable BEFORE the provider call,
+    // so an instance evicted inside the call leaves a record the edge clock redelivers.
+    rec.deliver_deadline = this.now() + DELIVER_TIMEOUT_MS;
+    await this.state.storage.put(REQ_PREFIX + rec.id, rec);
     const out = await this.dispatch(rec, "fleet-exchange-ask");
     if (out.ok) {
       rec.state = "DELIVERED";
@@ -181,12 +201,12 @@ export class FleetExchangeDO {
   async ask(body) {
     const sender = String(body?.sender ?? "");
     if (!sender) return json({ error: "sender identity missing" }, 401);
-    if (sender.startsWith("gha:") && roleOf(sender) !== "other") return json({ error: "the worker and observer cannot ask" }, 403);
+    if (sender.startsWith("gha:") && this.roleOf(sender) !== "other") return json({ error: "the worker and observer cannot ask" }, 403);
     const c = canonicalQuestion(body?.question);
     if (c.error) return json({ error: c.error }, 422);
     const digest = await sha256Hex(JSON.stringify(c.question));
     const id = `fx-${this.now()}-${crypto.randomUUID().slice(0, 8)}`;
-    const rec = { id, digest, question: c.question, sender, state: "PERSISTED", attempts: 0, duplicates: 0, receipts: [] };
+    const rec = { id, digest, question: c.question, sender, state: "PERSISTED", attempts: 0, duplicates: 0, fence: 0, receipts: [], deliver_deadline: this.now() + DELIVER_TIMEOUT_MS };
     this.receipt(rec, "AUTHENTICATED", sender);
     this.receipt(rec, "BROKER_PERSISTED", "edge", { digest });
     await this.state.storage.put(REQ_PREFIX + id, rec); // durable before acknowledgement or delivery
@@ -197,7 +217,7 @@ export class FleetExchangeDO {
 
   async claim(body) {
     const identity = String(body?.identity ?? "");
-    if (roleOf(identity) !== "worker") return json({ error: "only the worker workflow may claim" }, 403);
+    if (this.roleOf(identity) !== "worker") return json({ error: "only the worker workflow may claim" }, 403);
     const rec = await this.load(body?.id);
     if (!rec) return json({ error: "unknown request" }, 404);
     if (identity === rec.sender) return json({ error: "sender and worker must differ" }, 403);
@@ -210,14 +230,17 @@ export class FleetExchangeDO {
     rec.state = "CLAIMED";
     rec.lease_until = this.now() + LEASE_MS;
     rec.worker_run = String(body?.run_id ?? "");
-    this.receipt(rec, "CLAIMED", identity, { run_id: rec.worker_run });
+    // Fencing token (idp#7481 N3): every lease gets a strictly higher fence; only the holder of the
+    // current fence, on the signed run that took it, can record the one logical result.
+    rec.fence = (Number(rec.fence) || 0) + 1;
+    this.receipt(rec, "CLAIMED", identity, { run_id: rec.worker_run, fence: rec.fence });
     await this.save(rec);
-    return json({ ok: true, id: rec.id, digest: rec.digest, question: rec.question, lease_until: rec.lease_until });
+    return json({ ok: true, id: rec.id, digest: rec.digest, question: rec.question, lease_until: rec.lease_until, fence: rec.fence });
   }
 
   async result(body) {
     const identity = String(body?.identity ?? "");
-    if (roleOf(identity) !== "worker") return json({ error: "only the worker workflow may answer" }, 403);
+    if (this.roleOf(identity) !== "worker") return json({ error: "only the worker workflow may answer" }, 403);
     const rec = await this.load(body?.id);
     if (!rec) return json({ error: "unknown request" }, 404);
     if (rec.state !== "CLAIMED") {
@@ -226,6 +249,11 @@ export class FleetExchangeDO {
       await this.save(rec);
       return json({ ok: false, duplicate: true, state: rec.state }, 409);
     }
+    if (Number(body?.fence) !== rec.fence || String(body?.run_id ?? "") !== rec.worker_run) {
+      this.receipt(rec, "FENCED_RESULT_REFUSED", identity, { run_id: String(body?.run_id ?? ""), fence: body?.fence ?? null, current: rec.fence });
+      await this.save(rec);
+      return json({ ok: false, fenced: true, state: rec.state }, 409);
+    }
     const r = body?.answer ?? {};
     if (r.path !== rec.question.path || !SHA_RE.test(String(r.commit)) || !HEX64_RE.test(String(r.sha256))) {
       return json({ error: "answer must carry the asked path, a 40-hex commit and a 64-hex sha256" }, 422);
@@ -233,17 +261,18 @@ export class FleetExchangeDO {
     rec.result = { commit: r.commit, path: r.path, sha256: r.sha256, name: String(r.name ?? "").slice(0, 120) };
     rec.worker = identity;
     rec.state = "RESULT_RECORDED";
-    this.receipt(rec, "RESULT_RECORDED", identity, { commit: r.commit, sha256: r.sha256, run_id: String(body?.run_id ?? "") });
+    this.receipt(rec, "RESULT_RECORDED", identity, { commit: r.commit, sha256: r.sha256, run_id: String(body?.run_id ?? ""), fence: rec.fence });
+    rec.verify_deadline = this.now() + DELIVER_TIMEOUT_MS;
+    await this.state.storage.put(REQ_PREFIX + rec.id, rec); // write-ahead: the result survives an eviction in the observer call
     const out = await this.dispatch(rec, "fleet-exchange-verify", { commit: rec.result.commit });
     this.receipt(rec, out.ok ? "OBSERVER_DELIVERED" : "OBSERVER_DELIVERY_FAILED", "edge", out.ok ? {} : { error: out.error });
-    rec.verify_deadline = this.now() + DELIVER_TIMEOUT_MS;
     await this.save(rec);
     return json({ ok: true, state: rec.state });
   }
 
   async verify(body) {
     const identity = String(body?.identity ?? "");
-    if (roleOf(identity) !== "observer") return json({ error: "only the observer workflow may verify" }, 403);
+    if (this.roleOf(identity) !== "observer") return json({ error: "only the observer workflow may verify" }, 403);
     const rec = await this.load(body?.id);
     if (!rec) return json({ error: "unknown request" }, 404);
     if (identity === rec.sender || identity === rec.worker) return json({ error: "the observer must be a third identity" }, 403);
@@ -265,7 +294,7 @@ export class FleetExchangeDO {
     const touched = [];
     for (const [, rec] of all) {
       if (TERMINAL.has(rec.state)) continue;
-      const lapsedDelivery = (rec.state === "DELIVERED" || rec.state === "WAITING") && rec.deliver_deadline <= now;
+      const lapsedDelivery = (rec.state === "PERSISTED" || rec.state === "DELIVERED" || rec.state === "WAITING") && rec.deliver_deadline <= now;
       const lapsedLease = rec.state === "CLAIMED" && rec.lease_until <= now;
       const lapsedVerify = rec.state === "RESULT_RECORDED" && rec.verify_deadline <= now;
       if (!lapsedDelivery && !lapsedLease && !lapsedVerify) continue;

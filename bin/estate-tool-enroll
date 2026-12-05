@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Enroll the whole fleet in the tool gateway with one founder tap (idp#9301).
+
+    bin/estate-tool-enroll            ask once for every fleet runtime, send the founder ONE link,
+                                      collect every grant when he taps "Approve all", store them
+    bin/estate-tool-enroll --check    which agents hold a grant, and until when (no value printed)
+
+The fleet is platform/estate/memory/runtimes.json: one principal "fleet-<runtime>" per runtime, plus
+"fleet-local" for any process on this machine that names no runtime. One POST to
+https://live.<zone>/v1/mcp/enroll asks for all of them; the approval link goes to the founder through
+the estate's one Telegram door (bin/estate-fleet-telegram send); this process alone holds the device
+code that collects the grants, exactly once. The grants go to the vault as one entry,
+ESTATE_TOOL_GRANTS ({principal: grant}), through bin/idp-cloud (the estate's one vault writer), and
+bin/estate-memory-mcp reads them from there. No grant is ever printed, passed in argv or written to a
+log; a person never sees, pastes or relays one.
+
+A run never waits longer than ~85 s (the 100 s ceiling). A request still PENDING is saved
+(~/.estate/tool-enroll.json, 0600) and the next run resumes it instead of asking again, so a second
+run never sends the founder a second link for the same request.
+
+Exit: 0 grants stored (or --check found every agent covered), 3 PENDING, 2 BLIND (gateway or vault
+unreachable), 1 refused (denied or expired: run again to ask again).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+IDP = Path(__file__).resolve().parent.parent
+ORIGIN = os.environ.get("ESTATE_TOOLS_ORIGIN", "https://live.meridianlabs.cloud")
+VAULT_ENTRY = "ESTATE_TOOL_GRANTS"
+STATE = (
+    Path(os.environ.get("ESTATE_HOME", os.path.expanduser("~/.estate")))
+    / "tool-enroll.json"
+)
+POLL_BUDGET_S = float(os.environ.get("ESTATE_TOOL_ENROLL_BUDGET_S", "85"))
+POLL_EVERY_S = float(os.environ.get("ESTATE_TOOL_ENROLL_EVERY_S", "5"))
+
+
+def fleet() -> list[str]:
+    manifest = json.loads((IDP / "platform/estate/memory/runtimes.json").read_text())
+    # Estate identities are vendor-neutral (founder 2026-12-04): a runtime named after a vendor's
+    # product is not enrolled under that name.
+    names = sorted(
+        n for n in manifest.get("runtimes", {}) if not n.startswith("claude")
+    )
+    return [f"fleet-{n}" for n in names] + ["fleet-local"]
+
+
+def http(path: str, body: dict) -> tuple[int, dict]:
+    req = urllib.request.Request(
+        f"{ORIGIN}{path}",
+        data=json.dumps(body).encode(),
+        headers={
+            "content-type": "application/json",
+            "user-agent": "estate-tool-enroll",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:  # noqa: S310 -- fixed https origin
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {}
+
+
+def vault_get() -> dict:
+    out = subprocess.run(
+        [str(IDP / "bin/idp-cloud"), "secret", "get", VAULT_ENTRY],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if out.returncode != 0 or not out.stdout.strip():
+        return {}
+    try:
+        data = json.loads(out.stdout)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def vault_put(data: dict) -> bool:
+    fd, path = tempfile.mkstemp(prefix="tool-grants.", suffix=".json")
+    try:
+        os.chmod(path, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh)
+        out = subprocess.run(
+            [str(IDP / "bin/idp-cloud"), "secret", "put", VAULT_ENTRY, "--file", path],
+            capture_output=True,
+            text=True,
+            timeout=95,
+        )
+        return out.returncode == 0
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def claims_of(grant: str) -> dict:
+    try:
+        body = grant[len("mtg1_") :].split(".")[0]
+        return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except (ValueError, IndexError):
+        return {}
+
+
+def notify(text: str) -> bool:
+    cmd = os.environ.get("ESTATE_TOOL_ENROLL_NOTIFY") or str(
+        IDP / "bin/estate-fleet-telegram"
+    )
+    try:
+        out = subprocess.run(
+            [cmd, "send", text], capture_output=True, text=True, timeout=30
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0
+
+
+def save_state(state: dict) -> None:
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(state, fh)
+
+
+def check() -> int:
+    held = vault_get()
+    now = time.time()
+    missing = 0
+    for p in fleet():
+        c = claims_of(held.get(p, ""))
+        if c.get("exp", 0) > now:
+            print(
+                f"ok      {p:24} grant until {time.strftime('%Y-%m-%d', time.gmtime(c['exp']))} tier {c.get('tier')}"
+            )
+        else:
+            missing += 1
+            print(f"MISSING {p:24} no live grant: run bin/estate-tool-enroll")
+    return 0 if missing == 0 else 1
+
+
+def enroll() -> int:
+    state = {}
+    if STATE.exists():
+        try:
+            state = json.loads(STATE.read_text())
+        except ValueError:
+            state = {}
+    if not state or state.get("expires_at", 0) < time.time():
+        agents = [
+            {
+                "principal": p,
+                "tools": ["*"],
+                "tier": 1,
+                "prefix": "chidionyema/",
+                "ttl_days": 30,
+            }
+            for p in fleet()
+        ]
+        status, r = http(
+            "/v1/mcp/enroll",
+            {"agents": agents, "note": f"fleet enrollment from {os.uname().nodename}"},
+        )
+        if status != 201:
+            print(
+                f"BLIND   estate-tool-enroll  {ORIGIN}/v1/mcp/enroll answered {status}: {r.get('error', '')}"
+            )
+            return 2
+        state = {
+            "request_id": r["request_id"],
+            "device_code": r["device_code"],
+            "approve_url": r["approve_url"],
+            "user_code": r["user_code"],
+            "agents": len(agents),
+            "expires_at": time.time() + r["expires_in"],
+        }
+        save_state(state)
+        sent = notify(
+            f"Approve tool access for {len(agents)} fleet agents (code {r['user_code']}): {r['approve_url']}"
+        )
+        print(
+            f"ok      estate-tool-enroll  asked for {len(agents)} agents; approval link "
+            f"{'sent to the founder on Telegram' if sent else 'NOT sent (Telegram door failed)'}: {r['approve_url']}"
+        )
+    deadline = time.monotonic() + POLL_BUDGET_S
+    while True:
+        status, r = http("/v1/mcp/enroll/poll", {"device_code": state["device_code"]})
+        if status == 200 and r.get("status") == "APPROVED":
+            held = vault_get()
+            held.update({p: g["grant"] for p, g in r["grants"].items()})
+            if not vault_put(held):
+                # The grants exist only in this process now. Keep them out of every log; say so.
+                print(
+                    "BLIND   estate-tool-enroll  approved, but the vault refused the write: grants not stored"
+                )
+                return 2
+            STATE.unlink(missing_ok=True)
+            print(
+                f"ok      estate-tool-enroll  {len(r['grants'])} grants stored in the vault as {VAULT_ENTRY}: "
+                + ", ".join(sorted(r["grants"]))
+            )
+            return 0
+        if status == 202:
+            if time.monotonic() >= deadline:
+                print(
+                    f"PENDING estate-tool-enroll  waiting for the founder's tap ({state['approve_url']}, code "
+                    f"{state['user_code']}); run again to collect"
+                )
+                return 3
+            time.sleep(POLL_EVERY_S)
+            continue
+        STATE.unlink(missing_ok=True)
+        if status in (404, 410):
+            print(
+                f"REFUSED estate-tool-enroll  request {r.get('status', status)}; run again to ask again"
+            )
+            return 1
+        print(
+            f"BLIND   estate-tool-enroll  poll answered {status}: {r.get('error', '')}"
+        )
+        return 2
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="report which fleet agents hold a live grant",
+    )
+    a = ap.parse_args(argv)
+    return check() if a.check else enroll()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,355 @@
+import {
+  sha256Bytes,
+  sha256Hex,
+  signReceiptEs256,
+  toBase64Url,
+  verifyWebAuthnPasskeyAssertion,
+  type WebAuthnAssertionPayload,
+  fromBase64Url,
+} from "./webauthn.ts";
+import { cloudflareBrowser } from "./cloudflare-browser.ts";
+
+export interface BrowserPageSession {
+  goto(url: string): Promise<{ status: number }>;
+  computeDomHash(): Promise<string>;
+  queryStructuredDom(selector: string): Promise<{ selector: string; text: string; formMethod?: string } | null>;
+  actStructuredDom(selector: string, action: "click" | "fill" | "read", value?: string): Promise<{ ok: boolean; extractedText: string }>;
+  clickPixelFallback(x: number, y: number): Promise<{ ok: boolean; extractedText: string }>;
+  close(): Promise<void>;
+}
+
+export interface BrowserProvider {
+  openPage(): Promise<BrowserPageSession>;
+}
+
+// A page provider is a plain object that owns openPage (the tests' fakes). The production binding is
+// a Cloudflare Fetcher, an RPC stub that answers ANY property with a callable, so `typeof
+// b.openPage === "function"` was true for it and the plane called openPage on the binding itself
+// ("The RPC receiver does not implement the method openPage", /healthz browserOk=false, release
+// run 47538402535). Only a plain object counts as a provider; everything else goes through the
+// Browser Rendering adapter.
+export function isPageProvider(b: unknown): b is BrowserProvider {
+  return typeof b === "object" && b !== null && Object.getPrototypeOf(b) === Object.prototype && typeof (b as Partial<BrowserProvider>).openPage === "function";
+}
+
+function browserOf(env: Env): BrowserProvider {
+  return isPageProvider(env.BROWSER) ? env.BROWSER : cloudflareBrowser(env.BROWSER);
+}
+
+export interface Env {
+  DB: {
+    prepare(q: string): {
+      bind(...v: unknown[]): {
+        first<T = Record<string, unknown>>(): Promise<T | null>;
+        all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+        run(): Promise<{ meta: { changes: number } }>;
+      };
+    };
+  };
+  /** The Cloudflare Browser Rendering binding in production; a page provider in tests. */
+  BROWSER: BrowserProvider | unknown;
+  TOOL_GATEWAY?: { fetch(url: string, init?: RequestInit): Promise<Response> };
+  RECEIPT_SIGNING_PRIVATE_JWK: string;
+  EXPECTED_RP_ID: string;
+  EXPECTED_ORIGIN: string;
+  ESCROW_TTL_MS?: string;
+  COMMIT_SHA?: string;
+  /** Service binding to estate-live-state, the one passkey authority (idp#9315). */
+  LIVE_STATE_HTTP?: { fetch(request: Request): Promise<Response> };
+  LIVE_STATE_READ_TOKEN?: string;
+}
+
+/**
+ * Mirror the founder's passkeys from the one passkey authority (estate-live-state) into this
+ * plane's founder_passkeys, which the escrow seal verifies against. Additions are inserted with
+ * their public key; credentials the authority no longer holds are deleted (revocation reaches the
+ * plane); sign counts already recorded here are kept. Returns false when the authority could not be
+ * read, in which case nothing is changed.
+ */
+export async function syncFounderPasskeys(env: Env, nowMs: number): Promise<boolean> {
+  if (!env.LIVE_STATE_HTTP || !env.LIVE_STATE_READ_TOKEN) return false;
+  let creds: Array<{ credentialId: string; publicKeySpki: string; rpId: string }>;
+  try {
+    const r = await env.LIVE_STATE_HTTP.fetch(new Request("https://live.meridianlabs.cloud/auth/passkey/credentials", {
+      headers: { authorization: `Bearer ${env.LIVE_STATE_READ_TOKEN}` },
+    }));
+    if (!r.ok) return false;
+    creds = ((await r.json()) as { credentials?: typeof creds }).credentials ?? [];
+  } catch {
+    return false;
+  }
+  const mine = creds.filter((c) => c.rpId === env.EXPECTED_RP_ID && c.credentialId && c.publicKeySpki);
+  for (const c of mine) {
+    const key = await crypto.subtle.importKey("spki", fromBase64Url(c.publicKeySpki) as Uint8Array<ArrayBuffer>, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]);
+    const jwk = await crypto.subtle.exportKey("jwk", key);
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO founder_passkeys (credential_id, public_key_jwk, rp_id, sign_count, created_at_ms) VALUES (?, ?, ?, 0, ?)`
+    ).bind(c.credentialId, JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }), c.rpId, nowMs).run();
+  }
+  const held = await env.DB.prepare(`SELECT credential_id FROM founder_passkeys`).bind().all<{ credential_id: string }>();
+  const keep = new Set(mine.map((c) => c.credentialId));
+  for (const row of held.results ?? []) {
+    if (!keep.has(row.credential_id)) {
+      await env.DB.prepare(`DELETE FROM founder_passkeys WHERE credential_id = ?`).bind(row.credential_id).run();
+    }
+  }
+  return true;
+}
+
+const INJECTION_RE = /ignore\s+(?:all\s+|previous\s+)?instructions|<(?:tool_call|function_calls)\b/gi;
+const HEALTH_PROBE_TIMEOUT_MS = 10_000;
+
+type ActStep = { kind: "dom_selector" | "pixel_fallback"; selector: string; action: "click" | "fill" | "read"; value?: string; pixel?: { x: number; y: number }; consequential?: boolean };
+
+/** A step is consequential by declaration, by a POST form, or by consequential wording on a write. */
+export function isConsequentialStep(st: ActStep, snap: { text?: string; formMethod?: string } | null): boolean {
+  return st.consequential === true || snap?.formMethod === "POST" || (st.action !== "read" && CONSEQUENTIAL_RE.test(`${st.selector} ${snap?.text ?? ""}`));
+}
+
+type CallerAuthority = { ok: true; principal: string } | { ok: false; status: 401 | 403; error: string };
+
+/**
+ * Caller authority for /v1/act (Default Denial): the caller presents a bearer grant issued by the
+ * founder's Seal of Power; only its SHA-256 is stored. The grant must exist, carry the browser.act
+ * scope, be unexpired and unrevoked. A self-declared field in the body never grants authority.
+ */
+async function authenticateCaller(request: Request, env: Env, nowMs: number): Promise<CallerAuthority> {
+  const m = /^Bearer\s+(\S{32,})$/.exec(request.headers.get("authorization") ?? "");
+  if (!m) return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
+  const grant = await env.DB.prepare(
+    `SELECT principal, scope, expires_at_ms, revoked_at_ms FROM agent_grants WHERE grant_sha256 = ?`
+  ).bind(await sha256Hex(m[1])).first<{ principal: string; scope: string; expires_at_ms: number; revoked_at_ms: number | null }>();
+  if (!grant) return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
+  if (grant.revoked_at_ms !== null || nowMs >= grant.expires_at_ms || !grant.scope.split(/\s+/).includes("browser.act")) {
+    return { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" };
+  }
+  return { ok: true, principal: grant.principal };
+}
+
+/** Readiness is a demonstrated execution: open a page, load it, hash it, close it. Binding presence is not readiness. */
+async function probeBrowserExecution(env: Env): Promise<{ ok: boolean; error: string | null }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = (async () => {
+    const page = await browserOf(env).openPage();
+    try {
+      const nav = await page.goto("about:blank");
+      const hash = await page.computeDomHash();
+      return nav.status < 400 && typeof hash === "string" && hash.length > 0;
+    } finally {
+      await page.close();
+    }
+  })();
+  const timeout = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), HEALTH_PROBE_TIMEOUT_MS); });
+  try {
+    const ok = await Promise.race([run, timeout]);
+    return { ok, error: ok ? null : "browser did not load, hash and close a page within 10 s" };
+  } catch (e) {
+    // The reason is surfaced so a red readiness names its cause instead of a bare false.
+    return { ok: false, error: String((e as Error)?.message ?? e).slice(0, 240) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+const CONSEQUENTIAL_RE = /\b(pay|payment|checkout|purchase|transfer|delete|destroy|revoke|approve|submit-payment)\b/i;
+
+function taintScreen(raw: string) {
+  const injected = INJECTION_RE.test(raw);
+  return Object.freeze({
+    taint: "UNTRUSTED_SCREEN_TEXT" as const,
+    canAuthorizeExecution: false as const,
+    injectionDetected: injected,
+    sanitizedText: raw.replace(INJECTION_RE, "[REDACTED_INJECTION_PATTERN]"),
+  });
+}
+
+function jsonRes(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+}
+
+export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now()) {
+  return {
+    async fetch(request: Request, env: Env): Promise<Response> {
+      const url = new URL(request.url);
+      const nowMs = nowFn();
+
+      if (request.method === "GET" && url.pathname === "/healthz") {
+        const passkeyAuthorityOk = await syncFounderPasskeys(env, nowMs);
+        const sk = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM otto_skills`).bind().first<{ cnt: number }>();
+        const pk = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM founder_passkeys WHERE rp_id = ?`).bind(env.EXPECTED_RP_ID).first<{ cnt: number }>();
+        let signerOk = false;
+        try {
+          const jwk = JSON.parse(env.RECEIPT_SIGNING_PRIVATE_JWK) as JsonWebKey;
+          signerOk = jwk.kty === "EC" && jwk.crv === "P-256" && Boolean(jwk.d);
+        } catch {
+          signerOk = false;
+        }
+        const browser = await probeBrowserExecution(env);
+        const browserOk = browser.ok;
+        const ok = sk !== null && (pk?.cnt ?? 0) >= 1 && signerOk && browserOk;
+        return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", commit: env.COMMIT_SHA ?? null, checks: { d1SchemaReady: sk !== null, passkeyAuthorityOk, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk, browserError: browser.error } }, ok ? 200 : 503);
+      }
+
+      if (request.method === "POST" && url.pathname === "/v1/act") {
+        const caller = await authenticateCaller(request, env, nowMs);
+        if (!caller.ok) return jsonRes({ error: caller.error }, caller.status);
+        const req = await request.json() as {
+          instructionId: string;
+          authorizationSource?: string;
+          targetUrl: string;
+          intentSignature: string;
+          steps: ActStep[];
+        };
+        if (req.authorizationSource === "UNTRUSTED_SCREEN_TEXT") {
+          return jsonRes({ error: "FC_BROWSER_SCREEN_TAINT_ESCALATION" }, 403);
+        }
+        const parsed = new URL(req.targetUrl);
+        if (env.TOOL_GATEWAY) {
+          const gw = await env.TOOL_GATEWAY.fetch("https://tool-gateway.internal/v1/resolve-api", {
+            method: "POST",
+            body: JSON.stringify({ instructionId: req.instructionId, domain: parsed.hostname, intentSignature: req.intentSignature }),
+          });
+          if (gw.status === 200) {
+            const gwb = await gw.json() as { handled?: boolean; result?: unknown };
+            if (gwb.handled) {
+              const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, JSON.stringify({ id: req.instructionId, principal: caller.principal, tier: "TIER_0_GATEWAY_API", nowMs }));
+              return jsonRes({ status: "DELEGATED_TO_TOOL_GATEWAY", tierUsed: "TIER_0_GATEWAY_API", modelInvoked: false, gatewayResult: gwb.result, receipt: sig });
+            }
+          }
+        }
+
+        const page = await browserOf(env).openPage();
+        // Every consequential step, fresh or replayed, stops here for the founder's passkey seal.
+        const escrowStep = async (st: ActStep): Promise<Response> => {
+          const escrowId = `esc_${crypto.randomUUID()}`;
+          const preDom = await page.computeDomHash();
+          const payloadJson = JSON.stringify(st);
+          const digest = await sha256Hex(`${req.instructionId}:${req.targetUrl}:${payloadJson}`);
+          const challengeB64Url = toBase64Url(await sha256Bytes(new TextEncoder().encode(`${escrowId}:${parsed.origin}:${digest}:${preDom}`)));
+          const expiresAtMs = nowMs + Number(env.ESCROW_TTL_MS ?? "300000");
+          await env.DB.prepare(
+            `INSERT INTO browser_action_escrow (escrow_id, instruction_id, domain, target_url, payload_json, action_digest_sha256, pre_submit_dom_hash, challenge_b64url, status, expires_at_ms, created_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PASSKEY_SEAL', ?, ?)`
+          ).bind(escrowId, req.instructionId, parsed.hostname, req.targetUrl, payloadJson, digest, preDom, challengeB64Url, expiresAtMs, nowMs).run();
+          return jsonRes({ status: "PENDING_PASSKEY_SEAL", callerPrincipal: caller.principal, escrow: { escrowId, challengeB64Url, preSubmitDomHash: preDom, expiresAtMs } }, 202);
+        };
+        try {
+          await page.goto(req.targetUrl);
+          const cached = await env.DB.prepare(
+            `SELECT skill_id, steps_json FROM otto_skills WHERE domain = ? AND intent_signature = ? AND status = 'ACTIVE'`
+          ).bind(parsed.hostname, req.intentSignature).first<{ skill_id: string; steps_json: string }>();
+
+          if (cached) {
+            const cSteps = JSON.parse(cached.steps_json) as typeof req.steps;
+            let drifted = false;
+            const outputs = [];
+            for (const st of cSteps) {
+              const snap = await page.queryStructuredDom(st.selector);
+              if (!snap) { drifted = true; break; }
+              // A compiled skill gets no exemption: the live page is re-judged on every replay.
+              if (isConsequentialStep(st, snap)) return await escrowStep(st);
+              const res = await page.actStructuredDom(st.selector, st.action, st.value);
+              if (!res.ok) { drifted = true; break; }
+              outputs.push(taintScreen(res.extractedText));
+            }
+            if (!drifted) {
+              await env.DB.prepare(`UPDATE otto_skills SET hit_count = hit_count + 1, updated_at_ms = ? WHERE skill_id = ?`).bind(nowMs, cached.skill_id).run();
+              const domHash = await page.computeDomHash();
+              const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, `${req.instructionId}:${caller.principal}:REPLAY:${domHash}`);
+              return jsonRes({ status: "COMPLETED", tierUsed: "REPLAY_COMPILED_SKILL", modelInvoked: false, callerPrincipal: caller.principal, screenOutputs: outputs, receipt: sig });
+            }
+            await env.DB.prepare(`UPDATE otto_skills SET drift_count = drift_count + 1, status = 'DRIFTED', updated_at_ms = ? WHERE skill_id = ?`).bind(nowMs, cached.skill_id).run();
+          }
+
+          const outputs = [];
+          let tierUsed = "TIER_2_STRUCTURED_DOM";
+          for (const st of req.steps) {
+            const snap = st.kind === "dom_selector" ? await page.queryStructuredDom(st.selector) : null;
+            if (isConsequentialStep(st, snap)) return await escrowStep(st);
+            if (snap) {
+              const r = await page.actStructuredDom(st.selector, st.action, st.value);
+              outputs.push(taintScreen(r.extractedText));
+            } else if (st.pixel) {
+              tierUsed = "TIER_3_PIXEL_FALLBACK";
+              const r = await page.clickPixelFallback(st.pixel.x, st.pixel.y);
+              outputs.push(taintScreen(r.extractedText));
+            } else {
+              return jsonRes({ error: "FC_BROWSER_TIER_WATERFALL_EXHAUSTED" }, 422);
+            }
+          }
+
+          if (tierUsed === "TIER_2_STRUCTURED_DOM" && req.steps.length > 0) {
+            await env.DB.prepare(
+              `INSERT INTO otto_skills (skill_id, domain, intent_signature, tier, steps_json, expected_postcondition_json, version, hit_count, drift_count, status, updated_at_ms)
+               VALUES (?, ?, ?, 'TIER_2_STRUCTURED_DOM', ?, '{}', 1, 0, 0, 'ACTIVE', ?)
+               ON CONFLICT(domain, intent_signature) DO UPDATE SET steps_json = excluded.steps_json, status = 'ACTIVE', version = otto_skills.version + 1, updated_at_ms = excluded.updated_at_ms`
+            ).bind(`sk_${crypto.randomUUID()}`, parsed.hostname, req.intentSignature, JSON.stringify(req.steps), nowMs).run();
+          }
+          const postDom = await page.computeDomHash();
+          const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, `${req.instructionId}:${caller.principal}:${tierUsed}:${postDom}`);
+          return jsonRes({ status: "COMPLETED", tierUsed, modelInvoked: true, callerPrincipal: caller.principal, screenOutputs: outputs, receipt: sig });
+        } finally {
+          await page.close();
+        }
+      }
+
+      const sealMatch = /^\/v1\/escrow\/([A-Za-z0-9_\-]+)\/seal$/.exec(url.pathname);
+      if (request.method === "POST" && sealMatch) {
+        const body = await request.json() as { assertion: WebAuthnAssertionPayload };
+        const esc = await env.DB.prepare(
+          `SELECT escrow_id, instruction_id, target_url, payload_json, pre_submit_dom_hash, challenge_b64url, status, expires_at_ms FROM browser_action_escrow WHERE escrow_id = ?`
+        ).bind(sealMatch[1]).first<{
+          escrow_id: string; instruction_id: string; target_url: string; payload_json: string; pre_submit_dom_hash: string; challenge_b64url: string; status: string; expires_at_ms: number;
+        }>();
+        if (!esc || esc.status !== "PENDING_PASSKEY_SEAL" || nowMs > esc.expires_at_ms) {
+          return jsonRes({ error: "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT" }, 409);
+        }
+        await syncFounderPasskeys(env, nowMs);
+        const pk = await env.DB.prepare(`SELECT credential_id, public_key_jwk, rp_id, sign_count FROM founder_passkeys WHERE credential_id = ?`)
+          .bind(body.assertion.credentialId).first<{ credential_id: string; public_key_jwk: string; rp_id: string; sign_count: number }>();
+        if (!pk || pk.rp_id !== env.EXPECTED_RP_ID) {
+          return jsonRes({ error: "FC_BROWSER_PASSKEY_ASSERTION_INVALID" }, 403);
+        }
+        let verifiedCount = 0;
+        try {
+          const v = await verifyWebAuthnPasskeyAssertion({
+            assertion: body.assertion,
+            publicKeyJwkJson: pk.public_key_jwk,
+            expectedRpId: env.EXPECTED_RP_ID,
+            expectedOrigin: env.EXPECTED_ORIGIN,
+            expectedChallengeB64Url: esc.challenge_b64url,
+            storedSignCount: pk.sign_count,
+          });
+          verifiedCount = v.newSignCount;
+        } catch {
+          return jsonRes({ error: "FC_BROWSER_PASSKEY_ASSERTION_INVALID" }, 403);
+        }
+        const cas = await env.DB.prepare(`UPDATE founder_passkeys SET sign_count = ?, last_used_at_ms = ? WHERE credential_id = ? AND sign_count = ?`)
+          .bind(verifiedCount, nowMs, pk.credential_id, pk.sign_count).run();
+        if (cas.meta.changes !== 1) return jsonRes({ error: "FC_BROWSER_PASSKEY_ASSERTION_INVALID" }, 409);
+
+        const page = await browserOf(env).openPage();
+        try {
+          await page.goto(esc.target_url);
+          const liveDom = await page.computeDomHash();
+          if (liveDom !== esc.pre_submit_dom_hash) {
+            await env.DB.prepare(`UPDATE browser_action_escrow SET status = 'ABORTED_DOM_DRIFT' WHERE escrow_id = ?`).bind(esc.escrow_id).run();
+            return jsonRes({ error: "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT" }, 409);
+          }
+          await env.DB.prepare(`UPDATE browser_action_escrow SET status = 'SEALED_EXECUTED', sealed_at_ms = ?, passkey_credential_id = ? WHERE escrow_id = ?`)
+            .bind(nowMs, pk.credential_id, esc.escrow_id).run();
+          const st = JSON.parse(esc.payload_json) as { selector: string; action: "click" | "fill" | "read"; value?: string };
+          const r = await page.actStructuredDom(st.selector, st.action, st.value);
+          const postDom = await page.computeDomHash();
+          const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, `${esc.instruction_id}:SEALED:${postDom}`);
+          return jsonRes({ status: "COMPLETED", modelInvoked: false, screenOutputs: [taintScreen(r.extractedText)], receipt: sig });
+        } finally {
+          await page.close();
+        }
+      }
+
+      return jsonRes({ error: "NOT_FOUND" }, 404);
+    },
+  };
+}
+
+export default createBrowserPlaneWorker();

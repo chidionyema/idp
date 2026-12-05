@@ -139,21 +139,40 @@ jobs:
             --const RateLimiting__PermitPerMinute=600 \
             --const "Security__KnownNetworks=::/0,0.0.0.0/0"
 
+      # platform/prospector/modal/mumchimp_store.py is the runtime: it reuses prospector's helpers and
+      # gives both images the Python Modal starts them with (run 47283207541: "unable to determine
+      # the version of Python installed in the Image provided for the store_api Function").
       - name: Deploy Store.Api + Store.Web on Modal and verify live HTTPS 200
         if: ${{ inputs.dry_run != true }}
+        env:
+          MUMCHIMP_STORE_PLATFORM: prospector/store_platform
         run: |
           set -euo pipefail
-          modal deploy prospector/store_platform/deploy/modal/modal_app.py
+          modal deploy platform/prospector/modal/mumchimp_store.py
           python3 - <<'PY'
           import modal, sys, urllib.request
           api_url = modal.Function.from_name("mumchimp-store", "store_api").get_web_url()
           web_url = modal.Function.from_name("mumchimp-store", "store_web").get_web_url()
           assert api_url and api_url.startswith("https://"), f"bad api_url={api_url!r}"
           assert web_url and web_url.startswith("https://"), f"bad web_url={web_url!r}"
-          for label, url in [("api", f"{api_url.rstrip('/')}/health"), ("web", f"{web_url.rstrip('/')}/")]:
-              with urllib.request.urlopen(url, timeout=60) as r:
-                  assert r.status == 200, f"{label} returned HTTP {r.status}"
-                  print(f"ok      {label:3s} {url} HTTP {r.status}")
+          # /catalog, not /health: Store.Api maps no /health (Program.cs); /catalog reads store.db, the
+          # probe the cluster used. A fresh deploy cold-starts .NET, so each probe retries for 5 minutes
+          # rather than failing the deploy on the first refused connection.
+          import time
+          for label, url in [("api", f"{api_url.rstrip('/')}/catalog"), ("web", f"{web_url.rstrip('/')}/")]:
+              deadline, last = time.monotonic() + 300, "never answered"
+              while True:
+                  try:
+                      with urllib.request.urlopen(url, timeout=60) as r:
+                          if r.status == 200:
+                              print(f"ok      {label:3s} {url} HTTP {r.status}")
+                              break
+                          last = f"HTTP {r.status}"
+                  except Exception as exc:
+                      last = f"{type(exc).__name__}: {exc}"[:200]
+                  if time.monotonic() > deadline:
+                      sys.exit(f"FAIL    {label} {url} not 200 within 300s: {last}")
+                  time.sleep(10)
           print(f"MUMCHIMP_API_ORIGIN={api_url.rstrip('/')}")
           print(f"MUMCHIMP_SHOP_ORIGIN={web_url.rstrip('/')}")
           PY

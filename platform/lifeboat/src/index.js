@@ -41,6 +41,8 @@ import { handleSeal, SEAL_OPTIONS } from "./seal.js";
 import { HOMES, ORIGIN_TIMEOUT_MS, keyMatches, think } from "./homes.js";
 import { DRIVE_PATH, INTAKE_PATH, handleIngest } from "./aistudio.js";
 import { NOTIFY_PATH, REPLIES_PATH, handleNotify, handleReplies } from "./replies.js";
+import { telegramMethodUrl } from "./telegram.js";
+import { WEB_TASK_PATH, WEB_TASK_VALIDATE_PATH, WEB_TASK_OPENAPI_PATH, handleWebTask } from "./web-task.js";
 
 function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -83,7 +85,7 @@ async function tell(env, chatId, text, fetchImpl = fetch) {
   const token = env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return false;
   try {
-    const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const res = await fetchImpl(telegramMethodUrl(token, "sendMessage"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
@@ -188,6 +190,8 @@ export default {
         macbook: Boolean(env.MACBOOK_WEBHOOK_URL),
         door: Boolean(env.TELEGRAM_WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN),
         ingest: Boolean(env.AI_STUDIO_INGEST_SECRET),
+        // The compiled-task door for web agents (idp#8430): armed (its key is set), not proven up.
+        web_task: Boolean(env.LIFEBOAT_KEY),
         // The founder's reply door (idp#8914): the notification bot, his chat and the spine.
         replies: Boolean(
           env.NOTIFY_BOT_TOKEN && env.NOTIFY_CHAT_ID && env.LIVE_STATE_INGEST_TOKEN && env.LIVE_STATE_READ_TOKEN,
@@ -223,6 +227,11 @@ export default {
     // webhook are not estate API clients, and a lifeboat key in a page would be a leaked key.
     if (url.pathname === INTAKE_PATH || url.pathname === DRIVE_PATH) {
       return handleIngest(request, env);
+    }
+
+    // The compiled-task door for web agents: behind LIFEBOAT_KEY, read-only, pure (src/web-task.js).
+    if (url.pathname === WEB_TASK_PATH || url.pathname === WEB_TASK_VALIDATE_PATH || url.pathname === WEB_TASK_OPENAPI_PATH) {
+      return handleWebTask(request, env);
     }
 
     // Everything below is the brain, and the brain is behind a key.

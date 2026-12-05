@@ -9,8 +9,10 @@ resolver = "2"
 # package believes it's in a workspace when it's not" (main red since this workspace landed:
 # offline-gate rust rung, platform/edge-runtime, ground-truth, voice-gate). idp#9160.
 exclude = [
+    "crates/constitutional-kernel",
     "cage/i8046",
     "cage/i8096",
+    "crates/argus-controller",
     "crates/meridian-fitness",
     "harness/genesis-v1",
     "intake/root-cause-persistent-law-v1/rust",

@@ -129,6 +129,9 @@ export default async function (pi: ExtensionAPI) {
   // that is down must not hold the session hostage, so this waits a few seconds and then
   // registers the fallback wording.
   const descriptions = new Map<ToolName, string>();
+  // The fleet tool gateway's tools (idp#9301), as the bridge lists them for this runtime's grant:
+  // every gateway tool name has a dot (github.repo.read), no memory or plan tool does.
+  const gatewayTools: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }> = [];
   try {
     await Promise.race([
       bridge.ensure().then(async () => {
@@ -136,6 +139,8 @@ export default async function (pi: ExtensionAPI) {
         for (const tool of tools) {
           if ((TOOL_NAMES as readonly string[]).includes(tool?.name) && tool?.description) {
             descriptions.set(tool.name as ToolName, tool.description);
+          } else if (typeof tool?.name === "string" && tool.name.includes(".")) {
+            gatewayTools.push(tool);
           }
         }
       }),
@@ -153,6 +158,31 @@ export default async function (pi: ExtensionAPI) {
       parameters: PARAMETERS[name],
       async execute(_toolCallId, params) {
         return await call(name, (params ?? {}) as Record<string, unknown>);
+      },
+    });
+  }
+
+  // Pi has no MCP client, so the gateway's tools reach it here, through the same bridge: one
+  // registration per tool the bridge listed, named estate_<tool> (pi tool names take no dots).
+  // The bridge forwards each call with this runtime's grant and returns the gateway's receipt.
+  for (const tool of gatewayTools) {
+    pi.registerTool({
+      name: `estate_${tool.name.replace(/[^A-Za-z0-9]/g, "_")}`,
+      label: `Estate ${tool.name}`,
+      description: `${tool.description ?? tool.name} (estate tool gateway: every call returns a receipt; VERIFIED means an independent readback agreed)`,
+      parameters: Type.Unsafe<Record<string, unknown>>(tool.inputSchema ?? { type: "object" }),
+      async execute(_toolCallId, params) {
+        try {
+          await bridge.ensure();
+          const result = await bridge.call(tool.name, (params ?? {}) as Record<string, unknown>);
+          const content = Array.isArray(result.content) ? result.content : [];
+          return { content: content.length ? content : [{ type: "text", text: "" }], details: result.structuredContent ?? {} };
+        } catch (error) {
+          return {
+            content: [{ type: "text", text: `estate tool gateway is unavailable: ${(error as Error).message}` }],
+            details: { error: (error as Error).message },
+          };
+        }
       },
     });
   }

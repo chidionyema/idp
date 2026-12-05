@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
   actions: read
+# idp#9221: a pull request's newer head cancels its older run; a push is judged per commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   mutate:
     runs-on: ubuntu-24.04

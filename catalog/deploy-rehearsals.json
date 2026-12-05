@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "about": "idp#9198. Every workflow under .github/workflows that runs a deploy command is either a surface rehearsed before admission (bin/idp-deploy-rehearsal) or listed in `uncovered`; tests/test_deploy_rehearsal.py refuses any other state. `uncovered` may only shrink: each entry is a component that deploys with no proof before admission, shown on the founder surface.",
+  "surfaces": [
+    {
+      "name": "mumchimp-store",
+      "workflow": ".github/workflows/mumchimp-deploy.yml",
+      "paths": [
+        "platform/prospector/modal/**",
+        "bin/idp-vault-to-modal",
+        "bin/idp-rehearse-mumchimp",
+        "platform/prospector/workflow/mumchimp-deploy.yml"
+      ],
+      "needs": [
+        "modal",
+        "prospector"
+      ],
+      "deploy": "bin/idp-rehearse-mumchimp",
+      "teardown": "bin/idp-rehearse-mumchimp teardown",
+      "probes": [
+        {
+          "origin": "web",
+          "path": "/"
+        },
+        {
+          "origin": "api",
+          "path": "/catalog"
+        }
+      ],
+      "deadline_s": 420
+    },
+    {
+      "name": "estate-live-state",
+      "workflow": ".github/workflows/estate-live-state-release.yml",
+      "paths": [
+        "platform/estate-live-state/**",
+        "bin/idp-rehearse-worker"
+      ],
+      "needs": [
+        "cloudflare"
+      ],
+      "deploy": "bin/idp-rehearse-worker deploy estate-live-state",
+      "teardown": "bin/idp-rehearse-worker teardown estate-live-state",
+      "probes": [
+        {
+          "origin": "edge",
+          "path": "/health"
+        }
+      ],
+      "deadline_s": 180
+    },
+    {
+      "name": "lightspeed-promoter",
+      "workflow": ".github/workflows/lightspeed-promoter-release.yml",
+      "paths": [
+        "platform/lightspeed-promoter/**",
+        "bin/idp-rehearse-worker"
+      ],
+      "needs": [
+        "cloudflare"
+      ],
+      "deploy": "bin/idp-rehearse-worker deploy lightspeed-promoter",
+      "teardown": "bin/idp-rehearse-worker teardown lightspeed-promoter",
+      "probes": [
+        {
+          "origin": "edge",
+          "path": "/health"
+        }
+      ],
+      "deadline_s": 180
+    },
+    {
+      "name": "public-sites-edge",
+      "workflow": ".github/workflows/public-sites-edge.yml",
+      "paths": [
+        "platform/public-sites-edge/**",
+        "bin/idp-rehearse-worker",
+        "platform/public-sites-edge/workflow/public-sites-edge.yml"
+      ],
+      "needs": [
+        "cloudflare"
+      ],
+      "deploy": "bin/idp-rehearse-worker deploy public-sites-edge",
+      "teardown": "bin/idp-rehearse-worker teardown public-sites-edge",
+      "probes": [
+        {
+          "origin": "edge",
+          "path": "/_edge/health"
+        }
+      ],
+      "deadline_s": 180
+    },
+    {
+      "name": "kokoro-voice",
+      "workflow": ".github/workflows/kokoro-voice-release.yml",
+      "paths": [
+        "platform/kokoro-voice/**",
+        "bin/idp-rehearse-kokoro",
+        ".github/workflows/kokoro-voice-release.yml"
+      ],
+      "needs": [
+        "modal"
+      ],
+      "deploy": "bin/idp-rehearse-kokoro",
+      "teardown": "bin/idp-rehearse-kokoro teardown",
+      "probes": [
+        {
+          "origin": "edge",
+          "path": "/health"
+        }
+      ],
+      "deadline_s": 420
+    }
+  ],
+  "uncovered": [
+    ".github/workflows/concierge-deploy.yml",
+    ".github/workflows/deploy-models.yml"
+  ]
+}

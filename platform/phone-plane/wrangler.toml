@@ -1,0 +1,26 @@
+name = "meridian-phone-plane"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+routes = [
+  { pattern = "phone-plane.meridianlabs.cloud/*", zone_name = "meridianlabs.cloud" }
+]
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "meridian-phone-plane-d1"
+database_id = "REPLACE_AT_PROVISIONING"
+migrations_dir = "migrations"
+
+[[services]]
+binding = "TOOL_GATEWAY"
+service = "meridian-tool-gateway"
+
+[vars]
+EXPECTED_RP_ID = "meridianlabs.cloud"
+EXPECTED_ORIGIN = "https://live.meridianlabs.cloud"
+HEARTBEAT_MAX_AGE_MS = "120000"
