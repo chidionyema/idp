@@ -216,8 +216,14 @@ jobs:
           - { suite: acceptance, shard: 1/2 }
           - { suite: acceptance, shard: 2/2 }
           - { suite: tests, shard: all }
+    # idp#9137: no ceiling let a stalled test hold #9399's run 44 minutes in silence (GitHub's
+    # default is 6 hours). The per-test --timeout below names the test; this bounds the job.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # bin/idp-tests-for diffs origin/main...HEAD; a depth-1 checkout has no origin/main
+        # (`fatal: bad revision 'origin/main...HEAD'` on #9399), so the base must be fetched.
+        with: { fetch-depth: 0 }
       # crew#539, 2026-08-28: bin/idp-kyverno-render judges renders against this estate's
       # ClusterPolicies, and two of them -- no-optional-secret-references and
       # money-rail-single-writer -- live in prospector, not here. CI had no copy, so it silently
@@ -373,6 +379,9 @@ jobs:
           # In parallel, as offline-gate's pr-tests runs: serially the whole suite ran 40+ minutes
           # on #9399. bin/idp-tests-for honours an explicit worker count in CI (idp#9137).
           TESTS_FOR_WORKERS: "auto"
+          # A hung test fails after 300 s with its own stack trace (pytest-timeout is in
+          # sovereign/requirements-dev.txt), instead of holding the leg silent until the ceiling.
+          PYTEST_ADDOPTS: "--timeout=300"
         run: |
           # crew#325 step 2 was `pytest tests` -- every file on every commit. bin/idp-tests-for
           # selects only the tests that name/read the changed files (plus the cheap set in CI) and
