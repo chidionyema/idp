@@ -1038,6 +1038,13 @@ def _launch_one_route(
     return rc
 
 
+# A refusal that proves the first worker produced nothing usable AND left the tree clean may
+# hand the mission to the second admitted route. A worker that exits 0 with an empty patch
+# (run 47055835238: 444 s, 66 transcript lines, no files) is the same dead end as a timeout;
+# scope escape is never eligible, since those edits must not reach a second provider.
+FALLBACK_ELIGIBLE_REFUSALS = ("REFUSED: AGENT_TIMEOUT", "REFUSED: AGENT_EMPTY_PATCH")
+
+
 def auto_launch(
     directory: Path, record: dict, task: str, session_dir: Path, env: dict
 ) -> int:
@@ -1062,7 +1069,7 @@ def auto_launch(
             return rc
     except ValueError as exc:
         if (
-            not str(exc).startswith("REFUSED: AGENT_TIMEOUT")
+            not str(exc).startswith(FALLBACK_ELIGIBLE_REFUSALS)
             or not has_fallback
             or _working_tree_dirty()
         ):

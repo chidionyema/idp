@@ -1431,6 +1431,152 @@ def test_auto_failover_selects_distinct_provider_backup_and_recovers_on_timeout(
     assert models_tried == [primary["model"], backup["model"]]
 
 
+def _two_route_launch(tmp_path, monkeypatch, *, with_fallback_key=True):
+    """Two distinct-provider FIT routes, a stubbed harness, and a clean tree."""
+    mod = _auto_module()
+    reg = tmp_path / "providers"
+    reg.mkdir()
+    (reg / "openrouter.toml").write_text(
+        'id = "openrouter"\ndialect = "openai"\n'
+        'base_url = "https://openrouter.ai/api/v1"\n'
+        'request_path = "/chat/completions"\n'
+        '[auth]\nkind = "bearer"\nkey_env = "OPENROUTER_API_KEY"\n'
+        '[[models]]\nid = "m-free"\nclass = "free"\n'
+        "price_in_per_mtok = 0\nprice_out_per_mtok = 0\n"
+        "context_window = 131072\n",
+        encoding="utf-8",
+    )
+    (reg / "minimax.toml").write_text(
+        'id = "minimax"\ndialect = "openai"\n'
+        'base_url = "https://api.minimax.io/v1"\n'
+        'request_path = "/chat/completions"\n'
+        '[auth]\nkind = "bearer"\nkey_env = "MINIMAX_API_KEY"\n'
+        '[billing]\nkind = "subscription"\n'
+        '[[models]]\nid = "MiniMax-M3.1-Flash"\nclass = "paid"\n'
+        "price_in_per_mtok = 0.15\nprice_out_per_mtok = 0.60\n"
+        "context_window = 1000000\n",
+        encoding="utf-8",
+    )
+    env = {"OPENROUTER_API_KEY": "or-k", "MINIMAX_API_KEY": "mm-k"}
+    routes = mod.auto_candidates(reg, env)
+    primary, backup, _ = mod.auto_select_with_backup(
+        routes,
+        env,
+        probe_fn=lambda r, _e: {
+            "provider": r["provider"],
+            "model": r["model"],
+            "verdict": "capacity",
+        },
+        failover=True,
+    )
+    monkeypatch.setattr(mod, "auto_candidates", lambda _d, _e: routes)
+    monkeypatch.setattr(mod.subprocess, "check_output", lambda *a, **k: "abc123\n")
+    tried = []
+
+    class _Proc:
+        returncode = 0
+
+    def _run(argv, **kwargs):
+        if list(argv[:2]) in (["git", "diff"], ["git", "ls-files"]):
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+        tried.append(argv[argv.index("--model") + 1])
+        return _Proc()
+
+    monkeypatch.setattr(mod.subprocess, "run", _run)
+    runner_tmp = tmp_path / "rt"
+    runner_tmp.mkdir()
+    rec = {
+        "decision": "ADMITTED",
+        "base": "abc123",
+        "paths": ["web/f1.txt"],
+        "route": primary,
+        "fallback_route": backup,
+    }
+    launch_env = {
+        "RUNNER_TEMP": str(runner_tmp),
+        "ADMITTED_KEY_ENV": primary["key_env"],
+        "LEGION_SELECTED_KEY": "or-k",
+        "ADMITTED_PROVIDER": primary["provider"],
+        "ADMITTED_MODEL": primary["model"],
+        "ADMITTED_FALLBACK_KEY_ENV": backup["key_env"],
+        "ADMITTED_FALLBACK_PROVIDER": backup["provider"],
+        "ADMITTED_FALLBACK_MODEL": backup["model"],
+    }
+    if with_fallback_key:
+        launch_env["LEGION_FALLBACK_KEY"] = "mm-k"
+    return mod, reg, rec, launch_env, primary, backup, tried
+
+
+def _scope_verdicts(mod, monkeypatch, verdicts):
+    """verify_agent_scope raises each queued refusal in turn; None means it passes."""
+    queue = list(verdicts)
+
+    def _verify(_paths):
+        v = queue.pop(0)
+        if v:
+            raise ValueError(v)
+
+    monkeypatch.setattr(mod, "verify_agent_scope", _verify)
+
+
+def test_a_worker_that_exits_zero_with_an_empty_patch_fails_over(tmp_path, monkeypatch):
+    """Run 47055835238 (#8283): the admitted worker ran 444 s, wrote nothing, and the launcher
+    refused AGENT_EMPTY_PATCH; the clean tree was safe to retry but no second route was tried."""
+    mod, reg, rec, env, primary, backup, tried = _two_route_launch(
+        tmp_path, monkeypatch
+    )
+    _scope_verdicts(mod, monkeypatch, ["REFUSED: AGENT_EMPTY_PATCH", None])
+    assert mod.auto_launch(reg, rec, "do task", tmp_path / "sess", env) == 0
+    assert tried == [primary["model"], backup["model"]]
+
+
+def test_a_second_worker_that_is_also_empty_is_still_refused(tmp_path, monkeypatch):
+    """Failover is one retry, not a loop: the honest verdict is still the refusal."""
+    mod, reg, rec, env, primary, backup, tried = _two_route_launch(
+        tmp_path, monkeypatch
+    )
+    _scope_verdicts(
+        mod, monkeypatch, ["REFUSED: AGENT_EMPTY_PATCH", "REFUSED: AGENT_EMPTY_PATCH"]
+    )
+    with pytest.raises(ValueError, match="AGENT_EMPTY_PATCH"):
+        mod.auto_launch(reg, rec, "do task", tmp_path / "sess", env)
+    assert tried == [primary["model"], backup["model"]]
+
+
+def test_an_empty_patch_with_no_admitted_fallback_is_refused_as_before(
+    tmp_path, monkeypatch
+):
+    mod, reg, rec, env, primary, _backup, tried = _two_route_launch(
+        tmp_path, monkeypatch, with_fallback_key=False
+    )
+    _scope_verdicts(mod, monkeypatch, ["REFUSED: AGENT_EMPTY_PATCH"])
+    with pytest.raises(ValueError, match="AGENT_EMPTY_PATCH"):
+        mod.auto_launch(reg, rec, "do task", tmp_path / "sess", env)
+    assert tried == [primary["model"]]
+
+
+def test_a_scope_escape_never_reaches_a_second_provider(tmp_path, monkeypatch):
+    mod, reg, rec, env, primary, _backup, tried = _two_route_launch(
+        tmp_path, monkeypatch
+    )
+    _scope_verdicts(mod, monkeypatch, ["REFUSED: AGENT_SCOPE_ESCAPE: 1 file(s)"])
+    with pytest.raises(ValueError, match="AGENT_SCOPE_ESCAPE"):
+        mod.auto_launch(reg, rec, "do task", tmp_path / "sess", env)
+    assert tried == [primary["model"]]
+
+
+def test_an_empty_patch_on_a_dirty_tree_is_not_retried(tmp_path, monkeypatch):
+    """A tree the first worker touched must never be inherited by the second."""
+    mod, reg, rec, env, primary, _backup, tried = _two_route_launch(
+        tmp_path, monkeypatch
+    )
+    _scope_verdicts(mod, monkeypatch, ["REFUSED: AGENT_EMPTY_PATCH"])
+    monkeypatch.setattr(mod, "_working_tree_dirty", lambda: True)
+    with pytest.raises(ValueError, match="AGENT_EMPTY_PATCH"):
+        mod.auto_launch(reg, rec, "do task", tmp_path / "sess", env)
+    assert tried == [primary["model"]]
+
+
 def test_a_named_provider_is_the_only_route_admitted(tmp_path):
     mod = _auto_module()
     _registry(tmp_path, "zai", cls="paid", price=1, billing="subscription")
@@ -1458,3 +1604,33 @@ def test_no_name_leaves_the_candidates_untouched(tmp_path):
     env = {"NORTH_API_KEY": "n"}
     routes = mod.auto_candidates(tmp_path, env)
     assert mod.select_named(routes, "") == routes
+
+
+def _optimus_empty_patch_failover() -> int:
+    """optimus.legion.empty_patch_failover (idp#8283): 1 when a first worker that leaves an
+    empty patch on a clean tree hands the mission to the second admitted route and the launch
+    succeeds; 0 when the launch refuses on the first worker (main before this change). A module
+    that cannot load is BLIND (exit 2), never a 0 that reads as a verdict."""
+    import tempfile
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+            tmp_path = Path(tmp)
+            mod, reg, rec, env, primary, backup, tried = _two_route_launch(tmp_path, mp)
+            _scope_verdicts(mod, mp, ["REFUSED: AGENT_EMPTY_PATCH", None])
+            try:
+                rc = mod.auto_launch(reg, rec, "task", tmp_path / "sess", env)
+            except ValueError:
+                rc = 1
+            ok = rc == 0 and tried == [primary["model"], backup["model"]]
+    except Exception as exc:  # noqa: BLE001 - a broken measurement is BLIND, not 0
+        print(f"BLIND: {type(exc).__name__}", file=sys.stderr)
+        return 2
+    print(f"optimus.legion.empty_patch_failover={1 if ok else 0}")
+    return 0
+
+
+if __name__ == "__main__":
+    if "--optimus" in sys.argv[1:]:
+        raise SystemExit(_optimus_empty_patch_failover())
+    raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))
