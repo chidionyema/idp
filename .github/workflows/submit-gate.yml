@@ -170,7 +170,7 @@ jobs:
             echo "FAIL    submit-gate  nothing proves $SHA; not promoted (see the repair above)"
             exit 1
           }
-          python -m pip install --quiet pytest pyyaml
+          python -m pip install --quiet -r .github/requirements/proof.txt  # the gate's own toolchain (idp#8925)
           rc=0; out=$(bash -c "$cmd" 2>&1) || rc=$?
           # grep finding no runner counts is an answer (summary empty), not a crash under bash -e.
           summary=$(printf '%s\n' "$out" | grep -E '^# (tests|pass|fail) |[0-9]+ passed( in [0-9.]+s)?|test result: ok\.' | tail -4) || summary=""

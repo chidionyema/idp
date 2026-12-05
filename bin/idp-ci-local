@@ -73,7 +73,7 @@ in_container='
       curl ca-certificates git bash python3 python3-yaml python3-pip \
       jq shellcheck docker.io >/dev/null 2>&1 || true
   # ruff is not always in apt across releases; pip install pins us to a working shape
-  command -v ruff >/dev/null || pip3 install --break-system-packages --quiet ruff==0.6.9 || true
+  command -v ruff >/dev/null || pip3 install --break-system-packages --quiet -r /repo/.github/requirements/proof.txt || true
   '"$install_estate_tools"'
   export PATH="/root/.cache/estate-tools:$PATH"
   cd /repo
