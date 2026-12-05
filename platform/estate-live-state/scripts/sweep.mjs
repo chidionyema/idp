@@ -8,7 +8,8 @@
 // Exit: 0 every event posted (a BLIND metric is data, not a failure) or --dry-run, 1 a read or post
 // failure, 2 BLIND: measured, but there was no ingest token, so nothing was sent.
 // Runs where the repo is checked out, from the repo root (CI), not on the laptop.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isCloudLiveStateOrigin, metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
 import { registryBlind, registryEvents } from "./registry-lib.mjs";
 import { proveCloudSession } from "./prove-cloud-session.mjs";
@@ -87,6 +88,38 @@ if (isCloudLiveStateOrigin(base) && process.env.PROVE_CLOUD_SESSION !== "0") {
     `admit=${s.admit_ms}ms event_ws=${s.event_push_ms}ms steer_ws=${s.steer_push_ms}ms ` +
     `steers=${s.steering_queue_len} frames=${s.ws_frames_received} sha256=${s.receipt_sha256.slice(0, 16)}`
   );
+}
+
+// Emit Tempo + whole-estate heartbeats to /api/heartbeats on the scheduled cloud sweep (#7833, #9088).
+if (isCloudLiveStateOrigin(base) && process.env.EMIT_HEARTBEATS !== "0") {
+  const atoms = [];
+  const estateEmitterPath = fileURLToPath(new URL("./heartbeat-emit.mjs", import.meta.url));
+  if (existsSync(estateEmitterPath)) {
+    const { PROBE_TARGETS, probeTarget } = await import(pathToFileURL(estateEmitterPath).href);
+    atoms.push(...(await Promise.all(PROBE_TARGETS.map((t) => probeTarget(t)))));
+  }
+  const tempoEmitterPath = fileURLToPath(new URL("../../tempo/tools/emit-live-heartbeats.mjs", import.meta.url));
+  if (existsSync(tempoEmitterPath)) {
+    const { collectTempoHeartbeats, postHeartbeats } = await import(pathToFileURL(tempoEmitterPath).href);
+    atoms.push(...(await collectTempoHeartbeats()));
+    if (atoms.length > 0) {
+      const posted = await postHeartbeats({
+        baseUrl: base,
+        token: process.env.LIVE_STATE_INGEST_TOKEN,
+        atoms,
+        allowNotDeployed: true,
+      });
+      if (!posted.ok) {
+        console.error(`FAIL    heartbeats  HTTP ${posted.status} ${posted.body.slice(0, 200)}`);
+        process.exit(posted.code ?? 1);
+      }
+      if (posted.skipped) {
+        console.log(`skip    heartbeats  /api/heartbeats not deployed yet (HTTP 404, prepared=${atoms.length})`);
+      } else {
+        console.log(`ok      heartbeats  posted=${atoms.length} status=${posted.status}`);
+      }
+    }
+  }
 }
 
 // Execute the compulsory 7-test Universal Fleet Delivery Artery certification live on Cloudflare Edge (#7481, #8133).

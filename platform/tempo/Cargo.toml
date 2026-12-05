@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/tempo-core", "crates/tempo-adapters", "crates/tempo-estate"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2021"
+license = "BSL-1.1"
+authors = ["Tempo Project"]
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

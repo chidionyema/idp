@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Tempo — Estate Node</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin:0; padding:24px; background:#0d1117; color:#c9d1d9; font:14px/1.5 system-ui, -apple-system, sans-serif; }
+h1 { font-size:20px; margin:0 0 4px; } h1 small { color:#8b949e; font-weight:400; }
+h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:#8b949e; margin:24px 0 8px; }
+.cards { display:flex; gap:12px; flex-wrap:wrap; margin-top:12px; }
+.card { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:12px 16px; min-width:140px; }
+.card .k { color:#8b949e; font-size:12px; } .card .v { font-size:18px; margin-top:2px; }
+table { border-collapse:collapse; width:100%; background:#161b22; border:1px solid #30363d; border-radius:8px; overflow:hidden; }
+th, td { text-align:left; padding:8px 12px; border-bottom:1px solid #21262d; font-size:13px; }
+th { background:#1c2128; color:#8b949e; font-weight:600; }
+tr:last-child td { border-bottom:none; }
+.badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; }
+.alive,.synced { background:#12261e; color:#3fb950; }
+.stale,.degraded { background:#2a2109; color:#d29922; }
+.anomaly { background:#2d1214; color:#f85149; }
+.dormant,.unknown { background:#23272d; color:#8b949e; }
+.muted { color:#8b949e; } code { color:#79c0ff; }
+#err { color:#f85149; margin-top:8px; display:none; }
+</style>
+</head>
+<body>
+<h1>Tempo <small>— estate node dashboard</small></h1>
+<div id="meta" class="cards"></div>
+<div id="err"></div>
+<h2>Principals</h2>
+<table><thead><tr><th>ID</th><th>Granted</th><th>Liveness</th><th>Effective</th><th>Last seen (ms)</th><th>Anomalies</th></tr></thead>
+<tbody id="principals"></tbody></table>
+<h2>Recent ledger events</h2>
+<table><thead><tr><th>Seq</th><th>Kind</th><th>Principal</th><th>Source</th><th>Time</th><th>Payload</th></tr></thead>
+<tbody id="events"></tbody></table>
+<script>
+async function refresh() {
+  try {
+    const s = await (await fetch('/state')).json();
+    document.getElementById('err').style.display = 'none';
+    const meta = document.getElementById('meta');
+    meta.innerHTML = '';
+    const add = (k, v, cls) => { meta.insertAdjacentHTML('beforeend',
+      `<div class="card"><div class="k">${k}</div><div class="v ${cls||''}">${v}</div></div>`); };
+    add('node', s.node_id);
+    add('version', s.version);
+    add('ledger seq', s.ledger.last_seq);
+    add('time', s.time.confidence, s.time.confidence);
+    add('bus drops', s.bus.total_dropped, s.bus.total_dropped > 0 ? 'degraded' : 'alive');
+    if (s.ledger.refused) add('LEDGER', 'REFUSED', 'anomaly');
+    document.getElementById('principals').innerHTML = (s.principals||[]).map(p => `<tr>
+      <td><code>${p.id}</code></td><td>${p.granted}</td>
+      <td><span class="badge ${p.liveness}">${p.liveness}</span></td>
+      <td><span class="badge ${p.effective_authority==='U0'?'dormant':'alive'}">${p.effective_authority}</span></td>
+      <td class="muted">${p.last_seen_ms ?? '—'}</td>
+      <td class="muted">${(p.anomaly_reasons||[]).length ? p.anomaly_reasons.join('; ') : '—'}</td></tr>`).join('');
+    document.getElementById('events').innerHTML = (s.recent||[]).slice().reverse().map(e => `<tr>
+      <td>${e.seq}</td><td>${e.kind}</td><td><code>${e.principal}</code></td>
+      <td class="muted">${e.source}</td>
+      <td>${e.low_time_confidence ? '<span class="badge degraded">low</span>' : '<span class="badge alive">ok</span>'}</td>
+      <td class="muted"><code>${JSON.stringify(e.payload).slice(0,90)}</code></td></tr>`).join('');
+  } catch (e) {
+    const el = document.getElementById('err');
+    el.style.display = 'block'; el.textContent = 'cannot reach node: ' + e;
+  }
+}
+setInterval(refresh, 2000); refresh();
+</script>
+</body>
+</html>
