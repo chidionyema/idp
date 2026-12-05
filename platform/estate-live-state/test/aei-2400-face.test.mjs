@@ -15,7 +15,7 @@ test("AEI-2400 Face ships full-bleed 3D spatial universe, voice neural orb, 5D l
     'id="view-sessions"',
     'id="view-commerce"',
     'id="view-systems"',
-    "resolveLabelOverlaps",
+    "placeLabels",
     "__AEI_LABEL_OVERLAPS__",
     "MERIDIAN ESTATE PULSE",
     "Start Live Session",
