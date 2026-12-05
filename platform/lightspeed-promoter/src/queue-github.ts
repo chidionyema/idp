@@ -4,7 +4,7 @@
 //
 //   lanes        refs/heads/<lanePrefix><name>              the work waiting to land
 //   candidate    refs/heads/<candidatePrefix><batch id>     ci.yml grades every push to queue/**
-//   scratch      refs/heads/<candidatePrefix>scratch-*      a merge is computed here, then deleted
+//   scratch      refs/heads/ls-scratch/<branch>/<base>-<head>  outside queue/**; no candidate CI
 //   land         PATCH refs/heads/<branch> force:false, only after reading that main is still the
 //                batch base: GitHub refuses anything but a fast-forward, which is the CAS (I1, I2)
 //   report       a commit status `lightspeed/queue` on the lane head, so an agent reads its lane
@@ -119,7 +119,7 @@ export class GithubQueueBackend implements Backend {
   async rebase(head: string, onto: string, lane: string): Promise<string | null> {
     if (!SHA.test(head) || !SHA.test(onto)) throw new Error(`rebase ${lane}: not a sha`);
     if (this.gh.contains && (await this.gh.contains(head, onto))) return onto; // already on it
-    const scratch = `${this.t.candidatePrefix}scratch-${onto.slice(0, 12)}-${head.slice(0, 12)}`;
+    const scratch = `ls-scratch/${this.t.branch}/${onto}-${head}`;
     await this.setRef(scratch, onto);
     try {
       const r = await this.api("/merges", {

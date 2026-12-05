@@ -343,7 +343,8 @@ export class Engine {
     const members: Member[] = [];
     for (const n of names) {
       const lane = this.s.lanes[n];
-      if ((await this.b.rebase(lane.head, base, n)) === null) {
+      const onBase = await this.b.rebase(lane.head, base, n);
+      if (onBase === null) {
         // Does not apply to MAIN: the only thing CONFLICT may mean.
         lane.rejudged += 1;
         lane.status = CONFLICT;
@@ -353,7 +354,7 @@ export class Engine {
         this.s.conflicts += 1;
         continue;
       }
-      const next = await this.b.rebase(lane.head, tip, n);
+      const next = tip === base ? onBase : await this.b.rebase(lane.head, tip, n);
       if (next === null) {
         // Applies to main, not after a batch-mate: a batch-order collision, not a conflict.
         this.log.push(`batch: ${n} applies to main ${base.slice(0, 12)} but not after ${tip.slice(0, 12)}; own batch`);

@@ -16,6 +16,7 @@ class FakeGitHub implements Gh {
   commits = new Map<string, { parents: string[]; tree: Tree }>();
   refs = new Map<string, string>(); // "heads/x" -> sha
   advances: { branch: string; sha: string; green: boolean }[] = [];
+  createdRefs: string[] = [];
   statuses: { sha: string; state: string; description: string }[] = [];
   pulls = new Map<number, { number: number; state: string; base: string; head: { ref: string; sha: string; repo: { full_name: string } } }>();
   comments: { issue: number; body: string }[] = [];
@@ -84,6 +85,7 @@ class FakeGitHub implements Gh {
       const r = String(body.ref).replace(/^refs\//, "");
       if (this.refs.has(r)) return ok({ message: "exists" }, 422);
       this.refs.set(r, body.sha);
+      this.createdRefs.push(r);
       return ok({}, 201);
     }
     if ((m = path.match(/^\/git\/refs\/(heads\/.*)$/))) {
@@ -219,7 +221,9 @@ test("the queue lands every good lane on the canary by fast-forward, never a red
   assert.match(loser.reason, /does not rebase onto main/);
   for (const l of lanes) assert.ok(l.status === "landed" || l.reason, `I4: ${l.name} carries a reason`);
   assert.ok(gh.statuses.some((s) => s.state === "success"), "lane heads carry the queue's verdict");
-  assert.ok(![...gh.refs.keys()].some((r) => r.includes("scratch-")), "scratch refs are cleaned up");
+  assert.ok(![...gh.refs.keys()].some((r) => r.startsWith("heads/ls-scratch/")), "scratch refs are cleaned up");
+  assert.ok(gh.createdRefs.some((r) => r.startsWith("heads/ls-scratch/")));
+  assert.ok(gh.createdRefs.filter((r) => r.startsWith("heads/queue/")).every((r) => /^heads\/queue\/lightspeed-canary-b\d+$/.test(r)), "only complete batches enter the full CI namespace");
 });
 
 test("a hand-raised PR into the queue's branch is closed and its work kept as a lane (I3)", async () => {

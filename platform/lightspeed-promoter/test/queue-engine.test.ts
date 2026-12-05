@@ -287,3 +287,18 @@ test("the state is plain data: it survives a JSON round trip mid-run (the Durabl
   }
   assert.equal(w.landedNames.size, 20);
 });
+
+
+test("batch assembly never computes the first merge twice", async () => {
+  const w = new World(1, 0);
+  w.sim.set("a", { name: "a", good: true, slot: "a", head: "ha" });
+  w.sim.set("b", { name: "b", good: true, slot: "b", head: "hb" });
+  const seen: string[] = [];
+  const rebase = w.rebase.bind(w);
+  w.rebase = (head, onto, lane) => { seen.push(lane + ":" + onto); return rebase(head, onto, lane); };
+  const engine = new Engine(w, emptyState());
+  await engine.tick();
+  assert.equal(seen.filter((key) => key === "a:m0").length, 1);
+  assert.equal(seen.length, 3);
+  assert.equal(engine.s.batch?.members.length, 2);
+});
