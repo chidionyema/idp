@@ -275,6 +275,17 @@
       "description": "how many broken AI Studio / Gemini Web turn-custody states (GitHub writer unprovisioned, GitHub down, GitHub conflict, forged digest, unknown surface, empty turn) the edge would report KEPT. 0 when each reads QUEUED or is refused; BLIND when the healthy turn does not read KEPT with exactly one private file (idp#9260)."
     },
     {
+      "name": "estate.drive_custody_fails_open",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/drive-custody-check.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "How many Drive custody states that must not grade healthy (no result, a result with no shape, an empty custody, a bundle nobody landed, one waiting on a decision, a failing, unproven or unpackable one, counts that do not add up) grade OK on /aistudio (idp#9317). 0 on 2026-12-04; the live value is the beat's awaiting_operation, 3 on the first landing."
+    },
+    {
       "name": "security_scan.expired_waivers",
       "measure": [
         "python3",
