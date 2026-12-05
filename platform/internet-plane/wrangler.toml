@@ -1,0 +1,25 @@
+name = "meridian-internet-plane"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+routes = [
+  { pattern = "internet-plane.meridianlabs.cloud/*", zone_name = "meridianlabs.cloud" }
+]
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "meridian-internet-plane-d1"
+database_id = "REPLACE_AT_PROVISIONING"
+migrations_dir = "migrations"
+
+[[services]]
+binding = "TOOL_GATEWAY"
+service = "meridian-tool-gateway"
+
+[vars]
+EXPECTED_RP_ID = "meridianlabs.cloud"
+EXPECTED_ORIGIN = "https://live.meridianlabs.cloud"
