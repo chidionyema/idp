@@ -91,7 +91,9 @@ describe("browser plane certification (idp#9315)", () => {
     await bound.db.prepare(`INSERT INTO founder_passkeys VALUES ('pk1', '{}', 'meridianlabs.cloud', 0, 1, 1)`).bind().run();
     const down = await bound.worker.fetch(new Request("https://browser-plane.meridianlabs.cloud/healthz"), bound.env);
     assert.equal(down.status, 503);
-    assert.equal(((await down.json()) as { checks: { browserOk: boolean } }).checks.browserOk, false);
+    const downBody = (await down.json()) as { checks: { browserOk: boolean; browserError: string | null } };
+    assert.equal(downBody.checks.browserOk, false);
+    assert.equal(downBody.checks.browserError, "binding present, no browser session", "a red readiness names its cause");
     const real = await plane();
     await real.db.prepare(`INSERT INTO founder_passkeys VALUES ('pk1', '{}', 'meridianlabs.cloud', 0, 1, 1)`).bind().run();
     const up = await real.worker.fetch(new Request("https://browser-plane.meridianlabs.cloud/healthz"), real.env);

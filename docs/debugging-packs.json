@@ -3,6 +3,16 @@
   "version": 1,
   "packs": [
     {
+      "id": "DBG-108",
+      "title": "A grant is refused with GRANT_REVOKED or GRANT_REVOCATION_UNKNOWN",
+      "symptom": "POST /v1/mcp with a Bearer mtg1_ grant answers 401 'unauthorized: GRANT_REVOKED at <time>' or 'GRANT_REVOCATION_UNKNOWN', or tools/call answers -32009 'GRANT_REVOKED: ... before this call began'.",
+      "cause": "The grant's id is in the tool-gateway journal's revocation set (POST /v1/mcp/grants/revoke), or the journal Durable Object did not answer the check, and a grant acts only when the journal says it stands.",
+      "falsifier": "platform/estate-live-state/test/tool-gateway.test.mjs AC-G14",
+      "remedy": "REVOKED: the agent re-enrols (POST /v1/mcp/enroll) and the founder approves a new grant; a revoked id never comes back. UNKNOWN: check GET /v1/mcp/health (journal) and the TOOL_GATEWAY binding; the grant works again once the journal answers.",
+      "status": "fixed",
+      "law": "idp#8302, idp#8925 (Solomon: default deny, immediate revocation and fencing)"
+    },
+    {
       "id": "DBG-087",
       "title": "lane-fitness is red on every schedule because an optional lane key is unset",
       "symptom": "lane-fitness ends `ESCALATE/1 founder secret boundary: deepseek unconfigured or refused` on every scheduled run, so no fresh fitness certification exists.",
@@ -224,6 +234,16 @@
       "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
     },
     {
+      "id": "DBG-109",
+      "title": "A web agent cannot connect to the estate's MCP gateway",
+      "symptom": "A chat product's remote-MCP connector pointed at https://live.meridianlabs.cloud/v1/mcp reports an authorization error, loops on sign-in, or its token request answers invalid_grant.",
+      "cause": "The connector follows the MCP authorization flow: 401 -> /.well-known/oauth-protected-resource -> /.well-known/oauth-authorization-server -> register -> authorize (the founder approves with his Face ID session) -> token with its PKCE verifier. invalid_grant means the code was used before, expired (5 minutes), or came back with another client id, redirect URI or verifier.",
+      "falsifier": "platform/estate-live-state/test/mcp-oauth.test.mjs AC-W1..AC-W5",
+      "remedy": "Read GET /v1/mcp/health (web_agents, journal.oauth_clients, journal.oauth_tokens). If the approval page offers only sign-in, sign in at /login with Face ID on that device and reopen the link. On invalid_grant start the connection again: a code is never reusable. A web grant is withdrawn at POST /v1/mcp/grants/revoke (DBG-108).",
+      "status": "fixed",
+      "law": "idp#8302 (every estate-connected web agent binds through Solomon), founder 2026-12-05 15:46"
+    },
+    {
       "id": "DBG-096",
       "title": "A gateway call is refused with 'solomon: ...'",
       "symptom": "POST /v1/mcp answers JSON-RPC -32003 with a message starting 'solomon', or tools/list returns no tools, or minting a grant fails with 'names a model vendor'.",
@@ -342,6 +362,16 @@
       "remedy": "claim-gate requires Instruction: and Plan: trailers and compares both to the newest CLAIM comment. Any mismatch refuses the lane.",
       "status": "fixed",
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
+    },
+    {
+      "id": "DBG-100",
+      "title": "A piece of work cannot be traced from the founder's words to yield",
+      "symptom": "/trace shows a parcel with dashed (unobserved) stages, an ETA BLIND, a deploy among the orphans, or 'Deploys traced to your words' below 100%; or the Generaliser loop shows a refusal.",
+      "cause": "A link in the lineage was never recorded: a PR names no obligation in its title or Claim line, a deploy run's head is not a landed merge commit, an instruction entered custody without its obligation, or the edge tick could not read GitHub (the report names the HTTP status).",
+      "falsifier": "platform/estate-live-state/test/trace-spine.test.mjs, test/trace-routes.test.mjs, test/generaliser.test.mjs; node platform/estate-live-state/scripts/trace-proof.mjs --live",
+      "remedy": "Open the parcel on /trace: the waterfall shows the last recorded step and its source. A missing PR->obligation link is fixed at the source (title '(#N)' or 'Claim: #N'). A hold names its reason: DoF lease unknown (the release workflow has not attested a fresh lease), runner saturation (waking would add load), or Solomon. A request with no execution receipt is raised after 15 minutes; a merge no receipt accounts for is external convergence. Certification: node platform/estate-live-state/scripts/trace-proof.mjs --live.",
+      "status": "open",
+      "law": "founder 2026-12-05 07:44-07:54 (track and trace, the Generaliser loop); idp#8415"
     },
     {
       "id": "DBG-054",
@@ -633,6 +663,16 @@
       "remedy": "Pin the web stack exactly (WEB_STACK in platform/kokoro-voice/modal_app.py); treat 'already stopped' as a successful teardown. Measure: the submit-gate job 'rehearse (kokoro-voice)' prints 'ok      kokoro-selftest'.",
       "status": "fixed",
       "law": "AGENTS.md law 2 (proof, not assertion); idp#8415, idp#9312"
+    },
+    {
+      "id": "DBG-110",
+      "title": "The browser plane is degraded: browserOk false, 'RPC receiver does not implement the method openPage'",
+      "symptom": "https://browser-plane.meridianlabs.cloud/healthz answers 503 status=degraded with checks.browserOk false and browserError naming an RPC receiver; browser-plane-release fails its proof step.",
+      "cause": "A Workers binding is an RPC stub that answers every property with a callable, so a duck-typed check (typeof env.BROWSER.openPage === 'function') takes the Browser Rendering binding for a page provider and calls a method it does not have.",
+      "falsifier": "platform/browser-plane/test/cloudflare-browser.test.ts",
+      "remedy": "Only a plain object owning openPage is a provider (isPageProvider); the binding goes through src/cloudflare-browser.ts. Read browserError on /healthz: a different message (puppeteer launch, quota) is a different cause.",
+      "status": "fixed",
+      "law": "idp#9315; founder 2026-12-05 15:45 (not live is not an option)"
     },
     {
       "id": "DBG-086",
