@@ -701,7 +701,16 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
     if (!header.startsWith(`Bearer ${GRANT_PREFIX}`)) return json({ active: false, error: "only a gateway grant is introspected" }, 401);
     const who = await identifyCaller(request, env, identify, nowMs);
     if (!who.ok) return json({ active: false, error: who.error }, 401);
-    return json({ active: true, principal: who.principal, grant_id: who.grant_id, tools: who.tools, tier: who.tier, prefix: who.prefix });
+    // Solomon for the asker (#8925, #8302): with ?tool= and ?target= the surface that was handed the
+    // grant gets the SAME default-deny decision /v1/mcp would make, so no surface keeps its own rules.
+    const qs = new URL(request.url).searchParams;
+    const tool = qs.get("tool");
+    const body = { active: true, principal: who.principal, grant_id: who.grant_id, tools: who.tools, tier: who.tier, prefix: who.prefix };
+    if (tool) {
+      const tier = Number.isInteger(Number(qs.get("tier"))) ? Number(qs.get("tier")) : 1;
+      body.solomon = solomonDecide(who, { name: tool, tier }, qs.get("target") ?? "");
+    }
+    return json(body);
   }
 
   // Revocation (#8302): the founder session or the ingest credential withdraws one grant by id.

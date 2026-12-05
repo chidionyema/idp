@@ -25,6 +25,10 @@ COMMIT_SHA = "dev-local"
 # docs/keys/founder.pub (public verification key, never a secret)
 FOUNDER_PUBLIC_KEY_PEM = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA2EjNXBPwj05UZjeI7CxTOpEzo9JH4Z0g8g8Z37H4Wp0=\n-----END PUBLIC KEY-----\n"
 
+[[services]]
+binding = "LIVE_STATE_HTTP"
+service = "estate-live-state"
+
 [[routes]]
 pattern = "lightspeed.meridianlabs.cloud/*"
 zone_name = "meridianlabs.cloud"

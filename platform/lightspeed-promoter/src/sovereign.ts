@@ -39,6 +39,8 @@ export interface SovereignEnv {
   PROMPT_CHECKPOINT_INTERVAL_MS?: string;
   HYSTERESIS_Q_HIGH?: string;
   LIGHTSPEED_SUBMIT_INGRESS_TOKEN?: string;
+  /** Service binding to estate-live-state: where a Solomon gateway grant is asked whether it stands. */
+  LIVE_STATE_HTTP?: { fetch(r: Request): Promise<Response> };
   LIGHTSPEED_GENESIS_BUS_TOKEN?: string;
   GH_DISPATCHER_APP_TOKEN?: string;
   GH_PROMOTER_APP_TOKEN?: string;
@@ -215,6 +217,41 @@ export function onboardingContract() {
   };
 }
 
+
+/**
+ * One authority layer (#8925, #8302): a Solomon gateway grant (mtg1_) acts on a mutating /v1 door
+ * only when live-state's introspection says it stands AND Solomon's default-deny decision for this
+ * tool and target allows it. No answer from live-state is no authority; a vendor-named principal, a
+ * tool outside the grant, or a repo outside its prefix is refused by the same policy as /v1/mcp.
+ */
+export async function solomonGrantDecision(
+  authorization: string | null,
+  env: SovereignEnv,
+  tool: string,
+  target: string,
+): Promise<{ ok: true; principal: string } | { ok: false; status: number; error: string }> {
+  const grant = (authorization ?? "").replace(/^Bearer\s+/i, "");
+  if (!env.LIVE_STATE_HTTP) return { ok: false, status: 401, error: "SOLOMON_AUTHORITY_UNREACHABLE" };
+  let g: { active?: boolean; principal?: string; solomon?: { allow?: boolean; reason?: string } } = {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const ask = async () => {
+      const u = `https://live.meridianlabs.cloud/v1/mcp/grants/introspect?tool=${encodeURIComponent(tool)}&target=${encodeURIComponent(target)}&tier=1`;
+      const r = await env.LIVE_STATE_HTTP!.fetch(new Request(u, { method: "POST", headers: { authorization: `Bearer ${grant}` } }));
+      if (!r.ok) throw new Error("authority refused introspection");
+      return (await r.json()) as typeof g;
+    };
+    g = await Promise.race([ask(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("authority timeout")), 5000); })]);
+  } catch {
+    return { ok: false, status: 401, error: "SOLOMON_AUTHORITY_UNREACHABLE" };
+  } finally { if (timer) clearTimeout(timer); }
+  if (!g || g.active !== true || typeof g.principal !== "string" || !g.principal.trim()) return { ok: false, status: 401, error: "SOLOMON_GRANT_NOT_ACTIVE" };
+  if (g.solomon?.allow !== true) return { ok: false, status: 403, error: `SOLOMON_DENIED: ${String(g.solomon?.reason ?? "no decision").slice(0, 200)}` };
+  return { ok: true, principal: g.principal };
+}
+
+const isGrant = (a: string | null) => /^Bearer\s+mtg1_/i.test(a ?? "");
+
 /** The /v1 doors. Returns null for any other path so the existing promoter keeps its routes. */
 export async function handleSovereign(request: Request, env: SovereignEnv): Promise<Response | null> {
   const url = new URL(request.url);
@@ -228,14 +265,21 @@ export async function handleSovereign(request: Request, env: SovereignEnv): Prom
   }
 
   if (request.method === "POST" && url.pathname === "/v1/custody/prompt") {
-    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN)) {
+    const body = await request.text();
+    if (isGrant(request.headers.get("Authorization"))) {
+      let repo = "";
+      try { repo = String((JSON.parse(body) as { repo?: unknown }).repo ?? ""); } catch { /* the target stays empty and Solomon denies it */ }
+      const d = await solomonGrantDecision(request.headers.get("Authorization"), env, "lightspeed.custody", repo);
+      if (!d.ok) return json(d.status, { ok: false, error: d.error });
+    } else if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN)) {
       return json(401, { ok: false, error: "UNAUTHORIZED_CUSTODY_INGRESS" });
     }
-    return coordinator(env).fetch(new Request("https://do.internal/custody", { method: "POST", body: await request.text() }));
+    return coordinator(env).fetch(new Request("https://do.internal/custody", { method: "POST", body }));
   }
 
   if (request.method === "POST" && url.pathname === "/v1/submissions") {
-    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN)) {
+    const viaGrant = isGrant(request.headers.get("Authorization"));
+    if (!viaGrant && !constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN)) {
       return json(401, { ok: false, error: "UNAUTHORIZED_SUBMIT_INGRESS" });
     }
     let payload: Record<string, unknown>;
@@ -243,6 +287,10 @@ export async function handleSovereign(request: Request, env: SovereignEnv): Prom
       payload = JSON.parse(await request.text());
     } catch {
       return json(400, { ok: false, error: "BODY_MUST_BE_JSON" });
+    }
+    if (viaGrant) {
+      const d = await solomonGrantDecision(request.headers.get("Authorization"), env, "lightspeed.submit", String(payload.repo ?? ""));
+      if (!d.ok) return json(d.status, { ok: false, error: d.error });
     }
     const targetKey = `${payload.repo}:${payload.target_branch || "main"}`;
     if (!allowedTargets(env).includes(targetKey)) return json(403, { ok: false, error: "TARGET_NOT_ALLOWLISTED", targetKey });

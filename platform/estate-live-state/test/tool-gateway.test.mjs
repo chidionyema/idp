@@ -646,3 +646,19 @@ test("AC-G18 introspection: a grant asks whether it stands; revoked or forged an
   assert.match((await gone.json()).error, /GRANT_REVOKED/);
   assert.equal((await (await rig.http("/v1/mcp/health", { method: "GET" })).json()).introspection, "POST /v1/mcp/grants/introspect");
 });
+
+test("#8925 introspection answers Solomon's decision for the asker's tool and target, deny by default", async () => {
+  const rig = await makeRig();
+  const g = await mintGrant(rig.env, { sub: "otto-browser", tools: ["lightspeed.submit"], tier: 1, prefix: "chidionyema/idp" });
+  const ask = (q) => rig.http(`/v1/mcp/grants/introspect?${q}`, { body: {}, bearer: g.grant }).then((r) => r.json());
+  assert.equal((await ask("tool=lightspeed.submit&target=chidionyema/idp")).solomon.allow, true);
+  assert.equal((await ask("tool=lightspeed.submit&target=chidionyema/idp-other")).solomon.allow, false, "a prefix sibling is outside the grant");
+  assert.equal((await ask("tool=lightspeed.submit&target=evil/idp")).solomon.allow, false);
+  assert.equal((await ask("tool=lightspeed.custody&target=chidionyema/idp")).solomon.allow, false, "a tool the grant does not name");
+  assert.equal((await ask("")).solomon, undefined, "no question, no decision");
+  const v = await mintGrant(rig.env, { sub: "kimi-agent", tools: ["*"], tier: 1 });
+  const vr = await rig.http("/v1/mcp/grants/introspect?tool=lightspeed.submit&target=chidionyema/idp", { body: {}, bearer: v.grant });
+  const vd = await vr.json();
+  assert.ok(vr.status === 401 || vd.solomon?.allow === false, `a vendor-named principal is never allowed: ${JSON.stringify(vd)}`);
+  assert.notEqual(vd.solomon?.allow, true);
+});
