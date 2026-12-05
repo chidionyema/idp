@@ -53,10 +53,26 @@ jobs:
           persist-credentials: false
           token: ${{ steps.app.outputs.token }}
       - name: Hand custody on as data, with no git credentials
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           set -euo pipefail
           [ -d custody/drive-custody ] || { echo "BLIND   drive-custody  custody has no drive-custody/ folder"; exit 2; }
-          tar -C custody -czf drive-custody.tgz drive-custody
+          # The AI Studio apps captured so far: one branch per app, with its head date and file count,
+          # so the item ledger can tell captured from not captured and stale from current.
+          gh api --paginate "repos/chidionyema/gemini-sync/branches?per_page=100" --jq '.[] | select(.name | test("^aistudio/[0-9a-f]{8}$")) | [.name, .commit.sha] | @tsv' > branches.tsv
+          python3 - <<'PY' > custody/aistudio-branches.json
+          import json, subprocess
+          out = {}
+          for line in open("branches.tsv"):
+              name, sha = line.split()
+              c = json.loads(subprocess.run(["gh", "api", f"repos/chidionyema/gemini-sync/commits/{sha}", "--jq", "{date: .commit.committer.date}"], capture_output=True, text=True, check=True).stdout)
+              n = int(subprocess.run(["gh", "api", f"repos/chidionyema/gemini-sync/git/trees/{sha}?recursive=1", "--jq", '[.tree[] | select(.type == "blob")] | length'], capture_output=True, text=True, check=True).stdout)
+              out[name.split("/", 1)[1]] = {"head": sha, "date": c["date"], "files": n}
+          print(json.dumps(out, indent=1))
+          PY
+          echo "ok      aistudio  $(python3 -c 'import json;print(len(json.load(open("custody/aistudio-branches.json"))))') captured app(s) listed"
+          tar -C custody -czf drive-custody.tgz drive-custody aistudio-branches.json
           echo "ok      drive-custody  $(tar -tzf drive-custody.tgz | grep -vc '/$') file(s) handed on"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -93,10 +109,13 @@ jobs:
           set -uo pipefail
           mkdir -p custody-in && tar -C custody-in -xzf drive-custody.tgz
           python3 bin/drive-custody-operate --custody custody-in/drive-custody --repo . --out drive-custody-result.json
+          node platform/estate-live-state/scripts/aistudio-ledger.mjs build --custody custody-in --repo . --out aistudio-ledger.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: drive-custody-result
-          path: drive-custody-result.json
+          path: |
+            drive-custody-result.json
+            aistudio-ledger.json
           retention-days: 7
           if-no-files-found: error
   beat:
@@ -131,3 +150,7 @@ jobs:
           RESULT_FILE: drive-custody-result.json
           LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
         run: node platform/estate-live-state/scripts/drive-custody.mjs post
+      - name: Beat every AI Studio item on the founder surface
+        env:
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+        run: node platform/estate-live-state/scripts/aistudio-ledger.mjs post --ledger aistudio-ledger.json
