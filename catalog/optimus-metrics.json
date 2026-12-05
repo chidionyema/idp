@@ -216,6 +216,18 @@
       "description": "Images bin/dockerfiles lists whose OS-upgrade layer has no ARG OS_PACKAGES_AS_OF before it, so the GHCR layer cache replays it and published OS fixes never arrive. 15 on main 618156854; 0 with idp#8655."
     },
     {
+      "name": "ci.merge_verdict_unrun_jobs",
+      "measure": [
+        "python3",
+        "-c",
+        "import yaml\n\njobs = yaml.safe_load(open(\".github/workflows/ci.yml\"))[\"jobs\"]\nneeded = set(jobs[\"ci-success\"][\"needs\"])\nskipped = [n for n in needed if \"!= 'pull_request'\" in str(jobs[n].get(\"if\", \"\"))]\nscoped = any(\n    \"idp-tests-for\" in str(s.get(\"run\", \"\"))\n    and str((s.get(\"env\") or {}).get(\"TESTS_FOR_ALL\")) == \"0\"\n    for s in jobs[\"bdd-suites\"][\"steps\"]\n)\nprint(\"optimus.ci.merge_verdict_unrun_jobs=%d\" % (len(skipped) + int(scoped)))\n"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Jobs ci-success needs that a pull_request run of ci.yml skips by its own `if`, plus 1 when the bdd-suites tests leg runs only the diff's selection (TESTS_FOR_ALL=0). Since Greenlane's queue/** runs were retired (2026-12-04) a pull request merges on that verdict alone, so each one is a suite main can go red on with no PR check failing: #9326 merged with bdd-suites skipped and broke tests/test_every_test_file_has_a_runner.py on main (DBG-049). 6 on main bf13a5d (2026-12-05)."
+    },
+    {
       "name": "admission.code_plus_test_refusals",
       "unit": "rules",
       "better": "lower",
