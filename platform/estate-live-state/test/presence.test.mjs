@@ -114,7 +114,7 @@ async function rig() {
   };
   const founder = { cookie: await founderCookie() };
   const agent = { bearer: (await mintGrant(env, { sub: "fleet-pi", tools: ["*"], tier: 1 })).grant };
-  const stranger = { bearer: (await mintGrant(env, { sub: "kimi-agent", tools: ["*"], tier: 1 })).grant };
+  const stranger = { bearer: (await mintGrant(env, { sub: "scout-agent", tools: ["*"], tier: 1 })).grant };
   let n = 0;
   let k = 0;
   const call = async (name, args, who) => {

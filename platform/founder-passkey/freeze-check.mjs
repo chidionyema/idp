@@ -13,7 +13,16 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
-export const PROTECTED = ["dof-registry", ".github/workflows/", "catalog/genesis-protocols.json", ".github/CODEOWNERS"];
+// Solomon's policy (idp#8925, founder 2026-12-05) and this judge itself are control primitives: an
+// agent may not change who is admitted, or the check that guards that, without the founder's seal.
+export const PROTECTED = [
+  "dof-registry",
+  ".github/workflows/",
+  "catalog/genesis-protocols.json",
+  ".github/CODEOWNERS",
+  "platform/estate-live-state/src/solomon.mjs",
+  "platform/founder-passkey/freeze-check.mjs",
+];
 
 export function protectedTouched(changed) {
   return changed.filter((f) => PROTECTED.some((p) => f === p || f.startsWith(p)));
