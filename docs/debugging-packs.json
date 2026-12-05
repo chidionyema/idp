@@ -104,6 +104,16 @@
       "law": "AGENTS.md section 3b and section 9 R1 (a gate that cannot run has not passed)"
     },
     {
+      "id": "DBG-103",
+      "title": "pre-push refuses a D1 migration as readable as neither shell nor Python",
+      "symptom": "pre-push REFUSED: <worker>/migrations/NNNN_*.sql is readable as neither shell nor Python",
+      "cause": "The hook's classifier had no case for SQL, and bin/idp-asset-check (which the hook runs from origin/main) did not handle .sql, so every D1 migration fell to the unknown bucket.",
+      "falsifier": "node --test tests/idp_asset_check_sql.test.mjs; node tests/idp_asset_check_sql.test.mjs --optimus",
+      "remedy": "bin/idp-asset-check judges a D1 migration (migrations/*.sql beside a wrangler.toml declaring d1_databases) by executing it against an empty in-memory SQLite database with ATTACH denied. Other SQL dialects stay unhandled and refused. Only effective once the judge is on origin/main.",
+      "law": "gate-refuses-the-estates-own-file-types",
+      "status": "active"
+    },
+    {
       "id": "DBG-020",
       "title": "a gate names a remedy the estate never shipped, so every commit is refused",
       "symptom": "REFUSE: no passing research-first receipt in the last 4 hours. / bash: bin/research-first: No such file or directory",
@@ -142,6 +152,16 @@
       "remedy": "bin/idp-edge-cutover zone() reads clusters/*/estate-config.yaml, ignores the environment, and exits 2 naming the absence when no config declares it.",
       "status": "diagnosed",
       "law": "LAW 46, and AGENTS.md section 10 (never grade a proxy)"
+    },
+    {
+      "id": "DBG-102",
+      "title": "Browser plane acts for an unauthenticated caller, replays a consequential skill, or reports a browser it never ran",
+      "symptom": "/v1/act answers 200 without an Authorization grant; a replayed skill completes a POST/payment step with no escrow; /healthz says browserOk with no browser session",
+      "cause": "Seen 2026-12-05 on the plane as merged (cf1bd8bb): no caller authentication on /v1/act; the replay loop skipped the consequential check; readiness was Boolean(env.BROWSER).",
+      "falsifier": "node platform/browser-plane/scripts/optimus.mjs (certification suite)",
+      "remedy": "Grant-gated /v1/act (agent_grants, migration 0002); isConsequentialStep on replay and fresh paths; /healthz opens, loads, hashes and closes a page within 10 s.",
+      "law": "Default Denial and Causal Reachability (2026-12-03)",
+      "status": "active"
     },
     {
       "id": "DBG-060",
@@ -413,6 +433,16 @@
       "remedy": "test_every_pack_falsifier_really_exists (filesystem), test_no_two_packs_claim_the_same_falsifier, test_every_cutover_falsifier_is_claimed_by_a_pack, and test_no_pack_carries_a_secret_value.",
       "status": "diagnosed",
       "law": "AGENTS.md section 3a (a silent gap must never look like coverage)"
+    },
+    {
+      "id": "DBG-101",
+      "title": "The constitutional boundary certification matrix is red or forgeable",
+      "symptom": "node --test packages/constitutional-boundary/test reports a failing category, or an engine constructs with no injected key",
+      "cause": "Seen 2026-12-05: re-registering a provider adapter reset its health record, so the recovery clock restarted at the latest failure (Category 6); a one-leaf Merkle tree returned the raw leaf as its root (Category 8); verifier, custody and session keys were defaulted to literals in source.",
+      "falsifier": "node packages/constitutional-boundary/scripts/optimus.mjs (node matrix + cargo kernel); packages/constitutional-boundary/test/commercial_and_constitutional.test.mjs",
+      "remedy": "Keep failure history across adapter re-registration; hash leaves (0x00) and nodes (0x01) per RFC 6962; inject every key from the vault and refuse construction without it.",
+      "law": "illegal states unconstructable at the admission boundary (idp#9172)",
+      "status": "active"
     },
     {
       "id": "DBG-024",

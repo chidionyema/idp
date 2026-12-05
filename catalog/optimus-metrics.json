@@ -287,6 +287,18 @@
       "description": "Minutes of a three-hour lane hold in which the claim sat past bin/claim-gate's own MAX_AGE, read by driving the shipped Engine._heartbeat_lanes and GitHubBackend.heartbeat once per simulated minute (only the clock is faked). 117 measured on main dcb7b68df7 (45-50 min cadence under a comment claiming a 2h limit), 0 on the lane that mirrors the gate's lapse (idp#8742)."
     },
     {
+      "name": "prepush.d1_migration_cases_failing",
+      "measure": [
+        "node",
+        "tests/idp_asset_check_sql.test.mjs",
+        "--optimus"
+      ],
+      "unit": "cases",
+      "better": "lower",
+      "owner": "governance",
+      "description": "D1 migration cases the pre-push judge (bin/idp-asset-check) gets wrong: valid/broken/ATTACH/NUL migrations, non-D1 SQL left refused, every tracked D1 migration parses, and the real hook admits a good migration and refuses a broken one. 6 on main before (every D1 migration refused), 0 with this lane."
+    },
+    {
       "name": "estate.discovery_contradictions",
       "measure": [
         "python3",
@@ -601,6 +613,17 @@
       "better": "higher",
       "owner": "greenlane",
       "description": "1 when the registered measure for bootstrap.r2_scoped_failures runs on main and prints a well-formed optimus.<name>=<number> line -- the readback is the deliverable, and a measure that cannot read is a metric that cannot fail (idp#8575); baseline 0, target 1"
+    },
+    {
+      "name": "constitutional_boundary.certification_failures",
+      "measure": [
+        "node",
+        "packages/constitutional-boundary/scripts/optimus.mjs"
+      ],
+      "unit": "suites",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Red suites of the constitutional boundary (node certification matrix + Rust admission kernel), idp#7760. 2 on the suite as first authored (cursor-recovery clock reset on adapter re-registration; one-leaf Merkle root returned the raw leaf); 0 with this lane."
     },
     {
       "name": "consult_plane.proofs_passing",
@@ -1159,6 +1182,17 @@
       "better": "lower",
       "owner": "delivery",
       "description": "CRITICAL advisories in the hindsight-api vendor venv (ADVISORIES in the test) that hindsight-api.Dockerfile does not floor at the fixed version. 4 on main 43af9f558; 0 with idp#6113."
+    },
+    {
+      "name": "browser_plane.certification_failures",
+      "measure": [
+        "node",
+        "platform/browser-plane/scripts/optimus.mjs"
+      ],
+      "unit": "tests",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Red tests in the browser plane certification suite (idp#9315): caller authority before navigation, consequential re-judgement on skill replay, readiness from demonstrated execution. 3 on the plane as merged (cf1bd8bb), 0 with this lane."
     },
     {
       "name": "registry.repos_blind_on_manifest",
