@@ -307,6 +307,18 @@
       "closed_on": "2026-11-16"
     },
     {
+      "class": "capability-without-a-grant-path",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "the browser plane (idp#9315) was live (/healthz 200, browserOk) but no agent could be given authority to act: agent_grants had no issuer, and a consequential step escrowed for the founder's Face ID had no page to approve it on"
+      ],
+      "gap": "a capability was certified by its health check while the path by which an agent is authorised to use it, and by which the founder approves its consequential steps, did not exist",
+      "compensating_action": "the plane admits Solomon gateway grants (issued through the founder's Face ID enrolment or the web-agent authorization flow, revocable) by asking live-state's /v1/mcp/grants/introspect; GET /escrow/<id> is the founder's one-tap Face ID approval page, and /v1/act's 202 names it",
+      "falsifier": "platform/browser-plane/test/gateway-grant.test.ts and platform/estate-live-state/test/tool-gateway.test.mjs AC-G15",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "unbounded-verification-wait",
       "first_seen": "2026-11-27",
       "instances": [
