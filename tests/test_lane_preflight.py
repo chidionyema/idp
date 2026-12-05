@@ -482,3 +482,42 @@ def test_a_counted_proof_passes_the_preflight(tmp_path):
     proc = _run(work)
     assert proc.returncode == 0, _said(proc)
     assert "ok    lane-preflight proof" in proc.stdout
+
+
+def _commit_time_fix(tmp_path, *, ci):
+    """Run the real bin/idp-ci --fix on a Python file with a ruff that is not the pin."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    ruff = fake / "ruff"
+    ruff.write_text('#!/bin/sh\n[ "$1" = "--version" ] && echo "ruff 0.16.9" && exit 0\nexit 9\n')
+    ruff.chmod(0o755)
+    (tmp_path / "t.py").write_text(FORMATTED)
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")}
+    env.update(
+        PATH=f"{fake}:{env['PATH']}",
+        IDP_CI_FIX_FILES=str(tmp_path / "t.py"),
+    )
+    if ci:
+        env["CI"] = "true"
+    return subprocess.run(
+        ["bash", str(ROOT / "bin" / "idp-ci"), "--fix"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_the_commit_hook_defers_a_foreign_ruff_off_ci(tmp_path):
+    """idp#9137: ruff 0.16.9 must not refuse the commit; submit-gate formats with the pin."""
+    proc = _commit_time_fix(tmp_path, ci=False)
+    assert "DEFER  ruff-format" in proc.stderr, proc.stderr
+    assert "BLIND" not in proc.stderr, proc.stderr
+    assert proc.returncode != 2, proc.stderr
+
+
+def test_the_commit_hook_stays_blind_to_a_foreign_ruff_in_ci(tmp_path):
+    proc = _commit_time_fix(tmp_path, ci=True)
+    assert "BLIND  ruff-format  expected ruff 0.15.18; got ruff 0.16.9" in proc.stderr
+    assert proc.returncode == 2
