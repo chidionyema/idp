@@ -929,6 +929,17 @@
       "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
     },
     {
+      "name": "edge_cron.mirror_not_dispatched",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-edge-cron.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 unless the edge clock dispatches the AI Studio mirror workflow in a due minute (:00 :15 :30 :45), dispatches nothing in other minutes, and returns every refusal (App not provisioned, token without actions:write, dispatch error) by name (idp#9260). BLIND when the module cannot be measured."
+    },
+    {
       "name": "estate.aistudio_custody_fails_open",
       "measure": [
         "node",
