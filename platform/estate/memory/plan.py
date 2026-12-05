@@ -121,6 +121,30 @@ ESTATE_PLAN = os.path.join(
 )
 
 
+def bound_shell_plan_call(command: str, session_id: str) -> list | None:
+    """Accept only the canonical, explicitly session-bound plan CLI invocation."""
+    if not session_id or not isinstance(command, str):
+        return None
+    if re.search(r"[\x60\n]|\$\(", command):
+        return None
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    if (
+        len(tokens) != 5
+        or tokens[:3] != [ESTATE_PLAN, "--session", session_id]
+        or tokens[3] not in PLAN_TOOLS
+        or command != shlex.join(tokens)
+    ):
+        return None
+    try:
+        args = json.loads(tokens[4])
+    except ValueError:
+        return None
+    return [tokens[3], args] if isinstance(args, dict) else None
+
+
 def shell_plan_call(command) -> list | None:
     """[tool, args] when a shell command is exactly `estate-plan <plan_tool> '<json object>'`, else
     None. This is the door that never depends on the bridge: a session whose estate-memory tools
@@ -135,6 +159,9 @@ def shell_plan_call(command) -> list | None:
         tokens = list(lex)
     except ValueError:
         return None
+    if len(tokens) == 5:
+        sid = (os.environ.get("ESTATE_SESSION_ID") or "").strip() or resolve_session_id()
+        return bound_shell_plan_call(command, sid)
     if len(tokens) != 3 or os.path.basename(tokens[0]) != "estate-plan":
         return None
     if tokens[1] not in PLAN_TOOLS:
@@ -1262,6 +1289,12 @@ def door_plan_gate(command: str, session_id=None) -> dict:
     if is_read_only_command(command):
         return {"ok": True, "reason": "read_only"}
     plan = ledger_plan(sid)
+    bootstrap = bound_shell_plan_call(command, sid)
+    if bootstrap is not None:
+        verdict = apply(plan, *bootstrap)
+        if verdict["ok"]:
+            return {"ok": True, "reason": "session_bound_plan_call"}
+        return {"ok": False, "reason": "invalid_plan_call", "detail": verdict["reason"]}
     if not plan:
         if not ledger_exists(sid):
             # The door NAMED this session (it is an agent session) and it has declared nothing.
