@@ -1,0 +1,11 @@
+[package]
+name = "meridian-morphism-core"
+version = "0.1.0"
+edition = "2021"
+description = "Crystal Lattice, Command Code Bernstein Algebra, Control Barrier Functions, and Polymorphic Actor Fencing for Meridian Estate"
+
+[dependencies]
+
+# Its own workspace root: built and tested standalone (no dependencies), so neither the beast
+# workspace nor the repository workspace captures it.
+[workspace]

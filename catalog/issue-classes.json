@@ -25,6 +25,19 @@
       "owner": "claude-forge"
     },
     {
+      "class": "modal-image-requirements-float",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "kokoro-voice: fastapi[standard]>=0.115,<1 resolved to a release whose native ASGI telemetry calls _logs.get_logger() with four arguments; every request raised TypeError (submit-gate run 47437447784); fixed by WEB_STACK exact pins",
+        "forge/modal_app.py: unsloth, pyyaml and datasets install unpinned (open)"
+      ],
+      "gap": "a Modal image is rebuilt from pip requirements at deploy time, and ranged or bare requirements make the same commit a different service on a different day; no test tied an image's requirements to exact versions",
+      "compensating_action": "tests/test_kokoro_voice_core.py::test_web_stack_is_pinned_exactly refuses any Kokoro web-stack requirement that is not ==; the selftest runs the real service in the built image before every deploy",
+      "falsifier": "tests/test_kokoro_voice_core.py::test_web_stack_is_pinned_exactly fails on a ranged or bare web-stack requirement",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "breaker-strike-without-identical-evidence",
       "first_seen": "2026-12-04",
       "instances": [
@@ -494,6 +507,19 @@
       "falsifier": "tests/test_enforce_shared_agent_name_is_no_identity.py: 4 of 5 fail on main, 5/5 on the fix; --optimus reads the holder refusals"
     },
     {
+      "class": "founder-surface-labels-overlap",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "live.meridianlabs.cloud on a phone (founder screenshots 2026-12-04 23:42): Capabilities piled ~30 cap:intent labels on each other; Universe ring captions collided with node labels; the Home cards showed the universe through them",
+        "the old solver (resolveLabelOverlaps) clamped boxes back into the frame after separating them, re-creating overlaps, and counted only label-label overlaps, so window.__AEI_LABEL_OVERLAPS__ read 0 on a broken screen"
+      ],
+      "gap": "label layout relaxed boxes iteratively and never dropped one, so a crowded phone had no non-overlapping answer; its own overlap counter ignored captions, nodes and cards",
+      "compensating_action": "placeLabels in platform/estate-live-state/src/aei-page.mjs places by priority and drops a label (its node stays tappable) rather than overlap; Home draws no universe; window.__AEI_LAYOUT__ reports placed, dropped, overlaps and offFrame for a browser check",
+      "falsifier": "platform/estate-live-state/test/aei-layout.test.mjs: 500 random scenes from 375x667 to 1440x900 with zero overlaps, zero labels over nodes and zero off-frame",
+      "owner": "founder-surface",
+      "status": "open"
+    },
+    {
       "class": "agent-checkout-without-hooks",
       "first_seen": "2026-12-03",
       "instances": [
@@ -631,6 +657,23 @@
       "recurrence_checks": [
         "bin/pre-push-wall.py pre-push origin/main"
       ]
+    },
+    {
+      "class": "bundle-test-scans-whole-repo",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "MERIDIAN_8415_DREAMING (4 Dec): tests/verify_dream_portfolio_8415.py asserted no file under the repository root mentions greenlane.yml; in the estate Greenlane is live, so bin/drive-custody-operate judged the bundle FAILING on greenlane/__init__.py (idp#9324)",
+        "MERIDIAN_LIGHTSPEED (4 Dec): tests/test_universal_delivery_lifecycle.py read every file under the root as UTF-8 to scan for greenlane.yml and lane/ refs, and raised UnicodeDecodeError on a binary file in the estate (idp#9324)"
+      ],
+      "gap": "Drive bundles are authored as standalone trees; a 'zero forbidden tokens' check written against that tree reads the whole estate once placed in it, where the tokens are legitimate",
+      "compensating_action": "each bundle's scan reads the files the bundle ships, listed in the test itself; the claim it makes (its own artifacts carry no retired references) is unchanged",
+      "falsifier": "python3 tests/verify_dream_portfolio_8415.py and python3 -m pytest tests/test_universal_delivery_lifecycle.py pass on the lane; on main plus the unmodified bundles the first fails on greenlane/__init__.py and the second on UnicodeDecodeError",
+      "owner": "estate-forge",
+      "surfaces": [
+        "drive-custody",
+        "bundles"
+      ],
+      "status": "fixed-pending-landing"
     },
     {
       "class": "tool-drift-from-documented-design",
