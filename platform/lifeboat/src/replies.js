@@ -26,7 +26,7 @@ export const REPLY_INTERVAL_S = 30 * 24 * 3600;
 export const REF_RE = /(?:^|\n)ref: ([A-Za-z0-9][A-Za-z0-9._:/-]{2,119})\s*(?:\n|$)/;
 export const SESSION_RE = /(?:^|\n)session: ([A-Za-z0-9][A-Za-z0-9._:-]{2,119})\s*(?:\n|$)/;
 export const DECISION_RE = /(?:^|\n)(dec-[0-9a-f]{6,32})(?:\s|\n|$)/;
-const DEFAULT_LIVE_STATE = "https://live.meridianlabs.cloud";
+export const DEFAULT_LIVE_STATE = "https://live.meridianlabs.cloud";
 const SECRET_LABEL = "estate-notify-reply:webhook:v1";
 const READ_LABEL = "estate-notify-reply:read:v1";
 
