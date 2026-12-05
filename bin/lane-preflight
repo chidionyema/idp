@@ -234,5 +234,16 @@ else
   fi
 fi
 
-[ "$rc_all" -eq 0 ] && echo "ok    lane-preflight: $(git rev-parse --short "$head_sha") passes language-gate, ruff format, the merge trial and the claim lines, and the guarded paths"
+# The door's proof, run here by the door's own contract (bin/proof-run, idp#8925): a head the door
+# would refuse for its proof is refused before the push, within the 100 s step budget.
+if [ "${LANE_PREFLIGHT_SKIP_PROOF:-}" = "1" ]; then
+  echo "BLIND lane-preflight proof (LANE_PREFLIGHT_SKIP_PROOF=1; the door will still run it)"
+else
+  proof_out=$(PROOF_TIMEOUT=95 bash bin/proof-run "$head_sha" origin/main 2>&1)
+  case $? in
+    0) echo "ok    lane-preflight proof $(printf '%s\n' "$proof_out" | tail -1 | sed 's/^ok *proof-run *//')" ;;
+    *) printf '%s\n' "$proof_out" | tail -6; echo "FAIL  lane-preflight proof: the submit door would refuse this head's proof"; rc_all=1 ;;
+  esac
+fi
+[ "$rc_all" -eq 0 ] && echo "ok    lane-preflight: $(git rev-parse --short "$head_sha") passes language-gate, ruff format, the merge trial, the claim lines, the guarded paths and the door's proof"
 exit "$rc_all"
