@@ -675,7 +675,7 @@
       "law": "AGENTS.md section 3 (proof, not assertion); idp#9048 release assurance"
     },
     {
-      "id": "DBG-100",
+      "id": "DBG-101",
       "title": "The constitutional boundary certification matrix is red or forgeable",
       "symptom": "node --test packages/constitutional-boundary/test reports a failing category, or an engine constructs with no injected key",
       "cause": "Seen 2026-12-05: re-registering a provider adapter reset its health record, so the recovery clock restarted at the latest failure (Category 6); a one-leaf Merkle tree returned the raw leaf as its root (Category 8); verifier, custody and session keys were defaulted to literals in source.",
