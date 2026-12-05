@@ -415,6 +415,16 @@
       "law": "AGENTS.md section 3a (a silent gap must never look like coverage)"
     },
     {
+      "id": "DBG-101",
+      "title": "The constitutional boundary certification matrix is red or forgeable",
+      "symptom": "node --test packages/constitutional-boundary/test reports a failing category, or an engine constructs with no injected key",
+      "cause": "Seen 2026-12-05: re-registering a provider adapter reset its health record, so the recovery clock restarted at the latest failure (Category 6); a one-leaf Merkle tree returned the raw leaf as its root (Category 8); verifier, custody and session keys were defaulted to literals in source.",
+      "falsifier": "node packages/constitutional-boundary/scripts/optimus.mjs (node matrix + cargo kernel); packages/constitutional-boundary/test/commercial_and_constitutional.test.mjs",
+      "remedy": "Keep failure history across adapter re-registration; hash leaves (0x00) and nodes (0x01) per RFC 6962; inject every key from the vault and refuse construction without it.",
+      "law": "illegal states unconstructable at the admission boundary (idp#9172)",
+      "status": "active"
+    },
+    {
       "id": "DBG-024",
       "title": "A gate that never ran, certified as a gate that can fail",
       "symptom": "bin/gate-can-fail's own self-test passed the 'cannot run' case as a PASS. /bin/sh -c /nonexistent/binary exits 127, which read as a rejection.",
