@@ -56,3 +56,31 @@ test("The visible Meridian identity is consistent across all customer surfaces",
   }
   assert.ok(read("app/layout.tsx").includes("https://meridian-intelligence-uk.vercel.app"));
 });
+
+import { posterior, trajectory, admission } from "../lib/scientific-playground.mjs";
+test("Common-source likelihood is calculated before Bayes normalisation",()=>{
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-10);
+  for(const p of [.01,.2,.95])for(const s of [.5,.95,.99])for(const f of [.01,.1,.5])for(let k=1;k<=3;k++){
+    near(posterior(p,s,f,0,k),p*s**k/(p*s**k+(1-p)*f**k));
+    near(posterior(p,s,f,1,k),posterior(p,s,f,0,1));
+    for(const rho of [0,.05,.5,.8,1]){const a=rho*s+(1-rho)*s**k,b=rho*f+(1-rho)*f**k;near(posterior(p,s,f,rho,k),p*a/(p*a+(1-p)*b));}
+  }
+  near(posterior(.2,.95,.1,.8,3),.743826236250025);
+  assert.equal(posterior(.5,0,0,.5,3),null);
+  assert.throws(()=>posterior(2,.95,.1,0,3),RangeError);
+  assert.equal(admission(false),"Independent evidence required");
+  assert.equal(admission(true),"Rejected: invariant breached");
+});
+test("Quadratic descent separates optimum, friction, constant loss and divergence",()=>{
+  for(let j=0;j<=22;j++){const eta=j*.05;const raw=trajectory(eta,12,"raw");const adaptive=trajectory(eta,12,"adaptive");assert.ok(adaptive.slice(1).every((x,i)=>x<=adaptive[i]));assert.ok(Math.abs(raw[6]-25*(1-2*eta)**12)<1e-10);}
+  assert.equal(trajectory(.5,6,"adaptive")[1],0);
+  assert.ok(Math.abs(trajectory(.5,6,"static")[1]-.5625)<1e-12);
+  assert.ok(trajectory(1,6,"raw").every(x=>x===25));
+  assert.ok(trajectory(1.05,6,"raw")[6]>25);
+  assert.throws(()=>trajectory(2,6,"raw"),RangeError);
+});
+test("Research playground is integrated and clearly qualified",()=>{
+  const p=read("app/research/page.tsx");
+  for(const marker of ['id="playground"','<ScientificPlayground/>','id="deep-learning"','id="evidence-lab"','Benchmarks pending'])assert.ok(p.includes(marker));
+  assert.ok(!read("components/ScientificPlayground.tsx").includes("ADMISSION ELIGIBLE"));
+});
