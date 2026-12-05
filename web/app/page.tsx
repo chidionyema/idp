@@ -59,7 +59,7 @@ export default function HomePage() {
           <div className="mi-editorial-kicker"><span>MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS</span><span>UNITED KINGDOM / GLOBAL</span></div>
           <div className="mi-editorial-grid">
             <div className="mi-editorial-copy">
-              <p className="mi-editorial-overline">RESEARCH. ENGINEERING. VENTURES. / INTELLIGENCE, MADE REAL.</p>
+              <p className="mi-editorial-overline">RESEARCH. ENGINEERING. VENTURES.</p>
               <h1 id="mi-hero-title" className="mi-hero-title" style={{fontSize:"clamp(2rem, 4.2vw, 4.5rem)",lineHeight:1.06,whiteSpace:"normal",overflowWrap:"break-word",letterSpacing:"-.035em",wordSpacing:"normal"}}>Intelligence that learns.<br/>Intelligence that acts.<br/><em>Intelligence that proves.</em></h1>
               <p className="mi-editorial-intro">We investigate the foundations of intelligence and engineer autonomous learning systems designed to turn human intent into independently verified outcomes and cumulative organisational knowledge.</p>
               <p className="mi-editorial-intro" style={{fontSize:"0.9rem",marginTop:"1rem"}}>BYOK developer preview — bring your own model credentials. Request access; installation availability is not yet verified.</p>
