@@ -1404,6 +1404,18 @@
       ]
     },
     {
+      "class": "binding-duck-typed-as-provider",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "browser-plane browserOf() took any env.BROWSER with a callable openPage as a page provider; the production Browser Rendering binding is a Cloudflare RPC stub that answers every property with a callable, so the plane called openPage on the binding itself and /healthz stayed browserOk=false ('The RPC receiver does not implement the method openPage', release runs 47532767555 and 47538402535, idp#9315)"
+      ],
+      "gap": "a capability test by property presence (typeof x.m === 'function') cannot tell a test fake from a Workers RPC stub, and the fakes in every test were plain objects, so no test held the production shape",
+      "compensating_action": "isPageProvider() admits only a plain object that owns openPage; every other binding goes through the Browser Rendering adapter; a Proxy RPC-stub fake now sits in test/cloudflare-browser.test.ts",
+      "falsifier": "platform/browser-plane/test/cloudflare-browser.test.ts",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "rust-image-builds-unlocked-below-floor",
       "first_seen": "2026-11-27",
       "instances": [

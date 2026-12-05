@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { cloudflareBrowser, type PuppeteerBrowser, type PuppeteerElement, type PuppeteerPage } from "../src/cloudflare-browser.ts";
-import { createBrowserPlaneWorker } from "../src/index.ts";
+import { createBrowserPlaneWorker, isPageProvider } from "../src/index.ts";
 import { sha256Hex } from "../src/webauthn.ts";
 
 type Node = { textContent: string; form?: { method: string | null } };
@@ -56,6 +56,36 @@ describe("Cloudflare Browser Rendering adapter (idp#9315)", () => {
   it("treats a response-less navigation (about:blank) as loaded and keeps a real status", async () => {
     assert.deepEqual(await (await cloudflareBrowser("B", fakeBrowser({}, { status: null }).launch).openPage()).goto("about:blank"), { status: 200 });
     assert.deepEqual(await (await cloudflareBrowser("B", fakeBrowser({}, { status: 404 }).launch).openPage()).goto("https://x/"), { status: 404 });
+  });
+
+  it("an RPC-stub binding that answers every property is routed to the adapter, never asked for openPage", async () => {
+    // The production Fetcher answers any property with a callable (release run 47538402535:
+    // "The RPC receiver does not implement the method openPage"). This stub does the same.
+    class Fetcher {}
+    let asked = 0;
+    const stub = new Proxy(new Fetcher(), {
+      get(_t, p) {
+        if (p === "then") return undefined;
+        return () => {
+          asked += 1;
+          throw new Error(`The RPC receiver does not implement the method "${String(p)}".`);
+        };
+      },
+    });
+    assert.equal(isPageProvider(stub), false);
+    assert.equal(isPageProvider({ async openPage() { return {} as never; } }), true);
+    const worker = createBrowserPlaneWorker(() => 1);
+    const env = {
+      DB: { prepare: () => ({ bind: () => ({ first: async () => ({ cnt: 1 }), all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }) }) }) },
+      BROWSER: stub,
+      RECEIPT_SIGNING_PRIVATE_JWK: "{}",
+      EXPECTED_RP_ID: "meridianlabs.cloud",
+      EXPECTED_ORIGIN: "https://live.meridianlabs.cloud",
+    };
+    const r = await worker.fetch(new Request("https://browser-plane.meridianlabs.cloud/healthz"), env);
+    const body = (await r.json()) as { checks: { browserError?: string } };
+    assert.doesNotMatch(String(body.checks.browserError ?? ""), /RPC receiver/, "the stub itself was never asked to open a page");
+    assert.equal(asked, 0);
   });
 
   it("the worker drives a binding with no openPage() through the adapter, not by calling openPage on it", async () => {
