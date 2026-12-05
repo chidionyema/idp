@@ -184,6 +184,7 @@ jobs:
           cat todo.txt
 
           landed=0
+          refreshed=0
           while read -r number verdict why; do
             [ -n "$number" ] || continue
             case "$verdict" in
@@ -193,6 +194,14 @@ jobs:
                   || echo "ok      merge-when-green  could not mark #$number ready"
                 ;;
               UPDATE)
+                # Only the queue head is refreshed. A merge commit on every open lane restarts
+                # every lane's CI each time main moves (idp#9412); the rest wait their turn and
+                # are refreshed one tick after the head lands.
+                if [ "$refreshed" -ge 1 ]; then
+                  echo "ok      merge-when-green  #$number is queued behind the refreshed head; it is refreshed after that one lands"
+                  continue
+                fi
+                refreshed=$((refreshed + 1))
                 gh api --method PUT "repos/$GH_REPO/pulls/$number/update-branch" --input /dev/null >/dev/null \
                   && echo "ok      merge-when-green  refreshed #$number onto main; it lands next tick" \
                   || echo "ok      merge-when-green  could not refresh #$number"
