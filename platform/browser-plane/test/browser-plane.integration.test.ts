@@ -14,9 +14,9 @@ import { sha256Bytes, sha256Hex, toBase64Url } from "../../browser-plane/src/web
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-function makeSqliteD1(sqlPath: string) {
+export function makeSqliteD1(...sqlPaths: string[]) {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(sqlPath, "utf8"));
+  for (const sqlPath of sqlPaths) db.exec(readFileSync(sqlPath, "utf8"));
   return {
     prepare(query: string) {
       const stmt = db.prepare(query);
@@ -179,8 +179,13 @@ describe("All 5 Ring 1 Always-On Presence & Actuation Planes", () => {
     const origin = "https://live.meridianlabs.cloud";
 
     // Browser Plane: replay + Face ID consequential seal
-    const bDb = makeSqliteD1(join(__dirname, "../../browser-plane/migrations/0001_browser_plane.sql"));
+    const bDb = makeSqliteD1(
+      join(__dirname, "../../browser-plane/migrations/0001_browser_plane.sql"),
+      join(__dirname, "../../browser-plane/migrations/0002_agent_grants.sql"),
+    );
     await bDb.prepare(`INSERT INTO founder_passkeys VALUES ('pk1', ?, ?, 5, 1, 1)`).bind(pubJwk, rpId).run();
+    const actGrant = "grant-otto-browser-act-0123456789abcdef";
+    await bDb.prepare(`INSERT INTO agent_grants VALUES (?, 'otto', 'browser.act', ?, NULL, 1)`).bind(await sha256Hex(actGrant), 1764880000000 + 3_600_000).run();
     let domRev = "v1";
     const bWorker = createBrowserPlaneWorker(() => 1764880000000);
     const bEnv = {
@@ -203,6 +208,7 @@ describe("All 5 Ring 1 Always-On Presence & Actuation Planes", () => {
     };
     const payEsc = await (await bWorker.fetch(new Request("https://browser-plane.meridianlabs.cloud/v1/act", {
       method: "POST",
+      headers: { authorization: `Bearer ${actGrant}` },
       body: JSON.stringify({ instructionId: "I-1", targetUrl: "https://vendor.example/checkout", intentSignature: "pay", steps: [{ kind: "dom_selector", selector: "#pay-btn", action: "click" }] }),
     }), bEnv)).json() as { escrow: { escrowId: string; challengeB64Url: string } };
     const bAssert = await signPasskeyAssertion({ credentialId: "pk1", privateKey: founderKeys.privateKey, rpId, origin, challengeB64Url: payEsc.escrow.challengeB64Url, signCount: 6 });

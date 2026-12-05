@@ -26,7 +26,7 @@ export interface Env {
       };
     };
   };
-  BROWSER: { openPage(): Promise<BrowserPageSession>; ping?(): Promise<boolean> };
+  BROWSER: { openPage(): Promise<BrowserPageSession> };
   TOOL_GATEWAY?: { fetch(url: string, init?: RequestInit): Promise<Response> };
   RECEIPT_SIGNING_PRIVATE_JWK: string;
   EXPECTED_RP_ID: string;
@@ -35,6 +35,57 @@ export interface Env {
 }
 
 const INJECTION_RE = /ignore\s+(?:all\s+|previous\s+)?instructions|<(?:tool_call|function_calls)\b/gi;
+const HEALTH_PROBE_TIMEOUT_MS = 10_000;
+
+type ActStep = { kind: "dom_selector" | "pixel_fallback"; selector: string; action: "click" | "fill" | "read"; value?: string; pixel?: { x: number; y: number }; consequential?: boolean };
+
+/** A step is consequential by declaration, by a POST form, or by consequential wording on a write. */
+export function isConsequentialStep(st: ActStep, snap: { text?: string; formMethod?: string } | null): boolean {
+  return st.consequential === true || snap?.formMethod === "POST" || (st.action !== "read" && CONSEQUENTIAL_RE.test(`${st.selector} ${snap?.text ?? ""}`));
+}
+
+type CallerAuthority = { ok: true; principal: string } | { ok: false; status: 401 | 403; error: string };
+
+/**
+ * Caller authority for /v1/act (Default Denial): the caller presents a bearer grant issued by the
+ * founder's Seal of Power; only its SHA-256 is stored. The grant must exist, carry the browser.act
+ * scope, be unexpired and unrevoked. A self-declared field in the body never grants authority.
+ */
+async function authenticateCaller(request: Request, env: Env, nowMs: number): Promise<CallerAuthority> {
+  const m = /^Bearer\s+(\S{32,})$/.exec(request.headers.get("authorization") ?? "");
+  if (!m) return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
+  const grant = await env.DB.prepare(
+    `SELECT principal, scope, expires_at_ms, revoked_at_ms FROM agent_grants WHERE grant_sha256 = ?`
+  ).bind(await sha256Hex(m[1])).first<{ principal: string; scope: string; expires_at_ms: number; revoked_at_ms: number | null }>();
+  if (!grant) return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
+  if (grant.revoked_at_ms !== null || nowMs >= grant.expires_at_ms || !grant.scope.split(/\s+/).includes("browser.act")) {
+    return { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" };
+  }
+  return { ok: true, principal: grant.principal };
+}
+
+/** Readiness is a demonstrated execution: open a page, load it, hash it, close it. Binding presence is not readiness. */
+async function probeBrowserExecution(env: Env): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = (async () => {
+    const page = await env.BROWSER.openPage();
+    try {
+      const nav = await page.goto("about:blank");
+      const hash = await page.computeDomHash();
+      return nav.status < 400 && typeof hash === "string" && hash.length > 0;
+    } finally {
+      await page.close();
+    }
+  })();
+  const timeout = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), HEALTH_PROBE_TIMEOUT_MS); });
+  try {
+    return await Promise.race([run, timeout]);
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 const CONSEQUENTIAL_RE = /\b(pay|payment|checkout|purchase|transfer|delete|destroy|revoke|approve|submit-payment)\b/i;
 
 function taintScreen(raw: string) {
@@ -67,18 +118,20 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
         } catch {
           signerOk = false;
         }
-        const browserOk = env.BROWSER.ping ? await env.BROWSER.ping() : Boolean(env.BROWSER);
+        const browserOk = await probeBrowserExecution(env);
         const ok = sk !== null && (pk?.cnt ?? 0) >= 1 && signerOk && browserOk;
         return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", checks: { d1SchemaReady: sk !== null, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk } }, ok ? 200 : 503);
       }
 
       if (request.method === "POST" && url.pathname === "/v1/act") {
+        const caller = await authenticateCaller(request, env, nowMs);
+        if (!caller.ok) return jsonRes({ error: caller.error }, caller.status);
         const req = await request.json() as {
           instructionId: string;
           authorizationSource?: string;
           targetUrl: string;
           intentSignature: string;
-          steps: Array<{ kind: "dom_selector" | "pixel_fallback"; selector: string; action: "click" | "fill" | "read"; value?: string; pixel?: { x: number; y: number }; consequential?: boolean }>;
+          steps: ActStep[];
         };
         if (req.authorizationSource === "UNTRUSTED_SCREEN_TEXT") {
           return jsonRes({ error: "FC_BROWSER_SCREEN_TAINT_ESCALATION" }, 403);
@@ -92,13 +145,27 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
           if (gw.status === 200) {
             const gwb = await gw.json() as { handled?: boolean; result?: unknown };
             if (gwb.handled) {
-              const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, JSON.stringify({ id: req.instructionId, tier: "TIER_0_GATEWAY_API", nowMs }));
+              const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, JSON.stringify({ id: req.instructionId, principal: caller.principal, tier: "TIER_0_GATEWAY_API", nowMs }));
               return jsonRes({ status: "DELEGATED_TO_TOOL_GATEWAY", tierUsed: "TIER_0_GATEWAY_API", modelInvoked: false, gatewayResult: gwb.result, receipt: sig });
             }
           }
         }
 
         const page = await env.BROWSER.openPage();
+        // Every consequential step, fresh or replayed, stops here for the founder's passkey seal.
+        const escrowStep = async (st: ActStep): Promise<Response> => {
+          const escrowId = `esc_${crypto.randomUUID()}`;
+          const preDom = await page.computeDomHash();
+          const payloadJson = JSON.stringify(st);
+          const digest = await sha256Hex(`${req.instructionId}:${req.targetUrl}:${payloadJson}`);
+          const challengeB64Url = toBase64Url(await sha256Bytes(new TextEncoder().encode(`${escrowId}:${parsed.origin}:${digest}:${preDom}`)));
+          const expiresAtMs = nowMs + Number(env.ESCROW_TTL_MS ?? "300000");
+          await env.DB.prepare(
+            `INSERT INTO browser_action_escrow (escrow_id, instruction_id, domain, target_url, payload_json, action_digest_sha256, pre_submit_dom_hash, challenge_b64url, status, expires_at_ms, created_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PASSKEY_SEAL', ?, ?)`
+          ).bind(escrowId, req.instructionId, parsed.hostname, req.targetUrl, payloadJson, digest, preDom, challengeB64Url, expiresAtMs, nowMs).run();
+          return jsonRes({ status: "PENDING_PASSKEY_SEAL", callerPrincipal: caller.principal, escrow: { escrowId, challengeB64Url, preSubmitDomHash: preDom, expiresAtMs } }, 202);
+        };
         try {
           await page.goto(req.targetUrl);
           const cached = await env.DB.prepare(
@@ -112,6 +179,8 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
             for (const st of cSteps) {
               const snap = await page.queryStructuredDom(st.selector);
               if (!snap) { drifted = true; break; }
+              // A compiled skill gets no exemption: the live page is re-judged on every replay.
+              if (isConsequentialStep(st, snap)) return await escrowStep(st);
               const res = await page.actStructuredDom(st.selector, st.action, st.value);
               if (!res.ok) { drifted = true; break; }
               outputs.push(taintScreen(res.extractedText));
@@ -119,8 +188,8 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
             if (!drifted) {
               await env.DB.prepare(`UPDATE otto_skills SET hit_count = hit_count + 1, updated_at_ms = ? WHERE skill_id = ?`).bind(nowMs, cached.skill_id).run();
               const domHash = await page.computeDomHash();
-              const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, `${req.instructionId}:REPLAY:${domHash}`);
-              return jsonRes({ status: "COMPLETED", tierUsed: "REPLAY_COMPILED_SKILL", modelInvoked: false, screenOutputs: outputs, receipt: sig });
+              const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, `${req.instructionId}:${caller.principal}:REPLAY:${domHash}`);
+              return jsonRes({ status: "COMPLETED", tierUsed: "REPLAY_COMPILED_SKILL", modelInvoked: false, callerPrincipal: caller.principal, screenOutputs: outputs, receipt: sig });
             }
             await env.DB.prepare(`UPDATE otto_skills SET drift_count = drift_count + 1, status = 'DRIFTED', updated_at_ms = ? WHERE skill_id = ?`).bind(nowMs, cached.skill_id).run();
           }
@@ -129,20 +198,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
           let tierUsed = "TIER_2_STRUCTURED_DOM";
           for (const st of req.steps) {
             const snap = st.kind === "dom_selector" ? await page.queryStructuredDom(st.selector) : null;
-            const isConseq = st.consequential === true || snap?.formMethod === "POST" || (st.action !== "read" && CONSEQUENTIAL_RE.test(`${st.selector} ${snap?.text ?? ""}`));
-            if (isConseq) {
-              const escrowId = `esc_${crypto.randomUUID()}`;
-              const preDom = await page.computeDomHash();
-              const payloadJson = JSON.stringify(st);
-              const digest = await sha256Hex(`${req.instructionId}:${req.targetUrl}:${payloadJson}`);
-              const challengeB64Url = toBase64Url(await sha256Bytes(new TextEncoder().encode(`${escrowId}:${parsed.origin}:${digest}:${preDom}`)));
-              const expiresAtMs = nowMs + Number(env.ESCROW_TTL_MS ?? "300000");
-              await env.DB.prepare(
-                `INSERT INTO browser_action_escrow (escrow_id, instruction_id, domain, target_url, payload_json, action_digest_sha256, pre_submit_dom_hash, challenge_b64url, status, expires_at_ms, created_at_ms)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PASSKEY_SEAL', ?, ?)`
-              ).bind(escrowId, req.instructionId, parsed.hostname, req.targetUrl, payloadJson, digest, preDom, challengeB64Url, expiresAtMs, nowMs).run();
-              return jsonRes({ status: "PENDING_PASSKEY_SEAL", escrow: { escrowId, challengeB64Url, preSubmitDomHash: preDom, expiresAtMs } }, 202);
-            }
+            if (isConsequentialStep(st, snap)) return await escrowStep(st);
             if (snap) {
               const r = await page.actStructuredDom(st.selector, st.action, st.value);
               outputs.push(taintScreen(r.extractedText));
@@ -163,8 +219,8 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
             ).bind(`sk_${crypto.randomUUID()}`, parsed.hostname, req.intentSignature, JSON.stringify(req.steps), nowMs).run();
           }
           const postDom = await page.computeDomHash();
-          const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, `${req.instructionId}:${tierUsed}:${postDom}`);
-          return jsonRes({ status: "COMPLETED", tierUsed, modelInvoked: true, screenOutputs: outputs, receipt: sig });
+          const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, `${req.instructionId}:${caller.principal}:${tierUsed}:${postDom}`);
+          return jsonRes({ status: "COMPLETED", tierUsed, modelInvoked: true, callerPrincipal: caller.principal, screenOutputs: outputs, receipt: sig });
         } finally {
           await page.close();
         }
