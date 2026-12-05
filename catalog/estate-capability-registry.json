@@ -62,7 +62,7 @@
       "id": "cap:intent/audit",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Estate health — kustomizations, helmreleases, crashloops.",
+      "summary": "Estate health \u2014 kustomizations, helmreleases, crashloops.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -415,7 +415,7 @@
       "id": "cap:intent/cluster-events",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Composite intent. Warning events since timestamp. Default 1h. args: since:     {type: string, default: \"1h\"} namespace: {type: string, default: \"\"} kubeconfig: {type: string, default: \"\"} steps: - name: events cmd: | # `-n \"\"` is not a valid kubectl flag, so an empty namespace means every namespace. # `get events` no longer accepts --field-selector/--sort-by (kubectl routes it to the # `events` verb), so the Warning filter and the ordering happen here. # NO SHELL QUOTES AROUND A TEMPLATE: interpolate() already quotes the value, so `ns=''` # is an empty value (the 2026-10-18 shape that made site-onboard dead at every door). ns={{namespace}} if [ -n \"$ns\" ]; then nsflag=\"-n $ns\"; else nsflag=-A; fi KUBECONFIG={{kubeconfig}} kubectl --request-timeout=30s \\ $nsflag get events -o json 2>/dev/null | python3 -c \" import json, sys evs = [e for e in json.load(sys.stdin).get('items', []) if e.get('type') == 'Warning'] evs.sort(key=lambda e: e.get('lastTimestamp') or '') print(f'{len(evs)} warning events:') for e in evs[-20:]: obj = e.get('involvedObject', {}) msg = e.get('message', '')[:80] print(f\\\"  {e.get('lastTimestamp', '')} {obj.get('kind')}/{obj.get('name')} — {msg}\\\")",
+      "summary": "Composite intent. Warning events since timestamp. Default 1h. args: since:     {type: string, default: \"1h\"} namespace: {type: string, default: \"\"} kubeconfig: {type: string, default: \"\"} steps: - name: events cmd: | # `-n \"\"` is not a valid kubectl flag, so an empty namespace means every namespace. # `get events` no longer accepts --field-selector/--sort-by (kubectl routes it to the # `events` verb), so the Warning filter and the ordering happen here. # NO SHELL QUOTES AROUND A TEMPLATE: interpolate() already quotes the value, so `ns=''` # is an empty value (the 2026-10-18 shape that made site-onboard dead at every door). ns={{namespace}} if [ -n \"$ns\" ]; then nsflag=\"-n $ns\"; else nsflag=-A; fi KUBECONFIG={{kubeconfig}} kubectl --request-timeout=30s \\ $nsflag get events -o json 2>/dev/null | python3 -c \" import json, sys evs = [e for e in json.load(sys.stdin).get('items', []) if e.get('type') == 'Warning'] evs.sort(key=lambda e: e.get('lastTimestamp') or '') print(f'{len(evs)} warning events:') for e in evs[-20:]: obj = e.get('involvedObject', {}) msg = e.get('message', '')[:80] print(f\\\"  {e.get('lastTimestamp', '')} {obj.get('kind')}/{obj.get('name')} \u2014 {msg}\\\")",
       "contract": {
         "inputs": [
           "kubeconfig",
@@ -518,7 +518,7 @@
       "id": "cap:intent/cluster-storage",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Composite intent. CSI driver issues + unbound/pending PVCs. args: kubeconfig: {type: string, default: \"\"} steps: - name: csi-drivers cmd: | KUBECONFIG={{kubeconfig}} kubectl --request-timeout=30s \\ get csidrivers -o jsonpath='{range .items[*]}{.metadata.name}{\"\\t\"}{.metadata.annotations.storage\\.kubernetes\\.io\\/createdby}{\"\\n\"}{end}' - name: pending-pvcs intent: kubectl-list args: resource: pvc all_ns: true output: json - name: storage-usage cmd: | KUBECONFIG={{kubeconfig}} kubectl --request-timeout=30s \\ get persistentvolumeclaims -A -o json 2>/dev/null | python3 -c \" import json, sys items = json.load(sys.stdin).get('items', []) pending = [p for p in items if p['status']['phase'] not in ('Bound', 'Deleted')] bound = [p for p in items if p['status']['phase'] == 'Bound'] print(f'Total: {len(items)} | Bound: {len(bound)} | Pending: {len(pending)}') for p in pending[:5]: print(f\\\"  {p['metadata']['namespace']}/{p['metadata']['name']} — {p['status'].get('phase', '?')}\\\")",
+      "summary": "Composite intent. CSI driver issues + unbound/pending PVCs. args: kubeconfig: {type: string, default: \"\"} steps: - name: csi-drivers cmd: | KUBECONFIG={{kubeconfig}} kubectl --request-timeout=30s \\ get csidrivers -o jsonpath='{range .items[*]}{.metadata.name}{\"\\t\"}{.metadata.annotations.storage\\.kubernetes\\.io\\/createdby}{\"\\n\"}{end}' - name: pending-pvcs intent: kubectl-list args: resource: pvc all_ns: true output: json - name: storage-usage cmd: | KUBECONFIG={{kubeconfig}} kubectl --request-timeout=30s \\ get persistentvolumeclaims -A -o json 2>/dev/null | python3 -c \" import json, sys items = json.load(sys.stdin).get('items', []) pending = [p for p in items if p['status']['phase'] not in ('Bound', 'Deleted')] bound = [p for p in items if p['status']['phase'] == 'Bound'] print(f'Total: {len(items)} | Bound: {len(bound)} | Pending: {len(pending)}') for p in pending[:5]: print(f\\\"  {p['metadata']['namespace']}/{p['metadata']['name']} \u2014 {p['status'].get('phase', '?')}\\\")",
       "contract": {
         "inputs": [
           "kubeconfig"
@@ -1512,7 +1512,7 @@
       "id": "cap:intent/flux-deploy",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Standard deploy: branch, commit, push, PR, watch. For agents. args: branch: {type: string, default: \"\"} message: {type: string, default: \"update\"} files: {type: string, default: \"\"} steps: - name: deploy cmd: | cd ~/Documents/code/idp || exit 1 BR={{branch}} [ -z \"$BR\" ] && BR=\"flux/$(date +%s)\" git checkout main git pull --ff-only origin main git checkout -B \"$BR\" origin/main [ -n {{files}} ] && git add {{files}} || git add -A git commit -m \"{{message}}\" || echo \"nothing to commit\" git push -u origin \"$BR\" 2>&1 | tail -3 gh pr create --fill 2>&1 | tail -2 # No sleep-and-poll: merge-when-green watches the checks and lands it (AGENTS.md §2).",
+      "summary": "Standard deploy: branch, commit, push, PR, watch. For agents. args: branch: {type: string, default: \"\"} message: {type: string, default: \"update\"} files: {type: string, default: \"\"} steps: - name: deploy cmd: | cd ~/Documents/code/idp || exit 1 BR={{branch}} [ -z \"$BR\" ] && BR=\"flux/$(date +%s)\" git checkout main git pull --ff-only origin main git checkout -B \"$BR\" origin/main [ -n {{files}} ] && git add {{files}} || git add -A git commit -m \"{{message}}\" || echo \"nothing to commit\" git push -u origin \"$BR\" 2>&1 | tail -3 gh pr create --fill 2>&1 | tail -2 # No sleep-and-poll: merge-when-green watches the checks and lands it (AGENTS.md \u00a72).",
       "contract": {
         "inputs": [
           "branch",
@@ -2233,7 +2233,7 @@
       "id": "cap:intent/gh-api",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Thin wrapper — one raw `gh api` call on this repo (chidionyema/idp). Returns JSON. `path` is the API path after repos/chidionyema/idp/ (e.g. commits/<sha>/status, or issues/7145/comments). `params` is optional extra argv, word-split on spaces: `--jq .state`, `-X POST -f body=...`, `--paginate`. Empty params add no argument at all. class: read args: path:   {type: string, description: \"API path after repos/chidionyema/idp/\"} params: {type: string, default: \"\", description: \"optional extra gh argv words, e.g. --jq .state\"} # One gh call; gh's own retry/backoff covers a slow API. Bounded well inside the door's 100s so a # wedged network path reports a timeout instead of being SIGTERMed with nothing to show. door_s: 60 halt_on_failure: true steps: - name: get # MEASURED 2026-10-25: this intent sent `{{params}}` straight to the shell, and the executor # SHELL-QUOTES every {{arg}} (interpolate() in platform/estate/bin/estate-execute). An omitted # params therefore arrived as a literal '' -- `gh api <path> ''` -- and gh answered \"accepts # 1 arg(s), received 2\"; a params of `--jq .state` arrived as ONE quoted word, so gh printed # its help text instead. Both failures were the quoting, not the API. # So: assign to a shell variable first (the jev.decide.yaml pattern), test emptiness, and let # `read -a` do the word splitting the caller meant. An empty params contributes nothing. # No `2>/dev/null` (2026-10-22): the reason gh refused is the answer, not noise. cmd: | set -uo pipefail p={{params}} args=(repos/chidionyema/idp/{{path}}) if [ -n \"$p\" ]; then read -r -a extra <<< \"$p\"; args+=(\"${extra[@]}\"); fi gh api \"${args[@]}",
+      "summary": "Thin wrapper \u2014 one raw `gh api` call on this repo (chidionyema/idp). Returns JSON. `path` is the API path after repos/chidionyema/idp/ (e.g. commits/<sha>/status, or issues/7145/comments). `params` is optional extra argv, word-split on spaces: `--jq .state`, `-X POST -f body=...`, `--paginate`. Empty params add no argument at all. class: read args: path:   {type: string, description: \"API path after repos/chidionyema/idp/\"} params: {type: string, default: \"\", description: \"optional extra gh argv words, e.g. --jq .state\"} # One gh call; gh's own retry/backoff covers a slow API. Bounded well inside the door's 100s so a # wedged network path reports a timeout instead of being SIGTERMed with nothing to show. door_s: 60 halt_on_failure: true steps: - name: get # MEASURED 2026-10-25: this intent sent `{{params}}` straight to the shell, and the executor # SHELL-QUOTES every {{arg}} (interpolate() in platform/estate/bin/estate-execute). An omitted # params therefore arrived as a literal '' -- `gh api <path> ''` -- and gh answered \"accepts # 1 arg(s), received 2\"; a params of `--jq .state` arrived as ONE quoted word, so gh printed # its help text instead. Both failures were the quoting, not the API. # So: assign to a shell variable first (the jev.decide.yaml pattern), test emptiness, and let # `read -a` do the word splitting the caller meant. An empty params contributes nothing. # No `2>/dev/null` (2026-10-22): the reason gh refused is the answer, not noise. cmd: | set -uo pipefail p={{params}} args=(repos/chidionyema/idp/{{path}}) if [ -n \"$p\" ]; then read -r -a extra <<< \"$p\"; args+=(\"${extra[@]}\"); fi gh api \"${args[@]}",
       "contract": {
         "inputs": [
           "params",
@@ -3596,7 +3596,7 @@
       "id": "cap:intent/lane-submit",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Hand the current branch to the submit door. This is how work reaches main on this estate: never `gh pr create`, never a push to main. 2026-12-04, founder: Greenlane is retired and nobody uses it (\"we have lightspeed\", \"need to stop anyone using greenlane\"; idp#8986). A push to lane/** no longer lands anything -- nothing opens its pull request, and 8 lanes pushed after the retirement (2026-12-02T19:52Z) sat with no pull request, measured 2026-12-04. So this intent pushes submit/<name>: submit-gate.yml runs the pinned fast-gate on that exact SHA, the estate App promotes it to lane/<name> and opens the pull request, and the merge plane lands it when every required check is green (docs/agents/delivery-proof-secrets.md section 2). Bounded on purpose (2026-10-12). This intent used to end in a step that blocked up to 1900s for that status. No door an agent invokes it through can run such a step -- the harness door kills a job at 60s and the MCP door defaults to 55s (mcp/plugins/estate_mcp.py) -- so it declared 120+300+1900 = 2320s of steps inside a 55s door. Measured: the command was SIGTERMed at the ceiling with the push still in flight (`exit 124`), and the lane ref landed on origin a moment later -- so the caller was told nothing while the work had in fact been handed over. Handing over the branch is the whole job and it converges on its own (AGENTS.md §2); the verdict is an observation, not a wait. Read it from the commit status on the head sha: `gh api repos/<owner>/<repo>/commits/<sha>/status` answers `pending` the moment the lane picks the branch up and then success or failure -- which is the exact command the last step prints for you. It needs a 170s door, not 55 (measured 2026-10-12: `git fetch` + claim-gate 5.8-8.4s, the pre-push guard 32s of its own accord -- `timing 32s total; slowest rungs: 19s tsc backstage, 12s ruff` -- plus the push itself, 37.4s once and past 40s the next time). That is 45-55s of unavoidable work whose variance crosses 60, which is why the shadow policy records 164 of 192 runs not ok in 30d, p_fail 0.85: it is not a slow verb, it is a verb offered a door too small for it. So run it through a door that fits -- `estate_invoke lane-submit timeout=100` (the executor's ceiling; nothing larger exists), or the session plane. A door smaller than the intent's `door_s` kills it mid-push and tells you nothing. 2026-10-22: the door was only half of it. This intent declared a door larger than the default while its own push step was capped at 60, so a caller passing a bigger timeout changed nothing -- the step died at 60036ms (exit 124) and `git ls-remote` showed the lane ref ABSENT, which is worse than #5814 (where the push outlived the kill): a killed push that did not land, reported as a timeout, and the bound-inside-the-step that exists to prevent it never reached. The identical push through the executor door took 16.4s. 2026-10-25: `door_s: 170` was itself a fiction. Nothing in this estate may run a command for longer than the executor's ceiling (100s, mcp/plugins/estate_executor.py), so 170 was never granted and the two steps totalling 170 were spent against 100. Both the declaration and the budget now fit the door (40 + 50 = 90 inside 100), and the push is no longer bounded by a guess about a duration: it runs in the background and the step bounds only its own observation of the remote ref (measured this turn: the same push with its pre-push guard took 98s, so the 80s inner bound that used to be here reported the lane ABSENT while it was still landing). args: lane:    {type: string, default: \"\", description: \"lane name; pushed as submit/<name> (a lane/ or submit/ prefix is stripped); default the current branch\"} cwd:     {type: string, default: \".\"} # the door this intent needs, so a caller can be told instead of guessing (and so the test below # can refuse a step that outlives the door it is run through). It is the executor's ceiling, not a # larger number: see 2026-10-25 in the description. door_s: 100 halt_on_failure: true steps: # Step bound removed 2026-10-25: time is declared once, as this intent's budget # (docs/decisions/0043-the-bound-lives-at-the-door.md). A number here could only be a # guess about someone else's work, and where it fired it invented a failure. - name: the claim covers the change # 2026-10-08, PR #5511: the claim missed three files the lane touched, and claim-gate said so # one CI round (~15 min) after the push, twice. The same gate, run here, says it in seconds. # Measured 2026-10-12: 5.8s and 8.4s on two runs, and a 10s cap timed out inside `git fetch`. # # 2026-10-23: the cap was still 20s when GitHub got slower, and the step could no longer # finish. Measured on this machine, same commands, same minute: `git fetch -q origin main` # 3.5s, `gh repo view` 1.0s, `bin/claim-gate` 26.1s -- 30.6s of work inside a 20s cap, so # the step was killed three times in a row (exit 124, `TIMEOUT (20s)`) before it ever # reached the push. The estate's own shadow policy agrees: 325 of 511 lane-submit runs in # 30d were not ok (p_fail 0.64). The cap is now 40s -- the measured work plus room for a slow # API, and inside the door's 100 with the push step's 50 (tests/test_lane_submit_fits_the_door.py). # # A step cap is legal here and nowhere else: this one SPLITS the budget between two sequential # jobs (40 + 50 = 90 inside 100), so it cannot contradict the door. It is not a guess about how # long the work takes; where such a guess used to live -- inside the push command, as # `timeout 80` -- it has been deleted (2026-10-25, bin/timeout-budget). timeout: 40 cmd: | cd {{cwd}} || exit 2 git fetch -q origin main || { echo \"BLIND   lane-submit  cannot fetch origin/main to judge the claim\" >&2; exit 2; } [ -x bin/claim-gate ] || { echo \"BLIND   lane-submit  no bin/claim-gate in this checkout\" >&2; exit 2; } # The repository's name is in this checkout's OWN remote. Asking GitHub for it cost 9.5s on # a slow link (measured 2026-10-27), and this step's 40s is 28s of claim-gate plus that # call: the API was the difference between fitting the door and being killed by it. The # remote is local and answers the same question. repo=$(git config --get remote.origin.url | python3 -c 'import re,sys; u=sys.stdin.read().strip(); m=re.search(r\"[:/]([^/:]+/[^/:]+?)(?:\\.git)?$\", u); print(m.group(1) if m else \"\")') GITHUB_REPOSITORY=\"${repo:-chidionyema/idp}\" \\ bin/claim-gate \"$(git merge-base origin/main HEAD)\" HEAD - name: push the lane # 2026-10-12 (#5814): guard + push costs ~35s on a quiet laptop and crossed the 60s cap with # ~10 agents live -- `estate_invoke lane-submit` answered TIMEOUT exit 124 while the lane ref # landed on origin anyway, so a caller could not tell a handed-over branch from nothing # happening at all. 60s was the estate's own ceiling then; it is 100s now, and read from # mcp/plugins/estate_executor.py rather than from this comment. # # THE INNER BOUND IS GONE (2026-10-25). It was tried twice as a guess about a duration: 50s # inside a 60s step, then 80s inside this 100s step. Both times the network was slower than the # guess and the step reported the lane ABSENT while the push was still in flight -- measured # this turn, the same push with its pre-push guard took 98s. A guessed bound can only be wrong # in the direction that produces a false failure, which is why the guess is replaced by a # mechanism: the push runs in the BACKGROUND, and what this step bounds is its own OBSERVATION # of the remote ref. A bound on the measurement cannot truncate the work. timeout: 50 cmd: | cd {{cwd}} || exit 2 b=$(git rev-parse --abbrev-ref HEAD); lane={{lane}}; [ -n \"$lane\" ] || lane=\"$b\" # 2026-10-11: a lane branch is already named lane/NAME, so the old `${lane:-lane/$b}` # pushed lane/lane/NAME whenever --lane was omitted. Measured on this very change: # branch lane/front-door-identity-row pushed as lane/lane/front-door-identity-row, which # the engine then queued as a second lane of the same commit. Prepend only when the # prefix is missing (#5756). The fix belongs here, in the file estate-runtime-sync reads: # patching ~/.estate/intents/lane-submit.yaml alone is reverted by the next sync. # 2026-12-04: Greenlane is retired; lane/** is written only by the estate App's promotion # from the submit door. Strip any lane/ or submit/ prefix and push submit/NAME. lane=\"${lane#lane/}\"; lane=\"${lane#submit/}\"; lane=\"submit/$lane\" sha=$(git rev-parse HEAD) pushlog=$(mktemp -t lane-submit-push.XXXXXX) # THE PUSH MUST OUTLIVE THIS STEP (2026-10-27). Measured twice today: the step was # SIGTERMed at its 50s ceiling while the push was still running, and the push DIED WITH IT # -- the lane ref never landed. That is the opposite of what this step has claimed since # #5814 (\"the push is not killed with it\"). The push is now started in its OWN SESSION, so # nothing that kills the step -- the step's own ceiling, the door's ceiling, the agent's # session -- can reach the handover. `execvp` keeps the SAME pid for git, so the step's # `wait` still reads git's own exit code. # 2026-10-31: the shell redirect of the push log made this whole step REFUSABLE. The # executor's fs_guard bans raw shell file overwrites (RAW_WRITE_REDIRECT_BANNED), so the # push step was refused before git ran: the lane door could not push for ANY agent # (measured: estate_invoke lane-submit printed REFUSED: RAW_WRITE_REDIRECT_BANNED). # The log is now opened with os.open and dup2'd onto the child's stdout and stderr: # the same log file, no shell redirect, and the step still hands the push over in its # own session, so the step's ceiling still cannot kill the push. python3 -c 'import os,sys try: os.setsid() except OSError: os.setpgrp() fd=os.open(sys.argv[2], os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600) os.dup2(fd,1); os.dup2(fd,2) os.execvp(\"git\",[\"git\",\"push\",\"-q\",\"origin\",sys.argv[1]])' \"HEAD:refs/heads/$lane\" \"$pushlog\" & push_pid=$! # Is the push still running? `kill -0` cannot tell: a finished child that has not been # waited for is a ZOMBIE, and kill -0 succeeds on a zombie -- so a poll on it would spin # for the whole window on a push that had already finished. `ps -o stat=` can: a dead # process is gone (no stat) or a zombie (stat starts with Z). push_alive() { st=$(ps -p \"$push_pid\" -o stat= 2>/dev/null | tr -d '[:space:]') [ -n \"$st\" ] || return 1 case \"$st\" in Z*) return 1 ;; esac return 0 } # The observation window. It bounds the READING, never the push -- and it must FIT inside this # step, or the window itself becomes the fourth guessed bound. Measured 2026-10-25: 15 polls at # 2s plus the ls-remote round trips each one makes spent the whole 50s cap and the step was # killed (exit 124). Measured 2026-10-27: eight ls-remote round trips cost ~5s EACH on a slow # link -- 40s of NETWORK inside a 50s step, which is what killed it, twice. The window now # watches the push's OWN process (a local question, free) and the remote ref is read ONCE, at # the end. A push still running when the window ends is reported as IN-FLIGHT, which is the # truth, and the greenlane status named below is the verdict. polls=0 while [ \"$polls\" -lt 18 ]; do polls=$((polls + 1)) push_alive || break sleep 2 done on=$(git ls-remote --heads origin \"$lane\" 2>/dev/null | awk '{print $1}') repo=$(git config --get remote.origin.url | python3 -c 'import re,sys; u=sys.stdin.read().strip(); m=re.search(r\"[:/]([^/:]+/[^/:]+?)(?:\\.git)?$\", u); print(m.group(1) if m else \"\")') repo=\"${repo:-chidionyema/idp}\" verdict() { echo \"        verdict: gh api 'repos/$repo/actions/workflows/submit-gate.yml/runs?head_sha=$sha' --jq '.workflow_runs[0]|.status+\\\" \\\"+(.conclusion//\\\"\\\")+\\\" \\\"+.html_url'\" echo \"        then: gh api 'repos/$repo/pulls?head=${repo%%/*}:lane/${lane#submit/}&state=all' --jq '.[0].html_url' -- the pull request the App opened; the merge plane lands it when green\" } if [ \"$on\" = \"$sha\" ]; then wait \"$push_pid\" 2>/dev/null || true echo \"ok      lane-submit  $lane = $(git rev-parse --short HEAD) on origin\" verdict exit 0 fi if push_alive; then # STILL RUNNING IS NOT FAILED, AND IT IS NOT OK EITHER (2026-11-11). Until this change the # step printed IN-FLIGHT and exited 0, so the harness reported `[estate] status=ok` while # the push was in flight -- and, measured twice this day, while the push had in fact been # REFUSED by the pre-push gate (first `FAIL diagnosis-gate router change with no Diagnosis:` # `commit-message line`, then `FAIL estate-diagnose H1 posterior 0.72 < 0.95`). The intake # surfaces disagreed and the one that said ok was the wrong one: `git ls-remote` showed no # lane ref at all. exit 0 here meant \"I handed it over\", and every caller read it as \"it # landed\" -- AGENTS.md section 9 R1, a gate failing open, inside the door agents are told to # trust. A verdict we cannot back is not a verdict: IN-FLIGHT is now non-zero. The push # itself is untouched (it is in its own session and reaches origin on its own) -- what # changed is what this step CLAIMS about it. echo \"IN-FLIGHT lane-submit  $lane: the push (pid $push_pid) is still running after ${polls} observations; it reaches origin on its own once it completes. NOT PROVEN: re-read it with bin/lane-where $lane, or the submit-gate run below.\" >&2 echo \"        push log: $pushlog\" >&2 verdict exit 3 fi wait \"$push_pid\" 2>/dev/null; rc=$? out=$(cat \"$pushlog\") # A push that exited 0 can still be ahead of what origin's ref endpoint shows; re-read before # concluding anything. This is a re-read of the MEASUREMENT, not a wait on the work -- two # reads, because each one costs ~5s of the step's 50 on a slow link (2026-10-27). i=0 while [ \"$i\" -lt 2 ]; do on=$(git ls-remote --heads origin \"$lane\" 2>/dev/null | awk '{print $1}') [ \"$on\" = \"$sha\" ] && break i=$((i + 1)); sleep 1 done if [ \"$on\" = \"$sha\" ]; then # The push exited non-zero and the ref is there anyway: report the measurement, not the code. echo \"ok      lane-submit  $lane = $(git rev-parse --short HEAD) on origin\" verdict exit 0 fi if [ \"$rc\" -eq 0 ]; then # git says it sent it; origin's ref does not say so yet. Neither \"landed\" nor \"failed\" is a # fact here, so say the fact -- and do not call it ok (2026-11-11, same class as IN-FLIGHT # above: a state that is unproven is not a success). echo \"SENT    lane-submit  $lane: push exited 0, origin has not shown the ref after $((polls + i)) observations. NOT PROVEN: bin/lane-where $lane\" >&2 verdict exit 3 fi if printf '%s' \"$out\" | grep -qiE 'non-fast-forward|fetch first|stale info'; then # the engine (greenlane/github.py land()) force-pushes a rebased commit onto the # lane's own ref before merging, then deletes it only after a successful merge; if a # merge failed in between, or another session pushed this lane name, the remote ref # has moved underneath this branch and a plain push is correctly rejected here. echo \"REJECTED lane-submit  $lane moved on origin since this branch was built (non-fast-forward) - fetch/rebase onto origin/$lane, or resubmit under a new lane name: $out\" >&2 exit 1 fi rc=${rc:-1}; [ \"$rc\" -ne 0 ] || rc=1 echo \"FAIL    lane-submit  $lane on origin is '${on:-absent}', not $sha (push rc=$rc): $out\" >&2 exit \"$rc",
+      "summary": "Hand the current branch to the submit door. This is how work reaches main on this estate: never `gh pr create`, never a push to main. 2026-12-04, founder: Greenlane is retired and nobody uses it (\"we have lightspeed\", \"need to stop anyone using greenlane\"; idp#8986). A push to lane/** no longer lands anything -- nothing opens its pull request, and 8 lanes pushed after the retirement (2026-12-02T19:52Z) sat with no pull request, measured 2026-12-04. So this intent pushes submit/<name>: submit-gate.yml runs the pinned fast-gate on that exact SHA, the estate App promotes it to lane/<name> and opens the pull request, and the merge plane lands it when every required check is green (docs/agents/delivery-proof-secrets.md section 2). Bounded on purpose (2026-10-12). This intent used to end in a step that blocked up to 1900s for that status. No door an agent invokes it through can run such a step -- the harness door kills a job at 60s and the MCP door defaults to 55s (mcp/plugins/estate_mcp.py) -- so it declared 120+300+1900 = 2320s of steps inside a 55s door. Measured: the command was SIGTERMed at the ceiling with the push still in flight (`exit 124`), and the lane ref landed on origin a moment later -- so the caller was told nothing while the work had in fact been handed over. Handing over the branch is the whole job and it converges on its own (AGENTS.md \u00a72); the verdict is an observation, not a wait. Read it from the commit status on the head sha: `gh api repos/<owner>/<repo>/commits/<sha>/status` answers `pending` the moment the lane picks the branch up and then success or failure -- which is the exact command the last step prints for you. It needs a 170s door, not 55 (measured 2026-10-12: `git fetch` + claim-gate 5.8-8.4s, the pre-push guard 32s of its own accord -- `timing 32s total; slowest rungs: 19s tsc backstage, 12s ruff` -- plus the push itself, 37.4s once and past 40s the next time). That is 45-55s of unavoidable work whose variance crosses 60, which is why the shadow policy records 164 of 192 runs not ok in 30d, p_fail 0.85: it is not a slow verb, it is a verb offered a door too small for it. So run it through a door that fits -- `estate_invoke lane-submit timeout=100` (the executor's ceiling; nothing larger exists), or the session plane. A door smaller than the intent's `door_s` kills it mid-push and tells you nothing. 2026-10-22: the door was only half of it. This intent declared a door larger than the default while its own push step was capped at 60, so a caller passing a bigger timeout changed nothing -- the step died at 60036ms (exit 124) and `git ls-remote` showed the lane ref ABSENT, which is worse than #5814 (where the push outlived the kill): a killed push that did not land, reported as a timeout, and the bound-inside-the-step that exists to prevent it never reached. The identical push through the executor door took 16.4s. 2026-10-25: `door_s: 170` was itself a fiction. Nothing in this estate may run a command for longer than the executor's ceiling (100s, mcp/plugins/estate_executor.py), so 170 was never granted and the two steps totalling 170 were spent against 100. Both the declaration and the budget now fit the door (40 + 50 = 90 inside 100), and the push is no longer bounded by a guess about a duration: it runs in the background and the step bounds only its own observation of the remote ref (measured this turn: the same push with its pre-push guard took 98s, so the 80s inner bound that used to be here reported the lane ABSENT while it was still landing). args: lane:    {type: string, default: \"\", description: \"lane name; pushed as submit/<name> (a lane/ or submit/ prefix is stripped); default the current branch\"} cwd:     {type: string, default: \".\"} # the door this intent needs, so a caller can be told instead of guessing (and so the test below # can refuse a step that outlives the door it is run through). It is the executor's ceiling, not a # larger number: see 2026-10-25 in the description. door_s: 100 halt_on_failure: true steps: # Step bound removed 2026-10-25: time is declared once, as this intent's budget # (docs/decisions/0043-the-bound-lives-at-the-door.md). A number here could only be a # guess about someone else's work, and where it fired it invented a failure. - name: the claim covers the change # 2026-10-08, PR #5511: the claim missed three files the lane touched, and claim-gate said so # one CI round (~15 min) after the push, twice. The same gate, run here, says it in seconds. # Measured 2026-10-12: 5.8s and 8.4s on two runs, and a 10s cap timed out inside `git fetch`. # # 2026-10-23: the cap was still 20s when GitHub got slower, and the step could no longer # finish. Measured on this machine, same commands, same minute: `git fetch -q origin main` # 3.5s, `gh repo view` 1.0s, `bin/claim-gate` 26.1s -- 30.6s of work inside a 20s cap, so # the step was killed three times in a row (exit 124, `TIMEOUT (20s)`) before it ever # reached the push. The estate's own shadow policy agrees: 325 of 511 lane-submit runs in # 30d were not ok (p_fail 0.64). The cap is now 40s -- the measured work plus room for a slow # API, and inside the door's 100 with the push step's 50 (tests/test_lane_submit_fits_the_door.py). # # A step cap is legal here and nowhere else: this one SPLITS the budget between two sequential # jobs (40 + 50 = 90 inside 100), so it cannot contradict the door. It is not a guess about how # long the work takes; where such a guess used to live -- inside the push command, as # `timeout 80` -- it has been deleted (2026-10-25, bin/timeout-budget). timeout: 40 cmd: | cd {{cwd}} || exit 2 git fetch -q origin main || { echo \"BLIND   lane-submit  cannot fetch origin/main to judge the claim\" >&2; exit 2; } [ -x bin/claim-gate ] || { echo \"BLIND   lane-submit  no bin/claim-gate in this checkout\" >&2; exit 2; } # The repository's name is in this checkout's OWN remote. Asking GitHub for it cost 9.5s on # a slow link (measured 2026-10-27), and this step's 40s is 28s of claim-gate plus that # call: the API was the difference between fitting the door and being killed by it. The # remote is local and answers the same question. repo=$(git config --get remote.origin.url | python3 -c 'import re,sys; u=sys.stdin.read().strip(); m=re.search(r\"[:/]([^/:]+/[^/:]+?)(?:\\.git)?$\", u); print(m.group(1) if m else \"\")') GITHUB_REPOSITORY=\"${repo:-chidionyema/idp}\" \\ bin/claim-gate \"$(git merge-base origin/main HEAD)\" HEAD - name: push the lane # 2026-10-12 (#5814): guard + push costs ~35s on a quiet laptop and crossed the 60s cap with # ~10 agents live -- `estate_invoke lane-submit` answered TIMEOUT exit 124 while the lane ref # landed on origin anyway, so a caller could not tell a handed-over branch from nothing # happening at all. 60s was the estate's own ceiling then; it is 100s now, and read from # mcp/plugins/estate_executor.py rather than from this comment. # # THE INNER BOUND IS GONE (2026-10-25). It was tried twice as a guess about a duration: 50s # inside a 60s step, then 80s inside this 100s step. Both times the network was slower than the # guess and the step reported the lane ABSENT while the push was still in flight -- measured # this turn, the same push with its pre-push guard took 98s. A guessed bound can only be wrong # in the direction that produces a false failure, which is why the guess is replaced by a # mechanism: the push runs in the BACKGROUND, and what this step bounds is its own OBSERVATION # of the remote ref. A bound on the measurement cannot truncate the work. timeout: 50 cmd: | cd {{cwd}} || exit 2 b=$(git rev-parse --abbrev-ref HEAD); lane={{lane}}; [ -n \"$lane\" ] || lane=\"$b\" # 2026-10-11: a lane branch is already named lane/NAME, so the old `${lane:-lane/$b}` # pushed lane/lane/NAME whenever --lane was omitted. Measured on this very change: # branch lane/front-door-identity-row pushed as lane/lane/front-door-identity-row, which # the engine then queued as a second lane of the same commit. Prepend only when the # prefix is missing (#5756). The fix belongs here, in the file estate-runtime-sync reads: # patching ~/.estate/intents/lane-submit.yaml alone is reverted by the next sync. # 2026-12-04: Greenlane is retired; lane/** is written only by the estate App's promotion # from the submit door. Strip any lane/ or submit/ prefix and push submit/NAME. lane=\"${lane#lane/}\"; lane=\"${lane#submit/}\"; lane=\"submit/$lane\" sha=$(git rev-parse HEAD) pushlog=$(mktemp -t lane-submit-push.XXXXXX) # THE PUSH MUST OUTLIVE THIS STEP (2026-10-27). Measured twice today: the step was # SIGTERMed at its 50s ceiling while the push was still running, and the push DIED WITH IT # -- the lane ref never landed. That is the opposite of what this step has claimed since # #5814 (\"the push is not killed with it\"). The push is now started in its OWN SESSION, so # nothing that kills the step -- the step's own ceiling, the door's ceiling, the agent's # session -- can reach the handover. `execvp` keeps the SAME pid for git, so the step's # `wait` still reads git's own exit code. # 2026-10-31: the shell redirect of the push log made this whole step REFUSABLE. The # executor's fs_guard bans raw shell file overwrites (RAW_WRITE_REDIRECT_BANNED), so the # push step was refused before git ran: the lane door could not push for ANY agent # (measured: estate_invoke lane-submit printed REFUSED: RAW_WRITE_REDIRECT_BANNED). # The log is now opened with os.open and dup2'd onto the child's stdout and stderr: # the same log file, no shell redirect, and the step still hands the push over in its # own session, so the step's ceiling still cannot kill the push. python3 -c 'import os,sys try: os.setsid() except OSError: os.setpgrp() fd=os.open(sys.argv[2], os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600) os.dup2(fd,1); os.dup2(fd,2) os.execvp(\"git\",[\"git\",\"push\",\"-q\",\"origin\",sys.argv[1]])' \"HEAD:refs/heads/$lane\" \"$pushlog\" & push_pid=$! # Is the push still running? `kill -0` cannot tell: a finished child that has not been # waited for is a ZOMBIE, and kill -0 succeeds on a zombie -- so a poll on it would spin # for the whole window on a push that had already finished. `ps -o stat=` can: a dead # process is gone (no stat) or a zombie (stat starts with Z). push_alive() { st=$(ps -p \"$push_pid\" -o stat= 2>/dev/null | tr -d '[:space:]') [ -n \"$st\" ] || return 1 case \"$st\" in Z*) return 1 ;; esac return 0 } # The observation window. It bounds the READING, never the push -- and it must FIT inside this # step, or the window itself becomes the fourth guessed bound. Measured 2026-10-25: 15 polls at # 2s plus the ls-remote round trips each one makes spent the whole 50s cap and the step was # killed (exit 124). Measured 2026-10-27: eight ls-remote round trips cost ~5s EACH on a slow # link -- 40s of NETWORK inside a 50s step, which is what killed it, twice. The window now # watches the push's OWN process (a local question, free) and the remote ref is read ONCE, at # the end. A push still running when the window ends is reported as IN-FLIGHT, which is the # truth, and the greenlane status named below is the verdict. polls=0 while [ \"$polls\" -lt 18 ]; do polls=$((polls + 1)) push_alive || break sleep 2 done on=$(git ls-remote --heads origin \"$lane\" 2>/dev/null | awk '{print $1}') repo=$(git config --get remote.origin.url | python3 -c 'import re,sys; u=sys.stdin.read().strip(); m=re.search(r\"[:/]([^/:]+/[^/:]+?)(?:\\.git)?$\", u); print(m.group(1) if m else \"\")') repo=\"${repo:-chidionyema/idp}\" verdict() { echo \"        verdict: gh api 'repos/$repo/actions/workflows/submit-gate.yml/runs?head_sha=$sha' --jq '.workflow_runs[0]|.status+\\\" \\\"+(.conclusion//\\\"\\\")+\\\" \\\"+.html_url'\" echo \"        then: gh api 'repos/$repo/pulls?head=${repo%%/*}:lane/${lane#submit/}&state=all' --jq '.[0].html_url' -- the pull request the App opened; the merge plane lands it when green\" } if [ \"$on\" = \"$sha\" ]; then wait \"$push_pid\" 2>/dev/null || true echo \"ok      lane-submit  $lane = $(git rev-parse --short HEAD) on origin\" verdict exit 0 fi if push_alive; then # STILL RUNNING IS NOT FAILED, AND IT IS NOT OK EITHER (2026-11-11). Until this change the # step printed IN-FLIGHT and exited 0, so the harness reported `[estate] status=ok` while # the push was in flight -- and, measured twice this day, while the push had in fact been # REFUSED by the pre-push gate (first `FAIL diagnosis-gate router change with no Diagnosis:` # `commit-message line`, then `FAIL estate-diagnose H1 posterior 0.72 < 0.95`). The intake # surfaces disagreed and the one that said ok was the wrong one: `git ls-remote` showed no # lane ref at all. exit 0 here meant \"I handed it over\", and every caller read it as \"it # landed\" -- AGENTS.md section 9 R1, a gate failing open, inside the door agents are told to # trust. A verdict we cannot back is not a verdict: IN-FLIGHT is now non-zero. The push # itself is untouched (it is in its own session and reaches origin on its own) -- what # changed is what this step CLAIMS about it. echo \"IN-FLIGHT lane-submit  $lane: the push (pid $push_pid) is still running after ${polls} observations; it reaches origin on its own once it completes. NOT PROVEN: re-read it with bin/lane-where $lane, or the submit-gate run below.\" >&2 echo \"        push log: $pushlog\" >&2 verdict exit 3 fi wait \"$push_pid\" 2>/dev/null; rc=$? out=$(cat \"$pushlog\") # A push that exited 0 can still be ahead of what origin's ref endpoint shows; re-read before # concluding anything. This is a re-read of the MEASUREMENT, not a wait on the work -- two # reads, because each one costs ~5s of the step's 50 on a slow link (2026-10-27). i=0 while [ \"$i\" -lt 2 ]; do on=$(git ls-remote --heads origin \"$lane\" 2>/dev/null | awk '{print $1}') [ \"$on\" = \"$sha\" ] && break i=$((i + 1)); sleep 1 done if [ \"$on\" = \"$sha\" ]; then # The push exited non-zero and the ref is there anyway: report the measurement, not the code. echo \"ok      lane-submit  $lane = $(git rev-parse --short HEAD) on origin\" verdict exit 0 fi if [ \"$rc\" -eq 0 ]; then # git says it sent it; origin's ref does not say so yet. Neither \"landed\" nor \"failed\" is a # fact here, so say the fact -- and do not call it ok (2026-11-11, same class as IN-FLIGHT # above: a state that is unproven is not a success). echo \"SENT    lane-submit  $lane: push exited 0, origin has not shown the ref after $((polls + i)) observations. NOT PROVEN: bin/lane-where $lane\" >&2 verdict exit 3 fi if printf '%s' \"$out\" | grep -qiE 'non-fast-forward|fetch first|stale info'; then # the engine (greenlane/github.py land()) force-pushes a rebased commit onto the # lane's own ref before merging, then deletes it only after a successful merge; if a # merge failed in between, or another session pushed this lane name, the remote ref # has moved underneath this branch and a plain push is correctly rejected here. echo \"REJECTED lane-submit  $lane moved on origin since this branch was built (non-fast-forward) - fetch/rebase onto origin/$lane, or resubmit under a new lane name: $out\" >&2 exit 1 fi rc=${rc:-1}; [ \"$rc\" -ne 0 ] || rc=1 echo \"FAIL    lane-submit  $lane on origin is '${on:-absent}', not $sha (push rc=$rc): $out\" >&2 exit \"$rc",
       "contract": {
         "inputs": [
           "cwd",
@@ -4415,7 +4415,7 @@
       "id": "cap:intent/pr-ready",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Composite intent. CI status + review state + draft flag → merge readiness verdict. Returns structured JSON. args: pr:   {type: int, default: 0} repo: {type: string, default: \"chidionyema/idp\"} steps: - name: ci-status intent: ci.status args: pr: \"{{pr}}\" repo: \"{{repo}}\" - name: pr-info intent: gh-api args: path: pulls/{{pr}} - name: verdict cmd: | python3 -c \" import json, sys try: d = json.load(sys.stdin) ci = d.get('ci-status', {}) pr = d.get('pr-info', {}) ready = ( ci.get('merge_ready') is True and not pr.get('isDraft', True) and pr.get('mergeable', True) ) blockers = [] if ci.get('failed', 0) > 0: blockers.append(f\\\"{ci['failed']} CI failures\\\") if ci.get('running', 0) > 0: blockers.append(f\\\"{ci['running']} checks running\\\") if pr.get('isDraft'): blockers.append('DRAFT PR') if not pr.get('mergeable'): blockers.append('not mergeable') result = { 'pr': {{pr}}, 'ready': ready, 'blockers': blockers, 'ci': ci, 'pr_title': pr.get('title'), } print(json.dumps(result, indent=2)) except Exception as e: print(json.dumps({'pr': {{pr}}, 'ready': False, 'error': str(e)}))",
+      "summary": "Composite intent. CI status + review state + draft flag \u2192 merge readiness verdict. Returns structured JSON. args: pr:   {type: int, default: 0} repo: {type: string, default: \"chidionyema/idp\"} steps: - name: ci-status intent: ci.status args: pr: \"{{pr}}\" repo: \"{{repo}}\" - name: pr-info intent: gh-api args: path: pulls/{{pr}} - name: verdict cmd: | python3 -c \" import json, sys try: d = json.load(sys.stdin) ci = d.get('ci-status', {}) pr = d.get('pr-info', {}) ready = ( ci.get('merge_ready') is True and not pr.get('isDraft', True) and pr.get('mergeable', True) ) blockers = [] if ci.get('failed', 0) > 0: blockers.append(f\\\"{ci['failed']} CI failures\\\") if ci.get('running', 0) > 0: blockers.append(f\\\"{ci['running']} checks running\\\") if pr.get('isDraft'): blockers.append('DRAFT PR') if not pr.get('mergeable'): blockers.append('not mergeable') result = { 'pr': {{pr}}, 'ready': ready, 'blockers': blockers, 'ci': ci, 'pr_title': pr.get('title'), } print(json.dumps(result, indent=2)) except Exception as e: print(json.dumps({'pr': {{pr}}, 'ready': False, 'error': str(e)}))",
       "contract": {
         "inputs": [
           "pr",
@@ -4465,7 +4465,7 @@
       "id": "cap:intent/pr.create",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Open a pull request on any estate repo. The general door: pr-open is bound to the idp repo (pytest, -R chidionyema/idp, idp hook secrets) and open-pr is a stale hard-coded one-off (feat/pobr, 2026-10), so repos outside idp had no PR door at all — measured 2026-10-25 when lane-submit refused hermes-agent with \"BLIND no bin/claim-gate in this checkout\". Refuses main/master as head. Never merges: open the PR, then stop — CI and the repo's own automation converge from there (AGENTS.md section 2). For repos served by the Greenlane (claim-gate present), use lane-submit instead: it proves the branch green and lands it. class: mutate args: repo:   {type: string, required: true, help: \"Absolute path of the checkout gh runs in\"} branch: {type: string, required: true, help: \"Head branch name; must already be pushed to origin; never main\"} title:  {type: string, required: true, help: \"PR title\"} body_file: {type: string, required: true, help: \"Path to the PR body markdown file\"} base:   {type: string, default: main, help: \"Base branch (default main)\"} halt_on_failure: true steps: - name: pr-create cmd: | set -e # NO SHELL QUOTES AROUND A TEMPLATE: interpolate() already quotes the value, so a second # pair of quotes passes the two characters '' to the command (the 2026-10-18 defect that # made site-onboard refuse its own default). A required arg has no default, and a quoted # template for it is literal text, not an argument. case {{branch}} in ''|main|master) echo \"refused: head branch {{branch}}\" >&2; exit 1;; esac cd {{repo}} gh pr create --repo chidionyema/$(basename {{repo}}) --base {{base}} --head {{branch}} --title {{title}} --body-file {{body_file}}",
+      "summary": "Open a pull request on any estate repo. The general door: pr-open is bound to the idp repo (pytest, -R chidionyema/idp, idp hook secrets) and open-pr is a stale hard-coded one-off (feat/pobr, 2026-10), so repos outside idp had no PR door at all \u2014 measured 2026-10-25 when lane-submit refused hermes-agent with \"BLIND no bin/claim-gate in this checkout\". Refuses main/master as head. Never merges: open the PR, then stop \u2014 CI and the repo's own automation converge from there (AGENTS.md section 2). For repos served by the Greenlane (claim-gate present), use lane-submit instead: it proves the branch green and lands it. class: mutate args: repo:   {type: string, required: true, help: \"Absolute path of the checkout gh runs in\"} branch: {type: string, required: true, help: \"Head branch name; must already be pushed to origin; never main\"} title:  {type: string, required: true, help: \"PR title\"} body_file: {type: string, required: true, help: \"Path to the PR body markdown file\"} base:   {type: string, default: main, help: \"Base branch (default main)\"} halt_on_failure: true steps: - name: pr-create cmd: | set -e # NO SHELL QUOTES AROUND A TEMPLATE: interpolate() already quotes the value, so a second # pair of quotes passes the two characters '' to the command (the 2026-10-18 defect that # made site-onboard refuse its own default). A required arg has no default, and a quoted # template for it is literal text, not an argument. case {{branch}} in ''|main|master) echo \"refused: head branch {{branch}}\" >&2; exit 1;; esac cd {{repo}} gh pr create --repo chidionyema/$(basename {{repo}}) --base {{base}} --head {{branch}} --title {{title}} --body-file {{body_file}}",
       "contract": {
         "inputs": [
           "base",
@@ -4862,7 +4862,7 @@
       "id": "cap:intent/shell.parse",
       "schema_version": 1,
       "kind": "intent",
-      "summary": "Authoritative shell script parser. Uses shellcheck -f json for real parse errors. Returns exact line numbers and error types — not a guess. No LLM needed. No model needed. args: file: { type: string, help: \"Path to shell script to parse\" } tools: [] halt_on_failure: false steps: - cmd: > shellcheck -f json {{file}} 2>/dev/null || echo \"[]",
+      "summary": "Authoritative shell script parser. Uses shellcheck -f json for real parse errors. Returns exact line numbers and error types \u2014 not a guess. No LLM needed. No model needed. args: file: { type: string, help: \"Path to shell script to parse\" } tools: [] halt_on_failure: false steps: - cmd: > shellcheck -f json {{file}} 2>/dev/null || echo \"[]",
       "contract": {
         "inputs": [
           "file"
@@ -10827,7 +10827,7 @@
       "id": "cap:layer/platform-estate-libexec-ci-status",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "ci-status — structured CI status for a PR or SHA.",
+      "summary": "ci-status \u2014 structured CI status for a PR or SHA.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -10991,7 +10991,7 @@
       "id": "cap:layer/platform-estate-libexec-code-review-t0",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "code-review-t0.py — Tier 0: deterministic checks, always runs, no LLM.",
+      "summary": "code-review-t0.py \u2014 Tier 0: deterministic checks, always runs, no LLM.",
       "contract": {
         "inputs": [
           "--json",
@@ -11047,7 +11047,7 @@
       "id": "cap:layer/platform-estate-libexec-code-review-t1",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "code-review-t1.py — Tier 1: heuristic checks, runs when Tier 0 passes.",
+      "summary": "code-review-t1.py \u2014 Tier 1: heuristic checks, runs when Tier 0 passes.",
       "contract": {
         "inputs": [
           "--name-only"
@@ -11102,7 +11102,7 @@
       "id": "cap:layer/platform-estate-libexec-code-review-t2",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "code-review-t2.py — Tier 2: LLM judgment. Only runs on Tier 0+1 output.",
+      "summary": "code-review-t2.py \u2014 Tier 2: LLM judgment. Only runs on Tier 0+1 output.",
       "contract": {
         "inputs": [
           "--max-time",
@@ -11162,7 +11162,7 @@
       "id": "cap:layer/platform-estate-libexec-code-review-t3",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "code-review-t3.py — Tier 3: deterministic verification. The gate.",
+      "summary": "code-review-t3.py \u2014 Tier 3: deterministic verification. The gate.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -11406,7 +11406,7 @@
       "id": "cap:layer/platform-estate-libexec-crystallize",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "crystallize.py — write an intent YAML from a validated pattern.",
+      "summary": "crystallize.py \u2014 write an intent YAML from a validated pattern.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -12012,7 +12012,7 @@
       "id": "cap:layer/platform-estate-libexec-hypotheses-race",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "hypotheses-race — concurrent Bayesian hypothesis testing.",
+      "summary": "hypotheses-race \u2014 concurrent Bayesian hypothesis testing.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -12522,7 +12522,7 @@
       "id": "cap:layer/platform-estate-libexec-policy-status",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "policy-status — what the environment's policy gate decided on real intent runs.",
+      "summary": "policy-status \u2014 what the environment's policy gate decided on real intent runs.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -12977,7 +12977,7 @@
       "id": "cap:layer/platform-estate-libexec-symbol_slicer",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "symbol_slicer.py — Micro-Token FR-1: send the touched symbols, never raw files.",
+      "summary": "symbol_slicer.py \u2014 Micro-Token FR-1: send the touched symbols, never raw files.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -15857,7 +15857,7 @@
       "id": "cap:layer/platform-executor-keepalive",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "Estate Executor Keepalive — self-healing daemon watchdog.",
+      "summary": "Estate Executor Keepalive \u2014 self-healing daemon watchdog.",
       "contract": {
         "inputs": [
           "--check",
@@ -17904,7 +17904,7 @@
       "id": "cap:layer/platform-llm-callbacks-pobr_enforce",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "pobr_enforce.py — PoBR enforcement callback for LiteLLM.",
+      "summary": "pobr_enforce.py \u2014 PoBR enforcement callback for LiteLLM.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -17961,7 +17961,7 @@
       "id": "cap:layer/platform-llm-callbacks-pobr_gate",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "pobr-gate.py — the admission gate.",
+      "summary": "pobr-gate.py \u2014 the admission gate.",
       "contract": {
         "inputs": [
           "--anchor-dir",
@@ -18021,7 +18021,7 @@
       "id": "cap:layer/platform-llm-callbacks-pobr_gate_wrapper",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "pobr_gate_wrapper.py — imports pobr_gate cleanly inside the LiteLLM pod.",
+      "summary": "pobr_gate_wrapper.py \u2014 imports pobr_gate cleanly inside the LiteLLM pod.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -18080,7 +18080,7 @@
       "id": "cap:layer/platform-llm-callbacks-pobr_schema",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "pobr-schema.py — Bayesian reasoning trace schema.",
+      "summary": "pobr-schema.py \u2014 Bayesian reasoning trace schema.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -18401,7 +18401,7 @@
       "id": "cap:layer/platform-llm-lane_registry",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "Lane registry — the router already knows before the request arrives (CP1).",
+      "summary": "Lane registry \u2014 the router already knows before the request arrives (CP1).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -18773,7 +18773,7 @@
       "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-decision_log",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Hash-chained decision log — the same construction as the Tempo estate",
+      "summary": "//! Hash-chained decision log \u2014 the same construction as the Tempo estate",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -19112,7 +19112,7 @@
       "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-providers",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Provider registry — model-agnostic by construction.",
+      "summary": "//! Provider registry \u2014 model-agnostic by construction.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -19230,7 +19230,7 @@
       "id": "cap:layer/platform-llm-pennyd-crates-penny-core-src-shaping",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Request shaping — the zero-quality-loss tier of savings:",
+      "summary": "//! Request shaping \u2014 the zero-quality-loss tier of savings:",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -19895,7 +19895,7 @@
       "id": "cap:layer/platform-llm-route_table",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "Compiled route table — routing decisions made on transitions, never per request (CP2).",
+      "summary": "Compiled route table \u2014 routing decisions made on transitions, never per request (CP2).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -20019,7 +20019,7 @@
       "id": "cap:layer/platform-llm-spire-key-broker-server",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "// SPIRE Key Broker — router fetches provider keys via OCI workload identity.",
+      "summary": "// SPIRE Key Broker \u2014 router fetches provider keys via OCI workload identity.",
       "contract": {
         "inputs": [
           "--query",
@@ -20130,7 +20130,7 @@
       "id": "cap:layer/platform-llm-zeroedge_gateway",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "ZeroEdge attach — the flat module the LiteLLM router imports.",
+      "summary": "ZeroEdge attach \u2014 the flat module the LiteLLM router imports.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -20308,7 +20308,7 @@
       "id": "cap:layer/platform-meridian-core-engines-crates-meridian-cli-src-main",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Unified `meridian` Binary — All 4 Core Engines Interconnected.",
+      "summary": "//! Unified `meridian` Binary \u2014 All 4 Core Engines Interconnected.",
       "contract": {
         "inputs": [
           "--optimus"
@@ -24074,7 +24074,7 @@
       "id": "cap:layer/platform-unified-memory-server-harness",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "Active Runtime Harness — Python port of DefaultActiveAgentHarness.",
+      "summary": "Active Runtime Harness \u2014 Python port of DefaultActiveAgentHarness.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -24459,7 +24459,7 @@
       "id": "cap:layer/platform-voice-gate-src-lib",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Voice Gate library target — modules are exercised from tests/ and the bin.",
+      "summary": "//! Voice Gate library target \u2014 modules are exercised from tests/ and the bin.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -24507,7 +24507,7 @@
       "id": "cap:layer/platform-voice-gate-src-main",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Voice Gate — semantic egress gateway (spec: prospector specs/voice-gate-2026-09-06.md).",
+      "summary": "//! Voice Gate \u2014 semantic egress gateway (spec: prospector specs/voice-gate-2026-09-06.md).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -24555,7 +24555,7 @@
       "id": "cap:layer/platform-voice-gate-src-phrase",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! The phrase compiler and span shrink (spec §15, HANDOFF item 2).",
+      "summary": "//! The phrase compiler and span shrink (spec \u00a715, HANDOFF item 2).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -24605,7 +24605,7 @@
       "id": "cap:layer/platform-voice-gate-src-policy",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Policy loading: `voice-policy.yaml` validated against the embedded JSONSchema (spec §2/§15).",
+      "summary": "//! Policy loading: `voice-policy.yaml` validated against the embedded JSONSchema (spec \u00a72/\u00a715).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -24656,7 +24656,7 @@
       "id": "cap:layer/platform-voice-gate-src-prose",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Prose extraction: strip non-prose spans before grading (spec §15).",
+      "summary": "//! Prose extraction: strip non-prose spans before grading (spec \u00a715).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -24706,7 +24706,7 @@
       "id": "cap:layer/platform-voice-gate-src-server",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! HTTP surface (spec §3): /v1/health, /v1/grade (single + batch, max 500).",
+      "summary": "//! HTTP surface (spec \u00a73): /v1/health, /v1/grade (single + batch, max 500).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -24768,7 +24768,7 @@
       "id": "cap:layer/platform-voice-gate-src-tier1",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "//! Tier 1: deterministic grading over compiled DFA automata (spec §2/§15).",
+      "summary": "//! Tier 1: deterministic grading over compiled DFA automata (spec \u00a72/\u00a715).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -26225,7 +26225,7 @@
       "id": "cap:layer/platform-voice-router-internal-newsroom-newsroom",
       "schema_version": 1,
       "kind": "layer",
-      "summary": "// Package newsroom — the estate newsroom (crew#974 P1) turns raw cluster and",
+      "summary": "// Package newsroom \u2014 the estate newsroom (crew#974 P1) turns raw cluster and",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -34821,7 +34821,7 @@
       "id": "cap:tool/claim-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "claim-gate BASE HEAD -- refuse a change that nobody declared (AGENTS.md §5).",
+      "summary": "claim-gate BASE HEAD -- refuse a change that nobody declared (AGENTS.md \u00a75).",
       "contract": {
         "inputs": [
           "--is-ancestor",
@@ -35252,7 +35252,7 @@
       "id": "cap:tool/crew-sync-agent",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "crew-sync-agent — auto-commits crew file changes every 60s.",
+      "summary": "crew-sync-agent \u2014 auto-commits crew file changes every 60s.",
       "contract": {
         "inputs": [
           "--cached",
@@ -36665,7 +36665,7 @@
       "id": "cap:tool/estate-cleaner",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "estate-cleaner — slot 6 of the local ops tier (crew#929).",
+      "summary": "estate-cleaner \u2014 slot 6 of the local ops tier (crew#929).",
       "contract": {
         "inputs": [
           "--dry-run",
@@ -37520,7 +37520,7 @@
       "id": "cap:tool/estate-drift-reconciler",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "estate-drift-reconciler — slot 4 of the local ops tier (crew#929).",
+      "summary": "estate-drift-reconciler \u2014 slot 4 of the local ops tier (crew#929).",
       "contract": {
         "inputs": [
           "--check",
@@ -39853,7 +39853,7 @@
       "id": "cap:tool/estate-request-router",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "estate-request-router — slot 3 of the local ops tier (crew#929).",
+      "summary": "estate-request-router \u2014 slot 3 of the local ops tier (crew#929).",
       "contract": {
         "inputs": [
           "--systems"
@@ -42749,7 +42749,7 @@
       "id": "cap:tool/idp-admission-dryrun",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "bin/idp-admission-dryrun — does the live admission chain accept this manifest? (MUM-288)",
+      "summary": "bin/idp-admission-dryrun \u2014 does the live admission chain accept this manifest? (MUM-288)",
       "contract": {
         "inputs": [
           "--kubeconfig"
@@ -43114,7 +43114,7 @@
       "id": "cap:tool/idp-agent-event-bus",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "bin/idp-agent-event-bus — is the founder's agent reaching its event bus? (MUM-283)",
+      "summary": "bin/idp-agent-event-bus \u2014 is the founder's agent reaching its event bus? (MUM-283)",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -43450,7 +43450,7 @@
       "id": "cap:tool/idp-api-version-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-api-version-gate — an apiVersion the cluster does not serve is a row that never reconciles.",
+      "summary": "idp-api-version-gate \u2014 an apiVersion the cluster does not serve is a row that never reconciles.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -45806,7 +45806,7 @@
       "id": "cap:tool/idp-ci-verify",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-ci-verify — run the three-stage verifier gauntlet directly in CI.",
+      "summary": "idp-ci-verify \u2014 run the three-stage verifier gauntlet directly in CI.",
       "contract": {
         "inputs": [
           "--claim",
@@ -48826,7 +48826,7 @@
       "id": "cap:tool/idp-evidence-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-evidence-gate — a receipt that does not verify is not evidence.",
+      "summary": "idp-evidence-gate \u2014 a receipt that does not verify is not evidence.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -51988,7 +51988,7 @@
       "id": "cap:tool/idp-jit-morning-summary",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "The JIT broker's morning summary — WJ.11 (spec W0.10).",
+      "summary": "The JIT broker's morning summary \u2014 WJ.11 (spec W0.10).",
       "contract": {
         "inputs": [
           "--since"
@@ -53532,7 +53532,7 @@
       "id": "cap:tool/idp-mcp-door",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-mcp-door — prove the estate's one MCP door accepts a real call, and name why when it does not.",
+      "summary": "idp-mcp-door \u2014 prove the estate's one MCP door accepts a real call, and name why when it does not.",
       "contract": {
         "inputs": [
           "--route",
@@ -53582,7 +53582,7 @@
       "id": "cap:tool/idp-mcp-first-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-mcp-first-gate — a state question answered by shell recon instead of the platform.",
+      "summary": "idp-mcp-first-gate \u2014 a state question answered by shell recon instead of the platform.",
       "contract": {
         "inputs": [
           "--command",
@@ -56982,7 +56982,7 @@
       "id": "cap:tool/idp-reversibility-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-reversibility-gate — a mutation with no inverse is a mutation nobody can take back.",
+      "summary": "idp-reversibility-gate \u2014 a mutation with no inverse is a mutation nobody can take back.",
       "contract": {
         "inputs": [
           "--json"
@@ -57758,7 +57758,7 @@
       "id": "cap:tool/idp-scope-replay",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "Replay merged pull requests through each scope check and report the admitted set — spec W0.2.",
+      "summary": "Replay merged pull requests through each scope check and report the admitted set \u2014 spec W0.2.",
       "contract": {
         "inputs": [
           "--carried",
@@ -58153,7 +58153,7 @@
       "id": "cap:tool/idp-shadow-run",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-shadow-run — the deterministic producer of the green shadow-verify a merged PR must carry.",
+      "summary": "idp-shadow-run \u2014 the deterministic producer of the green shadow-verify a merged PR must carry.",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -58501,7 +58501,7 @@
       "id": "cap:tool/idp-simulate-gate",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "bin/idp-simulate-gate — no state-changing estate MCP tool without a simulate twin (MUM-288).",
+      "summary": "bin/idp-simulate-gate \u2014 no state-changing estate MCP tool without a simulate twin (MUM-288).",
       "contract": {
         "inputs": [],
         "outputs": [
@@ -59642,7 +59642,7 @@
       "id": "cap:tool/idp-truthteller-demo",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "bin/idp-truthteller-demo — The \"Agent That Couldn't Lie\" buyer demo.",
+      "summary": "bin/idp-truthteller-demo \u2014 The \"Agent That Couldn't Lie\" buyer demo.",
       "contract": {
         "inputs": [
           "--all",
@@ -60715,7 +60715,7 @@
       "id": "cap:tool/idp-verify-surfaces",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "The surfaces verification battery — one command, every level, no gaps.",
+      "summary": "The surfaces verification battery \u2014 one command, every level, no gaps.",
       "contract": {
         "inputs": [
           "--all",
@@ -60772,7 +60772,7 @@
       "id": "cap:tool/idp-voice",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-voice — the conversation loop.",
+      "summary": "idp-voice \u2014 the conversation loop.",
       "contract": {
         "inputs": [
           "--ask",
@@ -61226,7 +61226,7 @@
       "id": "cap:tool/intent-lint",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "bin/intent-lint — every intent on disk can run its own script.",
+      "summary": "bin/intent-lint \u2014 every intent on disk can run its own script.",
       "contract": {
         "inputs": [
           "--intents",
@@ -62805,7 +62805,7 @@
       "id": "cap:tool/media-dept-baseline",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "media-dept-baseline -- the Media Department's M0 measured baseline (idp#7395, charter v1 §7 M0).",
+      "summary": "media-dept-baseline -- the Media Department's M0 measured baseline (idp#7395, charter v1 \u00a77 M0).",
       "contract": {
         "inputs": [
           "--base",
@@ -63346,7 +63346,7 @@
       "id": "cap:tool/mutation-orchestrator",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "mutation-orchestrator — polyglot mutation testing for CI and local use.",
+      "summary": "mutation-orchestrator \u2014 polyglot mutation testing for CI and local use.",
       "contract": {
         "inputs": [
           "--cwd",
@@ -65316,7 +65316,7 @@
       "id": "cap:tool/router-drift-check",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "Router config drift check (migration P1.T2, spec §1.4/§3).",
+      "summary": "Router config drift check (migration P1.T2, spec \u00a71.4/\u00a73).",
       "contract": {
         "inputs": [
           "--cluster",
@@ -67743,7 +67743,7 @@
       "id": "cap:tool/zero_repeat_gate.py",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "bin/zero_repeat_gate.py — Pre-emit & runtime enforcement mirror of harness/zero-repeat-guard.",
+      "summary": "bin/zero_repeat_gate.py \u2014 Pre-emit & runtime enforcement mirror of harness/zero-repeat-guard.",
       "contract": {
         "inputs": [],
         "outputs": [
