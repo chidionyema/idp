@@ -1,6 +1,9 @@
 name = "meridian-browser-plane"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
+# @cloudflare/puppeteer needs the Node.js compatibility layer: without it every launch fails and
+# /healthz reports browserOk=false (first deploy bf13a5d, 2026-12-05 14:51).
+compatibility_flags = ["nodejs_compat"]
 workers_dev = false
 
 routes = [
@@ -19,6 +22,12 @@ database_name = "meridian-browser-plane-d1"
 # Resolved (or created) by .github/workflows/browser-plane-release.yml in the runner, never committed.
 database_id = "REPLACE_AT_PROVISIONING"
 migrations_dir = "migrations"
+
+# The one passkey authority (idp#9315): the plane mirrors the founder's public passkeys from
+# estate-live-state's /auth/passkey/credentials; it never enrols its own copy.
+[[services]]
+binding = "LIVE_STATE_HTTP"
+service = "estate-live-state"
 
 # No [[services]] TOOL_GATEWAY binding: no worker named meridian-tool-gateway exists (the estate's
 # tool gateway is a Durable Object inside estate-live-state), and a binding to a missing service
