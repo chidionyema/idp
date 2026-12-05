@@ -32,13 +32,43 @@ test("the founder and workflows on main are admitted, inside tier 1 and the esta
   }
 });
 
-test("a grant narrows Solomon and never widens it", () => {
-  const caller = { kind: "grant", principal: "grant:scout-agent", tools: ["github.repo.read"], tier: 1, prefix: "evil/" };
-  const s = solomonScope(caller);
-  assert.equal(s.prefix, "chidionyema/", "a prefix outside the estate falls back to the rule's ceiling");
-  assert.equal(solomonDecide(caller, tool("github.issue.comment"), REPO).allow, false, "a tool the grant does not name");
-  assert.equal(solomonDecide(caller, tool("github.repo.read"), REPO).allow, true);
-  assert.equal(solomonScope({ ...caller, tier: 7 }).tier, 1, "a grant tier above the rule is clamped");
+test("a grant narrows Solomon and never widens it: invalid input is denial, never substitution", () => {
+  const ok = { kind: "grant", principal: "grant:scout-agent", tools: ["github.repo.read"], tier: 1, prefix: "chidionyema/idp" };
+  const s = solomonScope(ok);
+  assert.equal(s.prefix, "chidionyema/idp");
+  assert.equal(solomonDecide(ok, tool("github.repo.read"), "chidionyema/argon").allow, false, "the grant's own narrower prefix holds");
+  assert.equal(solomonDecide(ok, tool("github.issue.comment"), REPO).allow, false, "a tool the grant does not name");
+  assert.equal(solomonDecide(ok, tool("github.repo.read"), REPO).allow, true);
+  assert.equal(solomonScope({ ...ok, tier: 7 }).tier, 1, "a grant tier above the rule is clamped down");
+  for (const bad of [{ prefix: "evil/" }, { prefix: "" }, { prefix: undefined }, { prefix: 42 }, { tools: [] }, { tools: undefined }, { tools: [1] }, { tier: -1 }, { tier: undefined }, { tier: 0.5 }]) {
+    const d = solomonScope({ ...ok, ...bad });
+    assert.ok(d.deny, `must deny ${JSON.stringify(bad)}`);
+    assert.equal(solomonDecide({ ...ok, ...bad }, tool("github.repo.read"), REPO).allow, false, JSON.stringify(bad));
+  }
+});
+
+test("property: over 2,000 random grants the admitted scope is always inside both the grant and its rule", () => {
+  let seed = 9364;
+  const r = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+  const pick = (xs) => xs[Math.floor(r() * xs.length)];
+  const prefixes = ["chidionyema/", "chidionyema/idp", "chidionyema/argon", "evil/", "", "chidionyem", undefined, 7];
+  const toolSets = [["*"], ["github.repo.read"], ["github.issue.comment", "github.repo.read"], [], undefined, ["nope.tool"]];
+  const tiers = [0, 1, 2, 9, -1, undefined, 0.5];
+  let admitted = 0;
+  for (let i = 0; i < 2000; i++) {
+    const g = { kind: "grant", principal: "grant:scout-agent", tools: pick(toolSets), tier: pick(tiers), prefix: pick(prefixes) };
+    const s = solomonScope(g);
+    if (s.deny) continue;
+    admitted++;
+    assert.ok(typeof g.prefix === "string" && s.prefix.startsWith(g.prefix) && s.prefix.startsWith("chidionyema/"), JSON.stringify(g));
+    assert.ok(s.tier <= g.tier && s.tier <= 1, JSON.stringify(g));
+    assert.ok(g.tools.includes("*") || s.tools.every((t) => g.tools.includes(t)), JSON.stringify(g));
+    for (const t of TOOLS) {
+      const d = solomonDecide(g, t, "chidionyema/idp");
+      if (d.allow) assert.ok((g.tools.includes("*") || g.tools.includes(t.name)) && t.tier <= g.tier && "chidionyema/idp".startsWith(g.prefix), `${t.name} ${JSON.stringify(g)}`);
+    }
+  }
+  assert.ok(admitted > 50, "the property was exercised on admitted grants");
 });
 
 test("vendor-named identities are refused; neutral ones pass", () => {
