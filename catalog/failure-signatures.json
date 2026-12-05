@@ -3,6 +3,11 @@
   "rule": "Every failed job is classified by the first signature whose pattern matches its log (timestamps and colour stripped). A failure no signature matches is an UNCLASSIFIED incident whose fix is a new signature here (idp#9197).",
   "signatures": [
     {
+      "class": "authority-boundary-fails-open",
+      "pattern": "FAIL\\s+freeze\\s+[^\\n]+ changed on main by no pull request",
+      "root_cause": "a direct main update changed protected paths without a pull request bound to the required genuine founder approval; reconcile the authorised effect rather than weaken the freeze"
+    },
+    {
       "class": "greenlane-poisoned-batch-tip",
       "pattern": "No commit found for SHA: [0-9a-f]{40}.*\\(HTTP 422\\)",
       "root_cause": "a queue batch names a commit that no longer exists; the tick has no per-batch isolation, so one poisoned batch fails every tick"

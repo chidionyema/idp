@@ -108,7 +108,12 @@ def _fake_actions(logs: dict[int, list[tuple[str, str]]]):
                 0,
                 json.dumps(
                     [
-                        {"id": int(m.group(1)) * 10 + i, "name": name, "step": "s"}
+                        {
+                            "id": int(m.group(1)) * 10 + i,
+                            "name": name,
+                            "step": "s",
+                            "conclusion": "failure",
+                        }
                         for i, (name, _log) in enumerate(jobs)
                     ]
                 ),
@@ -299,6 +304,92 @@ def test_ticket_lookup_preserves_legacy_reuse_without_cross_incident_alias(monke
         loop, "run_gh", lambda *a, **kw: (0, json.dumps(next(replies)), "")
     )
     assert loop.find_existing_ticket(row) == 2
+
+
+def test_every_failed_job_is_classified_even_after_four(monkeypatch):
+    known = REAL_LINES["registry-witness-stale"]
+    other = REAL_LINES["claim-line-missing"]
+    monkeypatch.setattr(
+        loop,
+        "run_gh",
+        _fake_actions(
+            {
+                7: [
+                    ("first", known),
+                    ("second", known),
+                    ("third", known),
+                    ("fourth", known),
+                    ("fifth", other),
+                    ("unknown-a", "FAIL novel error"),
+                    ("unknown-b", "FAIL different error"),
+                ]
+            }
+        ),
+    )
+    out = loop.classify_incidents(
+        REPO, {"sense": {}}, [_incident(7, "ci", "main")], _sigs()
+    )
+    assert len(out) == 4
+    assert len({x["id"] for x in out}) == 4
+    known_rows = {
+        x["detail"]["issue_class"]: x for x in out if x["detail"]["issue_class"]
+    }
+    detail = known_rows["registry-witness-stale"]["detail"]
+    assert len(detail["witnesses"]) == 4
+    assert detail["occurrences"] == 1
+    assert known_rows["claim-line-missing"]["detail"]["occurrences"] == 1
+    assert sum(bool(x["detail"].get("unclassified")) for x in out) == 2
+
+
+def test_older_failed_runs_of_same_workflow_survive_classification(monkeypatch):
+    line = REAL_LINES["registry-witness-stale"]
+    monkeypatch.setattr(
+        loop, "run_gh", _fake_actions({7: [("job", line)], 8: [("job", line)]})
+    )
+    older = _incident(7, "ci", "main")
+    newer = _incident(8, "ci", "main")
+    newer["detail"]["prior_runs"] = [older]
+    out = loop.classify_incidents(REPO, {"sense": {}}, [newer], _sigs())
+    assert len(out) == 1
+    detail = out[0]["detail"]
+    assert detail["recurrent"]
+    assert detail["occurrences"] == 2
+    assert {w["run_id"] for w in detail["witnesses"]} == {7, 8}
+
+
+def test_aggregate_only_is_not_startup_failure(monkeypatch):
+    monkeypatch.setattr(loop, "run_gh", _fake_actions({8: [("ci-success", "FAIL")]}))
+    verdict = loop.classify_run(REPO, 8, _sigs(), ("ci-success",))
+    assert not verdict["classified"]
+    assert "aggregate" in verdict["why"]
+
+
+@pytest.mark.parametrize("response", [(1, "", "HTTP 502"), (0, "{}", ""), (0, "", "")])
+def test_invalid_job_page_is_blind_not_startup_failure(monkeypatch, response):
+    monkeypatch.setattr(loop, "run_gh", lambda *a, **kw: response)
+    verdict = loop.classify_run(REPO, 9, _sigs())
+    assert not verdict["classified"]
+    assert "jobs:" in verdict["why"]
+
+
+def test_classification_budget_preserves_individual_runs(monkeypatch):
+    older = _incident(7, "ci", "main")
+    newer = _incident(8, "ci", "main")
+    newer["detail"]["prior_runs"] = [older]
+    out = loop.classify_incidents(
+        REPO, {"sense": {"classify_per_tick": 0}}, [newer], _sigs()
+    )
+    assert len(out) == 2
+    assert len({x["id"] for x in out}) == 2
+    assert all(x["detail"]["classify_note"] for x in out)
+
+
+def test_guarded_direct_main_refusal_is_classified():
+    line = (
+        "FAIL    freeze  AGENTS.md, .github/workflows/ci.yml"
+        " changed on main by no pull request"
+    )
+    assert loop.classify_text(line, _sigs())[0] == "authority-boundary-fails-open"
 
 
 if __name__ == "__main__" and "--optimus" in __import__("sys").argv:

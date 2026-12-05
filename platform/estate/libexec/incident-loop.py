@@ -494,8 +494,9 @@ def sense_ci(repo: str, policy: dict) -> list[dict]:
     # ONE FAILING WORKFLOW IS ONE INCIDENT (idp#8301). The key was the run id, so a red
     # workflow on a 15-minute cron opened a P0 per run (measured: argon-sync's drive bridge,
     # three P0s in one dry tick). The class is (repo, workflow, branch); runs are newest
-    # first, so the first run of a class carries the detail and the rest are the same error.
-    seen_classes: set[str] = set()
+    # first, so the first run carries the representative detail. Keep older runs for
+    # classification: a shared workflow name does not imply a shared root cause.
+    seen_classes: dict[str, dict] = {}
     for run in runs:
         if run.get("conclusion") not in failures:
             continue
@@ -507,9 +508,6 @@ def sense_ci(repo: str, policy: dict) -> list[dict]:
         # idp#9197: a dynamic name ("... - Update #1754057659", "LEGION #8936") is one family.
         # Keyed raw, every one-shot run was a new incident that could never recur or go green.
         failure_class = f"{normalize_workflow(run.get('name', 'workflow'))}@{branch}"
-        if failure_class in seen_classes:
-            continue
-        seen_classes.add(failure_class)
         if branch == "main":
             severity, blast = "critical", "main"
         elif branch.startswith("queue/"):
@@ -520,29 +518,34 @@ def sense_ci(repo: str, policy: dict) -> list[dict]:
             severity, blast = "major", "lane"
         else:
             severity, blast = "minor", "lane"
-        incidents.append(
-            {
-                "id": fingerprint("ci", repo, failure_class),
-                "source": "ci",
-                "repo": repo,
-                "severity": severity,
-                "blast": blast,
-                "title": (
-                    ("" if repo == "chidionyema/idp" else f"{repo.split('/')[-1]}: ")
-                    + f"{run.get('name', 'workflow')} failed on {branch or 'a run'}"
-                ),
-                "url": run.get("html_url", ""),
-                "detail": {
-                    "run_id": run["id"],
-                    "workflow": run.get("name", ""),
-                    "branch": branch,
-                    "event": run.get("event", ""),
-                    "conclusion": run.get("conclusion", ""),
-                    "created_at": run.get("created_at", ""),
-                    "run_attempt": run.get("run_attempt", 1),
-                },
-            }
-        )
+        incident = {
+            "id": fingerprint("ci", repo, failure_class),
+            "source": "ci",
+            "repo": repo,
+            "severity": severity,
+            "blast": blast,
+            "title": (
+                ("" if repo == "chidionyema/idp" else f"{repo.split('/')[-1]}: ")
+                + f"{run.get('name', 'workflow')} failed on {branch or 'a run'}"
+            ),
+            "url": run.get("html_url", ""),
+            "detail": {
+                "run_id": run["id"],
+                "workflow": run.get("name", ""),
+                "branch": branch,
+                "event": run.get("event", ""),
+                "conclusion": run.get("conclusion", ""),
+                "created_at": run.get("created_at", ""),
+                "run_attempt": run.get("run_attempt", 1),
+            },
+        }
+        if failure_class in seen_classes:
+            seen_classes[failure_class]["detail"].setdefault("prior_runs", []).append(
+                incident
+            )
+        else:
+            seen_classes[failure_class] = incident
+            incidents.append(incident)
     # An incident loop admits only max_new_per_tick. The response must therefore
     # be priority-ordered BEFORE admission, or hundreds of newer lane failures
     # starve an older main-branch P0 indefinitely.
@@ -618,62 +621,97 @@ def _failure_lines(text: str) -> str:
 
 
 def classify_run(repo: str, run_id: int, signatures, aggregate_jobs=()) -> dict:
-    """Classify one failed run by the logs of its failed jobs (aggregate jobs excluded)."""
-    code, out, err = run_gh(
-        [
-            "api",
-            f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100",
-            "--jq",
-            '[.jobs[] | select(.conclusion == "failure") | {id, name, '
-            'step: ([.steps[]? | select(.conclusion == "failure") | .name][0] // "")}]',
-        ]
-    )
-    if code != 0:
-        return {
-            "issue_class": "",
-            "classified": False,
-            "why": f"jobs: {err.strip()[:160]}",
-        }
-    try:
-        jobs = [
-            j for j in json.loads(out or "[]") if j.get("name") not in aggregate_jobs
-        ]
-    except (json.JSONDecodeError, AttributeError):
-        return {"issue_class": "", "classified": False, "why": "jobs: invalid JSON"}
-    if not jobs:
-        # No job ran to fail: the workflow never started (startup failure, refused workflow
-        # file, or a cancelled run reported as failure). That is a class of its own.
-        return {
-            "issue_class": "workflow-run-failed-before-any-job",
-            "classified": True,
-            "job": "",
-            "step": "",
-            "signature": "the run failed with no failed job (startup failure or cancellation)",
-        }
-    first_unclassified: dict | None = None
-    for job in jobs[:4]:
-        code, log, err = run_gh(["api", f"repos/{repo}/actions/jobs/{job['id']}/logs"])
-        text = log if code == 0 else ""
-        cls, line = classify_text(text, signatures)
-        if cls:
-            return {
-                "issue_class": cls,
-                "classified": True,
-                "job": job.get("name", ""),
-                "step": job.get("step", ""),
-                "signature": line,
-            }
-        if first_unclassified is None:
-            first_unclassified = {
+    """Classify every failed job; preserve incomplete enumeration as an observation."""
+    verdicts = []
+    jobs = {}
+    for page in range(1, 21):
+        code, out, err = run_gh(
+            [
+                "api",
+                f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}",
+                "--jq",
+                '[.jobs[] | {id, name, conclusion, '
+                'step: ([.steps[]? | select(.conclusion == "failure") | .name][0] // "")}]',
+            ]
+        )
+        if code != 0:
+            verdicts.append(
+                {
+                    "issue_class": "",
+                    "classified": False,
+                    "why": f"jobs: {err.strip()[:160]}",
+                }
+            )
+            break
+        try:
+            batch = json.loads(out)
+            if not isinstance(batch, list) or any(
+                not isinstance(j, dict)
+                or not isinstance(j.get("id"), int)
+                or not isinstance(j.get("conclusion"), str)
+                for j in batch
+            ):
+                raise ValueError("invalid jobs")
+        except (TypeError, ValueError) as exc:
+            verdicts.append(
+                {"issue_class": "", "classified": False, "why": f"jobs: {exc}"}
+            )
+            break
+        jobs.update((j["id"], j) for j in batch)
+        if len(batch) < 100:
+            break
+    else:
+        verdicts.append(
+            {
                 "issue_class": "",
                 "classified": False,
-                "job": job.get("name", ""),
-                "step": job.get("step", ""),
-                "log_tail": _failure_lines(text)
-                if text
-                else f"log: {err.strip()[:160]}",
+                "why": "jobs: pagination budget exhausted",
             }
-    return first_unclassified or {"issue_class": "", "classified": False}
+        )
+    for job in jobs.values():
+        if (
+            job["conclusion"] not in ("failure", "timed_out")
+            or job.get("name") in aggregate_jobs
+        ):
+            continue
+        code, log, err = run_gh(["api", f"repos/{repo}/actions/jobs/{job['id']}/logs"])
+        cls, line = classify_text(log if code == 0 else "", signatures)
+        verdict = {
+            "issue_class": cls,
+            "classified": bool(cls),
+            "job": job.get("name", ""),
+            "job_id": job["id"],
+            "step": job.get("step", ""),
+        }
+        if cls:
+            verdict["signature"] = line
+        else:
+            verdict["log_tail"] = (
+                _failure_lines(log) if code == 0 else f"log: {err.strip()[:160]}"
+            )
+            if code != 0:
+                verdict["why"] = "failed job log unavailable"
+        verdicts.append(verdict)
+    if not verdicts:
+        if not jobs:
+            verdicts.append(
+                {
+                    "issue_class": "workflow-run-failed-before-any-job",
+                    "classified": True,
+                    "job": "",
+                    "step": "",
+                    "signature": "the run failed with no jobs",
+                }
+            )
+        else:
+            verdicts.append(
+                {
+                    "issue_class": "",
+                    "classified": False,
+                    "why": "failed run has no non-aggregate failed job",
+                }
+            )
+    return {**verdicts[0], "job_verdicts": verdicts}
 
 
 def _classify_safely(repo: str, run_id: int, signatures, aggregate) -> dict:
@@ -687,83 +725,114 @@ def _classify_safely(repo: str, run_id: int, signatures, aggregate) -> dict:
 def classify_incidents(
     repo: str, policy: dict, incidents: list[dict], signatures=None
 ) -> list[dict]:
-    """Re-key CI incidents by class: one incident per class across branches (idp#9197).
-
-    A class seen in two or more failed runs is RECURRENT -- the estate's rule is that a class
-    occurs once, so a repeat is a breach that closes only through the CA1-CA5 chain. A failure
-    no signature matches is UNCLASSIFIED: an incident in its own right whose fix is a signature.
-    """
+    """Keep all job observations and group known classes by distinct failed runs."""
     from concurrent.futures import ThreadPoolExecutor
 
     sense = policy.get("sense") or {}
-    budget = int(sense.get("classify_per_tick", 300))
+    budget = max(0, int(sense.get("classify_per_tick", 300)))
     aggregate = tuple(sense.get("aggregate_jobs", ["ci-success"]))
     if signatures is None:
         signatures = load_signatures()
 
-    def _run_id(inc: dict) -> int:
+    def run_id(inc):
         try:
             return int((inc.get("detail") or {}).get("run_id") or 0)
         except (TypeError, ValueError):
             return 0
 
-    # Only a CI observation that names its run can be read back; anything else is held as sensed.
-    ci = [i for i in incidents if i.get("source") == "ci" and _run_id(i) > 0]
-    rest = [i for i in incidents if not (i.get("source") == "ci" and _run_id(i) > 0)]
+    ci = []
+    rest = []
+    seen_runs = set()
+    for inc in incidents:
+        if inc.get("source") != "ci" or run_id(inc) <= 0:
+            rest.append(inc)
+            continue
+        details = dict(inc["detail"])
+        prior = details.pop("prior_runs", [])
+        for observation in [{**inc, "detail": details}, *prior]:
+            key = (run_id(observation), observation["detail"].get("run_attempt", 1))
+            if key not in seen_runs:
+                seen_runs.add(key)
+                ci.append(observation)
     targets = ci[:budget]
     with ThreadPoolExecutor(max_workers=24) as pool:
         verdicts = list(
             pool.map(
-                lambda inc: _classify_safely(repo, _run_id(inc), signatures, aggregate),
+                lambda inc: _classify_safely(repo, run_id(inc), signatures, aggregate),
                 targets,
             )
         )
-    by_class: dict[str, dict] = {}
-    out: list[dict] = []
+    by_class = {}
+    out = []
     rank = {"minor": 0, "major": 1, "critical": 2}
-    for inc, verdict in zip(targets, verdicts, strict=True):
-        detail = dict(inc["detail"])
-        detail.update({k: v for k, v in verdict.items() if k != "why"})
-        if verdict.get("why"):
-            detail["classify_note"] = verdict["why"]
-        cls = verdict.get("issue_class") or ""
-        if not cls:
-            detail["unclassified"] = True
-            severity = inc["severity"] if inc["severity"] != "minor" else "major"
-            where = " / ".join(x for x in (detail.get("job"), detail.get("step")) if x)
-            out.append(
-                {
+    for inc, result in zip(targets, verdicts, strict=True):
+        for verdict in result.get("job_verdicts", [result]):
+            detail = {
+                **inc["detail"],
+                **{k: v for k, v in verdict.items() if k != "why"},
+            }
+            if verdict.get("why"):
+                detail["classify_note"] = verdict["why"]
+            cls = verdict.get("issue_class") or ""
+            if not cls:
+                detail["unclassified"] = True
+                where = " / ".join(
+                    x for x in (detail.get("job"), detail.get("step")) if x
+                )
+                key = (
+                    f"unclassified:{run_id(inc)}:{detail.get('run_attempt', 1)}:"
+                    f"{detail.get('job_id', 'enumeration')}"
+                )
+                out.append(
+                    {
+                        **inc,
+                        "id": fingerprint("ci", repo, key),
+                        "severity": (
+                            "major" if inc["severity"] == "minor" else inc["severity"]
+                        ),
+                        "title": (
+                            f"UNCLASSIFIED {inc['title']}"
+                            + (f" ({where})" if where else "")
+                            + ": no signature names this failure -- add one to "
+                            "catalog/failure-signatures.json"
+                        ),
+                        "detail": detail,
+                    }
+                )
+                continue
+            witness = {
+                "run_id": run_id(inc),
+                "run_attempt": detail.get("run_attempt", 1),
+                "job_id": detail.get("job_id"),
+                "branch": detail.get("branch", ""),
+                "signature": detail.get("signature", ""),
+            }
+            seen = by_class.get(cls)
+            if seen is None:
+                detail["witnesses"] = [witness]
+                by_class[cls] = {
                     **inc,
-                    "severity": severity,
-                    "title": (
-                        f"UNCLASSIFIED {inc['title']}"
-                        + (f" ({where})" if where else "")
-                        + ": no signature names this failure -- add one to "
-                        "catalog/failure-signatures.json"
-                    ),
+                    "id": fingerprint("ci", repo, f"class:{cls}"),
                     "detail": detail,
                 }
-            )
-            continue
-        seen = by_class.get(cls)
-        if seen is None:
-            detail["occurrences"] = 1
-            detail["branches"] = [detail.get("branch", "")]
-            by_class[cls] = {
-                **inc,
-                "id": fingerprint("ci", repo, f"class:{cls}"),
-                "detail": detail,
-            }
-            continue
-        sd = seen["detail"]
-        sd["occurrences"] = int(sd.get("occurrences", 1)) + 1
-        if detail.get("branch") not in sd["branches"]:
-            sd["branches"] = (sd["branches"] + [detail.get("branch", "")])[:10]
-        if rank.get(inc["severity"], 0) > rank.get(seen["severity"], 0):
-            seen["severity"], seen["blast"] = inc["severity"], inc["blast"]
-            seen["url"] = inc.get("url", "")
+                continue
+            sd = seen["detail"]
+            witnesses = sd["witnesses"] + [witness]
+            if rank.get(inc["severity"], 0) > rank.get(seen["severity"], 0):
+                seen["severity"], seen["blast"] = inc["severity"], inc["blast"]
+            if (run_id(inc), detail.get("run_attempt", 1)) > (
+                int(sd["run_id"]),
+                sd.get("run_attempt", 1),
+            ):
+                seen["detail"] = detail
+                seen["url"] = inc.get("url", "")
+            seen["detail"]["witnesses"] = witnesses
     for cls, inc in by_class.items():
         d = inc["detail"]
+        d["occurrences"] = len(
+            {(w["run_id"], w["run_attempt"]) for w in d["witnesses"]}
+        )
+        d["branches"] = sorted({w["branch"] for w in d["witnesses"]})
         d["recurrent"] = d["occurrences"] >= 2
         inc["title"] = (
             f"class {cls}: {d['occurrences']} failing workflow run(s) on "
@@ -771,13 +840,13 @@ def classify_incidents(
             + (" -- RECURRENT: a class may occur once" if d["recurrent"] else "")
         )
         out.append(inc)
-    # Past the per-tick budget a failure is still held, under its workflow key, and says so.
     for inc in ci[budget:]:
         detail = {
             **inc["detail"],
             "classify_note": "classification budget exhausted this tick",
         }
-        out.append({**inc, "detail": detail})
+        key = f"pending:{run_id(inc)}:{detail.get('run_attempt', 1)}"
+        out.append({**inc, "id": fingerprint("ci", repo, key), "detail": detail})
     return out + rest
 
 
@@ -2101,6 +2170,7 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
     # idp#7771 RFCE: each sensor fails alone. One try around all three let a failing CI sensor
     # hide the identity and door sensors for the whole tick.
     summary["sensor_failures"] = 0
+    ci_complete = True
     for name, sense in (
         ("ci", lambda: classify_incidents(repo, policy, sense_ci(repo, policy))),
         ("identity", lambda: sense_identity(repo, policy)),
@@ -2110,7 +2180,17 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             sensed.extend(sense())
         except Exception as exc:  # noqa: BLE001 -- a sensor's failure is recorded, never fatal
             summary["sensor_failures"] += 1
+            if name == "ci":
+                ci_complete = False
             summary["notes"].append(f"sensor {name}: {exc}")
+    ci_complete = ci_complete and not any(
+        i["source"] == "ci"
+        and (i["detail"].get("unclassified") or i["detail"].get("classify_note"))
+        for i in sensed
+    )
+    if not ci_complete:
+        summary["sensor_failures"] += 1
+        summary["notes"].append("CI classification incomplete; CI settlement withheld")
     if not dry_run:
         try:
             summary["notes"].extend(supersede_gone_subjects(conn, repo))
@@ -2120,6 +2200,7 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
     max_open = int(policy["sense"].get("max_open_incidents", 50))
     open_now = len(list_incidents(conn, state="open", limit=1000))
     new_count = 0
+    admitted = []
     for incident in sensed:
         summary["sensed"] += 1
         existing = get_incident(conn, incident["id"])
@@ -2144,8 +2225,11 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
         row = record_incident(conn, incident, policy)
         if existing is None:
             summary["opened"] += 1
-        if throttled:
-            continue
+        if not throttled:
+            admitted.append(row["id"])
+    # Complete durable observation custody before any remote ticket or dispatch effect.
+    for ident in admitted:
+        row = get_incident(conn, ident)
         if not row["ticket"]:
             try:
                 number = raise_ticket(conn, policy, row)
@@ -2173,7 +2257,7 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
     for row in list_incidents(conn, state="open", limit=1000):
         if recovered >= recovery_budget:
             break
-        if row["ticket"] and row["dispatch_leg"]:
+        if row["repo"] != repo or (row["ticket"] and row["dispatch_leg"]):
             continue
         if dry_run:
             summary["notes"].append(f"would recover unfinished {row['id']}")
@@ -2181,7 +2265,9 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             continue
         try:
             # A stale CI failure may already have gone green. Verify before raising a ticket.
-            if verify_incident(conn, policy, row):
+            if (row["source"] != "ci" or ci_complete) and verify_incident(
+                conn, policy, row
+            ):
                 summary["verified"] += 1
                 summary["notes"].append(f"recovered {row['id']} by verification")
                 recovered += 1
@@ -2198,7 +2284,8 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             recovered += 1
         except LoopError as exc:
             summary["notes"].append(f"recovery blocked for {row['id']}: {exc}")
-            break
+            recovered += 1
+            continue
     # A pending queue entry is not a running autonomous repair. Reconcile P0
     # liveness even when an earlier tick wrote dispatch_leg=worker.
     summary["p0_worker_overdue"] = 0
@@ -2215,7 +2302,12 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
         checked = 0
         budget = int(policy["sense"].get("verify_per_tick", 5))
         for row in list_incidents(conn, state=state, limit=200):
-            if dry_run or checked >= budget:
+            if (
+                dry_run
+                or checked >= budget
+                or row["repo"] != repo
+                or (row["source"] == "ci" and not ci_complete)
+            ):
                 continue
             checked += 1
             if verify_incident(conn, policy, row):
