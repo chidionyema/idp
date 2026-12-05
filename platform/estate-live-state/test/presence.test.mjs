@@ -10,6 +10,8 @@
 // AC-P6 a voice turn issues the live speech token; barge-in or a newer turn fences the old one; only the
 //       founder's own session keeps overrides and open loops, and boot hands them to another inhabitant.
 // AC-P7 reads never write.
+// AC-P9 withdrawing an event withdraws what rests on it: dependent facts become SUSPECT, leave recall and
+//       boot, cannot be re-grounded on it; an agent may withdraw only its own events.
 // AC-P8 health shows the presence store with FTS5 working; wrangler binds PRESENCE with a v6 migration.
 
 import test from "node:test";
@@ -122,7 +124,7 @@ async function rig() {
     if (who.cookie) h.cookie = who.cookie;
     if (who.bearer) h.authorization = `Bearer ${who.bearer}`;
     const a = { ...args };
-    if (["memory.event.append", "memory.consolidate", "voice.turn", "voice.barge_in", "github.issue.comment"].includes(name) && !a.idempotency_key) a.idempotency_key = `k${++k}`;
+    if (["memory.event.append", "memory.event.withdraw", "memory.consolidate", "voice.turn", "voice.barge_in", "github.issue.comment"].includes(name) && !a.idempotency_key) a.idempotency_key = `k${++k}`;
     const r = await worker.fetch(new Request("https://live.meridianlabs.cloud/v1/mcp", { method: "POST", headers: h, body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method: "tools/call", params: { name, arguments: a } }) }), env);
     const b = await r.json();
     if (b.error) return { error: b.error.message };
@@ -254,8 +256,34 @@ test("AC-P8 health shows the presence store with FTS5; wrangler binds PRESENCE w
   const h = await (await worker.fetch(new Request("https://live.meridianlabs.cloud/v1/mcp/health"), r.env)).json();
   assert.equal(h.presence.fts5, true);
   assert.equal(h.presence.inhabitants.length, INHABITANTS.length);
-  for (const t of ["memory.event.append", "memory.consolidate", "memory.recall", "presence.boot", "voice.turn", "voice.barge_in", "voice.speech_fence"]) assert.ok(h.tools.some((x) => x.name === t), t);
+  for (const t of ["memory.event.withdraw", "memory.event.append", "memory.consolidate", "memory.recall", "presence.boot", "voice.turn", "voice.barge_in", "voice.speech_fence"]) assert.ok(h.tools.some((x) => x.name === t), t);
   const toml = fs.readFileSync(path.join(__dirname, "..", "wrangler.toml"), "utf8");
   assert.match(toml, /name = "PRESENCE"\s*\nclass_name = "PresenceDO"/);
   assert.match(toml, /tag = "v6"\s*\nnew_sqlite_classes = \["PresenceDO"\]/);
+});
+
+test("AC-P9 withdrawing an event withdraws every fact that rests on it", async () => {
+  const r = await rig();
+  const a = await r.call("memory.event.append", { inhabitant_id: "otto", session_id: "w", content: "The router lives on pennyd." }, r.founder);
+  const b = await r.call("memory.event.append", { inhabitant_id: "otto", session_id: "w", content: "Zero spend is law." }, r.founder);
+  const f1 = await r.call("memory.consolidate", { inhabitant_id: "otto", topic_key: "router.home", title: "Router home", summary: "The router lives on pennyd.", keywords: ["router"], source_event_ids: [a.out.event_id] }, r.founder);
+  const f2 = await r.call("memory.consolidate", { inhabitant_id: "otto", topic_key: "router.and.spend", title: "Router spend", summary: "The router on pennyd costs nothing.", keywords: ["router", "spend"], source_event_ids: [a.out.event_id, b.out.event_id] }, r.founder);
+  const f3 = await r.call("memory.consolidate", { inhabitant_id: "otto", topic_key: "spend", title: "Spend", summary: "Zero spend is law.", keywords: ["spend"], source_event_ids: [b.out.event_id] }, r.founder);
+  assert.equal((await r.call("memory.recall", { inhabitant_id: "otto", query: "router" }, r.founder)).out.items.length, 2);
+
+  const notYours = await r.call("memory.event.withdraw", { inhabitant_id: "otto", event_id: a.out.event_id, reason: "wrong" }, r.agent);
+  assert.match(notYours.error, /may withdraw only its own events/);
+
+  const w = await r.call("memory.event.withdraw", { inhabitant_id: "otto", event_id: a.out.event_id, reason: "the router moved" }, r.founder);
+  assert.equal(w.receipt.status, "VERIFIED", "readback: withdrawn and nothing that cites it is live");
+  assert.deepEqual(w.out.suspect.map((d) => d.wiki_id).sort(), [f1.out.wiki_id, f2.out.wiki_id].sort());
+  assert.equal((await r.call("memory.recall", { inhabitant_id: "otto", query: "router" }, r.founder)).out.items.length, 0, "no stale fact is presented as current");
+  const boot = await r.call("presence.boot", { inhabitant_id: "otto" }, r.founder);
+  assert.deepEqual(boot.out.entries.map((e) => e.topic_key), ["spend"], "an independent fact survives");
+  assert.equal(r.store.db.prepare("SELECT status FROM wiki WHERE wiki_id = ?").get(f3.out.wiki_id).status, "ACTIVE");
+  const again = await r.call("memory.consolidate", { inhabitant_id: "otto", topic_key: "router.home", title: "Router home", summary: "The router lives on pennyd.", keywords: ["router"], source_event_ids: [a.out.event_id] }, r.founder);
+  assert.match(again.error, /was withdrawn/);
+
+  const own = await r.call("memory.event.append", { inhabitant_id: "otto", session_id: "w", content: "my own guess" }, r.agent);
+  assert.equal((await r.call("memory.event.withdraw", { inhabitant_id: "otto", event_id: own.out.event_id, reason: "retracted" }, r.agent)).receipt.status, "VERIFIED");
 });
