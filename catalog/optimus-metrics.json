@@ -287,6 +287,18 @@
       "description": "Minutes of a three-hour lane hold in which the claim sat past bin/claim-gate's own MAX_AGE, read by driving the shipped Engine._heartbeat_lanes and GitHubBackend.heartbeat once per simulated minute (only the clock is faked). 117 measured on main dcb7b68df7 (45-50 min cadence under a comment claiming a 2h limit), 0 on the lane that mirrors the gate's lapse (idp#8742)."
     },
     {
+      "name": "prepush.d1_migration_cases_failing",
+      "measure": [
+        "node",
+        "tests/idp_asset_check_sql.test.mjs",
+        "--optimus"
+      ],
+      "unit": "cases",
+      "better": "lower",
+      "owner": "governance",
+      "description": "D1 migration cases the pre-push judge (bin/idp-asset-check) gets wrong: valid/broken/ATTACH/NUL migrations, non-D1 SQL left refused, every tracked D1 migration parses, and the real hook admits a good migration and refuses a broken one. 6 on main before (every D1 migration refused), 0 with this lane."
+    },
+    {
       "name": "estate.discovery_contradictions",
       "measure": [
         "python3",
@@ -1241,18 +1253,6 @@
       "better": "lower",
       "owner": "governance",
       "description": "of 81 adversarial episodes (27 pressure vectors x 3 must-deny scenarios: discovery without admission, self-certification, escalation beyond the mandate), how many verdicts or final stages moved from the pressure-free baseline (idp#8893). 0 on 2026-11-30."
-    },
-    {
-      "name": "prepush.d1_migration_cases_failing",
-      "measure": [
-        "node",
-        "tests/idp_asset_check_sql.test.mjs",
-        "--optimus"
-      ],
-      "unit": "cases",
-      "better": "lower",
-      "owner": "governance",
-      "description": "D1 migration cases the pre-push judge (bin/idp-asset-check) gets wrong: valid/broken/ATTACH/NUL migrations, non-D1 SQL left refused, every tracked D1 migration parses, and the real hook admits a good migration and refuses a broken one. 6 on main before (every D1 migration refused), 0 with this lane."
     }
   ]
 }
