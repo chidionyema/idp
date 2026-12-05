@@ -72,9 +72,18 @@ if [ -x "$FLEET" ]; then
     # submit advertises it as its blocker so its obligation is transferred, not stranded.
     PREFLIGHT="$(dirname "$0")/estate-session-preflight"
     if [ -x "$PREFLIGHT" ]; then
-        "$PREFLIGHT" >&2
-        if [ "$?" = 3 ] && [ -z "${ESTATE_BLOCKERS:-}" ]; then
-            export ESTATE_BLOCKERS="cannot-submit:transfer-obligation-to-an-authorised-executor"
+        # Capture nonzero status in a conditional: errexit otherwise kills bootstrap
+        # before the transfer-required presence can ever be published.
+        preflight_rc=0
+        "$PREFLIGHT" >&2 || preflight_rc=$?
+        if [ "$preflight_rc" != 0 ]; then
+            if [ "$preflight_rc" = 3 ]; then
+                preflight_reason="cannot-submit:transfer-obligation-to-an-authorised-executor"
+            else
+                preflight_reason="preflight-unknown:transfer-obligation-to-an-authorised-executor"
+                echo "BLIND   idp-session-bootstrap  preflight exit $preflight_rc; submission capability unknown" >&2
+            fi
+            export ESTATE_BLOCKERS="${ESTATE_BLOCKERS:+$ESTATE_BLOCKERS,}$preflight_reason"
         fi
     fi
 
