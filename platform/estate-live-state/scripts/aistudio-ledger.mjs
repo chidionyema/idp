@@ -11,7 +11,7 @@
 //   UNCAPTURED     exists in AI Studio, its source is not in custody
 //   STALE          captured, but edited in AI Studio after the copy was taken
 //   CAPTURED       in custody, not on idp main
-//   MERGED         on idp main (intake/aistudio/ or intake/<slug>/), nothing runs it yet
+//   MERGED         integrated: an app in argon at its captured head; a bundle on idp main; nothing runs it yet
 //   LIVE           merged and a health check says it runs (none declared yet: never claimed)
 //
 // with the one next step that moves it. The build reads files only; post sends one heartbeat per
@@ -41,6 +41,9 @@ export function buildLedger({ custody, repo }) {
   const dc = join(custody, "drive-custody");
   const index = readJson(join(dc, "Google_AI_Studio", "applet_access_history.json"), null);
   const branches = readJson(join(custody, "aistudio-branches.json"), {}) || {};
+  // argon (private) is where AI Studio apps are integrated: src/aistudio/<id>/.source.json names the
+  // custody head each app was integrated at. Public idp never holds AI Studio source.
+  const argon = readJson(join(custody, "argon-aistudio.json"), {}) || {};
   const manifest = readJson(join(repo, "intake", "aistudio", "MANIFEST.json"), { pieces: [] }) || { pieces: [] };
   const pieces = Array.isArray(manifest.pieces) ? manifest.pieces : [];
   const items = [];
@@ -55,19 +58,19 @@ export function buildLedger({ custody, repo }) {
     const id = sid.slice(0, 8);
     const branch = branches[id] || null;
     const lastWorked = Date.parse(a.lastAccessTime) || null;
-    const landed = pieces.find((p) => p.kind === "aistudio-app" && String(p.source || "").startsWith(`gemini-sync:aistudio/${id}@`));
     const row = {
       kind: "app", id, name, about: clip(a.description, 240),
       first_worked: a.firstAccessTime || null, last_worked: a.lastAccessTime || null,
       captured_at: branch?.date || null, captured_where: branch ? `gemini-sync:aistudio/${id}` : null,
       captured_files: branch?.files ?? null,
-      merged_where: landed && landed.status === "landed" ? landed.path : null,
+      merged_where: argon[id] ? `argon:src/aistudio/${id}` : null, merged_head: argon[id] || null,
     };
     if (!branch) { row.stage = "UNCAPTURED"; row.next = "its source exists only inside AI Studio: export it (Save to GitHub or Download app)"; }
     else if (branch.files != null && branch.files <= 1) { row.stage = "UNCAPTURED"; row.next = "the captured copy has no source: export it again from AI Studio"; }
     else if (lastWorked && Date.parse(branch.date) + STALE_SLACK_MS < lastWorked) {
       row.stage = "STALE"; row.next = `edited in AI Studio on ${a.lastAccessTime.slice(0, 10)}, captured ${String(branch.date).slice(0, 10)}: export it again`;
-    } else if (!row.merged_where) { row.stage = "CAPTURED"; row.next = "land it on idp main (bin/aistudio-intake.mjs)"; }
+    } else if (!row.merged_where) { row.stage = "CAPTURED"; row.next = "integrate it into argon (aistudio-argon-intake runs every 30 minutes)"; }
+    else if (row.merged_head !== branch.head) { row.stage = "CAPTURED"; row.next = `argon holds an older copy (${String(row.merged_head).slice(0, 9)}): aistudio-argon-intake brings it up to ${String(branch.head).slice(0, 9)}`; }
     else { row.stage = "MERGED"; row.next = "nothing runs it yet: declare where it runs and its health check"; }
     items.push(row);
   }

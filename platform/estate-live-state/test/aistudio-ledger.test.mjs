@@ -10,12 +10,13 @@ import { AISTUDIO_PAGE } from "../src/aistudio-page.mjs";
 
 const app = (id, name, last) => ({ name, description: `about ${name}`, firstAccessTime: "2026-11-01T00:00:00Z", lastAccessTime: last, source: { sourceType: "SPANNER", spanner: { id: `${id}-0000-0000` } } });
 
-function fixture({ applets, branches = {}, pieces = [], extra = {} }) {
+function fixture({ applets, branches = {}, pieces = [], extra = {}, argon = {} }) {
   const custody = mkdtempSync(join(tmpdir(), "custody-"));
   const repo = mkdtempSync(join(tmpdir(), "repo-"));
   mkdirSync(join(custody, "drive-custody", "Google_AI_Studio"), { recursive: true });
   if (applets) writeFileSync(join(custody, "drive-custody", "Google_AI_Studio", "applet_access_history.json"), JSON.stringify({ applets }));
   writeFileSync(join(custody, "aistudio-branches.json"), JSON.stringify(branches));
+  writeFileSync(join(custody, "argon-aistudio.json"), JSON.stringify(argon));
   for (const [p, body] of Object.entries(extra)) { mkdirSync(join(custody, p, ".."), { recursive: true }); writeFileSync(join(custody, p), body); }
   mkdirSync(join(repo, "intake", "aistudio"), { recursive: true });
   writeFileSync(join(repo, "intake", "aistudio", "MANIFEST.json"), JSON.stringify({ pieces }));
@@ -33,21 +34,21 @@ test("an app edited after its copy was taken is STALE, not MERGED", () => {
   const f = fixture({
     applets: [app("c7941f7d", "Olat", "2026-12-04T22:15:00Z")],
     branches: { c7941f7d: { head: "x", date: "2026-11-19T17:00:00Z", files: 40 } },
-    pieces: [{ kind: "aistudio-app", source: "gemini-sync:aistudio/c7941f7d@x", status: "landed", path: "intake/aistudio/app-c7941f7d/app.tar.gz", slug: "app-c7941f7d" }],
+    argon: { c7941f7d: "x" },
   });
   const [row] = buildLedger(f).items;
   assert.equal(row.stage, "STALE");
-  assert.equal(row.merged_where, "intake/aistudio/app-c7941f7d/app.tar.gz");
+  assert.equal(row.merged_where, "argon:src/aistudio/c7941f7d");
 });
 
-test("a current captured app that landed is MERGED; one that did not is CAPTURED; an empty copy is UNCAPTURED", () => {
+test("an app integrated into argon at its captured head is MERGED; behind or absent is CAPTURED; an empty copy is UNCAPTURED", () => {
   const f = fixture({
-    applets: [app("aaaaaaaa", "A", "2026-11-19T10:00:00Z"), app("bbbbbbbb", "B", "2026-11-19T10:00:00Z"), app("cccccccc", "C", "2026-11-19T10:00:00Z")],
-    branches: { aaaaaaaa: { head: "a", date: "2026-11-19T17:00:00Z", files: 30 }, bbbbbbbb: { head: "b", date: "2026-11-19T17:00:00Z", files: 30 }, cccccccc: { head: "c", date: "2026-11-19T17:00:00Z", files: 1 } },
-    pieces: [{ kind: "aistudio-app", source: "gemini-sync:aistudio/aaaaaaaa@a", status: "landed", path: "intake/aistudio/app-a/app.tar.gz" }],
+    applets: [app("aaaaaaaa", "A", "2026-11-19T10:00:00Z"), app("bbbbbbbb", "B", "2026-11-19T10:00:00Z"), app("cccccccc", "C", "2026-11-19T10:00:00Z"), app("dddddddd", "D", "2026-11-19T10:00:00Z")],
+    branches: { aaaaaaaa: { head: "a", date: "2026-11-19T17:00:00Z", files: 30 }, bbbbbbbb: { head: "b", date: "2026-11-19T17:00:00Z", files: 30 }, cccccccc: { head: "c", date: "2026-11-19T17:00:00Z", files: 1 }, dddddddd: { head: "d2", date: "2026-11-19T17:00:00Z", files: 30 } },
+    argon: { aaaaaaaa: "a", dddddddd: "d1" },
   });
   const by = Object.fromEntries(buildLedger(f).items.map((i) => [i.name, i.stage]));
-  assert.deepEqual(by, { A: "MERGED", B: "CAPTURED", C: "UNCAPTURED" });
+  assert.deepEqual(by, { A: "MERGED", B: "CAPTURED", C: "UNCAPTURED", D: "CAPTURED" });
 });
 
 test("Google's own sample apps are not counted as the founder's work", () => {
