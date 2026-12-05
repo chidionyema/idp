@@ -14,6 +14,21 @@
       "owner": "claude-forge"
     },
     {
+      "class": "authority-boundary-fails-open",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "tool gateway scopeFor() handed every non-grant caller tools [\"*\"] at tier 1, so any identity kind added later held full authority by default",
+        "grants could be minted under model-vendor names against the founder's vendor-neutral identity rule (2026-12-04)",
+        "the control-primitive freeze runs the pull request's own copy of freeze-check.mjs, so a change can shorten the protected list it is judged by (open: the fix is a guarded workflow change awaiting the founder's seal)",
+        "bin/lane-preflight accepts a typed 'X-Founder-Passkey-Seal: ' commit line for GUARDED_PATHS, text any agent can write (open)"
+      ],
+      "gap": "authority was granted where no rule named the caller, and the judges of guarded changes can be satisfied or edited by the change under judgement",
+      "compensating_action": "platform/estate-live-state/src/solomon.mjs decides every gateway scope and every call (default deny, rule per caller kind, vendor-neutral grants, prefix and tier ceilings); solomon.mjs and freeze-check.mjs are PROTECTED",
+      "falsifier": "platform/estate-live-state/test/solomon.test.mjs and test/tool-gateway.test.mjs AC-G-SOLOMON",
+      "owner": "founder-surface",
+      "status": "open"
+    },
+    {
       "class": "modal-image-requirements-float",
       "first_seen": "2026-12-04",
       "instances": [
