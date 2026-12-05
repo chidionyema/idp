@@ -39,6 +39,7 @@ export const INSTRUCTIONS_PAGE = `<!doctype html>
   <div class="title">Meridian &middot; Universal Instruction Custody (Given/When/Then)</div>
   <div class="nav">
     <a href="/">AEI Founder Surface</a>
+    <a href="/trace">Track and trace</a>
     <a href="/registry">Capability Registry</a>
     <button id="refreshBtn" type="button">Refresh</button>
   </div>

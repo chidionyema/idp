@@ -1,0 +1,122 @@
+// Falsifiers for certification against the full denominator, the second home's failover, and the
+// adversarial cases (#8415, review 08:49): break the Generaliser, Solomon, Conscience and the
+// verifier, and the estate must see it; surfaces nobody captures must fail certification by name.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { certify, CAPTURE_IMPLEMENTED } from "../src/certify.mjs";
+import { selfTest, judge, recordVerification, tick, VERIFIER, DOF_KEY, DOF_AUTHORITY } from "../src/generaliser.mjs";
+import { SOLOMON_RULES, solomonDecide } from "../src/solomon.mjs";
+import { foldTrace, stampEvent } from "../src/trace-spine.mjs";
+import { pendingFailovers, parseFailover, failoverEvents, FAILOVER_MARK, RECONCILED_MARK } from "../scripts/trace-proof.mjs";
+import { EstateLiveStateDO } from "../src/live-state-do.mjs";
+
+const REGISTER = JSON.parse(readFileSync(new URL("../../../catalog/failure-surfaces.json", import.meta.url), "utf8"));
+const NOW = Date.UTC(2026, 11, 5, 9, 30);
+
+test("the denominator is complete: every workflow in the repository has a register entry", () => {
+  const files = readdirSync(new URL("../../../.github/workflows/", import.meta.url)).filter((f) => /\.ya?ml$/.test(f));
+  const ids = new Set(REGISTER.surfaces.map((s) => s.id));
+  const missing = files.filter((f) => !ids.has(`workflow:${f}`));
+  assert.deepEqual(missing, [], "a new workflow must be registered with how its failures are captured");
+  for (const s of REGISTER.surfaces) assert.ok(typeof s.critical === "boolean" && typeof s.capture === "string", s.id);
+});
+
+const base = (over = {}) => ({ events: [], surfaces: [{ id: "workflow:ci.yml", critical: true, capture: "gha-workflow" }], coverage: { at_ms: NOW, missing: [] }, invariant: { count: 0 }, secondHomeLastMs: NOW, nowMs: NOW, ...over });
+
+test("unknown is failure: no coverage check, an unmeasurable predicate, or an unmapped surface never certifies", () => {
+  const c = certify(base({ coverage: null }));
+  assert.equal(c.certified, false);
+  assert.equal(c.predicates.find((p) => p.id === "uncaptured_failures").status, "BLIND");
+  assert.equal(c.predicates.find((p) => p.id === "recurrences_of_eliminated_classes").status, "BLIND", "no class signatures yet: unmeasurable, so it fails");
+  const real = certify(base({ surfaces: REGISTER.surfaces }));
+  const unmapped = real.predicates.find((p) => p.id === "unmapped_critical_surfaces");
+  assert.ok(unmapped.value > 0);
+  for (const name of ["surface:chronos", "surface:karma", "surface:beast", "surface:solomon", "surface:conscience"]) assert.match(unmapped.text, new RegExp(name), name);
+});
+
+test("every failure needs D, C, R and O; a missing link is counted, not excused", () => {
+  const ts = (e, i) => stampEvent(e, e.t.observed, e.t.observed, i + 1);
+  const f1 = { id: "f1", source: "github-live", kind: "workflow.failed", entity: "run:1", t: { occurred: NOW, observed: NOW }, consequential: true, evidence: "x", links: [{ rel: "derived_from", to: "commit:a" }], value: { failed: { job: "j", step: "s" } } };
+  const f2 = { ...f1, id: "f2", entity: "run:2", links: [], value: {} };
+  const inv = { id: "i1", source: "generaliser", kind: "failure.investigation", entity: "obl:abc", claim: "evaluation", t: { occurred: NOW, observed: NOW }, links: [{ rel: "evaluates", to: "f1" }], value: { investigation: { cause: null } } };
+  const events = [f1, f2, inv].map(ts);
+  const c = certify(base({ events, invariant: foldTrace(events, NOW + 3600_000).invariant }));
+  const v = Object.fromEntries(c.predicates.map((p) => [p.id, p.value]));
+  assert.deepEqual([v.failures_without_dependency_trace, v.failures_without_causal_trace, v.failures_without_owned_investigation, v.failures_without_corrective_obligation], [1, 1, 1, 1]);
+  assert.equal(v.unclassified_consequential_observations, 1);
+  const asserted = certify(base({ events: [ts({ ...inv, id: "i2", value: { investigation: { cause: "H1" } } }, 9)] }));
+  assert.equal(asserted.predicates.find((p) => p.id === "unsupported_root_cause_assertions").value, 1, "a cause with no confirming intervention");
+});
+
+// ------------------------------------------------------------------------------------ adversarial
+
+test("break the Generaliser's authority (Solomon without S5): the self-test fails, so the edge watchdog raises it", async () => {
+  const noS5 = (c, t, target) => solomonDecide(c, t, target, SOLOMON_RULES.filter((r) => r.id !== "S5-generaliser"));
+  const steps = await selfTest(NOW, noS5);
+  assert.ok(steps.some(([, ok]) => !ok), "a broken authority path is not fit");
+});
+
+test("break Solomon entirely (no rules): nothing is dispatched, the hold names Solomon", async () => {
+  const m = new Map();
+  const storage = { get: async (k) => m.get(k), put: async (k, v) => void m.set(k, structuredClone(v)), delete: async (k) => void m.delete(k), list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix))), transaction: async (fn) => fn(storage) };
+  await storage.put(DOF_KEY, { identity: DOF_AUTHORITY, received_at_ms: NOW, lease: { level: "L0", lease: "full", open_incidents: [] } });
+  let dispatched = 0;
+  const iso = (t) => new Date(t).toISOString();
+  const pr = { number: 1, isDraft: false, headRefOid: "a".repeat(40), commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [{ completedAt: iso(NOW - 3600_000) }] } } } }] } };
+  const gh = { workflowRuns: async () => ({ ok: true, data: { workflow_runs: [] } }), tokenPermissions: async () => ({ ok: true, data: { actions: "write" } }), dispatchWorkflow: async () => (dispatched++, { ok: true }), botLogin: async () => ({ ok: true, data: "b[bot]" }) };
+  const t = await tick({ storage, gh, prs: [pr], nowMs: NOW, solomon: (c, x, target) => solomonDecide(c, x, target, []) });
+  assert.equal(dispatched, 0);
+  assert.match(t.report.refusals.map((r) => r.reason).join(" "), /default deny/);
+});
+
+test("break the verifier (verdict with a forged digest, or a foreign identity): the artery refuses yield", async () => {
+  const m = new Map();
+  const storage = { get: async (k) => m.get(k), put: async (k, v) => void m.set(k, structuredClone(v)), delete: async (k) => void m.delete(k), list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix))), transaction: async (fn) => fn(storage) };
+  const forged = await recordVerification(storage, { identity: "gha:chidionyema/idp/.github/workflows/ci.yml", body: { obligation_id: "x", verdict: "verified" } }, NOW);
+  assert.equal(forged.status, 403);
+  const p = { obligation_id: "o", class: "green-pr-not-landed", pr: 1, head_sha: "a".repeat(40), run_id: "5" };
+  assert.equal((await judge(p, { merged: true, merged_at: new Date(NOW).toISOString(), head: { sha: "a".repeat(40) } }, { id: 5, path: ".github/workflows/merge-when-green.yml", created_at: new Date(NOW - 60_000).toISOString(), updated_at: new Date(NOW + 60_000).toISOString() })).verdict, "unverified", "no git ancestry, no yield");
+});
+
+test("break the Generaliser in the Durable Object: fitness fails and a consequential watchdog failure is recorded", async () => {
+  const m = new Map();
+  const storage = { get: async (k) => m.get(k), put: async (k, v) => void m.set(k, structuredClone(v)), delete: async (k) => void m.delete(k), list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1))), transaction: async (fn) => fn(storage), getAlarm: async () => 1, setAlarm: async () => {} };
+  const obj = new EstateLiveStateDO({ storage, getWebSockets: () => [], acceptWebSocket() {} }, {});
+  obj.selfTestImpl = async () => [["discover", false]];
+  const rep = await (await obj.fetch(new Request("https://live-state/trace/tick", { method: "POST" }))).json();
+  assert.equal(rep.fitness.ok, false);
+  const view = await (await obj.fetch(new Request("https://live-state/trace/view"))).json();
+  assert.equal(view.certificate.certified, false);
+  const l = await (await obj.fetch(new Request("https://live-state/trace/entity?id=watchdog:edge"))).json();
+  assert.ok(l.steps.some((s) => s.kind === "watchdog.failed" && s.consequential), "the estate saw its own Generaliser fail");
+});
+
+// ------------------------------------------------------------------------------------ failover
+
+test("the second home captures failures itself while the edge is gone, and reconciles them once", async () => {
+  const run = { id: 9, run_attempt: 1, path: ".github/workflows/ci.yml", head_branch: "main", head_sha: "b".repeat(40), updated_at: new Date(NOW).toISOString(), html_url: "u" };
+  const evs = await failoverEvents([run], async () => [{ name: "test", conclusion: "failure", steps: [{ name: "pytest", conclusion: "failure" }] }], async () => ({ commit: { message: "x\n\nClaim: #8415\nAgent: voice-engine\n" } }), NOW, REGISTER.surfaces);
+  assert.equal(evs[0].kind, "workflow.failed");
+  assert.equal(evs[0].value.surface, "workflow:ci.yml");
+  const comments = [
+    { id: 1, body: `${FAILOVER_MARK}\nedge down\n\n\`\`\`json\n${JSON.stringify({ events: evs })}\n\`\`\`` },
+    { id: 2, body: `${FAILOVER_MARK}\nolder\n\n\`\`\`json\n{"events":[]}\n\`\`\`` },
+    { id: 3, body: `${RECONCILED_MARK} 2\n0 new` },
+  ];
+  const pend = pendingFailovers(comments);
+  assert.deepEqual(pend.map((c) => c.id), [1]);
+  assert.equal(parseFailover(pend[0])[0].id, evs[0].id);
+  // reconcile into a fresh primary: the record and the edge's own later capture share the id
+  const m = new Map();
+  const storage = { get: async (k) => m.get(k), put: async (k, v) => void m.set(k, structuredClone(v)), delete: async (k) => void m.delete(k), list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1))), transaction: async (fn) => fn(storage), getAlarm: async () => 1, setAlarm: async () => {} };
+  const obj = new EstateLiveStateDO({ storage, getWebSockets: () => [], acceptWebSocket() {} }, {});
+  const a = await (await obj.fetch(new Request("https://live-state/trace/append", { method: "POST", body: JSON.stringify(parseFailover(pend[0])) }))).json();
+  assert.equal(a.accepted, 1);
+  const again = await (await obj.fetch(new Request("https://live-state/trace/append", { method: "POST", body: JSON.stringify(parseFailover(pend[0])) }))).json();
+  assert.equal(again.duplicates, 1, "reconciliation is idempotent");
+});
+
+test("the capture mechanisms the certificate trusts all exist in code", () => {
+  assert.deepEqual([...CAPTURE_IMPLEMENTED].sort(), ["edge-self-test", "gha-workflow", "live-state-producer", "watchdog-heartbeat"]);
+});
