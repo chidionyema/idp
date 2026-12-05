@@ -145,3 +145,12 @@ test("F7 the founder's tap wakes the freeze re-run for every head it approved", 
   await mint(unsealedDO, now, null);
   assert.deepEqual(sent, [], "a grant not minted by Face ID wakes nothing");
 });
+
+test("every guarded path is covered by the Face ID list, so the typed seal line can be retired (idp#8925)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../../bin/verify_three_proofs.py", import.meta.url), "utf8");
+  const block = src.match(/GUARDED_PATHS = \(([\s\S]*?)\)/)[1];
+  const guarded = [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(guarded.length >= 5);
+  for (const g of guarded) assert.deepEqual(protectedTouched([g]), [g], `${g} is guarded but no Face ID would be asked`);
+});
