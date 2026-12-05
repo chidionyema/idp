@@ -89,3 +89,11 @@ test("Research sections have unique deep-learning, playground and evidence-lab a
   const page = read("app/research/page.tsx");
   for (const id of ["deep-learning", "playground", "evidence-lab"]) assert.equal(page.split('id="' + id + '"').length - 1, 1, id);
 });
+
+test("Public homepage has the autonomous learning headline and truthful developer preview", function() {
+  const page = read("app/page.tsx");
+  const headline = page.split('id="mi-hero-title"')[1].split(String.fromCharCode(60)+'/h1'+String.fromCharCode(62))[0];
+  for (const marker of ["Intelligence that learns.","Intelligence that acts.","Intelligence that proves."]) assert.ok(headline.includes(marker),marker);
+  for (const marker of ["MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS","Meridian IDE","Meridian One Brain","Meridian Assurance","BYOK developer preview","Request Developer Access",'href="/research#playground"']) assert.ok(page.includes(marker),marker);
+  assert.ok(!headline.includes("MADE REAL"));
+});
