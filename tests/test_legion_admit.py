@@ -1606,6 +1606,36 @@ def test_no_name_leaves_the_candidates_untouched(tmp_path):
     assert mod.select_named(routes, "") == routes
 
 
+def test_agent_workflow_transports_only_the_admitted_fallback():
+    """The auto launcher supports a backup; the workflow must deliver it."""
+    workflow = (ROOT / ".github/workflows/agent-sandbox.yml").read_text()
+    admit, agent = workflow.split("\n  agent:\n", 1)
+    for field in ("provider", "model", "key_env", "key_secret"):
+        expected = (
+            "fallback_" + field + ": ${{ steps.admission.outputs.fallback_" + field + " }}"
+        )
+        assert expected in admit
+    for field in ("PROVIDER", "MODEL", "KEY_ENV"):
+        expected = (
+            "ADMITTED_FALLBACK_" + field
+            + ": ${{ needs.admit.outputs.fallback_" + field.lower() + " }}"
+        )
+        assert expected in agent
+    assert "secrets[needs.admit.outputs.fallback_key_secret]" in agent
+    assert "LEGION_FALLBACK_KEY:" in agent
+
+
+def test_native_worker_without_oauth_is_refused_at_admission():
+    workflow = (ROOT / ".github/workflows/agent-sandbox.yml").read_text()
+    admit, _agent = workflow.split("\n  agent:\n", 1)
+    assert "secrets.CLAUDE_CODE_OAUTH_TOKEN != ''" in admit
+    assert '[ "$NATIVE_OAUTH_READY" != true ]' in admit
+    assert "CLAUDE_NATIVE_OAUTH_UNPROVISIONED" in admit
+    assert admit.index("CLAUDE_NATIVE_OAUTH_UNPROVISIONED") < admit.index(
+        'python3 bin/legion-admit --out "$out"'
+    )
+
+
 def _optimus_empty_patch_failover() -> int:
     """optimus.legion.empty_patch_failover (idp#8283): 1 when a first worker that leaves an
     empty patch on a clean tree hands the mission to the second admitted route and the launch
