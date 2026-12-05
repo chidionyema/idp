@@ -1,0 +1,1028 @@
+{
+  "$comment": "Every surface that can produce a failure, and how its failures reach the trace spine (#8415). capture 'none' is an unmapped surface: certification fails while any critical one remains. A new workflow without an entry here fails platform/estate-live-state/test/certify.test.mjs.",
+  "version": 1,
+  "surfaces": [
+    {
+      "id": "workflow:advisory-remediation.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/advisory-remediation.yml"
+    },
+    {
+      "id": "workflow:agent-prison-eye.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/agent-prison-eye.yml"
+    },
+    {
+      "id": "workflow:agent-sandbox.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/agent-sandbox.yml"
+    },
+    {
+      "id": "workflow:agent-trunk-batch.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/agent-trunk-batch.yml"
+    },
+    {
+      "id": "workflow:agents-md-gate.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/agents-md-gate.yml"
+    },
+    {
+      "id": "workflow:aistudio-apps-sync.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/aistudio-apps-sync.yml"
+    },
+    {
+      "id": "workflow:aistudio-drive-sync.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/aistudio-drive-sync.yml"
+    },
+    {
+      "id": "workflow:argon-guardian-relay.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/argon-guardian-relay.yml"
+    },
+    {
+      "id": "workflow:argus-closed-loop.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/argus-closed-loop.yml"
+    },
+    {
+      "id": "workflow:backstage-release.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/backstage-release.yml"
+    },
+    {
+      "id": "workflow:bot-commit.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/bot-commit.yml"
+    },
+    {
+      "id": "workflow:branch-archive.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/branch-archive.yml"
+    },
+    {
+      "id": "workflow:browser-plane-release.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/browser-plane-release.yml"
+    },
+    {
+      "id": "workflow:build-multiarch.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/build-multiarch.yml"
+    },
+    {
+      "id": "workflow:bytesync-web-deploy.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/bytesync-web-deploy.yml"
+    },
+    {
+      "id": "workflow:catalog-render.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/catalog-render.yml"
+    },
+    {
+      "id": "workflow:causal-finality-research.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/causal-finality-research.yml"
+    },
+    {
+      "id": "workflow:ci.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/ci.yml"
+    },
+    {
+      "id": "workflow:concierge-deploy.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/concierge-deploy.yml"
+    },
+    {
+      "id": "workflow:context-index.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/context-index.yml"
+    },
+    {
+      "id": "workflow:demo-render.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/demo-render.yml"
+    },
+    {
+      "id": "workflow:demo-sandbox.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/demo-sandbox.yml"
+    },
+    {
+      "id": "workflow:dependabot-rebase-nudge.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/dependabot-rebase-nudge.yml"
+    },
+    {
+      "id": "workflow:deploy-models.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/deploy-models.yml"
+    },
+    {
+      "id": "workflow:deploy-rehearsal.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/deploy-rehearsal.yml"
+    },
+    {
+      "id": "workflow:deploy-when-green.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/deploy-when-green.yml"
+    },
+    {
+      "id": "workflow:deterministic-zero-agent-cicd.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/deterministic-zero-agent-cicd.yml"
+    },
+    {
+      "id": "workflow:effect-receipt.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/effect-receipt.yml"
+    },
+    {
+      "id": "workflow:estate-bootstrap.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-bootstrap.yml"
+    },
+    {
+      "id": "workflow:estate-dag-gen.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-dag-gen.yml"
+    },
+    {
+      "id": "workflow:estate-db-backup-preflight.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-db-backup-preflight.yml"
+    },
+    {
+      "id": "workflow:estate-db-backup.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-db-backup.yml"
+    },
+    {
+      "id": "workflow:estate-escrow.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-escrow.yml"
+    },
+    {
+      "id": "workflow:estate-homes-drill.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-homes-drill.yml"
+    },
+    {
+      "id": "workflow:estate-inventory.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-inventory.yml"
+    },
+    {
+      "id": "workflow:estate-issueops.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-issueops.yml"
+    },
+    {
+      "id": "workflow:estate-live-state-release.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-live-state-release.yml"
+    },
+    {
+      "id": "workflow:estate-progress.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-progress.yml"
+    },
+    {
+      "id": "workflow:estate-secret-prune.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-secret-prune.yml"
+    },
+    {
+      "id": "workflow:estate-state.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-state.yml"
+    },
+    {
+      "id": "workflow:estate-truth.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-truth.yml"
+    },
+    {
+      "id": "workflow:estate-watch.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-watch.yml"
+    },
+    {
+      "id": "workflow:factory-ci.yml",
+      "kind": "delivery",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/factory-ci.yml"
+    },
+    {
+      "id": "workflow:fast-gate.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/fast-gate.yml"
+    },
+    {
+      "id": "workflow:feature-request-enable.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/feature-request-enable.yml"
+    },
+    {
+      "id": "workflow:fetch-model-artifacts.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/fetch-model-artifacts.yml"
+    },
+    {
+      "id": "workflow:fleet-exchange-observer.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/fleet-exchange-observer.yml"
+    },
+    {
+      "id": "workflow:fleet-exchange-worker.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/fleet-exchange-worker.yml"
+    },
+    {
+      "id": "workflow:flux-board-reconcile.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/flux-board-reconcile.yml"
+    },
+    {
+      "id": "workflow:flux-events.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/flux-events.yml"
+    },
+    {
+      "id": "workflow:forge-collect-ci-runs.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/forge-collect-ci-runs.yml"
+    },
+    {
+      "id": "workflow:forge-train-kaggle.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/forge-train-kaggle.yml"
+    },
+    {
+      "id": "workflow:forge-train.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/forge-train.yml"
+    },
+    {
+      "id": "workflow:founder-faceid.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/founder-faceid.yml"
+    },
+    {
+      "id": "workflow:founder-passkey-deploy.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/founder-passkey-deploy.yml"
+    },
+    {
+      "id": "workflow:founder-sealed.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/founder-sealed.yml"
+    },
+    {
+      "id": "workflow:gemini-outbox-ingest.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/gemini-outbox-ingest.yml"
+    },
+    {
+      "id": "workflow:genesis-aistudio-source-intake.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/genesis-aistudio-source-intake.yml"
+    },
+    {
+      "id": "workflow:greenlane-common-failure-reaction.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/greenlane-common-failure-reaction.yml"
+    },
+    {
+      "id": "workflow:greenlane-efficiency-preflight.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/greenlane-efficiency-preflight.yml"
+    },
+    {
+      "id": "workflow:greenlane.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/greenlane.yml"
+    },
+    {
+      "id": "workflow:guarded-paths.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/guarded-paths.yml"
+    },
+    {
+      "id": "workflow:helm-research.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/helm-research.yml"
+    },
+    {
+      "id": "workflow:image-update-pr.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/image-update-pr.yml"
+    },
+    {
+      "id": "workflow:incident-loop.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/incident-loop.yml"
+    },
+    {
+      "id": "workflow:kini-finish.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/kini-finish.yml"
+    },
+    {
+      "id": "workflow:kokoro-voice-release.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/kokoro-voice-release.yml"
+    },
+    {
+      "id": "workflow:lane-feedback.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/lane-feedback.yml"
+    },
+    {
+      "id": "workflow:lane-fitness.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/lane-fitness.yml"
+    },
+    {
+      "id": "workflow:lane-tests.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/lane-tests.yml"
+    },
+    {
+      "id": "workflow:lightspeed-land.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/lightspeed-land.yml"
+    },
+    {
+      "id": "workflow:lightspeed-promoter-release.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/lightspeed-promoter-release.yml"
+    },
+    {
+      "id": "workflow:login-drill.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/login-drill.yml"
+    },
+    {
+      "id": "workflow:mac-provision-test.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/mac-provision-test.yml"
+    },
+    {
+      "id": "workflow:mac-salvage.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/mac-salvage.yml"
+    },
+    {
+      "id": "workflow:matrix-review.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/matrix-review.yml"
+    },
+    {
+      "id": "workflow:merdian-public-release.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/merdian-public-release.yml"
+    },
+    {
+      "id": "workflow:merge-when-green.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/merge-when-green.yml"
+    },
+    {
+      "id": "workflow:meridian-core-engines.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/meridian-core-engines.yml"
+    },
+    {
+      "id": "workflow:mumchimp-deploy.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/mumchimp-deploy.yml"
+    },
+    {
+      "id": "workflow:mutation-nightly.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/mutation-nightly.yml"
+    },
+    {
+      "id": "workflow:mutation-pr-gate.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/mutation-pr-gate.yml"
+    },
+    {
+      "id": "workflow:name-drift.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/name-drift.yml"
+    },
+    {
+      "id": "workflow:no-harness-folders.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/no-harness-folders.yml"
+    },
+    {
+      "id": "workflow:objective-miner.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/objective-miner.yml"
+    },
+    {
+      "id": "workflow:offline-installer-budget-preflight.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/offline-installer-budget-preflight.yml"
+    },
+    {
+      "id": "workflow:oidc-trust.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/oidc-trust.yml"
+    },
+    {
+      "id": "workflow:op-verify.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/op-verify.yml"
+    },
+    {
+      "id": "workflow:operating-model-gate.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/operating-model-gate.yml"
+    },
+    {
+      "id": "workflow:otto-homes.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/otto-homes.yml"
+    },
+    {
+      "id": "workflow:otto-lifeboat.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/otto-lifeboat.yml"
+    },
+    {
+      "id": "workflow:otto-parity.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/otto-parity.yml"
+    },
+    {
+      "id": "workflow:ping.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/ping.yml"
+    },
+    {
+      "id": "workflow:portal-app.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/portal-app.yml"
+    },
+    {
+      "id": "workflow:pr-age.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/pr-age.yml"
+    },
+    {
+      "id": "workflow:probe-mutations.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/probe-mutations.yml"
+    },
+    {
+      "id": "workflow:public-sites-edge.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/public-sites-edge.yml"
+    },
+    {
+      "id": "workflow:quad-issue.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/quad-issue.yml"
+    },
+    {
+      "id": "workflow:queue-reaper.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/queue-reaper.yml"
+    },
+    {
+      "id": "workflow:reconcile-backstage.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/reconcile-backstage.yml"
+    },
+    {
+      "id": "workflow:recovery-data.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/recovery-data.yml"
+    },
+    {
+      "id": "workflow:registry-snapshot.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/registry-snapshot.yml"
+    },
+    {
+      "id": "workflow:registry-workflow-dependency-preflight.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/registry-workflow-dependency-preflight.yml"
+    },
+    {
+      "id": "workflow:repo-hygiene.yaml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/repo-hygiene.yaml"
+    },
+    {
+      "id": "workflow:router-catalog-gate.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/router-catalog-gate.yml"
+    },
+    {
+      "id": "workflow:router-edge-release.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/router-edge-release.yml"
+    },
+    {
+      "id": "workflow:router-recovery.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/router-recovery.yml"
+    },
+    {
+      "id": "workflow:ruff-required.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/ruff-required.yml"
+    },
+    {
+      "id": "workflow:rulesets-apply.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/rulesets-apply.yml"
+    },
+    {
+      "id": "workflow:scorecard.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/scorecard.yml"
+    },
+    {
+      "id": "workflow:shadow-image-bundle.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/shadow-image-bundle.yml"
+    },
+    {
+      "id": "workflow:shadow-verify.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/shadow-verify.yml"
+    },
+    {
+      "id": "workflow:submit-gate.yml",
+      "kind": "delivery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/submit-gate.yml"
+    },
+    {
+      "id": "workflow:submitqueue-acceptance.yml",
+      "kind": "delivery",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/submitqueue-acceptance.yml"
+    },
+    {
+      "id": "workflow:submitqueue-speculative-advisory.yml",
+      "kind": "delivery",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/submitqueue-speculative-advisory.yml"
+    },
+    {
+      "id": "workflow:ticket-verification.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/ticket-verification.yml"
+    },
+    {
+      "id": "workflow:ui-kit-publish.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/ui-kit-publish.yml"
+    },
+    {
+      "id": "workflow:vault-bootstrap.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/vault-bootstrap.yml"
+    },
+    {
+      "id": "workflow:vault-reads.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/vault-reads.yml"
+    },
+    {
+      "id": "workflow:vault-seed.yml",
+      "kind": "pipeline",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/vault-seed.yml"
+    },
+    {
+      "id": "workflow:vendor-browser.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/vendor-browser.yml"
+    },
+    {
+      "id": "workflow:verdict-auth-preflight.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/verdict-auth-preflight.yml"
+    },
+    {
+      "id": "workflow:verdict-backstage.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/verdict-backstage.yml"
+    },
+    {
+      "id": "workflow:verdict-langfuse.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/verdict-langfuse.yml"
+    },
+    {
+      "id": "workflow:verdict-signoz.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/verdict-signoz.yml"
+    },
+    {
+      "id": "workflow:verdict-surfaces.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/verdict-surfaces.yml"
+    },
+    {
+      "id": "workflow:verifier.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/verifier.yml"
+    },
+    {
+      "id": "workflow:wake-blocked.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/wake-blocked.yml"
+    },
+    {
+      "id": "workflow:web.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/web.yml"
+    },
+    {
+      "id": "workflow:zone-bind.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/zone-bind.yml"
+    },
+    {
+      "id": "surface:generaliser",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "edge-self-test",
+      "ref": "platform/estate-live-state/src/generaliser.mjs"
+    },
+    {
+      "id": "surface:trace-spine",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "edge-self-test",
+      "ref": "platform/estate-live-state/src/trace-spine.mjs"
+    },
+    {
+      "id": "surface:second-home",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "watchdog-heartbeat",
+      "ref": "platform/estate-live-state/scripts/trace-proof.mjs --gha"
+    },
+    {
+      "id": "surface:live-state-producers",
+      "kind": "service",
+      "critical": true,
+      "capture": "live-state-producer",
+      "ref": "platform/estate-live-state/src/fold.mjs"
+    },
+    {
+      "id": "surface:solomon",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "none",
+      "ref": "platform/estate-live-state/src/solomon.mjs"
+    },
+    {
+      "id": "surface:conscience",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "none",
+      "ref": "platform/estate-live-state/src/trace-spine.mjs traceEventProblem"
+    },
+    {
+      "id": "surface:io-oracle",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": "workflow:context-index.yml (index build only; serving runtime has no home)"
+    },
+    {
+      "id": "surface:chronos",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "none",
+      "ref": "#7799"
+    },
+    {
+      "id": "surface:karma",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "none",
+      "ref": "docs/agents/programme-and-karma.md"
+    },
+    {
+      "id": "surface:beast",
+      "kind": "estate-machinery",
+      "critical": true,
+      "capture": "none",
+      "ref": "bin/beast-dispatch"
+    },
+    {
+      "id": "surface:legion",
+      "kind": "agents",
+      "critical": true,
+      "capture": "none",
+      "ref": "bin/legion-*"
+    },
+    {
+      "id": "surface:agent-sessions",
+      "kind": "agents",
+      "critical": true,
+      "capture": "none",
+      "ref": "platform/estate-live-state/src/agent-session-do.mjs"
+    },
+    {
+      "id": "surface:model-providers",
+      "kind": "provider",
+      "critical": true,
+      "capture": "none",
+      "ref": "router providers (router is observed only, never changed)"
+    },
+    {
+      "id": "surface:instruction-custody",
+      "kind": "instruction",
+      "critical": true,
+      "capture": "none",
+      "ref": "platform/estate-live-state/src/instruction-custody.mjs"
+    },
+    {
+      "id": "surface:research-engine",
+      "kind": "research",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": "workflow:objective-miner.yml"
+    },
+    {
+      "id": "surface:kokoro-voice",
+      "kind": "service",
+      "critical": true,
+      "capture": "gha-workflow",
+      "ref": "workflow:kokoro-voice-release.yml (live endpoint not probed)"
+    }
+  ]
+}

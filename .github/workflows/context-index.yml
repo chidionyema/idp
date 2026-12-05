@@ -234,3 +234,12 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             > /dev/null
           echo "ok      context index signed and verified ${ref%:*}@$digest"
+      # IO's coverage, as evidence in the trace spine (#8415 D2): this commit was indexed and the
+      # index published, attested with this workflow's own OIDC identity. Never fails the index.
+      - name: attest the published index to the trace spine
+        if: success()
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TRACE_EVENT_JSON: '{"id":"io:index:${{ github.sha }}","kind":"io.index.published","entity":"io:index:${{ github.sha }}","links":[{"rel":"observes","to":"commit:${{ github.sha }}"}],"value":{"artifact":"${{ env.ARTIFACT }}:${{ github.sha }}"}}'
+        run: node platform/estate-live-state/scripts/trace-attest.mjs observation
