@@ -68,10 +68,18 @@ export function solomonScope(caller, rules = SOLOMON_RULES) {
   }
   let tools = rule.tools, tier = rule.max_tier, prefix = rule.prefix;
   if (caller.kind === "grant") {
-    const own = Array.isArray(caller.tools) ? caller.tools : [];
+    // Narrow only. Review of #9364 (2026-12-05): an out-of-rule grant prefix used to fall back to
+    // the rule's own wider prefix, so invalid input EXPANDED authority. Any grant field that is
+    // missing, malformed or outside its rule is now a denial, never a substitution.
+    const own = caller.tools;
+    if (!Array.isArray(own) || own.length === 0 || own.some((t) => typeof t !== "string")) return { deny: `solomon ${rule.id}: grant names no tools` };
+    if (!Number.isInteger(caller.tier) || caller.tier < 0) return { deny: `solomon ${rule.id}: grant tier is missing or invalid` };
+    if (typeof caller.prefix !== "string" || !caller.prefix.startsWith(rule.prefix)) {
+      return { deny: `solomon ${rule.id}: grant prefix '${String(caller.prefix).slice(0, 80)}' is outside '${rule.prefix}'; a grant can only narrow` };
+    }
     tools = rule.tools.includes("*") ? own : own.includes("*") ? rule.tools : own.filter((t) => rule.tools.includes(t));
-    tier = Math.min(rule.max_tier, Number.isInteger(caller.tier) ? caller.tier : -1);
-    prefix = typeof caller.prefix === "string" && caller.prefix.startsWith(rule.prefix) ? caller.prefix : rule.prefix;
+    tier = Math.min(rule.max_tier, caller.tier);
+    prefix = caller.prefix;
   }
   return { rule: rule.id, tools: [...tools], tier, prefix };
 }
