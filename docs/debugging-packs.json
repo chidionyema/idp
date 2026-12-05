@@ -104,6 +104,16 @@
       "law": "AGENTS.md section 3b and section 9 R1 (a gate that cannot run has not passed)"
     },
     {
+      "id": "DBG-103",
+      "title": "pre-push refuses a D1 migration as readable as neither shell nor Python",
+      "symptom": "pre-push REFUSED: <worker>/migrations/NNNN_*.sql is readable as neither shell nor Python",
+      "cause": "The hook's classifier had no case for SQL, and bin/idp-asset-check (which the hook runs from origin/main) did not handle .sql, so every D1 migration fell to the unknown bucket.",
+      "falsifier": "node --test tests/idp_asset_check_sql.test.mjs; node tests/idp_asset_check_sql.test.mjs --optimus",
+      "remedy": "bin/idp-asset-check judges a D1 migration (migrations/*.sql beside a wrangler.toml declaring d1_databases) by executing it against an empty in-memory SQLite database with ATTACH denied. Other SQL dialects stay unhandled and refused. Only effective once the judge is on origin/main.",
+      "law": "gate-refuses-the-estates-own-file-types",
+      "status": "active"
+    },
+    {
       "id": "DBG-020",
       "title": "a gate names a remedy the estate never shipped, so every commit is refused",
       "symptom": "REFUSE: no passing research-first receipt in the last 4 hours. / bash: bin/research-first: No such file or directory",
