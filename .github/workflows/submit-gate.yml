@@ -170,6 +170,7 @@ jobs:
             echo "FAIL    submit-gate  nothing proves $SHA; not promoted (see the repair above)"
             exit 1
           }
+          python -m pip install --quiet -r .github/requirements/proof.txt  # the gate's own toolchain (idp#8925)
           python -m pip install --quiet -r sovereign/requirements-dev.txt
           # The one contract (bin/proof-run, idp#8925): the same file bin/lane-preflight runs before
           # the push, so the door never refuses a proof the lane already passed.

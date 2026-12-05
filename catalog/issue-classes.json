@@ -1099,6 +1099,19 @@
       "owner": "claude-forge"
     },
     {
+      "class": "proof-runs-without-the-gate-toolchain",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "submit-gate run 47492735297: the promote job installed only pytest and pyyaml, so a Proof-Command needing ruff failed after fast-gate passed the same commit",
+        "the ruff pin lived in seven places (fast-gate, ci, agent-sandbox, registry-snapshot, bin/idp-ci, bin/idp-install-deps, greenlane/ferrari.py) and bin/idp-ci-local had drifted to 0.6.9"
+      ],
+      "gap": "each job declared its own toolchain, so the environment that proves a head differed from the one that gated it",
+      "compensating_action": ".github/requirements/proof.txt is the one toolchain; fast-gate and the submit-gate promote job install it; every other ruff pin must equal it",
+      "falsifier": "tests/test_proof_toolchain_one_pin.py",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "FC_ZONE_A_DARWIN_REGRESSION",
       "first_seen": "2026-11-19",
       "gap": "launchd/Zone A code could re-enter the repo through a diff",

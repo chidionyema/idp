@@ -465,6 +465,16 @@
       "law": "AGENTS.md section 9 R14"
     },
     {
+      "id": "DBG-117",
+      "title": "A head that passed fast-gate is not promoted: its proof failed for a missing tool",
+      "symptom": "submit-gate promote prints 'FAIL submit-gate Proof-Command exited 1 ... not promoted' and the proof output shows a tool (ruff, yamllint, pytest) not installed, while fast-gate passed the same commit.",
+      "cause": "The promote job and fast-gate installed different toolchains; the pin was copied per job and drifted.",
+      "falsifier": "tests/test_proof_toolchain_one_pin.py",
+      "remedy": "Add the tool to .github/requirements/proof.txt, the one toolchain both jobs install; never pin it in a single workflow.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 07:27 (address the ruff root cause); idp#8925"
+    },
+    {
       "id": "DBG-026",
       "title": "The claim writer, merge gate and context broker drift apart",
       "symptom": "A claim is accepted by one path and rejected by another, or one consumer silently ignores fields the writer emits. Agents spend turns rediscovering the grammar and the same issue changes meaning by entry point.",

@@ -1,0 +1,9 @@
+# The one Python toolchain every gate and every proof runs with (idp#8925, founder 2026-12-05 07:27).
+# Measured 2026-12-05: submit-gate run 47492735297 promoted nothing because its promote job installed
+# only pytest and pyyaml, so a Proof-Command needing ruff failed there while fast-gate, which
+# hardcoded its own ruff, passed the same commit. The pin lived in seven places and had drifted
+# (bin/idp-ci-local 0.6.9). tests/test_proof_toolchain_one_pin.py refuses any other ruff pin.
+ruff==0.15.18
+pyyaml
+yamllint==1.37.1
+pytest==8.4.2
