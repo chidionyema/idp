@@ -496,6 +496,19 @@
       "falsifier": "tests/test_enforce_shared_agent_name_is_no_identity.py: 4 of 5 fail on main, 5/5 on the fix; --optimus reads the holder refusals"
     },
     {
+      "class": "founder-surface-labels-overlap",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "live.meridianlabs.cloud on a phone (founder screenshots 2026-12-04 23:42): Capabilities piled ~30 cap:intent labels on each other; Universe ring captions collided with node labels; the Home cards showed the universe through them",
+        "the old solver (resolveLabelOverlaps) clamped boxes back into the frame after separating them, re-creating overlaps, and counted only label-label overlaps, so window.__AEI_LABEL_OVERLAPS__ read 0 on a broken screen"
+      ],
+      "gap": "label layout relaxed boxes iteratively and never dropped one, so a crowded phone had no non-overlapping answer; its own overlap counter ignored captions, nodes and cards",
+      "compensating_action": "placeLabels in platform/estate-live-state/src/aei-page.mjs places by priority and drops a label (its node stays tappable) rather than overlap; Home draws no universe; window.__AEI_LAYOUT__ reports placed, dropped, overlaps and offFrame for a browser check",
+      "falsifier": "platform/estate-live-state/test/aei-layout.test.mjs: 500 random scenes from 375x667 to 1440x900 with zero overlaps, zero labels over nodes and zero off-frame",
+      "owner": "founder-surface",
+      "status": "open"
+    },
+    {
       "class": "agent-checkout-without-hooks",
       "first_seen": "2026-12-03",
       "instances": [
