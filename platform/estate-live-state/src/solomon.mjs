@@ -37,6 +37,12 @@ export const SOLOMON_RULES = Object.freeze([
   // its HMAC, expiry and 30-day cap).
   Object.freeze({ id: "S3-scoped-grant", kind: "grant", principal: GRANT_PRINCIPAL, tools: ["*"], max_tier: 1, prefix: "chidionyema/", vendor_neutral: true }),
   Object.freeze({ id: "S4-instruction-intake", kind: "edge", principal: /^edge:instruction-intake$/, tools: ["github.issue.comment"], max_tier: 1, prefix: "chidionyema/idp" }),
+  // The Generaliser may wake exactly one fleet resource, merge-when-green, which applies its own
+  // gates before it merges anything (#8415, founder 2026-12-05 07:54). Nothing else, nowhere else.
+  Object.freeze({ id: "S5-generaliser", kind: "edge", principal: /^edge:generaliser$/, tools: ["github.workflow.dispatch"], max_tier: 1, prefix: "chidionyema/idp/.github/workflows/merge-when-green.yml" }),
+  // The edge watchdog may wake exactly the second home (the release workflow, which attests the DoF
+  // lease and verifies yield) when it is silent or owes a verification (#8415). Nothing else.
+  Object.freeze({ id: "S6-watchdog", kind: "edge", principal: /^edge:watchdog$/, tools: ["github.workflow.dispatch"], max_tier: 1, prefix: "chidionyema/idp/.github/workflows/estate-live-state-release.yml" }),
 ]);
 
 /** The vendor token a principal carries, or "" when it is vendor-neutral. */
