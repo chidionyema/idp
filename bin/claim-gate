@@ -399,7 +399,7 @@ def dependency_pin_only(files: list[str], diff: str = "") -> bool:
 # A Flux image-automation edit is one field, one value, one marker -- the only shapes found in the
 # estate's 40 marked files (2026-12-03): `image:`, `tag:`, `newTag:` (and `name`/`newName`).
 IMAGE_POLICY_LINE = re.compile(
-    r'^[+-]\s*(?:-\s*)?(?:image|tag|newTag|name|newName):\s*\S+\s*#\s*'
+    r"^[+-]\s*(?:-\s*)?(?:image|tag|newTag|name|newName):\s*\S+\s*#\s*"
     r'\{"\$imagepolicy":\s*"[^"]+"\}\s*$'
 )
 
@@ -1380,16 +1380,182 @@ def overlap_problems(
     return problems
 
 
+KEYED_SEQ = re.compile(r"^([A-Z]+-)(\d+)$")
+KEYED_SAME = ("title", "gap", "description", "measure")
+
+
+def _keyed_same(a: dict, b: dict) -> bool:
+    """The same registration: identical, or the same title/gap/description/measure (an edit)."""
+    return a == b or any(
+        a.get(f) is not None and a.get(f) == b.get(f) for f in KEYED_SAME
+    )
+
+
+def _keyed_label(e: dict) -> str:
+    for f in KEYED_SAME:
+        if isinstance(e.get(f), str) and e[f].strip():
+            return repr(e[f].strip()[:60])
+    return "a different entry"
+
+
+def keyed_collisions(
+    path: str,
+    key: str,
+    base: dict,
+    head: dict,
+    main: dict,
+    others: list[tuple[int, dict]],
+    own_pr: int | None,
+) -> list[str]:
+    """Keys this branch ADDS that main or an open pull request already uses for something else.
+
+    Measured 2026-12-05 05:55Z over the 7 open PRs touching docs/debugging-packs.json: DBG-090
+    added by two lanes with different packs (#9326, #9360), DBG-059 (#9204) and DBG-087 (#9321)
+    already on main as other packs. Every lane picks "the next number" on its own branch, and the
+    catalog driver merges by key, so the second to land silently overwrites the first or conflicts
+    for a person to choose. Between two open PRs the lower number keeps the key; a branch with no
+    PR yet yields to every open one. `base`/`head`/`main`: {key: entry}; `others`: (pr, {key: entry}).
+    """
+    added = [k for k in head if k not in base]
+    taken = set(main) | set(head) | {k for _, ents in others for k in ents}
+
+    def next_free(k: str) -> str:
+        m = KEYED_SEQ.match(k)
+        if not m:
+            return "a key no other entry uses"
+        nums = [
+            int(x.group(2))
+            for x in (KEYED_SEQ.match(t) for t in taken)
+            if x and x.group(1) == m.group(1)
+        ]
+        return f"{m.group(1)}{max(nums) + 1:0{len(m.group(2))}d}"
+
+    problems: list[str] = []
+    for k in added:
+        if k in main and not _keyed_same(main[k], head[k]):
+            problems.append(
+                f"{path}: {key} {k} is already on main as {_keyed_label(main[k])}; "
+                f"renumber yours to {next_free(k)}"
+            )
+            continue
+        for n, ents in sorted(others):
+            if (
+                k in ents
+                and not _keyed_same(ents[k], head[k])
+                and (own_pr is None or n < own_pr)
+            ):
+                problems.append(
+                    f"{path}: {key} {k} is also added by open PR #{n} as {_keyed_label(ents[k])}; "
+                    f"the lower PR keeps it, renumber yours to {next_free(k)}"
+                )
+                break
+    return problems
+
+
+def keyed_schemas(ref: str) -> dict[str, tuple[str, str]]:
+    """bin/catalog-merge's SCHEMAS table as `ref` has it (read by ast, never executed)."""
+    import ast
+
+    proc = _git_proc("show", f"{ref}:bin/catalog-merge")
+    if proc.returncode:
+        return {}
+    for node in ast.parse(proc.stdout).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "SCHEMAS" for t in node.targets
+        ):
+            return {k: tuple(v) for k, v in ast.literal_eval(node.value).items()}
+    return {}
+
+
+def _keyed_entries(text: str, coll: str, key: str) -> dict:
+    try:
+        doc = json.loads(text)
+    except (ValueError, TypeError):
+        return {}
+    rows = doc.get(coll) if isinstance(doc, dict) else None
+    return {
+        e[key]: e
+        for e in rows or []
+        if isinstance(e, dict) and isinstance(e.get(key), str)
+    }
+
+
+def _file_at_pr(repo: str, sha: str, path: str) -> str:
+    out = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+        [
+            "gh",
+            "api",
+            "-H",
+            "Accept: application/vnd.github.raw",
+            f"repos/{repo}/contents/{path}?ref={sha}",
+        ],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return out.stdout
+
+
+def keyed_id_problems(
+    repo: str, head: str, files: list[str], own_pr: int | None, others: list[dict]
+) -> list[str]:
+    """Run keyed_collisions for every keyed catalog this branch changes (idp#9048, 2026-12-05)."""
+    label, ref = _judge_base()
+    if not ref:
+        return []  # merge_problems already refused an unread main
+    schemas = keyed_schemas(ref)
+    mine = [f for f in files if f in schemas]
+    if not mine:
+        return []
+    fork = git("merge-base", ref, head).strip()
+    problems: list[str] = []
+    for path in mine:
+        coll, key = schemas[path]
+        show = lambda r: _git_proc("show", f"{r}:{path}").stdout  # noqa: E731
+        theirs: list[tuple[int, dict]] = []
+        for o in others:
+            if path in o.get("files", []):
+                try:
+                    theirs.append(
+                        (
+                            int(o["number"]),
+                            _keyed_entries(
+                                _file_at_pr(repo, o["head"], path), coll, key
+                            ),
+                        )
+                    )
+                except (subprocess.CalledProcessError, ValueError, KeyError):
+                    problems.append(
+                        f"{path}: could not read open PR #{o.get('number')}'s copy; an unread rival is not a free key"
+                    )
+        problems += keyed_collisions(
+            path,
+            key,
+            _keyed_entries(show(fork), coll, key),
+            _keyed_entries(show(head), coll, key),
+            _keyed_entries(show(ref), coll, key),
+            theirs,
+            own_pr,
+        )
+    return problems
+
+
 def open_pr_others(repo: str, own: str) -> list[dict]:
     """Every other open PR's changed files; agents and commits only where files overlap later."""
     import concurrent.futures
 
     prs = gh_json(f"repos/{repo}/pulls?state=open&per_page=100")
-    prs = [p for p in prs if str(p["number"]) != str(own) and p["user"]["login"] != DEPENDABOT]
+    prs = [
+        p
+        for p in prs
+        if str(p["number"]) != str(own) and p["user"]["login"] != DEPENDABOT
+    ]
 
     def one(p: dict) -> dict:
         n = p["number"]
-        files = [f["filename"] for f in gh_json(f"repos/{repo}/pulls/{n}/files?per_page=100")]
+        files = [
+            f["filename"] for f in gh_json(f"repos/{repo}/pulls/{n}/files?per_page=100")
+        ]
         return {"number": n, "files": files, "head": p["head"]["sha"]}
 
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
@@ -1415,7 +1581,9 @@ def _owner_claim_live(repo: str, commits: list[dict], agent: str) -> bool:
     refs = [m for c in commits for m in CLAIM_REF.findall(c["commit"]["message"])]
     now = datetime.now(timezone.utc)
     for ref_repo, num in dict.fromkeys(refs):
-        comments = gh_json(f"repos/{ref_repo or repo}/issues/{num}/comments?per_page=100")
+        comments = gh_json(
+            f"repos/{ref_repo or repo}/issues/{num}/comments?per_page=100"
+        )
         claims = [m for c in comments for m in CLAIM.finditer(c.get("body", ""))]
         mine = [c for c in claims if c["agent"] == agent]
         if not mine:
@@ -1454,10 +1622,19 @@ def main(argv: list[str]) -> int:
         author,
     )
     if not problems and author != DEPENDABOT:
-        files = [f for f in git("diff", "--name-only", f"{base}...{head}").split("\n") if f]
+        files = [
+            f for f in git("diff", "--name-only", f"{base}...{head}").split("\n") if f
+        ]
         names = AGENT.findall(git("log", "--format=%B", f"{base}..{head}"))
-        if names and files:
-            others = with_agents(repo, open_pr_others(repo, num), files)
+        own = int(num) if str(num or "").isdigit() else None
+        rivals: list[dict] | None = None
+        if any(f in keyed_schemas(_judge_base()[1] or "HEAD") for f in files):
+            rivals = open_pr_others(repo, num)
+            problems += keyed_id_problems(repo, head, files, own, rivals)
+        if names and files and not problems:
+            others = with_agents(
+                repo, rivals if rivals is not None else open_pr_others(repo, num), files
+            )
             problems += overlap_problems(
                 files,
                 set(git("rev-list", f"{base}..{head}").split()),
