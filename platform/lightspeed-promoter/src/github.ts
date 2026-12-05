@@ -15,6 +15,9 @@ export interface Gh {
   contains?(base: string, head: string): Promise<boolean>;
   /** Merge pull request `pr` only if its head is still `head` (GitHub's own sha guard). */
   mergePull?(pr: number, head: string): Promise<{ ok: true; sha: string } | { ok: false; status: number; body: string }>;
+  /** Any repository API call with the same authentication (the queue backend's door). `path` is
+   * relative to /repos/<repo>, e.g. "/git/matching-refs/heads/lane/". */
+  request?(path: string, init?: RequestInit): Promise<Response>;
 }
 
 const b64u = (bytes: Uint8Array): string => {
@@ -114,6 +117,12 @@ function clientWithTokenProvider(opts: {
     "User-Agent": "lightspeed-promoter",
   });
   return {
+    async request(path, init = {}) {
+      return f(`${base}${path}`, {
+        ...init,
+        headers: { ...(await authHeaders()), ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers ?? {}) },
+      });
+    },
     async getRef(branch) {
       const r = await f(`${base}/git/ref/heads/${branch}`, { headers: await authHeaders() });
       if (!r.ok) throw new Error(`getRef ${branch}: HTTP ${r.status}`);
@@ -176,6 +185,9 @@ export function githubAppClient(opts: {
   privateKeyPem: string;
   fetchImpl?: FetchLike;
   nowMs?: () => number;
+  /** Installation-token scope. The promoter needs contents:write only; the queue also grades
+   * check runs and closes hand-raised pull requests (I3). */
+  permissions?: Record<string, string>;
 }): Gh {
   const f: FetchLike = opts.fetchImpl ?? ((u, i) => fetch(u, i));
   const clock = opts.nowMs ?? Date.now;
@@ -202,14 +214,16 @@ export function githubAppClient(opts: {
       installationId = inst.id;
     }
     const repoName = opts.repo.includes("/") ? opts.repo.split("/")[1] : opts.repo;
-    const tokRes = await f(
-      `https://api.github.com/app/installations/${installationId}/access_tokens`,
-      {
+    const mint = (permissions?: Record<string, string>) =>
+      f(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
         method: "POST",
         headers: { ...appHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ repositories: [repoName], permissions: { contents: "write" } }),
-      },
-    );
+        body: JSON.stringify(permissions ? { repositories: [repoName], permissions } : { repositories: [repoName] }),
+      });
+    let tokRes = await mint(opts.permissions ?? { contents: "write" });
+    // 422: the App was not granted one of the asked scopes. A queue token then takes the App's own
+    // installation scope (never more than the App holds) instead of failing every tick.
+    if (tokRes.status === 422 && opts.permissions) tokRes = await mint();
     if (!tokRes.ok) throw new Error(`githubApp token mint: HTTP ${tokRes.status}`);
     const data = (await tokRes.json()) as { token?: string; expires_at?: string };
     if (!data.token) throw new Error("githubApp access token missing");
