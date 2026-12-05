@@ -85,3 +85,16 @@ test("Research playground is integrated and clearly qualified",()=>{
   assert.ok(read("app/page.tsx").includes('href="/research#playground"'));
   assert.ok(!read("components/ScientificPlayground.tsx").includes("ADMISSION ELIGIBLE"));
 });
+
+
+test("The public hero presents the approved autonomous learning triad and truthful preview access",()=>{
+  const page=read("app/page.tsx");
+  const hero=page.match(/<h1 id="mi-hero-title"[\s\S]*?<\/h1>/)?.[0]??"";
+  for(const line of ["Intelligence that learns.","Intelligence that acts.","Intelligence that proves."]) assert.ok(hero.includes(line),line);
+  assert.ok(page.includes("MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS"));
+  assert.ok(page.includes('href="/contact" className="mi-button mi-button-gold">Request Developer Access'));
+  assert.ok(page.includes('href="/research#playground"'));
+  assert.ok(page.includes("BYOK developer preview"));
+  assert.ok(!hero.includes("MADE REAL"),"retired main headline must not return");
+  for(const name of ["Meridian IDE","Meridian One Brain","Meridian Assurance"]) assert.ok(page.includes(name),name);
+});
