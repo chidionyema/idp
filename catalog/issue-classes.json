@@ -1396,6 +1396,21 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "key-material-defaulted-in-source",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "packages/constitutional-boundary/src/kernel.mjs as first authored defaulted the Optimus verifier key, the custody HMAC key and the surface session key to literals, so anyone reading the source could mint a valid attestation, provenance MAC or surface token (idp#7760, measured 2026-12-05)"
+      ],
+      "gap": "a constructor default made an engine run without injected key material, and no test refused it",
+      "compensating_action": "every engine refuses construction without injected key material of at least 32 characters (ERR_KEY_MATERIAL_REQUIRED); tests inject test-only keys the way production injects vault keys",
+      "falsifier": "packages/constitutional-boundary/test/commercial_and_constitutional.test.mjs::Key custody: no engine constructs without injected key material; ::Source carries no defaulted key material",
+      "owner": "delivery",
+      "status": "closed-by-construction",
+      "surfaces": [
+        "packages/constitutional-boundary"
+      ]
     }
   ]
 }
