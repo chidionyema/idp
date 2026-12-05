@@ -24,6 +24,8 @@
 
 import { canonicalJson, sha256Hex } from "./instruction-custody.mjs";
 import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
+import { solomonDecide, solomonScope, vendorToken } from "./solomon.mjs";
+import { DOOR_TOOLS } from "./git-door.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
 
 export const GATEWAY_SCHEMA = "estate-tool-gateway.v1";
@@ -83,6 +85,8 @@ async function grantKey(env) {
 export function grantClaimsError(c, nowS) {
   if (!c || typeof c !== "object") return "claims missing";
   if (!PRINCIPAL_RE.test(String(c.sub ?? ""))) return "sub must match ^[a-z0-9][a-z0-9._:-]{1,63}$";
+  const vendor = vendorToken(c.sub);
+  if (vendor) return `sub names a model vendor ('${vendor}'); estate identities are vendor-neutral (solomon S3)`;
   if (!Array.isArray(c.tools) || c.tools.length === 0 || c.tools.some((t) => t !== "*" && !TOOL_NAME_RE.test(String(t)))) return "tools must be a non-empty list of tool names or *";
   if (typeof c.prefix !== "string" || c.prefix.length > 140) return "prefix must be a string";
   if (c.tier !== TIER.READ && c.tier !== TIER.MUTATE) return "tier must be 0 (read) or 1 (idempotent mutation); tier 2 needs the founder's Face ID";
@@ -341,6 +345,8 @@ export const TOOLS = Object.freeze([
   },
   // Presence core (src/presence.mjs): memory and voice-turn state for every inhabitant.
   ...PRESENCE_TOOLS,
+  // The git door (src/git-door.mjs): pre-work admission and deterministic patch custody.
+  ...DOOR_TOOLS,
 ]);
 
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
@@ -348,9 +354,11 @@ const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 // ---------------------------------------------------------------------------------------------
 // Callers
 
+// Solomon (src/solomon.mjs) decides every caller's scope: a kind or principal no rule names gets
+// nothing (default deny), where this used to hand every non-grant caller tools ["*"] at tier 1.
 function scopeFor(caller) {
-  if (caller.kind === "grant") return { tools: caller.tools, prefix: caller.prefix, tier: caller.tier };
-  return { tools: ["*"], prefix: DEFAULT_PREFIX, tier: TIER.MUTATE };
+  const s = solomonScope(caller);
+  return s.deny ? { tools: [], prefix: "\u0000", tier: -1, deny: s.deny } : s;
 }
 
 function allows(scope, tool) {
@@ -385,6 +393,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   const name = String(params?.name ?? "");
   const args = params?.arguments && typeof params.arguments === "object" ? params.arguments : {};
   const journal = journalClient(env);
+  if (scope.deny) return { error: [-32003, scope.deny] };
   const tool = TOOL_BY_NAME.get(name);
   if (!tool) {
     const gap = await journal("POST", "/gap", { capability: name.slice(0, 64), principal: caller.principal, rationale: "tools/call for an unregistered tool", input_keys: Object.keys(args).slice(0, 20), at: nowMs });
@@ -398,6 +407,9 @@ async function callTool(params, caller, scope, env, request, nowMs) {
     return { error: [-32602, e.message] };
   }
   if (target !== "gateway" && target !== "ledger" && target !== "presence" && !target.startsWith(scope.prefix)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
+  // Complete mediation: the policy is asked again with the exact tool and resource of this call.
+  const solomon = solomonDecide(caller, tool, target);
+  if (!solomon.allow) return { error: [-32003, solomon.reason] };
 
   const gh = githubClient(env, nowMs);
   if (tool.journal === false) {

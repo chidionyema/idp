@@ -204,6 +204,16 @@
       "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
     },
     {
+      "id": "DBG-096",
+      "title": "A gateway call is refused with 'solomon: ...'",
+      "symptom": "POST /v1/mcp answers JSON-RPC -32003 with a message starting 'solomon', or tools/list returns no tools, or minting a grant fails with 'names a model vendor'.",
+      "cause": "Solomon admits a caller only by a rule naming its kind and principal (founder passkey, a workflow on idp main, a vendor-neutral grant, the instruction-intake edge), and a call only inside that rule's tools, tier 1 and the chidionyema/ prefix. Anything else is default deny.",
+      "falsifier": "platform/estate-live-state/test/solomon.test.mjs",
+      "remedy": "Read the rule id in the message. A vendor-named agent re-enrols under a neutral principal (POST /v1/mcp/enroll). A new caller kind or a wider scope is a change to src/solomon.mjs, which is a control primitive and lands only with the founder's Face ID seal.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 06:22 (Solomon non-bypassable); idp#8925, idp#8302"
+    },
+    {
       "id": "DBG-058",
       "title": "A fleet exchange never reaches Answer verified",
       "symptom": "the founder screen says 'Waiting for the agent', 'Agent answered, being checked', 'Answer did not check out' or 'No agent answered'; or the release proof prints 'FAIL fleet-exchange'",
@@ -332,6 +342,16 @@
       "remedy": "The gate must separate three outcomes and never collapse them: parsed, parsed-but-malformed (name the field), and no claim at all. Accept the extended key order in CLAIM, and make `if not claims:` fire only when no comment contains a CLAIM line. Interim workaround used and reported this session: post the claim in the shape main's gate parses (issue #7899 comment 6785856667) and record the gap rather than claiming it fixed.",
       "status": "diagnosed",
       "law": "AGENTS.md section 3a (a silent gap must never look like a fact) and section 9 R1 (a gate that cannot judge must refuse with a verdict, never report the permissive answer)"
+    },
+    {
+      "id": "DBG-097",
+      "title": "session.bootstrap grants no lease, or custody.import is refused",
+      "symptom": "session.bootstrap returns admitted:false and lease:null with refused: ['<leg>: <why>'], or custody.import answers -32602 (no lease, lease belongs to another principal, expired, paths outside the lease, branch not submit/*, message without Claim:/Agent:), or its receipt is not VERIFIED because GitHub did not sign the commit.",
+      "cause": "The door admits work only on a route proven live: the App can mint a contents:write token (authority), main's required checks are not red and submit-gate is active (verification), Actions is executing (executor), and no touched deploying workflow is unrehearsed (deploy).",
+      "falsifier": "platform/estate-live-state/test/git-door.test.mjs",
+      "remedy": "Fix the named leg, not the agent: a red required check on main, a stalled runner queue, an uninstalled or under-scoped App, or an unrehearsed deploy is an estate defect with its own owner. Then bootstrap again. An unsigned readback means the App wrote with a token GitHub does not sign; check the App's installation.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 06:55 (pre-work admission, deterministic patch custody); idp#8925"
     },
     {
       "id": "DBG-009",
