@@ -54,3 +54,40 @@ test("sha256 matches the engine's digest for the same bytes", async () => {
   );
   assert.equal(pathFromHeader("ts src/engine/keyStore.ts", ""), "src/engine/keyStore.ts");
 });
+
+test("idp#9260: the browser's envelope carries keys the custody edge recomputes and accepts", async () => {
+  const { normalizeTurn } = await import("../../platform/estate-live-state/src/turn-custody.mjs");
+  const { envelopesFor, threadOf, surfaceOf } = sandbox.module.exports;
+  assert.equal(surfaceOf("gemini.google.com"), "gemini-web");
+  assert.equal(surfaceOf("aistudio.google.com"), "aistudio");
+  assert.equal(surfaceOf("evil.example"), "");
+  assert.equal(threadOf("/prompts/1AbC"), "prompts-1AbC");
+  for (const host of ["aistudio.google.com", "gemini.google.com"]) {
+    const where = { hostname: host, pathname: "/app/xyz", href: `https://${host}/app/xyz` };
+    const envs = await envelopesFor("Done.\n```ts src/a.ts\nexport const a = 1;\n```", 4, where);
+    assert.equal(envs.length, 1);
+    const turn = { schema: "MERIDIAN-TURN-V1", surface: envs[0].surface, ...envs[0].body.turn, files: envs[0].body.files, idempotency_key: envs[0].key };
+    const res = await normalizeTurn(JSON.parse(JSON.stringify(turn)));
+    assert.equal(res.ok, true, res.error);
+    assert.equal(res.turn.idempotency_key, envs[0].key);
+    assert.equal(res.turn.files[0].path, "src/a.ts");
+  }
+});
+
+test("idp#9260: a turn too large for one envelope is split into parts the edge accepts", async () => {
+  const { normalizeTurn } = await import("../../platform/estate-live-state/src/turn-custody.mjs");
+  const { envelopesFor } = sandbox.module.exports;
+  const where = { hostname: "aistudio.google.com", pathname: "/prompts/big", href: "https://aistudio.google.com/prompts/big" };
+  const envs = await envelopesFor("x".repeat(2_000_000), 1, where);
+  assert.equal(envs.length, 3);
+  assert.equal(new Set(envs.map((e) => e.key)).size, 3);
+  for (const e of envs) {
+    const res = await normalizeTurn({ schema: "MERIDIAN-TURN-V1", surface: e.surface, ...e.body.turn, files: e.body.files, idempotency_key: e.key });
+    assert.equal(res.ok, true, res.error);
+  }
+});
+
+test("idp#9260: no envelope leaves a page that is not AI Studio or Gemini Web", async () => {
+  const { envelopesFor } = sandbox.module.exports;
+  assert.equal((await envelopesFor("hello", 0, { hostname: "evil.example", pathname: "/", href: "https://evil.example/" })).length, 0);
+});
