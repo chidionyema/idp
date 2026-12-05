@@ -370,6 +370,9 @@ jobs:
           # `30 passed` while the full suite had five failures. TESTS_FOR_ALL=1 runs every cheap
           # file (all but tests/slow-files.txt) plus the slow files the diff selects.
           TESTS_FOR_ALL: "1"
+          # In parallel, as offline-gate's pr-tests runs: serially the whole suite ran 40+ minutes
+          # on #9399. bin/idp-tests-for honours an explicit worker count in CI (idp#9137).
+          TESTS_FOR_WORKERS: "auto"
         run: |
           # crew#325 step 2 was `pytest tests` -- every file on every commit. bin/idp-tests-for
           # selects only the tests that name/read the changed files (plus the cheap set in CI) and
