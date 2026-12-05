@@ -131,7 +131,7 @@ jobs:
         id: admission
         env:
           HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
-          TASK: ${{ github.event_name == 'issues' && format('{0} -- {1}', github.event.issue.title, github.event.issue.body) || inputs.task }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
           MINIMAX_API_KEY: ${{ secrets.SEED_MINIMAX_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.SEED_GEMINI_API_KEY }}
           ZAI_API_KEY: ${{ secrets.SEED_ZAI_API_KEY }}
@@ -213,7 +213,7 @@ jobs:
       - name: Run the agent (its output goes to a file, never to this public log)
         env:
           HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
-          TASK: ${{ github.event_name == 'issues' && format('{0} -- {1}', github.event.issue.title, github.event.issue.body) || inputs.task }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ (github.event.label.name == 'claude-native' || inputs.harness == 'claude-code') && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           MINIMAX_API_KEY: ${{ (inputs.harness == 'pi' || inputs.harness == 'gemini') && secrets.SEED_MINIMAX_API_KEY || '' }}
           GEMINI_API_KEY: ${{ inputs.harness == 'gemini' && secrets.SEED_GEMINI_API_KEY || '' }}
@@ -558,7 +558,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
-          TASK: ${{ github.event_name == 'issues' && format('{0} -- {1}', github.event.issue.title, github.event.issue.body) || inputs.task }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
           ISSUE: ${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -582,7 +582,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
-          TASK: ${{ github.event_name == 'issues' && format('{0} -- {1}', github.event.issue.title, github.event.issue.body) || inputs.task }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
           NUM: ${{ steps.claim.outputs.num }}
           AGENT: ${{ steps.claim.outputs.agent }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
