@@ -177,7 +177,7 @@ test("AC-G2 an MCP client initializes and lists tools; a grant sees only its own
   assert.equal(note.status, 202);
   const all = (await rig.rpc("tools/list", {}, { bearer: rig.oidc })).body.result.tools.map((t) => t.name);
   assert.ok(all.includes("github.issue.comment") && all.includes("github.repo.read"));
-  const g = await mintGrant(rig.env, { sub: "kimi-agent", tools: ["github.repo.read", "github.issue.comment"], tier: 0 });
+  const g = await mintGrant(rig.env, { sub: "scout-agent", tools: ["github.repo.read", "github.issue.comment"], tier: 0 });
   const seen = (await rig.rpc("tools/list", {}, { bearer: g.grant })).body.result.tools.map((t) => t.name);
   assert.deepEqual(seen, ["github.repo.read"], "a tier-0 grant does not see a tier-1 tool even when named");
 });
@@ -345,7 +345,7 @@ test("AC-G10 enrollment: an agent asks, only the founder's session approves, the
 
 test("AC-G11 one tap enrolls the whole fleet: one request, one page, one Approve, every agent's grant", async () => {
   const rig = await makeRig();
-  const fleet = ["pi-coder-1", "cline-metrics", "agy-builder", "opencode-ops"].map((p) => ({ principal: p, tools: ["*"], tier: 1 }));
+  const fleet = ["pi-coder-1", "metrics-worker", "agy-builder", "opencode-ops"].map((p) => ({ principal: p, tools: ["*"], tier: 1 }));
   const req = await (await rig.http("/v1/mcp/enroll", { body: { agents: fleet, note: "fleet enrollment" } })).json();
   const html = await (await rig.http(`/v1/mcp/enroll/${req.request_id}`, { method: "GET", cookie: await founderCookie() })).text();
   assert.match(html, /4 agents ask/);
@@ -394,4 +394,15 @@ test("AC-G13 a FOUNDER-INSTRUCTION comment from any surface enters the ledger wi
   const health = await (await rig.http("/v1/mcp/health", { method: "GET" })).json();
   assert.equal(health.journal.instructions_taken, 1);
   assert.equal(health.journal.intake_last.ok, true);
+});
+
+test("AC-G-SOLOMON the live door refuses a vendor-named grant at mint and an unknown identity at call", async () => {
+  const rig = await makeRig();
+  const m = await mintGrant(rig.env, { sub: "claude-web", tools: ["*"], tier: 1 });
+  assert.equal(m.ok, false);
+  assert.match(m.error, /names a model vendor/);
+  const neutral = await mintGrant(rig.env, { sub: "scout-agent", tools: ["*"], tier: 1, prefix: "chidionyema/" });
+  const outside = await rig.rpc("tools/call", { name: "github.repo.read", arguments: { repo: "someone/else" } }, { bearer: neutral.grant });
+  assert.equal(outside.body.error.code, -32003);
+  assert.deepEqual(rig.gh.calls, [], "a refused call never reaches GitHub");
 });
