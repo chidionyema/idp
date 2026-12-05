@@ -694,3 +694,24 @@ test("intakeInstruction itself refuses a scenario whose quote is not the exact s
   assert.equal(out.body.error, "DILUTION_UNTRACED_SCENARIO");
   assert.equal([...st._m].length, 0, "a refusal stores nothing");
 });
+
+// Founder surface realtime: a change to instruction custody reaches an open /instructions page without a reload.
+test("an accepted instruction change is pushed to open sockets; a refused one and a read are not", async () => {
+  const r = rig();
+  const sent = [];
+  r.st.getWebSockets = () => [{ send: (m) => sent.push(JSON.parse(m)) }];
+  const ok = await r.call("/api/instructions/intake", { method: "POST", token: "i-secret", body: { prompt: "Rotate the token every hour.", actor: "agent-a", surface: "surface:test", provider: "test" } });
+  assert.equal(ok.status, 201);
+  const pushes = () => sent.filter((m) => m.type === "instructions").length;
+  assert.equal(pushes(), 1);
+  const refused = await r.call("/api/instructions/intake", { method: "POST", token: "i-secret", body: { prompt: "   ", actor: "agent-a" } });
+  assert.equal(refused.status, 422);
+  await r.call("/api/instructions/summary", { method: "GET", token: "r-secret" });
+  assert.equal(pushes(), 1, "a refusal and a read push nothing");
+});
+test("the instructions page is live: it opens the socket, shows a live stamp, and a loading tile is a dash, never a zero", () => {
+  assert.match(INSTRUCTIONS_PAGE, /new WebSocket\(/);
+  assert.match(INSTRUCTIONS_PAGE, /id="liveStamp"/);
+  assert.doesNotMatch(INSTRUCTIONS_PAGE, /<div class="v" id="k\w+">0<\/div>/);
+  assert.equal([...INSTRUCTIONS_PAGE].every((c) => c.charCodeAt(0) < 128), true, "7-bit ASCII only");
+});
