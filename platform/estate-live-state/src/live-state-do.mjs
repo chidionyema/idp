@@ -30,9 +30,15 @@ import {
   intakeInstruction,
   clarifyInstruction,
   verifyScenario,
+  bindWorkPacket,
+  listActionWatch,
+  backfillAdversarial,
+  recordActions,
   reportSurfaceCoverage,
   getInstructionCustodySummary,
+  INST_PREFIX,
 } from "./instruction-custody.mjs";
+import { conservationSummary } from "./conservation-trace.mjs";
 
 import { traceEventProblem, conscienceProblem, stampEvent, meaningOf, foldTrace, lineage, canonicalView } from "./trace-spine.mjs";
 import { githubReader, prEvents, replayStep, olderStep } from "./trace-github.mjs";
@@ -505,7 +511,10 @@ export class EstateLiveStateDO {
     };
 
     if (pathname === "/instructions/summary" && method === "GET") {
-      return json(await getInstructionCustodySummary(this.state.storage, Date.now()), 200);
+      const summary = await getInstructionCustodySummary(this.state.storage, Date.now());
+      // Conservation of intent (#9172): every requirement traced to a scenario and a criterion that can fail, read back from the same records.
+      const all = [...(await this.state.storage.list({ prefix: INST_PREFIX })).values()];
+      return json({ ...summary, conservation: conservationSummary(all) }, 200);
     }
     if (pathname === "/instructions/intake" && method === "POST") {
       const parsed = await readJson();
@@ -519,6 +528,28 @@ export class EstateLiveStateDO {
       const parsed = await readJson();
       if (!parsed.ok) return parsed.res;
       const out = await reportSurfaceCoverage(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/adversarial-backfill" && method === "POST") {
+      const out = await backfillAdversarial(this.state.storage, Date.now());
+      if (out.body.instructions_changed > 0) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/action-watch" && method === "GET") {
+      return json({ watch: await listActionWatch(this.state.storage, 5) }, 200);
+    }
+    if (pathname === "/instructions/actions" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await recordActions(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/work-packet" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await bindWorkPacket(this.state.storage, parsed.body, Date.now());
       if (out.status < 300) await this._mirrorInstructionSummary();
       return json(out.body, out.status);
     }

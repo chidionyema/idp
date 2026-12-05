@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../src/index.mjs";
-import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, parseInstructionBlock, runInstructionIntake } from "../src/tool-gateway.mjs";
+import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, parseInstructionBlock, parseClaimComment, surfaceFor, pathMatchesClaim, runInstructionIntake } from "../src/tool-gateway.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 import { canonicalJson, sha256Hex } from "../src/instruction-custody.mjs";
 import { GITHUB_OIDC_ISSUER, OIDC_AUDIENCE } from "../src/oidc.mjs";
@@ -75,7 +75,7 @@ function fakeGithub() {
   const calls = [];
   let nextId = 1000;
   const files = { "README.md": Buffer.from("hello estate\n") };
-  const state = { tamper: false, failPost: false };
+  const state = { tamper: false, failPost: false, timeline: {}, pullFiles: {}, timelineFail: false };
   const feed = [];
   const res = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   async function fetchImpl(url, init = {}) {
@@ -110,6 +110,13 @@ function fakeGithub() {
     if ((m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/)) && method === "GET") {
       const i = issues.get(Number(m[1]));
       return i ? res(200, i) : res(404, { message: "Not Found" });
+    }
+    if ((m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/timeline$/)) && method === "GET") {
+      if (state.timelineFail) return res(500, { message: "boom" });
+      return res(200, Number(u.searchParams.get("page") ?? 1) === 1 ? (state.timeline[m[1]] ?? []) : []);
+    }
+    if ((m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/files$/)) && method === "GET") {
+      return res(200, (state.pullFiles[m[1]] ?? []).map((filename) => ({ filename })));
     }
     if ((m = u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/contents\/(.+)$/)) && method === "GET") {
       const name = decodeURIComponent(m[1]);
@@ -398,6 +405,137 @@ test("AC-G13 a FOUNDER-INSTRUCTION comment from any surface enters the ledger wi
   assert.equal(health.journal.instructions_taken, 1);
   assert.equal(health.journal.intake_last.ok, true);
 });
+
+const ledger = async (rig, p, method = "GET") => (await rig.env.LIVE_STATE.get("estate").fetch(new Request(`https://live-state${p}`, { method }))).json();
+const CLAIM = (agent = "continuity", paths = "platform/a/**,platform/b/**") => `CLAIM agent=${agent} paths=${paths} heartbeat=2026-12-05T18:00:00Z\nSHIP-CONTRACT`;
+
+test("AC-G15 a trusted agent's CLAIM comment binds a work packet to the instruction on that issue, once, whatever the order", async () => {
+  const rig = await makeRig();
+  assert.deepEqual(parseClaimComment(CLAIM()), { agent: "continuity", paths: ["platform/a/**", "platform/b/**"] });
+  for (const bad of ["", "CLAIM", "CLAIM agent=x", "CLAIM agent=x paths=", "hello CLAIM agent=x paths=y", "claim agent=x paths=y", "CLAIM agent= paths=y", "CLAIM agent=!!! paths=y"]) assert.equal(parseClaimComment(bad), null, JSON.stringify(bad));
+  // the claim is written BEFORE the instruction, in the same tick: it must still bind
+  rig.gh.post(9400, CLAIM());
+  rig.gh.post(9400, block(SAID));
+  const tick = await runInstructionIntake(rig.env);
+  assert.equal(tick.work_packets_bound, 1);
+  const s = await ledger(rig, "/instructions/summary");
+  assert.equal(s.conservation.requirements_without_work_packet, 0, JSON.stringify(s.conservation));
+  const replay = await runInstructionIntake(rig.env);
+  assert.equal(replay.work_packets_bound, 0, "a claim binds once");
+});
+
+test("AC-G15 adversarial: a stranger's claim, a claim on another issue, or a claim in prose binds nothing", async () => {
+  const rig = await makeRig();
+  rig.gh.post(9401, block(SAID));
+  rig.gh.post(9401, CLAIM("intruder"), "NONE");
+  rig.gh.post(9401, CLAIM("contributor"), "CONTRIBUTOR");
+  rig.gh.post(9401, CLAIM("first-timer"), "FIRST_TIME_CONTRIBUTOR");
+  rig.gh.post(9402, CLAIM("elsewhere"));
+  rig.gh.post(9401, "I will CLAIM agent=x paths=y soon", "OWNER");
+  const tick = await runInstructionIntake(rig.env);
+  assert.equal(tick.work_packets_bound, 0);
+  const s = await ledger(rig, "/instructions/summary");
+  assert.ok(s.conservation.requirements_without_work_packet >= 1);
+});
+
+const github = (cov) => (cov.surfaces ?? []).find((x) => x.surface_id === "surface:github");
+
+test("AC-G15 the GitHub surface is ENFORCED only on a receipt, and the falsifier is the hash of that receipt", async () => {
+  const rig = await makeRig();
+  assert.equal(github(await ledger(rig, "/instructions/summary")).status, "UNENFORCED");
+  rig.gh.post(9403, block(SAID));
+  await runInstructionIntake(rig.env);
+  const receipt = [...rig.gh.comments.values()].find((c) => c.body.startsWith("INSTRUCTION-RECEIPT"));
+  assert.ok(receipt);
+  const after = github(await ledger(rig, "/instructions/summary"));
+  assert.equal(after.status, "ENFORCED");
+  assert.equal(after.falsifier_receipt_sha256, await sha256Hex(receipt.body));
+  assert.match(after.door, /FOUNDER-INSTRUCTION comment -> ledger -> INSTRUCTION-RECEIPT/);
+});
+
+test("AC-G15 adversarial: a refused instruction or a receipt that never posted never marks the surface enforced", async () => {
+  const rig = await makeRig();
+  rig.gh.state.failPost = true;
+  rig.gh.post(9404, block(SAID));
+  await runInstructionIntake(rig.env);
+  assert.equal(github(await ledger(rig, "/instructions/summary")).status, "UNENFORCED");
+});
+
+const intakeVia = async (rig, sub, surface, key) => {
+  const m = await mintGrant(rig.env, { sub, tools: ["instructions.intake"], tier: 1, prefix: "chidionyema/" });
+  assert.equal(m.ok, true, JSON.stringify(m));
+  const r = await rig.rpc("tools/call", { name: "instructions.intake", arguments: { verbatim_text: `${SAID} (${key})`, surface, idempotency_key: key } }, { bearer: m.grant });
+  return r.body.result.structuredContent.receipt;
+};
+
+test("AC-G16 a surface is ENFORCED by the gateway door only when its own agent has put a prompt through and the ledger read it back", async () => {
+  const rig = await makeRig();
+  assert.equal(surfaceFor("antigravity", "grant:agy-builder")?.surface_id, "surface:antigravity");
+  assert.equal(surfaceFor("surface:opencode", "grant:opencode-ops")?.surface_id, "surface:opencode");
+  for (const [d, p] of [["antigravity", "grant:pi-coder"], ["chatgpt", "grant:agy-builder"], ["", "grant:agy-builder"], ["antigravity", ""], ["unknown", "grant:unknown"], ["xantigravity", "grant:agy-builder"], ["telegram", "grant:notelegram"]]) assert.equal(surfaceFor(d, p), null, `${d} / ${p}`);
+  assert.equal((await intakeVia(rig, "agy-builder", "antigravity", "k-agy")).status, "VERIFIED");
+  const cov = (id) => (async () => (await ledger(rig, "/instructions/summary")).surfaces.find((x) => x.surface_id === id))();
+  const agy = await cov("surface:antigravity");
+  assert.equal(agy.status, "ENFORCED");
+  assert.match(agy.door, /MCP gateway instructions\.intake/);
+  assert.match(agy.falsifier_receipt_sha256, /^[0-9a-f]{64}$/);
+  // an agent that is not that surface's cannot enforce it by declaring it
+  await intakeVia(rig, "pi-coder", "chatgpt", "k-fake");
+  await intakeVia(rig, "pi-coder", "antigravity", "k-fake2");
+  assert.equal((await cov("surface:chatgpt")).status, "UNENFORCED");
+  assert.equal((await cov("surface:kimi-web")).status, "UNENFORCED");
+});
+
+const xref = (n, { assoc = "MEMBER", merged = null, state = "open", type = "User" } = {}) => ({ event: "cross-referenced", source: { issue: { number: n, state, html_url: `https://github.com/${REPO}/pull/${n}`, author_association: assoc, user: { type }, pull_request: { merged_at: merged } } } });
+
+test("AC-G17 action and progress are what the edge sees on GitHub: a trusted PR that changes a claimed path, and whether it merged", async () => {
+  const rig = await makeRig();
+  rig.gh.post(9500, block(SAID));
+  rig.gh.post(9500, CLAIM("continuity", "platform/a/**,catalog/x.json"));
+  rig.gh.state.timeline["9500"] = [xref(9600), xref(9601), xref(9602, { assoc: "NONE" }), xref(9500), xref(9603, { assoc: "NONE", type: "Bot" }), { event: "commented" }];
+  rig.gh.state.pullFiles = { 9600: ["platform/a/x.mjs", "README.md"], 9601: ["unrelated/y.mjs"], 9602: ["platform/a/z.mjs"], 9603: ["catalog/x.json"] };
+  const t1 = await runInstructionIntake(rig.env);
+  assert.equal(t1.actions_observed, 2, "PR 9600 (member) and 9603 (bot); not the unrelated one, the stranger, or the issue itself");
+  let c = (await ledger(rig, "/instructions/summary")).conservation;
+  assert.equal(c.requirements_without_action, 0);
+  assert.equal(c.requirements_action_unmerged, 1);
+  rig.gh.state.timeline["9500"] = [xref(9600, { merged: "2026-12-05T18:00:00Z", state: "closed" }), xref(9603, { assoc: "NONE", type: "Bot" })];
+  await runInstructionIntake(rig.env);
+  const rec = (await ledger(rig, "/instructions/summary")).recent_instructions[0];
+  assert.equal(rec.actions.find((a) => a.number === 9600).merged_at, "2026-12-05T18:00:00Z");
+  assert.equal(rec.history_chain.filter((h) => h.event === "action.observed").length, 3, "one per observed change, not per tick");
+  c = (await ledger(rig, "/instructions/summary")).conservation;
+  assert.equal(c.requirements_action_unmerged, 0, "a merged PR is progress");
+});
+
+test("AC-G17 adversarial: a claim with no PR is without action; GitHub failing is counted, never read as action or crash", async () => {
+  const rig = await makeRig();
+  rig.gh.post(9501, block(SAID));
+  rig.gh.post(9501, CLAIM());
+  rig.gh.state.timelineFail = true;
+  const t = await runInstructionIntake(rig.env);
+  assert.equal(t.ok, true);
+  assert.equal(t.actions_observed, 0);
+  assert.equal(t.action_errors, 1);
+  const c = (await ledger(rig, "/instructions/summary")).conservation;
+  assert.equal(c.requirements_without_action, 1);
+  for (const [f, g, want] of [["a/b.mjs", ["a/*"], true], ["a/b/c.mjs", ["a/*"], false], ["a.b", ["a.b"], true], ["axb", ["a.b"], false], ["x", [], false], ["a/b.mjs", ["(a)/**"], false]]) assert.equal(pathMatchesClaim(f, g), want, `${f} ${g}`);
+});
+
+test("AC-G17 the action route refuses malformed observations", async () => {
+  const rig = await makeRig();
+  rig.gh.post(9502, block(SAID));
+  rig.gh.post(9502, CLAIM());
+  await runInstructionIntake(rig.env);
+  const post = async (body) => (await ledgerStubPost(rig, "/instructions/actions", body)).status;
+  for (const body of [{}, { issue: "9502", observed: [] }, { issue: 9502, observed: [{ number: 1, url: "http://x", matched_paths: 1 }] }, { issue: 9502, observed: [{ number: -1, url: "https://x.example/1", matched_paths: 1 }] }, { issue: 9502, observed: [{ number: 1, url: "https://x.example/1", matched_paths: 0 }] }, { issue: 9502, observed: [{ number: 1, url: "https://x.example/1", matched_paths: 1, merged_at: "yesterday" }] }, { issue: 9502, observed: [{ number: 1, url: ["https://x.example/1"], matched_paths: 1 }] }]) assert.equal(await post(body), 422, JSON.stringify(body));
+  assert.equal(await post({ issue: 9502, observed: [] }), 200);
+});
+
+async function ledgerStubPost(rig, p, body) {
+  const r = await rig.env.LIVE_STATE.get("estate").fetch(new Request(`https://live-state${p}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  return { status: r.status, body: await r.json() };
+}
 
 test("AC-G-SOLOMON the live door refuses a vendor-named grant at mint and an unknown identity at call", async () => {
   const rig = await makeRig();
