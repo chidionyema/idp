@@ -18,7 +18,7 @@ function dom() {
     appendChild(c) { this.children.push(c); return c; },
     replaceChildren(...c) { this.children = c; },
   });
-  const ids = Object.fromEntries(["banner", "tiles", "custody", "unsourced"].map((i) => [i, node("div")]));
+  const ids = Object.fromEntries(["banner", "tiles", "custody", "unsourced", "itemtiles", "items"].map((i) => [i, node("div")]));
   const text = (n) => [n._text, ...n.children.map(text)].filter(Boolean).join(" | ");
   return { ids, text, document: { getElementById: (i) => ids[i], createElement: node } };
 }
@@ -93,4 +93,16 @@ test("GET /aistudio serves the page with hardened headers", async () => {
   assert.match(res.headers.get("content-type"), /text\/html/);
   assert.equal(res.headers.get("x-frame-options"), "DENY");
   assert.match(await res.text(), /Google AI Studio/);
+});
+
+test("an item not on main turns the banner red and is listed before merged items", async () => {
+  const d = await run({ entities: [
+    { entity_id: "item:aistudio:bundle:x", verdict: "MERGED", metrics: { stage: "MERGED", name: "X.zip", item_kind: "bundle", merged_where: "intake/aistudio/x/X.zip" } },
+    { entity_id: "item:aistudio:app:5d491435", verdict: "UNCAPTURED", metrics: { stage: "UNCAPTURED", name: "Founder Surface", item_kind: "app", next: "its source exists only inside AI Studio" } },
+  ] });
+  assert.equal(d.ids.banner.className, "bad");
+  assert.match(d.ids.banner.textContent, /^1 item\(s\) of AI Studio work are not on main\./);
+  const order = d.ids.items.children.map((c) => d.text(c));
+  assert.match(order[0], /Founder Surface/);
+  assert.match(order[1], /X\.zip/);
 });
