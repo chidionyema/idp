@@ -70,6 +70,7 @@ describe("founder passkeys from the one authority (idp#9315)", () => {
     const n = await e.DB.prepare(`SELECT COUNT(*) AS cnt FROM founder_passkeys`).bind().first<{ cnt: number }>();
     assert.equal(n?.cnt, 1);
     const h = await createBrowserPlaneWorker(() => NOW).fetch(new Request("https://browser-plane.meridianlabs.cloud/healthz"), e);
+    assert.equal(h.status, 503);
     const body = (await h.json()) as { checks: { passkeyAuthorityOk: boolean; passkeyConfigured: boolean } };
     assert.equal(body.checks.passkeyAuthorityOk, false);
     assert.equal(body.checks.passkeyConfigured, true);

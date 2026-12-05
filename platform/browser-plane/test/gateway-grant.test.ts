@@ -3,7 +3,8 @@
 // founder's escrow approval page offers one Face ID tap and nothing once the step is decided.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { escrowPage, gatewayGrantAuthority } from "../src/index.ts";
+import { Script } from "node:vm";
+import { ESCROW_APPROVAL_SCRIPT, escrowPage, gatewayGrantAuthority } from "../src/index.ts";
 
 const live = (body: unknown, seen: string[] = []) => ({
   async fetch(r: Request) {
@@ -39,6 +40,7 @@ describe("the founder's escrow approval page", () => {
   const e = { escrow_id: "esc_1", instruction_id: "ins-1", target_url: "https://shop.example/pay", payload_json: '{"selector":"#pay"}', challenge_b64url: "Y2hhbGxlbmdl", status: "PENDING_PASSKEY_SEAL", expires_at_ms: 2_000 };
   it("a pending step offers one Face ID button bound to its own challenge and rp id, escaping what the agent sent", () => {
     const html = escrowPage({ ...e, target_url: "https://x.example/<script>" }, "meridianlabs.cloud", 1_000);
+    assert.doesNotThrow(() => new Script(ESCROW_APPROVAL_SCRIPT));
     assert.match(html, /Approve with Face ID/);
     assert.match(html, /data-challenge="Y2hhbGxlbmdl"/);
     assert.match(html, /data-rp-id="meridianlabs.cloud"/);
