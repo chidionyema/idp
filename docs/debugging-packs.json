@@ -635,6 +635,16 @@
       "law": "AGENTS.md section 3 (proof, not assertion) and section 9 R9 (fixes and rulings stay in one session)"
     },
     {
+      "id": "DBG-113",
+      "title": "A declared 15-minute schedule ran twice in nine hours and AI Studio work sat unmirrored",
+      "symptom": "apps pushed to AI Studio's private repos are absent from custody for hours, while the last aistudio-apps-sync run is old and green",
+      "cause": "GitHub's schedule: cron is best-effort and was starved on a busy runner queue; the estate trusted a clock it does not own",
+      "falsifier": "platform/estate-live-state/test/edge-cron.test.mjs",
+      "remedy": "the live-state worker's minute clock dispatches aistudio-apps-sync at :00 :15 :30 :45 with the estate App token (needs actions:write, read back from GitHub); a refusal is logged as FAIL edge-cron <name> and /syncs shows the mirror stale",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-055",
       "title": "A Cloudflare deploy says the zone is not visible to the root token",
       "symptom": "FAIL cloudflare zone meridianlabs.cloud not visible to the root token",
@@ -753,6 +763,16 @@
       "remedy": "The shared parser requires agent, instruction, plan, paths and heartbeat, validates the INS-* id and requires a 64-character SHA-256 plan digest.",
       "status": "diagnosed",
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
+    },
+    {
+      "id": "DBG-112",
+      "title": "An AI Studio app with no title is never ingested",
+      "symptom": "the founder's newest AI Studio work (an app repo named ais-<8 hex> with no slug) is on GitHub but absent from custody and from the founder surface, while sync:aistudio-app-custody reads green",
+      "cause": "appId required a hyphen after the 8 hex, so an untitled app matched no id and was skipped silently",
+      "falsifier": "platform/estate-live-state/test/aistudio-apps.test.mjs",
+      "remedy": "appId accepts the untitled shape and listAppRepos returns every ais- name it cannot name an id for, which the mirror reports and fails on",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
     },
     {
       "id": "DBG-003",

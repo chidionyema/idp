@@ -917,6 +917,17 @@
       "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
     },
     {
+      "name": "edge_cron.mirror_not_dispatched",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-edge-cron.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 unless the edge clock dispatches the AI Studio mirror workflow in a due minute (:00 :15 :30 :45), dispatches nothing in other minutes, and returns every refusal (App not provisioned, token without actions:write, dispatch error) by name (idp#9260). BLIND when the module cannot be measured."
+    },
+    {
       "name": "estate.aistudio_custody_fails_open",
       "measure": [
         "node",
@@ -1248,6 +1259,17 @@
       "better": "higher",
       "owner": "commerce",
       "description": "1 when https://mumchimp.com/ answers 200 with the real storefront, 0 when it serves the 'moving the store to new infrastructure' placeholder or does not answer. 0 on 2026-12-04: every mumchimp-deploy run since 2026-12-03 20:43 failed at hydrate (the workflow passed the parsed receipt dict where hydrate_store_db reads a receipt path)."
+    },
+    {
+      "name": "estate.aistudio_untitled_apps_skipped",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/aistudio-untitled-check.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many real AI Studio repo name shapes (an app with no title yet is ais-<8 hex> with no slug) the custody mirror cannot name an app id for and so never ingests (idp#9260). 1 or more before the fix, 0 after; BLIND when the titled control shape is not recognised."
     },
     {
       "name": "hooks.enforce_shared_name_unresolved_when_relocated",
