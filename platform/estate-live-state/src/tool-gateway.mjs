@@ -826,9 +826,10 @@ export class ToolGatewayDO {
       const ex = await s.get(xk);
       if (ex) {
         if (ex.args_sha256 !== body.args_sha256) return reply({ state: "conflict", error: `IDEMPOTENCY_CONFLICT: key '${body.key}' was used with different arguments` });
+        if (ex.status === "UNCERTAIN") return reply({ state: "uncertain", error: "RECONCILE_REQUIRED: prior mutation may have taken effect; do not resubmit until independently reconciled" });
         if (ex.status === "EXECUTING") {
           const stale = body.at - ex.started_at > INFLIGHT_STALE_MS;
-          return reply({ state: "inflight", error: stale ? `RECONCILE_REQUIRED: key '${body.key}' began at ${new Date(ex.started_at).toISOString()} and never committed; read the target's state, then retry with a new key` : `IN_FLIGHT: key '${body.key}' is executing` });
+          return reply({ state: "inflight", error: stale ? `RECONCILE_REQUIRED: key '${body.key}' began at ${new Date(ex.started_at).toISOString()} and never committed; independently reconcile the original effect before any further mutation` : `IN_FLIGHT: key '${body.key}' is executing` });
         }
         return reply({ state: "replay", receipt: await s.get(`r:${ex.receipt_id}`) });
       }
@@ -839,8 +840,15 @@ export class ToolGatewayDO {
     if (url.pathname === "/abort") {
       const xk = `x:${await sha256Hex(`${body.principal}\u0000${body.key}`)}`;
       const ex = await s.get(xk);
-      if (ex?.status === "EXECUTING") await s.delete(xk);
-      await this.bump({ aborted: 1 });
+      if (ex?.status !== "EXECUTING") return reply({ ok: true, already: true });
+      // A transport exception does not establish that a remote mutation did not happen.
+      if (ex.tier >= TIER.MUTATE) {
+        await s.put(xk, { ...ex, status: "UNCERTAIN" });
+        await this.bump({ aborted: 1, reconcile_required: 1 });
+      } else {
+        await s.delete(xk);
+        await this.bump({ aborted: 1 });
+      }
       return reply({ ok: true });
     }
 

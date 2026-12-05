@@ -90,6 +90,41 @@ export async function failoverEvents(runs, readJobs, readCommit, nowMs, surfaces
   return out;
 }
 
+// A bounded census, not a sample. An unreadable, truncated or changing enumeration is BLIND.
+export async function censusFailures(readGithub, readEntity, repo, nowMs, maxPages = 10) {
+  const since = new Date(nowMs - 2 * 3600_000).toISOString();
+  const due = new Map();
+  const missing = [];
+  const blind = (reason) => ({ complete: false, reason, window_start_ms: nowMs - 2 * 3600_000, window_end_ms: nowMs, github_failed: [...due.keys()], missing });
+  for (const conclusion of ["failure", "timed_out", "startup_failure"]) {
+    let expected = null;
+    const seen = new Set();
+    for (let page = 1; page <= maxPages; page++) {
+      const result = await readGithub(`/repos/${repo}/actions/runs?status=${conclusion}&created=%3E%3D${encodeURIComponent(since)}&per_page=100&page=${page}`);
+      const rows = result?.data?.workflow_runs;
+      const total = result?.data?.total_count;
+      if (!result?.ok || !Array.isArray(rows) || !Number.isSafeInteger(total) || total < 0 || (expected !== null && total !== expected)) return blind("enumeration unreadable or changed: " + conclusion);
+      expected = total;
+      for (const run of rows) {
+        if (!Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 || !Number.isFinite(Date.parse(run.updated_at)) || seen.has(run.id)) return blind("invalid or duplicate run identity: " + conclusion);
+        seen.add(run.id);
+        if (nowMs - Date.parse(run.updated_at) > 10 * 60_000) {
+          if (due.has(run.id)) return blind("run changed conclusion during census");
+          due.set(run.id, run.run_attempt);
+        }
+      }
+      if (seen.size === expected) break;
+      if (rows.length < 100 || page === maxPages || seen.size > expected) return blind("incomplete enumeration: " + conclusion);
+    }
+  }
+  for (const [id, attempt] of due) {
+    const result = await readEntity(id);
+    if (!result?.ok || !Array.isArray(result?.data?.steps)) return blind("unreadable spine entity: " + id);
+    if (!result.data.steps.some((s) => s.kind === "workflow.failed" && s.entity === `run:${id}` && s.id === `gh:run:${id}:${attempt}:failed`)) missing.push(id);
+  }
+  return { complete: true, window_start_ms: nowMs - 2 * 3600_000, window_end_ms: nowMs, github_failed: [...due.keys()], missing };
+}
+
 // ------------------------------------------------------------------------------------ offline
 
 async function offline() {
@@ -272,20 +307,17 @@ async function gha() {
   if (probe.status !== 422) fails.push(`Conscience admitted an evidence-less consequential claim (HTTP ${probe.status})`);
   else console.log("conscience refused the unevidenced claim (422), as it must");
 
-  // Coverage: GitHub's own record of failed runs (older than 10 min, last 2 h) against the spine.
-  const covSince = new Date(Date.now() - 2 * 3600_000).toISOString();
-  const failed = await github(`/repos/${REPO}/actions/runs?status=failure&created=%3E%3D${encodeURIComponent(covSince)}&per_page=50`);
-  if (failed.ok) {
-    const due = (failed.data.workflow_runs ?? []).filter((r) => Date.now() - Date.parse(r.updated_at) > 10 * 60_000).slice(0, 30);
-    const missing = [];
-    for (const r of due) {
-      const l = await edge(`/api/trace/entity?id=${encodeURIComponent(`run:${r.id}`)}`, { token: read });
-      if (!(l.data?.steps ?? []).some((s) => s.kind === "workflow.failed")) missing.push(r.id);
-    }
-    const cov = await attest({ type: "observation", events: [{ id: `wd:gha:coverage:${Date.now()}`, kind: "coverage.check", entity: "watchdog:gha", t: { occurred: Date.now(), observed: Date.now() }, value: { github_failed: due.map((r) => r.id), missing } }] });
-    console.log(`coverage ${due.length} failed run(s) on GitHub, ${missing.length} uncaptured -> ${cov.code === 0 ? "attested" : cov.line.slice(0, 120)}`);
-    if (missing.length) fails.push(`${missing.length} failed run(s) uncaptured: ${missing.join(", ")}`);
-  } else fails.push(`coverage check could not read GitHub: ${failed.error}`);
+  // Complete bounded census of the declared two-hour creation window, never a truncated sample.
+  const coverageAt = Date.now();
+  let census;
+  try {
+    census = await censusFailures(github, (id) => edge(`/api/trace/entity?id=${encodeURIComponent(`run:${id}`)}`, { token: read }), REPO, coverageAt);
+  } catch (e) {
+    census = { complete: false, reason: String(e?.message ?? e).slice(0, 160), window_start_ms: coverageAt - 2 * 3600_000, window_end_ms: coverageAt, github_failed: [], missing: [] };
+  }
+  const cov = await attest({ type: "observation", events: [{ id: `wd:gha:coverage:${coverageAt}`, kind: "coverage.check", entity: "watchdog:gha", t: { occurred: coverageAt, observed: Date.now() }, value: census }] });
+  console.log(`coverage ${census.github_failed.length} due run(s), ${census.missing.length} missing; complete=${census.complete} -> ${cov.code === 0 ? "attested" : "refused"}`);
+  if (!census.complete || census.missing.length || cov.code !== 0) fails.push(`coverage failed: ${census.reason ?? census.missing.join(",")}`);
 
   // 2. Owed verifications, judged from this home's own reads of GitHub and git.
   const pending = await edge("/api/trace/pending", { token: read });

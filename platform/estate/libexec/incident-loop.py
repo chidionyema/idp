@@ -1032,37 +1032,64 @@ def ensure_labels(policy: dict) -> None:
 
 
 def find_existing_ticket(row: sqlite3.Row) -> int:
-    """One failure, one ticket. An issue that already names this failure is the ticket."""
+    """One failure, one ticket; an inconclusive lookup cannot authorise creation."""
+    marker = f"- incident: `{row['id']}`"
     needle = row["url"] or ""
-    if not needle:
-        return 0
-    code, out, _ = run_gh(
-        [
-            "issue",
-            "list",
-            "--state",
-            "open",
-            "--search",
-            needle,
-            "--limit",
-            "5",
-            "--json",
-            "number,title,body",
-        ],
-        timeout=30,
-    )
-    if code != 0:
-        return 0
-    try:
-        rows = json.loads(out or "[]")
-    except json.JSONDecodeError:
-        return 0
-    for entry in rows:
-        body = str(entry.get("body", ""))
-        title = str(entry.get("title", ""))
-        if needle in body or needle in title:
-            return int(entry.get("number", 0))
-    return 0
+    queries = [f'"{row["id"]}"']
+    if needle:
+        queries.append(needle)
+    candidates = {}
+    for query in queries:
+        code, out, err = run_gh(
+            [
+                "issue",
+                "list",
+                "--state",
+                "open",
+                "--search",
+                query,
+                "--limit",
+                "100",
+                "--json",
+                "number,title,body",
+            ],
+            timeout=30,
+        )
+        if code != 0:
+            raise LoopError(f"ticket lookup BLIND: {err.strip()[:200]}")
+        try:
+            rows = json.loads(out)
+            if not isinstance(rows, list) or len(rows) >= 100:
+                raise ValueError("incomplete result")
+            for entry in rows:
+                if (
+                    not isinstance(entry, dict)
+                    or not isinstance(entry.get("number"), int)
+                    or entry["number"] <= 0
+                ):
+                    raise ValueError("invalid issue result")
+                candidates[entry["number"]] = entry
+        except (TypeError, ValueError) as exc:
+            raise LoopError(f"ticket lookup BLIND: {exc}") from exc
+    exact = [
+        n
+        for n, e in candidates.items()
+        if marker in str(e.get("body", "")).splitlines()
+    ]
+    if exact:
+        return min(exact)
+    # Preserve hand-raised ticket reuse, but never adopt another incident's ticket.
+    legacy = [
+        n
+        for n, e in candidates.items()
+        if needle
+        and not any(
+            line.startswith("- incident: `")
+            for line in str(e.get("body", "")).splitlines()
+        )
+        and (needle in str(e.get("body", "")) or needle in str(e.get("title", "")))
+    ]
+    return min(legacy, default=0)
 
 
 def raise_ticket(conn: sqlite3.Connection, policy: dict, row: sqlite3.Row) -> int:
@@ -2120,7 +2147,12 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
         if throttled:
             continue
         if not row["ticket"]:
-            number = raise_ticket(conn, policy, row)
+            try:
+                number = raise_ticket(conn, policy, row)
+            except LoopError as exc:
+                summary["sensor_failures"] += 1
+                summary["notes"].append(f"ticket custody BLIND for {row['id']}: {exc}")
+                continue
             summary["notes"].append(f"ticket #{number} for {row['id']}")
             row = get_incident(conn, row["id"])
         if row["state"] == "open" and not row["dispatch_leg"]:
@@ -2446,7 +2478,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             for note in summary["notes"]:
                 print(f"  - {note}")
-        return 0
+        return 2 if summary.get("sensor_failures", 0) else 0
 
     print(f"unknown action {args.action!r}")
     return 2

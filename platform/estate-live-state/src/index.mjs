@@ -752,8 +752,15 @@ export default {
           auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN, { allowWsSubprotocol: true });
         }
         if (!auth.ok) return json({ error: auth.error }, auth.status);
+        // A read credential (including the derived read cookie) is never a control credential.
+        const write = await authorize(request, env.LIVE_STATE_INGEST_TOKEN, { allowWsSubprotocol: true });
+        const headers = new Headers(request.headers);
+        headers.delete("authorization");
+        headers.delete("cookie");
+        headers.delete("sec-websocket-protocol");
+        headers.set("x-estate-session-control", write.ok ? "1" : "0");
         const res = await sStub.fetch(
-          new Request("https://agent-session/ws", { method: "GET", headers: request.headers }),
+          new Request("https://agent-session/ws", { method: "GET", headers }),
         );
         if (auth.viaProtocol && res.status === 101) {
           const headers = new Headers(res.headers);

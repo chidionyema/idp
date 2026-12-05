@@ -75,7 +75,7 @@ function fakeGithub() {
   const calls = [];
   let nextId = 1000;
   const files = { "README.md": Buffer.from("hello estate\n") };
-  const state = { tamper: false, failPost: false, timeline: {}, pullFiles: {}, timelineFail: false };
+  const state = { tamper: false, failPost: false, losePostResponse: false, timeline: {}, pullFiles: {}, timelineFail: false };
   const feed = [];
   const res = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   async function fetchImpl(url, init = {}) {
@@ -92,6 +92,7 @@ function fakeGithub() {
       const id = nextId++;
       comments.set(id, { id, body: body.body, issue_url: `https://api.github.com/repos/${REPO}/issues/${m[1]}` });
       feed.push({ ...comments.get(id), author_association: "NONE", user: { type: "Bot" }, updated_at: new Date().toISOString(), html_url: `https://github.com/${REPO}/issues/${m[1]}#issuecomment-${id}` });
+      if (state.losePostResponse) throw new Error("test transport disconnected after remote write");
       return res(201, { ...comments.get(id), html_url: `https://github.com/${REPO}/issues/${m[1]}#issuecomment-${id}` });
     }
     if (u.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues\/comments$/) && method === "GET") {
@@ -246,8 +247,25 @@ test("AC-G5 a readback that disagrees is RECONCILE_REQUIRED, never verified", as
   assert.equal(refused.body.error.code, -32010);
   assert.match(refused.body.error.message, /HTTP 403/);
   const health = await (await rig.http("/v1/mcp/health", { method: "GET" })).json();
-  assert.equal(health.journal.reconcile_required, 1);
+  assert.equal(health.journal.reconcile_required, 2);
   assert.equal(health.journal.aborted, 1);
+});
+
+test("one-shot: a remote write followed by a lost response cannot execute again with the same key", async () => {
+  const rig = await makeRig();
+  const args = { repo: REPO, issue: 5, body: "effect before disconnect", idempotency_key: "one-shot-lost-response" };
+  const call = (a = args) => rig.rpc("tools/call", { name: "github.issue.comment", arguments: a }, { bearer: rig.oidc });
+  rig.gh.state.losePostResponse = true;
+  const first = await call();
+  assert.equal(first.body.error.code, -32010);
+  assert.equal(rig.gh.comments.size, 1);
+  rig.gh.state.losePostResponse = false;
+  const replay = await call();
+  assert.match(replay.body.error.message, /RECONCILE_REQUIRED/);
+  assert.equal(rig.gh.comments.size, 1);
+  const clash = await call({ ...args, body: "different effect" });
+  assert.match(clash.body.error.message, /IDEMPOTENCY_CONFLICT/);
+  assert.equal(rig.gh.calls.filter((x) => x === "POST /repos/" + REPO + "/issues/5/comments").length, 1);
 });
 
 test("AC-G6 a file read is verified by recomputing its git blob hash", async () => {

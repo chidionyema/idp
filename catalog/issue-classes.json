@@ -1544,6 +1544,23 @@
       ]
     },
     {
+      "class": "certification-sampled-denominator",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "idp#8415: trace-proof.mjs capped independent coverage at 30 due failures and accepted any attempt of a run; certify.mjs treated absent missing arrays as zero."
+      ],
+      "gap": "a truncated or stale observation could satisfy the coverage predicate",
+      "compensating_action": "bounded paginated census of the declared failure window across failure, timed_out and startup_failure; require complete evidence and exact run attempt",
+      "falsifier": "platform/estate-live-state/test/certify.test.mjs: coverage census measures every page and exact run attempt; sampled or malformed coverage cannot produce green",
+      "owner": "platform",
+      "surfaces": [
+        "surface:trace-spine",
+        "surface:second-home"
+      ],
+      "status": "open",
+      "recurrence_checks": []
+    },
+    {
       "class": "dag-gen-order-moves-queue-tip",
       "first_seen": "2026-11-28",
       "instances": [

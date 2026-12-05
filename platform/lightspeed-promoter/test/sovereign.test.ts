@@ -161,9 +161,16 @@ test("submissions: allowlist, vendor-named actor refused, missing tree refused, 
   assert.equal((await sub({ ...good, repo: "evil/repo" })).status, 403);
   assert.equal((await sub({ ...good, actor_role: "claude-forge" })).status, 422);
   assert.equal((await sub({ ...good, exact_tree_sha: "zz" })).status, 422);
-  const ok = await sub(good);
-  assert.equal(ok.status, 201);
-  assert.equal((await ok.json()).state, "ADMITTED");
+  assert.equal((await sub(good)).status, 409, "no immutable instruction custody");
+  await call(env, "/v1/custody/prompt", { method: "POST", headers: { Authorization: `Bearer ${INGRESS}` }, body: JSON.stringify({ prompt_verbatim: "ship the change", instruction_id: "I-2", session_id: "s2", surface: "test" }) });
+  const responses = await Promise.all([sub(good), sub(good)]);
+  assert.deepEqual(responses.map((r) => r.status).sort(), [201, 409]);
+  const admitted = await responses.find((r) => r.status === 201)!.json();
+  const replay = await responses.find((r) => r.status === 409)!.json();
+  assert.equal(admitted.state, "ADMITTED");
+  assert.equal(replay.error, "CANDIDATE_ALREADY_RESERVED");
+  assert.equal(replay.candidateId, admitted.candidateId);
+  assert.equal((await sub(good)).status, 409);
 });
 
 test("guarded paths need a real Face ID assertion over this exact tree (and renames count both names)", async () => {
@@ -180,6 +187,7 @@ test("guarded paths need a real Face ID assertion over this exact tree (and rena
       headers: { Authorization: `Bearer ${INGRESS}` },
       body: JSON.stringify({ repo: "chidionyema/idp", instruction_id: "I-3", exact_tree_sha: tree, tested_base_oid: BASE, actor_role: "role:coder", changed_files: changed, founder_d1_seal: seal }),
     });
+  await call(env, "/v1/custody/prompt", { method: "POST", headers: { Authorization: `Bearer ${INGRESS}` }, body: JSON.stringify({ prompt_verbatim: "ship guarded change", instruction_id: "I-3", session_id: "s3", surface: "test" }) });
   const none = await sub(undefined);
   assert.equal(none.status, 403);
   assert.equal((await none.json()).sealChallenge, canonical);
@@ -214,7 +222,7 @@ test("the alarm advances custody checkpoints and reaps expired candidates", asyn
   await call(env, "/v1/submissions", {
     method: "POST",
     headers: { Authorization: `Bearer ${INGRESS}` },
-    body: JSON.stringify({ repo: "chidionyema/idp", instruction_id: "I-5", exact_tree_sha: TREE, tested_base_oid: BASE, actor_role: "role:coder", changed_files: [] }),
+    body: JSON.stringify({ repo: "chidionyema/idp", instruction_id: "I-4", exact_tree_sha: TREE, tested_base_oid: BASE, actor_role: "role:coder", changed_files: [] }),
   });
   t += 900_001;
   await dos.get("chidionyema/idp:main")!.alarm();

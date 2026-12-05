@@ -8,7 +8,7 @@ import { certify, CAPTURE_IMPLEMENTED } from "../src/certify.mjs";
 import { selfTest, judge, recordVerification, tick, VERIFIER, DOF_KEY, DOF_AUTHORITY } from "../src/generaliser.mjs";
 import { SOLOMON_RULES, solomonDecide } from "../src/solomon.mjs";
 import { foldTrace, stampEvent } from "../src/trace-spine.mjs";
-import { pendingFailovers, parseFailover, failoverEvents, FAILOVER_MARK, RECONCILED_MARK } from "../scripts/trace-proof.mjs";
+import { censusFailures, pendingFailovers, parseFailover, failoverEvents, FAILOVER_MARK, RECONCILED_MARK } from "../scripts/trace-proof.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 
 const REGISTER = JSON.parse(readFileSync(new URL("../../../catalog/failure-surfaces.json", import.meta.url), "utf8"));
@@ -22,7 +22,7 @@ test("the denominator is complete: every workflow in the repository has a regist
   for (const s of REGISTER.surfaces) assert.ok(typeof s.critical === "boolean" && typeof s.capture === "string", s.id);
 });
 
-const base = (over = {}) => ({ events: [], surfaces: [{ id: "workflow:ci.yml", critical: true, capture: "gha-workflow" }], coverage: { at_ms: NOW, missing: [] }, invariant: { count: 0 }, secondHomeLastMs: NOW, nowMs: NOW, ...over });
+const base = (over = {}) => ({ events: [], surfaces: [{ id: "workflow:ci.yml", critical: true, capture: "gha-workflow" }], coverage: { at_ms: NOW, complete: true, window_start_ms: NOW - 2 * 3600_000, window_end_ms: NOW, github_failed: [], missing: [] }, invariant: { count: 0 }, secondHomeLastMs: NOW, nowMs: NOW, ...over });
 
 test("unknown is failure: no coverage check, an unmeasurable predicate, or an unmapped surface never certifies", () => {
   const c = certify(base({ coverage: null }));
@@ -119,4 +119,27 @@ test("the second home captures failures itself while the edge is gone, and recon
 
 test("the capture mechanisms the certificate trusts all exist in code", () => {
   assert.deepEqual([...CAPTURE_IMPLEMENTED].sort(), ["edge-self-test", "gha-workflow", "live-state-producer", "watchdog-heartbeat"]);
+});
+
+test("coverage census measures every page and exact run attempt, refuses truncation", async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, run_attempt: 2, updated_at: new Date(NOW - 20 * 60_000).toISOString() }));
+  const read = async (path) => ({ ok: true, data: path.includes("status=failure&") ? { total_count: 101, workflow_runs: path.endsWith("page=1") ? rows.slice(0, 100) : rows.slice(100) } : { total_count: 0, workflow_runs: [] } });
+  const entity = async (id) => ({ ok: true, data: { steps: [{ kind: "workflow.failed", entity: `run:${id}`, id: `gh:run:${id}:${id === 101 ? 1 : 2}:failed` }] } });
+  const result = await censusFailures(read, entity, "fixture/repo", NOW);
+  assert.equal(result.complete, true);
+  assert.equal(result.github_failed.length, 101);
+  assert.deepEqual(result.missing, [101]);
+  assert.equal((await censusFailures(read, entity, "fixture/repo", NOW, 1)).complete, false);
+  assert.equal((await censusFailures(read, async () => ({ ok: false }), "fixture/repo", NOW)).complete, false);
+});
+
+test("sampled or malformed coverage cannot produce a green coverage predicate", () => {
+  const pred = (c) => certify(base({ coverage: c })).predicates.find((p) => p.id === "uncaptured_failures").status;
+  assert.equal(pred({ at_ms: NOW, missing: [] }), "BLIND");
+  const valid = base().coverage;
+  assert.equal(pred(valid), "PASS");
+  assert.equal(pred({ ...valid, complete: false }), "BLIND");
+  assert.equal(pred({ ...valid, github_failed: [1], missing: [1] }), "FAIL");
+  assert.equal(pred({ ...valid, at_ms: NOW + 1 }), "BLIND");
+  assert.equal(pred({ ...valid, missing: [1] }), "BLIND");
 });
