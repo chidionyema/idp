@@ -144,3 +144,22 @@ test('red: missing semantic ink token cannot silently pass a source-only gate', 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /foreground\/background contrast tokens missing/);
 }));
+
+test('red: an obsolete h1 cannot release even when new positioning appears elsewhere', () => withFixture(dir => {
+  const page = join(dir, 'app/page.tsx');
+  const original = readFileSync(page, 'utf8');
+  const replaced = original.replace(/(<h1\b[^>]*\bid="mi-hero-title"[^>]*>)[\s\S]*?(<\/h1>)/, '$1INTELLIGENCE, MADE REAL.$2');
+  assert.notEqual(replaced, original);
+  writeFileSync(page, replaced + '\n// Intelligence that learns. Intelligence that acts. Intelligence that proves.');
+  const result = run(dir);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /approved autonomous learning hero missing or replaced/);
+}));
+test('red: missing playground or product direction cannot release', () => withFixture(dir => {
+  const research = join(dir, 'app/research/page.tsx');
+  writeFileSync(research, readFileSync(research, 'utf8').replace('id="playground"', 'id="hidden"'));
+  assert.match(run(dir).stderr, /missing id="playground"/);
+  const page = join(dir, 'app/page.tsx');
+  writeFileSync(page, readFileSync(page, 'utf8').replaceAll('Meridian One Brain', 'Unrelated product'));
+  assert.match(run(dir).stderr, /missing Meridian One Brain/);
+}));

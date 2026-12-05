@@ -9,6 +9,8 @@ const ORIGINS = [
   'https://merdian-intelligence.vercel.app',
   'https://meridian-intelligence-uk.vercel.app',
   'https://merian-intelligence.vercel.app',
+  'https://meridianlabs.cloud',
+  'https://www.meridianlabs.cloud',
 ];
 const PRIMARY = ORIGINS[1];
 const failures = [];
@@ -42,13 +44,17 @@ function assert(condition, reason) {
 async function checkHome(origin) {
   try {
     const { html, status } = await read(origin + '/');
+    const hero = html.match(/<h1\b[^>]*\bid="mi-hero-title"[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? '';
+    const heroText = hero.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     const identity = html.includes('Meridian Intelligence') &&
       !html.includes('Merdian Intelligence') &&
       html.includes('mi-hero-title') &&
       html.includes('mi-hero') &&
       html.includes('mi-services-grid') &&
-      html.includes('INTELLIGENCE') && html.includes('MADE') &&
-      html.includes('REAL');
+      heroText === 'Intelligence that learns. Intelligence that acts. Intelligence that proves.' &&
+      html.includes('AUTONOMOUS LEARNING SYSTEMS') &&
+      ['Meridian IDE','Meridian One Brain','Meridian Assurance','BYOK developer preview','href="/research#playground"'].every(marker => html.includes(marker)) &&
+      !html.includes('INTELLIGENCE, MADE REAL.');
     assert(identity, origin + ': public homepage is NOT the approved premium company design');
     assert(!html.includes(OLD), origin + ': retired consulting-only homepage resurfaced');
     assert(!html.includes('Blabka'), origin + ': unsubstantiated placeholder venture shown to visitors');
@@ -71,6 +77,11 @@ async function checkRoute(origin, path, marker) {
     const { html, status } = await read(origin + path);
     assert(!html.includes('Merdian Intelligence'), origin + path + ': legacy spelling on sibling page');
     assert(html.includes(marker), origin + path + ': required company section missing: ' + marker);
+    if (path === '/research') {
+      for (const marker of ['id="playground"', 'id="deep-learning"', 'id="evidence-lab"', 'When agreement is not independent evidence.']) {
+        assert(html.includes(marker), origin + path + ': scientific research feature missing: ' + marker);
+      }
+    }
     if (path === '/products') {
       assert(!html.includes('Blabka'), origin + path + ': placeholder venture visible');
       assert(!html.includes('Further details will be published'), origin + path + ': unsubstantiated promise visible');
@@ -92,6 +103,8 @@ for (const origin of ORIGINS) {
     ['/research', 'mi-interior'],
     ['/products', 'mi-interior'],
     ['/contact', 'mi-interior'],
+    ['/investors', 'mi-interior'],
+    ['/products/chronos', 'mi-interior'],
   ]) await checkRoute(origin, path, marker);
 }
 // Customer conversion is an actual commercial requirement at EVERY ingress.
