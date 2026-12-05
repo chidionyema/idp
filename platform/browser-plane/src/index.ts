@@ -5,6 +5,7 @@ import {
   toBase64Url,
   verifyWebAuthnPasskeyAssertion,
   type WebAuthnAssertionPayload,
+  fromBase64Url,
 } from "./webauthn.ts";
 import { cloudflareBrowser } from "./cloudflare-browser.ts";
 
@@ -44,6 +45,46 @@ export interface Env {
   EXPECTED_ORIGIN: string;
   ESCROW_TTL_MS?: string;
   COMMIT_SHA?: string;
+  /** Service binding to estate-live-state, the one passkey authority (idp#9315). */
+  LIVE_STATE_HTTP?: { fetch(request: Request): Promise<Response> };
+  LIVE_STATE_READ_TOKEN?: string;
+}
+
+/**
+ * Mirror the founder's passkeys from the one passkey authority (estate-live-state) into this
+ * plane's founder_passkeys, which the escrow seal verifies against. Additions are inserted with
+ * their public key; credentials the authority no longer holds are deleted (revocation reaches the
+ * plane); sign counts already recorded here are kept. Returns false when the authority could not be
+ * read, in which case nothing is changed.
+ */
+export async function syncFounderPasskeys(env: Env, nowMs: number): Promise<boolean> {
+  if (!env.LIVE_STATE_HTTP || !env.LIVE_STATE_READ_TOKEN) return false;
+  let creds: Array<{ credentialId: string; publicKeySpki: string; rpId: string }>;
+  try {
+    const r = await env.LIVE_STATE_HTTP.fetch(new Request("https://live.meridianlabs.cloud/auth/passkey/credentials", {
+      headers: { authorization: `Bearer ${env.LIVE_STATE_READ_TOKEN}` },
+    }));
+    if (!r.ok) return false;
+    creds = ((await r.json()) as { credentials?: typeof creds }).credentials ?? [];
+  } catch {
+    return false;
+  }
+  const mine = creds.filter((c) => c.rpId === env.EXPECTED_RP_ID && c.credentialId && c.publicKeySpki);
+  for (const c of mine) {
+    const key = await crypto.subtle.importKey("spki", fromBase64Url(c.publicKeySpki) as Uint8Array<ArrayBuffer>, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]);
+    const jwk = await crypto.subtle.exportKey("jwk", key);
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO founder_passkeys (credential_id, public_key_jwk, rp_id, sign_count, created_at_ms) VALUES (?, ?, ?, 0, ?)`
+    ).bind(c.credentialId, JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }), c.rpId, nowMs).run();
+  }
+  const held = await env.DB.prepare(`SELECT credential_id FROM founder_passkeys`).bind().all<{ credential_id: string }>();
+  const keep = new Set(mine.map((c) => c.credentialId));
+  for (const row of held.results ?? []) {
+    if (!keep.has(row.credential_id)) {
+      await env.DB.prepare(`DELETE FROM founder_passkeys WHERE credential_id = ?`).bind(row.credential_id).run();
+    }
+  }
+  return true;
 }
 
 const INJECTION_RE = /ignore\s+(?:all\s+|previous\s+)?instructions|<(?:tool_call|function_calls)\b/gi;
@@ -121,6 +162,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
       const nowMs = nowFn();
 
       if (request.method === "GET" && url.pathname === "/healthz") {
+        const passkeyAuthorityOk = await syncFounderPasskeys(env, nowMs);
         const sk = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM otto_skills`).bind().first<{ cnt: number }>();
         const pk = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM founder_passkeys WHERE rp_id = ?`).bind(env.EXPECTED_RP_ID).first<{ cnt: number }>();
         let signerOk = false;
@@ -132,7 +174,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
         }
         const browserOk = await probeBrowserExecution(env);
         const ok = sk !== null && (pk?.cnt ?? 0) >= 1 && signerOk && browserOk;
-        return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", commit: env.COMMIT_SHA ?? null, checks: { d1SchemaReady: sk !== null, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk } }, ok ? 200 : 503);
+        return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", commit: env.COMMIT_SHA ?? null, checks: { d1SchemaReady: sk !== null, passkeyAuthorityOk, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk } }, ok ? 200 : 503);
       }
 
       if (request.method === "POST" && url.pathname === "/v1/act") {
@@ -249,6 +291,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
         if (!esc || esc.status !== "PENDING_PASSKEY_SEAL" || nowMs > esc.expires_at_ms) {
           return jsonRes({ error: "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT" }, 409);
         }
+        await syncFounderPasskeys(env, nowMs);
         const pk = await env.DB.prepare(`SELECT credential_id, public_key_jwk, rp_id, sign_count FROM founder_passkeys WHERE credential_id = ?`)
           .bind(body.assertion.credentialId).first<{ credential_id: string; public_key_jwk: string; rp_id: string; sign_count: number }>();
         if (!pk || pk.rp_id !== env.EXPECTED_RP_ID) {
