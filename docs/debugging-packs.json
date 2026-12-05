@@ -234,6 +234,16 @@
       "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
     },
     {
+      "id": "DBG-109",
+      "title": "A web agent cannot connect to the estate's MCP gateway",
+      "symptom": "A chat product's remote-MCP connector pointed at https://live.meridianlabs.cloud/v1/mcp reports an authorization error, loops on sign-in, or its token request answers invalid_grant.",
+      "cause": "The connector follows the MCP authorization flow: 401 -> /.well-known/oauth-protected-resource -> /.well-known/oauth-authorization-server -> register -> authorize (the founder approves with his Face ID session) -> token with its PKCE verifier. invalid_grant means the code was used before, expired (5 minutes), or came back with another client id, redirect URI or verifier.",
+      "falsifier": "platform/estate-live-state/test/mcp-oauth.test.mjs AC-W1..AC-W5",
+      "remedy": "Read GET /v1/mcp/health (web_agents, journal.oauth_clients, journal.oauth_tokens). If the approval page offers only sign-in, sign in at /login with Face ID on that device and reopen the link. On invalid_grant start the connection again: a code is never reusable. A web grant is withdrawn at POST /v1/mcp/grants/revoke (DBG-108).",
+      "status": "fixed",
+      "law": "idp#8302 (every estate-connected web agent binds through Solomon), founder 2026-12-05 15:46"
+    },
+    {
       "id": "DBG-096",
       "title": "A gateway call is refused with 'solomon: ...'",
       "symptom": "POST /v1/mcp answers JSON-RPC -32003 with a message starting 'solomon', or tools/list returns no tools, or minting a grant fails with 'names a model vendor'.",
