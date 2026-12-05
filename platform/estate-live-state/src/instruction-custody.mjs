@@ -104,7 +104,7 @@ export async function sha256Hex(input) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function splitRequirementClauses(rawText) {
+export function splitRequirementClauses(rawText) {
   const text = String(rawText ?? "");
   const parts = [];
   const regex = /[^.!?\n]+[.!?]?/g;
