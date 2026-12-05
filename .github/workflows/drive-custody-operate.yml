@@ -72,7 +72,18 @@ jobs:
           print(json.dumps(out, indent=1))
           PY
           echo "ok      aistudio  $(python3 -c 'import json;print(len(json.load(open("custody/aistudio-branches.json"))))') captured app(s) listed"
-          tar -C custody -czf drive-custody.tgz drive-custody aistudio-branches.json
+          # Which custody head each app is integrated at in argon (private): src/aistudio/<id>/.source.json.
+          python3 - <<'PY' > custody/argon-aistudio.json
+          import json, subprocess
+          out = {}
+          ids = json.load(open("custody/aistudio-branches.json"))
+          for i in ids:
+              r = subprocess.run(["gh", "api", f"repos/chidionyema/argon/contents/src/aistudio/{i}/.source.json", "-H", "Accept: application/vnd.github.raw"], capture_output=True, text=True)
+              if r.returncode == 0:
+                  out[i] = json.loads(r.stdout).get("head")
+          print(json.dumps(out, indent=1))
+          PY
+          tar -C custody -czf drive-custody.tgz drive-custody aistudio-branches.json argon-aistudio.json
           echo "ok      drive-custody  $(tar -tzf drive-custody.tgz | grep -vc '/$') file(s) handed on"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
