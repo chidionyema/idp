@@ -111,7 +111,7 @@ function splitRequirementClauses(rawText) {
   let m;
   while ((m = regex.exec(text)) !== null) {
     const trimmed = m[0].trim();
-    if (trimmed.length < 8) continue;
+    if (!trimmed) continue;
     const startOffset = text.indexOf(trimmed, m.index);
     parts.push({
       quote: trimmed,
@@ -121,7 +121,8 @@ function splitRequirementClauses(rawText) {
   }
   if (parts.length === 0 && text.trim().length > 0) {
     const trimmed = text.trim();
-    parts.push({ quote: trimmed, start_offset: 0, end_offset: trimmed.length });
+    const start = text.indexOf(trimmed);
+    parts.push({ quote: trimmed, start_offset: start, end_offset: start + trimmed.length });
   }
   return parts;
 }
@@ -158,16 +159,34 @@ export function detectDilution({ verbatimText, candidateText = "", candidateScen
     };
   }
 
-  // Dilution Class 3: Every explicit clause in verbatim prompt must be traceable in candidateScenarios when supplied
+  // Structural traceability is necessary, not a proof of semantic equivalence.
   if (candidateScenarios.length > 0) {
+    const spans = [];
+    const ids = new Set();
     for (const sc of candidateScenarios) {
-      const q = String(sc?.source_quote ?? "").trim();
-      if (!q || !v.includes(q)) {
-        return {
-          ok: false,
-          error: "DILUTION_UNTRACED_SCENARIO",
-          detail: `Refused: scenario "${sc?.id ?? sc?.title ?? "?"}" lacks an exact verbatim source_quote present in the founder prompt.`,
-        };
+      const q = sc?.source_quote;
+      const id = sc?.id;
+      const start = sc?.start_offset ?? (typeof q === "string" ? v.indexOf(q) : -1);
+      const end = sc?.end_offset ?? (start + (typeof q === "string" ? q.length : 0));
+      if (typeof q !== "string" || !q.trim() || !Number.isSafeInteger(start) ||
+          !Number.isSafeInteger(end) || start < 0 || end > v.length ||
+          end !== start + q.length || v.slice(start, end) !== q) {
+        return { ok: false, error: "DILUTION_UNTRACED_SCENARIO", detail: "Scenario does not bind the exact original span." };
+      }
+      if (typeof id !== "string" || !id.trim() || ids.has(id)) {
+        return { ok: false, error: "DILUTION_DUPLICATE_SCENARIO_ID", detail: "Scenario IDs must be unique and nonempty." };
+      }
+      ids.add(id);
+      if (!String(sc.kind ?? "").startsWith("anti_dilution_")) spans.push([start, end]);
+    }
+    // Every non-whitespace source character in every clause must be covered by
+    // a positive scenario. Repeated words at different offsets are distinct.
+    for (const clause of splitRequirementClauses(v)) {
+      for (let i = clause.start_offset; i < clause.end_offset; i++) {
+        if (/\s/u.test(v[i])) continue;
+        if (!spans.some(([start, end]) => start <= i && i < end)) {
+          return { ok: false, error: "DILUTION_REQUIREMENT_DROPPED", detail: `Missing positive scenario coverage at source offset ${i}.` };
+        }
       }
     }
   }
@@ -348,8 +367,8 @@ export function evaluateInstructionReadiness(rec) {
 // --------------------------------------------------------------------------- DO Operations
 
 export async function intakeInstruction(storage, body, nowMs = Date.now()) {
-  const verbatim_text = String(body?.verbatim_text ?? body?.prompt ?? "").trim();
-  if (verbatim_text.length < 4) {
+  const verbatim_text = String(body?.verbatim_text ?? body?.prompt ?? "");
+  if (!verbatim_text.trim()) {
     return { status: 422, body: { error: "VERBATIM_PROMPT_REQUIRED" } };
   }
   const surface = String(body?.surface ?? "unknown").trim().slice(0, 64);
@@ -399,8 +418,8 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
             kind: String(s.kind || "custom_requirement"),
             title: String(s.title || s.source_quote).slice(0, 120),
             source_quote: String(s.source_quote),
-            start_offset: verbatim_text.indexOf(String(s.source_quote)),
-            end_offset: verbatim_text.indexOf(String(s.source_quote)) + String(s.source_quote).length,
+            start_offset: s.start_offset ?? verbatim_text.indexOf(String(s.source_quote)),
+            end_offset: s.end_offset ?? ((s.start_offset ?? verbatim_text.indexOf(String(s.source_quote))) + String(s.source_quote).length),
             given: String(s.given || ""),
             when: String(s.when || ""),
             then: String(s.then || ""),
