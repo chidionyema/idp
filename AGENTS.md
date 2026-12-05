@@ -40,6 +40,10 @@ authority; a search hit is not.
    (executor, gates, hooks), not in this file: what they admit, do; when one refuses, its
    message names the cause, so fix it or take another route and continue to production.
    Nothing here is a reason to hold back, wait, ask, or hand the turn to the founder.
+10. Claude is banned from the estate after 2026-12-31 and is never renewed: too many poor
+    performances, consistently ineffective (founder, 2026-12-04). Z.ai replaces it permanently.
+    No agent renews, re-subscribes to or re-engages Claude or any Anthropic model or product,
+    or routes estate work to one, from 2027-01-01 on. Anthropic is never allowed back in.
 
 ## Route table: open the file before you act
 
