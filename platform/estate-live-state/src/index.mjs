@@ -4,6 +4,7 @@ import { AgentSessionDO } from "./agent-session-do.mjs";
 import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
+import { TRACE_PAGE } from "./trace-page.mjs";
 import { SYNCS_PAGE } from "./syncs-page.mjs";
 import { AISTUDIO_PAGE } from "./aistudio-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
@@ -905,6 +906,59 @@ export default {
         },
       });
     }
+    if (pathname === "/trace" && request.method === "GET") {
+      return new Response(TRACE_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+        },
+      });
+    }
+    // The certificate is public: predicate counts and verdicts only (#8415 ship contract).
+    if (pathname === "/api/trace/certificate" && request.method === "GET") {
+      const res = await stub.fetch(new Request("https://live-state/trace/certificate", { method: "GET" }));
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" } });
+    }
+    if (["/api/trace", "/api/trace/entity", "/api/trace/pending", "/api/trace/fitness", "/api/trace/export"].includes(pathname)) {
+      if (request.method !== "GET") return json({ error: "method not allowed" }, 405);
+      let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+      if (!auth.ok && !request.headers.has("authorization")) auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const inner = pathname === "/api/trace" ? "/trace/view" : pathname.replace("/api/trace/", "/trace/");
+      const res = await stub.fetch(new Request(`https://live-state${inner}${url.search}`, { method: "GET" }));
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    // The writer door for observers without a GitHub identity (AEI on any host, agents): the ingest
+    // credential and the spine's own admission (Conscience) rules. Restore and a forced tick (the
+    // second home's recovery) take the same credential.
+    if ((pathname === "/api/trace/append" || pathname === "/api/trace/restore" || pathname === "/api/trace/tick") && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const res = await stub.fetch(
+        new Request(`https://live-state${pathname.replace("/api/trace/", "/trace/")}`, { method: "POST", headers: { "content-type": "application/json" }, body: await request.text() }),
+      );
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    // Attestations: a GitHub Actions OIDC token from a workflow on main, and nothing else. The
+    // identity and run come from the verified token; the Durable Object checks each role.
+    if (pathname === "/api/trace/attest" && request.method === "POST") {
+      const header = request.headers.get("authorization") ?? "";
+      if (!header.startsWith("Bearer ") || header.slice(7).split(".").length !== 3) return json({ error: "attestations take a GitHub Actions OIDC token" }, 401);
+      const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
+      if (!v.ok) return json({ error: v.error }, 401);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const res = await stub.fetch(
+        new Request("https://live-state/trace/attest", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ identity: v.identity, claims: v.claims, body }) }),
+      );
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
     if (pathname.startsWith("/api/instructions/")) {
       const subPath = pathname.slice("/api".length);
       if (request.method === "GET") {
@@ -944,6 +998,11 @@ export default {
   async scheduled(_event, env, ctx) {
     // Founder instructions written on GitHub by any agent surface enter the ledger within a minute.
     if (env.TOOL_GATEWAY && env.LIVE_STATE) ctx.waitUntil(runInstructionIntake(env).catch(() => {}));
+    // The trace spine's minute: GitHub's live state, one replay page, one Generaliser tick (#8415).
+    if (env.LIVE_STATE) {
+      const ls = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
+      ctx.waitUntil(ls.fetch(new Request("https://live-state/trace/tick", { method: "POST" })).catch(() => {}));
+    }
     if (!env.FLEET_EXCHANGE) return;
     const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
     ctx.waitUntil(xStub.fetch(new Request("https://fleet-exchange/tick", { method: "POST" })));
