@@ -131,22 +131,24 @@ jobs:
           # bot, so a webhook already pointing elsewhere is never overwritten: it is named (host only)
           # and the door stays unprovisioned, which /api/instructions/telegram answers with 503.
           echo "::add-mask::$TG_BOT"
+          # The method URL comes from the lifeboat's sender (idp#9228): the one place the API's host is named.
+          tg() { TG_METHOD="$1" node --input-type=module -e 'import { telegramMethodUrl } from "'"$GITHUB_WORKSPACE"'/platform/lifeboat/src/telegram.js"; process.stdout.write(telegramMethodUrl(process.env.TG_BOT, process.env.TG_METHOD));'; }
           if [ -z "$TG_BOT" ] || [ -z "$TG_CHAT" ]; then
             echo "BLIND   telegram  NOTIFY_TELEGRAM_BOT_TOKEN or NOTIFY_TELEGRAM_CHAT_ID is not a repository secret; the founder door stays unprovisioned"
           else
             hook=$(printf '%s' "estate-live-state:telegram-webhook:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
             echo "::add-mask::$hook"
             want="https://live.meridianlabs.cloud/api/instructions/telegram"
-            have=$(curl -fsS --max-time 20 "https://api.telegram.org/bot${TG_BOT}/getWebhookInfo" | jq -r '.result.url // ""')
+            have=$(curl -fsS --max-time 20 "$(tg getWebhookInfo)" | jq -r '.result.url // ""')
             if [ -n "$have" ] && [ "$have" != "$want" ]; then
               echo "BLIND   telegram  this bot's webhook already points at $(printf '%s' "$have" | sed -E 's#^(https?://[^/]+).*#\1#'); not overwritten, the founder door stays unprovisioned"
             else
               printf '%s' "$hook" | ./node_modules/.bin/wrangler secret put TELEGRAM_WEBHOOK_SECRET
               printf '%s' "$TG_CHAT" | ./node_modules/.bin/wrangler secret put TELEGRAM_FOUNDER_CHAT_ID
-              curl -fsS --max-time 20 "https://api.telegram.org/bot${TG_BOT}/setWebhook" \
+              curl -fsS --max-time 20 "$(tg setWebhook)" \
                 --data-urlencode "url=$want" --data-urlencode "secret_token=$hook" \
                 --data-urlencode 'allowed_updates=["message"]' >/dev/null
-              got=$(curl -fsS --max-time 20 "https://api.telegram.org/bot${TG_BOT}/getWebhookInfo" | jq -r '.result.url // ""')
+              got=$(curl -fsS --max-time 20 "$(tg getWebhookInfo)" | jq -r '.result.url // ""')
               [ "$got" = "$want" ] || { echo "FAIL    telegram  getWebhookInfo reads back '$got', expected the founder door"; exit 1; }
               echo "ok      telegram  founder door webhook set and read back (secret derived; values not printed)"
             fi
