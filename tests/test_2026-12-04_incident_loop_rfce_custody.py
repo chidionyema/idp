@@ -188,3 +188,43 @@ def test_the_ci_receipt_binds_a_green_main_run_and_the_falsifier_blob(monkeypatc
     )
     ok, _, detail = loop.ci_falsifier_receipt("chidionyema/idp", "tests/test_absent.py")
     assert not ok and "is not in green main" in detail
+
+
+@pytest.mark.parametrize(
+    ("initial", "source", "complete", "verified", "after", "expected", "calls"),
+    [
+        ("open", "door", True, True, "closed", "SETTLED", 1),
+        ("open", "door", True, False, "verified", "CLOSURE_PENDING", 1),
+        ("open", "door", True, False, "open", "CORRECTION_REQUIRED", 1),
+        ("open", "ci", False, True, "closed", "EVIDENCE_UNKNOWN", 0),
+        ("open", "ci", True, True, "closed", "SETTLED", 1),
+        ("closed", "ci", False, False, "closed", "SETTLED", 0),
+        ("verified", "door", True, False, "verified", "CLOSURE_PENDING", 0),
+    ],
+)
+def test_mandatory_deterministic_predispatch(
+    monkeypatch, initial, source, complete, verified, after, expected, calls
+):
+    row = {"id": "i", "state": initial, "source": source}
+    checked = []
+
+    def verify(conn, policy, incident):
+        checked.append(incident["id"])
+        return verified
+
+    monkeypatch.setattr(loop, "verify_incident", verify)
+    monkeypatch.setattr(loop, "get_incident", lambda conn, ident: {"state": after})
+    assert (
+        loop.deterministic_pre_dispatch(None, {}, row, ci_complete=complete)
+        == expected
+    )
+    assert len(checked) == calls
+
+
+def test_missing_custody_cannot_dispatch_after_verification(monkeypatch):
+    monkeypatch.setattr(loop, "verify_incident", lambda *args: False)
+    monkeypatch.setattr(loop, "get_incident", lambda *args: None)
+    with pytest.raises(loop.LoopError, match="custody disappeared"):
+        loop.deterministic_pre_dispatch(
+            None, {}, {"id": "i", "state": "open", "source": "door"}, ci_complete=True
+        )

@@ -2151,6 +2151,33 @@ def write_lesson(policy: dict, lesson: str) -> str:
 # --------------------------------------------------------------------------------------
 
 
+def deterministic_pre_dispatch(
+    conn: sqlite3.Connection, policy: dict, row: sqlite3.Row, *, ci_complete: bool
+) -> str:
+    """Mandatory zero-inference settlement path before corrective dispatch (#9230).
+
+    Reuse the existing source + CA1-CA5 verifier. A verified effect whose
+    remote closure is pending belongs to reconciliation, not another agent.
+    An incomplete CI census cannot establish a zero-token settlement.
+    """
+    if row["state"] == "closed":
+        return "SETTLED"
+    if row["state"] == "verified":
+        return "CLOSURE_PENDING"
+    if row["source"] == "ci" and not ci_complete:
+        return "EVIDENCE_UNKNOWN"
+    if verify_incident(conn, policy, row):
+        return "SETTLED"
+    current = get_incident(conn, row["id"])
+    if current is None:
+        raise LoopError("incident custody disappeared during deterministic verification")
+    if current["state"] == "verified":
+        return "CLOSURE_PENDING"
+    if current["state"] == "closed":
+        return "SETTLED"
+    return "CORRECTION_REQUIRED"
+
+
 def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
     """One pass of the whole loop."""
     conn = open_ledger()
@@ -2160,6 +2187,7 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
         "dispatched": 0,
         "verified": 0,
         "closure_pending": 0,
+        "deterministic_dispatch_avoided": 0,
         "notes": [],
     }
     sensed: list[dict] = []
@@ -2270,6 +2298,14 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             # idp#9197: one incident's refused dispatch is a note on that incident; raised, it
             # ended the tick and turned the whole loop red (run 47098835107, geaistudio).
             try:
+                decision = deterministic_pre_dispatch(
+                    conn, policy, row, ci_complete=ci_complete
+                )
+                if decision in ("SETTLED", "CLOSURE_PENDING"):
+                    summary["deterministic_dispatch_avoided"] += 1
+                    summary["verified"] += int(decision == "SETTLED")
+                    summary["notes"].append(f"{row['id']} -> {decision} without inference")
+                    continue
                 leg, ref = dispatch_incident(conn, policy, row)
             except LoopError as exc:
                 summary["notes"].append(f"dispatch blocked for {row['id']}: {exc}")
@@ -2291,12 +2327,14 @@ def tick(policy: dict, repo: str, dry_run: bool = False) -> dict:
             recovered += 1
             continue
         try:
-            # A stale CI failure may already have gone green. Verify before raising a ticket.
-            if (row["source"] != "ci" or ci_complete) and verify_incident(
-                conn, policy, row
-            ):
-                summary["verified"] += 1
-                summary["notes"].append(f"recovered {row['id']} by verification")
+            # The same mandatory deterministic path applies to recovered work.
+            decision = deterministic_pre_dispatch(
+                conn, policy, row, ci_complete=ci_complete
+            )
+            if decision in ("SETTLED", "CLOSURE_PENDING"):
+                summary["deterministic_dispatch_avoided"] += 1
+                summary["verified"] += int(decision == "SETTLED")
+                summary["notes"].append(f"{row['id']} -> {decision} without inference")
                 recovered += 1
                 continue
             if not row["ticket"]:
@@ -2546,7 +2584,13 @@ def main(argv: list[str] | None = None) -> int:
         row = record_incident(conn, incident, policy)
         number = raise_ticket(conn, policy, row)
         row = get_incident(conn, row["id"])
-        leg, ref = dispatch_incident(conn, policy, row)
+        decision = deterministic_pre_dispatch(conn, policy, row, ci_complete=False)
+        if decision in ("SETTLED", "CLOSURE_PENDING"):
+            leg, ref = "deterministic", decision
+        elif row["dispatch_leg"]:
+            leg, ref = row["dispatch_leg"], row["dispatch_ref"]
+        else:
+            leg, ref = dispatch_incident(conn, policy, row)
         print(
             f"incident {row['id']} label {row['label']} ticket #{number} -> {leg} {ref}"
         )
