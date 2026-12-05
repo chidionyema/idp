@@ -56,7 +56,7 @@ import {
 import { solomonDecide } from "./solomon.mjs";
 import { tickFailures, tickSilence } from "./failure-lifecycle.mjs";
 import { certify } from "./certify.mjs";
-import { tickIssueAudit, issueAuditReport } from "./issue-audit.mjs";
+import { tickIssueAudit, issueAuditReport, intelligenceEvent } from "./issue-audit.mjs";
 import SURFACES from "../../../catalog/failure-surfaces.json" with { type: "json" };
 
 const TRACE_EV = "trace:ev:";
@@ -130,7 +130,7 @@ export class EstateLiveStateDO {
     if(pathname==="/issue-audit/tick"&&request.method==="POST"){
       if(this.issueAuditRunning)return json({status:"running"});
       this.issueAuditRunning=true;
-      try{this.issueAuditReaders??=new Map();await tickIssueAudit(this.state.storage,this.env,this.issueAuditReaders);this.pushLight("issue-audit");return json({status:"scanned-step"});}
+      try{this.issueAuditReaders??=new Map();await tickIssueAudit(this.state.storage,this.env,this.issueAuditReaders);const report=await issueAuditReport(this.state.storage);const event=intelligenceEvent(report,Date.now());const receipt=await this.append(new Request("https://live-state/append",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(event)}));if(!receipt.ok)return receipt;this.pushLight("issue-audit");return json({status:"scanned-step",intelligence_feed:"issue-intelligence:estate"});}
       finally{this.issueAuditRunning=false;}
     }
     if (pathname.startsWith("/trace/")) return this.handleTrace(request);

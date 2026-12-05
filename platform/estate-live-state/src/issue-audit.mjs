@@ -1,5 +1,6 @@
 import CATALOG from "../../../catalog/issue-classes.json" with { type: "json" };
 import POLICY from "../../../catalog/incident-policy.json" with { type: "json" };
+import HISTORICAL_READBACK from "./issue-audit-readback.json" with { type: "json" };
 import { githubReader } from "./trace-github.mjs";
 // Read-only extension of the existing incident policy and Founder Surface. Never closes, reprioritises or certifies tickets.
 export const REPOS=[...new Set([...POLICY.cloud_repos,"chidionyema/prospector","chidionyema/estate-graph","chidionyema/crew","chidionyema/hermes-v2"])];
@@ -137,6 +138,15 @@ export async function tickIssueAudit(storage,env,readers,now=Date.now()){
     try{await scanIssuePage(storage,repo,gh,now);await deepTick(storage,repo,gh,now);}catch(e){const meta=await storage.get(metaKey(repo))??{};await storage.put(metaKey(repo),{...meta,error:"Scan failed; inspect edge logs",attempted_at:now});console.error("issue audit failed",repo,String(e?.message??e).slice(0,120));}
   }
 }
+export function projectClassLedger(catalog,rows){
+ const mapped=new Map();for(const row of rows)for(const id of row.classes??[]){const v=mapped.get(id)??[];v.push(row.key);mapped.set(id,v);}
+ const records=(catalog.classes??[]).map(c=>({id:c.class,declared_status:c.status??"unspecified",owner:c.owner??null,first_seen:c.first_seen??null,gap:c.gap??null,compensating_action:c.compensating_action??null,falsifier:c.falsifier??null,instance_references:c.instances??[],observed_open_issues:(mapped.get(c.class)??[]).sort(),verification:"NOT_INDEPENDENTLY_VERIFIED_BY_ISSUE_AUDIT"}));
+ const counts={};for(const r of records)counts[r.declared_status]=(counts[r.declared_status]??0)+1;
+ return {revision:catalog.revision??null,source:"https://github.com/chidionyema/idp/blob/main/catalog/issue-classes.json",total:records.length,counts,records};
+}
+export function intelligenceEvent(report,now){
+ return {source:"edge:issue-audit",kind:"issue-intelligence",subject:"estate",ts:now,interval_s:60,status:"DIRECT",value:{coverage:report.coverage,open_issues_observed:report.total_rows,unclassified:report.unclassified,unmapped:report.unmapped,unknown_cause:report.unknown_cause,comment_review_outstanding:report.comment_review_outstanding,unique_incident_identities:report.unique_incident_identities,duplicate_candidates:report.duplicate_incident_candidates,classes_total:report.class_ledger.total,class_status_counts:report.class_ledger.counts,class_dispositions:report.class_ledger.records.map(c=>({id:c.id,status:c.declared_status,owner:c.owner,observed_open_issue_count:c.observed_open_issues.length})),verified_root_causes:report.verified_root_causes,archive_receipt_at:report.historical_readback.observed_at,administrative_archives_observed:report.historical_readback.archive.length,repo_coverage:report.repos.map(r=>({repo:r.repo,status:r.status,seen:r.seen,expected:r.expected,finished_at:r.finished_at})),report_path:"/api/issue-audit",surface_path:"/issue-audit",authority:"observation_only_no_settlement"}};
+}
 export async function issueAuditReport(storage,now=Date.now()){
   const repos=[],rows=[];
   for(const repo of REPOS){
@@ -159,5 +169,5 @@ export async function issueAuditReport(storage,now=Date.now()){
     duplicate_groups.push({identity,canonical:group[0].key,records:group.map(r=>r.key)});
     for(const row of group)row.duplicate_candidate_of=row===group[0]?null:group[0].key;
   }
-  return {scope:"incident-policy repositories plus Prospector, Estate Graph, Crew and Hermes v2; open issues only",coverage:repos.every(r=>r.status==="SCANNED")?"SCANNED_NOT_ATOMIC":"INCOMPLETE",generated_at:now,repos,counts,duplicate_groups,unique_incident_identities:groups.size,duplicate_incident_candidates:duplicate_groups.reduce((n,g)=>n+g.records.length-1,0),total_rows:rows.length,unknown_cause:rows.filter(r=>r.cause_status==="UNKNOWN").length,unclassified:rows.filter(r=>["UNCLASSIFIED","AMBIGUOUS"].includes(r.type)).length,unmapped:rows.filter(r=>!r.classes.length).length,verified_root_causes:0,full_comment_review:rows.filter(r=>r.source_review==="ALL_COMMENTS_READ").length,comment_review_outstanding:rows.filter(r=>r.source_review!=="ALL_COMMENTS_READ").length,rows};
+  return {scope:"incident-policy repositories plus Prospector, Estate Graph, Crew and Hermes v2; open issues only",coverage:repos.every(r=>r.status==="SCANNED")?"SCANNED_NOT_ATOMIC":"INCOMPLETE",generated_at:now,repos,counts,class_ledger:projectClassLedger(CATALOG,rows),historical_readback:HISTORICAL_READBACK,duplicate_groups,unique_incident_identities:groups.size,duplicate_incident_candidates:duplicate_groups.reduce((n,g)=>n+g.records.length-1,0),total_rows:rows.length,unknown_cause:rows.filter(r=>r.cause_status==="UNKNOWN").length,unclassified:rows.filter(r=>["UNCLASSIFIED","AMBIGUOUS"].includes(r.type)).length,unmapped:rows.filter(r=>!r.classes.length).length,verified_root_causes:0,full_comment_review:rows.filter(r=>r.source_review==="ALL_COMMENTS_READ").length,comment_review_outstanding:rows.filter(r=>r.source_review!=="ALL_COMMENTS_READ").length,rows};
 }
