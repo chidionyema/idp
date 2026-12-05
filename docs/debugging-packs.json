@@ -204,6 +204,16 @@
       "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
     },
     {
+      "id": "DBG-096",
+      "title": "A gateway call is refused with 'solomon: ...'",
+      "symptom": "POST /v1/mcp answers JSON-RPC -32003 with a message starting 'solomon', or tools/list returns no tools, or minting a grant fails with 'names a model vendor'.",
+      "cause": "Solomon admits a caller only by a rule naming its kind and principal (founder passkey, a workflow on idp main, a vendor-neutral grant, the instruction-intake edge), and a call only inside that rule's tools, tier 1 and the chidionyema/ prefix. Anything else is default deny.",
+      "falsifier": "platform/estate-live-state/test/solomon.test.mjs",
+      "remedy": "Read the rule id in the message. A vendor-named agent re-enrols under a neutral principal (POST /v1/mcp/enroll). A new caller kind or a wider scope is a change to src/solomon.mjs, which is a control primitive and lands only with the founder's Face ID seal.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 06:22 (Solomon non-bypassable); idp#8925, idp#8302"
+    },
+    {
       "id": "DBG-058",
       "title": "A fleet exchange never reaches Answer verified",
       "symptom": "the founder screen says 'Waiting for the agent', 'Agent answered, being checked', 'Answer did not check out' or 'No agent answered'; or the release proof prints 'FAIL fleet-exchange'",
