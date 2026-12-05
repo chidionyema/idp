@@ -22,7 +22,10 @@
 // agrees with the effect; an HTTP 200 alone is RECONCILE_REQUIRED. A tool that does not exist is
 // recorded once as a capability gap (deduplicated by name) and answered with a structured error.
 
-import { canonicalJson, sha256Hex } from "./instruction-custody.mjs";
+import { canonicalJson, sha256Hex, CANONICAL_SURFACES } from "./instruction-custody.mjs";
+import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
+import { solomonDecide, solomonScope, vendorToken, scopeCovers } from "./solomon.mjs";
+import { CORS, handleWebAgentDoor, webAgentJournal, wwwAuthenticate } from "./mcp-oauth.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
 
 export const GATEWAY_SCHEMA = "estate-tool-gateway.v1";
@@ -35,6 +38,7 @@ export const TIER = Object.freeze({ READ: 0, MUTATE: 1, HIGH: 2 });
 export const ENROLL_TTL_MS = 15 * 60 * 1000;
 export const ENROLL_MAX_PENDING = 20;
 export const ENROLL_MAX_AGENTS = 20;
+const GRANT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ORIGIN = "https://live.meridianlabs.cloud";
 
 const enc = new TextEncoder();
@@ -82,6 +86,8 @@ async function grantKey(env) {
 export function grantClaimsError(c, nowS) {
   if (!c || typeof c !== "object") return "claims missing";
   if (!PRINCIPAL_RE.test(String(c.sub ?? ""))) return "sub must match ^[a-z0-9][a-z0-9._:-]{1,63}$";
+  const vendor = vendorToken(c.sub);
+  if (vendor) return `sub names a model vendor ('${vendor}'); estate identities are vendor-neutral (solomon S3)`;
   if (!Array.isArray(c.tools) || c.tools.length === 0 || c.tools.some((t) => t !== "*" && !TOOL_NAME_RE.test(String(t)))) return "tools must be a non-empty list of tool names or *";
   if (typeof c.prefix !== "string" || c.prefix.length > 140) return "prefix must be a string";
   if (c.tier !== TIER.READ && c.tier !== TIER.MUTATE) return "tier must be 0 (read) or 1 (idempotent mutation); tier 2 needs the founder's Face ID";
@@ -321,8 +327,15 @@ export const TOOLS = Object.freeze([
     async execute(a, ctx) {
       return ledgerIntake(ctx.env, { verbatim: needText(a, "verbatim_text", MAX_BODY), surface: needText(a, "surface", 64), provider: a.provider, said_at: a.said_at, actor: ctx.principal, session: ctx.key });
     },
-    async readback(_a, out, ctx) {
-      return ledgerReadback(ctx.env, out);
+    async readback(a, out, ctx) {
+      const rb = await ledgerReadback(ctx.env, out);
+      // A surface is ENFORCED by this door only when an agent that belongs to it has just put a prompt through and the
+      // ledger read it back by hash. The declared surface and the grant's principal must name the same surface.
+      const surface = surfaceFor(a.surface, ctx.principal);
+      if (rb.verified && surface) {
+        await ledgerPost(ctx.env, "/instructions/coverage", { surface_id: surface.surface_id, provider: surface.provider, status: "ENFORCED", door: `MCP gateway instructions.intake: ${surface.surface_id} -> ledger -> readback by sha256`, falsifier_receipt_sha256: await sha256Hex(`${out.instruction_id}|${out.verbatim_sha256}|${surface.surface_id}`), notes: `principal ${ctx.principal}`.slice(0, 120) }).catch(() => {});
+      }
+      return rb;
     },
   },
   {
@@ -338,6 +351,8 @@ export const TOOLS = Object.freeze([
       return { output: r.receipt };
     },
   },
+  // Presence core (src/presence.mjs): memory and voice-turn state for every inhabitant.
+  ...PRESENCE_TOOLS,
 ]);
 
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
@@ -345,9 +360,11 @@ const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 // ---------------------------------------------------------------------------------------------
 // Callers
 
+// Solomon (src/solomon.mjs) decides every caller's scope: a kind or principal no rule names gets
+// nothing (default deny), where this used to hand every non-grant caller tools ["*"] at tier 1.
 function scopeFor(caller) {
-  if (caller.kind === "grant") return { tools: caller.tools, prefix: caller.prefix, tier: caller.tier };
-  return { tools: ["*"], prefix: DEFAULT_PREFIX, tier: TIER.MUTATE };
+  const s = solomonScope(caller);
+  return s.deny ? { tools: [], prefix: "\u0000", tier: -1, deny: s.deny } : s;
 }
 
 function allows(scope, tool) {
@@ -358,7 +375,12 @@ async function identifyCaller(request, env, identify, nowMs) {
   const header = request.headers.get("authorization") ?? "";
   if (header.startsWith(`Bearer ${GRANT_PREFIX}`)) {
     const g = await verifyGrant(env, header.slice(7), nowMs);
-    return g.ok ? { ok: true, kind: "grant", principal: g.principal, grant_id: g.grant_id, tools: g.tools, prefix: g.prefix, tier: g.tier } : { ok: false, error: g.error };
+    if (!g.ok) return { ok: false, error: g.error };
+    // A signature proves who minted the grant, not that it still stands: the journal's revocation
+    // set decides, and a journal that cannot answer denies (fail closed, #8302).
+    const revoked = await grantRevoked(env, g.grant_id);
+    if (revoked) return { ok: false, error: revoked };
+    return { ok: true, kind: "grant", principal: g.principal, grant_id: g.grant_id, tools: g.tools, prefix: g.prefix, tier: g.tier };
   }
   const v = await identify(request, env);
   return v.ok ? { ok: true, kind: v.identity === "founder:passkey" ? "founder" : "oidc", principal: v.identity } : { ok: false, error: v.error ?? "unauthorized" };
@@ -369,6 +391,19 @@ async function identifyCaller(request, env, identify, nowMs) {
 
 const rpcOk = (id, result) => ({ jsonrpc: "2.0", id, result });
 const rpcErr = (id, code, message, data) => ({ jsonrpc: "2.0", id, error: data === undefined ? { code, message } : { code, message, data } });
+
+/** null while the grant stands; otherwise the reason it may not act (revoked, or unknown). */
+async function grantRevoked(env, gid) {
+  if (!GRANT_ID_RE.test(String(gid ?? ""))) return "GRANT_INVALID: grant id is not a UUID";
+  try {
+    const r = await journalClient(env)("GET", `/revoked?gid=${gid}`);
+    if (r?.revoked === false) return null;
+    if (r?.revoked === true) return `GRANT_REVOKED at ${r.at}`;
+  } catch {
+    // fall through: no answer is not permission
+  }
+  return "GRANT_REVOCATION_UNKNOWN: the journal did not answer; a grant acts only when it can";
+}
 
 function journalClient(env) {
   const stub = env.TOOL_GATEWAY.get(env.TOOL_GATEWAY.idFromName("tool-gateway"));
@@ -382,6 +417,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   const name = String(params?.name ?? "");
   const args = params?.arguments && typeof params.arguments === "object" ? params.arguments : {};
   const journal = journalClient(env);
+  if (scope.deny) return { error: [-32003, scope.deny] };
   const tool = TOOL_BY_NAME.get(name);
   if (!tool) {
     const gap = await journal("POST", "/gap", { capability: name.slice(0, 64), principal: caller.principal, rationale: "tools/call for an unregistered tool", input_keys: Object.keys(args).slice(0, 20), at: nowMs });
@@ -394,15 +430,18 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   } catch (e) {
     return { error: [-32602, e.message] };
   }
-  if (target !== "gateway" && target !== "ledger" && !target.startsWith(scope.prefix)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
+  if (target !== "gateway" && target !== "ledger" && target !== "presence" && !scopeCovers(scope.prefix, target)) return { error: [-32003, `resource '${target}' is outside the grant's prefix '${scope.prefix}'`] };
+  // Complete mediation: the policy is asked again with the exact tool and resource of this call.
+  const solomon = solomonDecide(caller, tool, target);
+  if (!solomon.allow) return { error: [-32003, solomon.reason] };
 
   const gh = githubClient(env, nowMs);
   if (tool.journal === false) {
     try {
-      const { output } = await tool.execute(args, { gh, journal, principal: caller.principal });
+      const { output } = await tool.execute(args, { gh, journal, principal: caller.principal, env });
       return { result: { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output, isError: false } };
     } catch (e) {
-      return { error: [e instanceof ToolInputError ? -32602 : -32010, e.message] };
+      return { error: [e instanceof ToolInputError || e?.inputError ? -32602 : -32010, e.message] };
     }
   }
 
@@ -415,7 +454,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   delete effective.idempotency_key;
   const argsSha = await sha256Hex(canonicalJson({ tool: name, args: effective }));
 
-  const begin = await journal("POST", "/begin", { principal: caller.principal, key, tool: name, target, tier: tool.tier, args_sha256: argsSha, at: nowMs });
+  const begin = await journal("POST", "/begin", { principal: caller.principal, grant_id: caller.grant_id ?? null, key, tool: name, target, tier: tool.tier, args_sha256: argsSha, at: nowMs });
   if (begin.state === "replay") return { result: toolResult(begin.receipt, true) };
   if (begin.state !== "acquired") return { error: [-32009, begin.error ?? "journal refused the call"] };
 
@@ -425,7 +464,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
     done = await tool.execute(effective, ctx);
   } catch (e) {
     await journal("POST", "/abort", { principal: caller.principal, key });
-    return { error: [e instanceof ToolInputError ? -32602 : -32010, e.message] };
+    return { error: [e instanceof ToolInputError || e?.inputError ? -32602 : -32010, e.message] };
   }
   let readback;
   try {
@@ -532,6 +571,10 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
   const nowMs = env.__now ? env.__now() : now();
   if (!env.TOOL_GATEWAY) return json({ ok: false, error: "TOOL_GATEWAY binding not provisioned" }, 503);
 
+  // Web agents bind here through the MCP authorization flow (src/mcp-oauth.mjs, #8302).
+  const door = await handleWebAgentDoor(request, env, { json, journal: journalClient(env), identify, mintGrant, origin: ORIGIN, nowMs });
+  if (door) return door;
+
   if (pathname === "/v1/mcp/health" && request.method === "GET") {
     const stats = await journalClient(env)("GET", "/stats");
     return json({
@@ -543,8 +586,11 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
       auth: ["github-oidc (audience https://live.meridianlabs.cloud, workflow on main)", "founder passkey session", `scoped grant (${GRANT_PREFIX}...)`],
       tools: TOOLS.map((t) => ({ name: t.name, tier: t.tier })),
       grant_key: (await grantKey(env)) ? "provisioned" : "BLIND",
+      revocation: "POST /v1/mcp/grants/revoke",
+      web_agents: `${ORIGIN}/.well-known/oauth-protected-resource`,
       github_app: env.FLEET_GH_APP_ID && env.FLEET_GH_APP_PEM ? "provisioned" : "BLIND",
       journal: stats,
+      presence: await presenceStats(env),
     });
   }
 
@@ -568,15 +614,36 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
     return json({ ok: true, grant: m.grant, claims: m.claims, endpoint: "/v1/mcp" }, 201);
   }
 
+  // Revocation (#8302): the founder session or the ingest credential withdraws one grant by id.
+  // Effective on the next request and fenced at the journal's /begin, so a call admitted before
+  // the revocation but not yet begun makes no effect.
+  if (pathname === "/v1/mcp/grants/revoke" && request.method === "POST") {
+    const founder = await identify(request, env);
+    const allowed = (founder.ok && founder.identity === "founder:passkey") || (await authorizeIngest(request)).ok;
+    if (!allowed) return json({ ok: false, error: "revoking a grant needs the founder session or the estate ingest credential" }, 401);
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ ok: false, error: "body must be JSON" }, 400);
+    }
+    const gid = String(body?.grant_id ?? "");
+    if (!GRANT_ID_RE.test(gid)) return json({ ok: false, error: "grant_id must be the grant's UUID (claims.gid)" }, 422);
+    const reason = String(body?.reason ?? "").slice(0, 200);
+    const by = founder.ok ? founder.identity : "ingest";
+    const r = await journalClient(env)("POST", "/revoke", { gid, reason, by, at: nowMs });
+    return json({ ok: true, grant_id: gid, revoked_at: r.at, already: r.already === true }, 200);
+  }
+
   if (pathname === "/v1/mcp/gaps" && request.method === "GET") {
     const who = await identifyCaller(request, env, identify, nowMs);
-    if (!who.ok) return json({ ok: false, error: who.error }, 401, { "www-authenticate": "Bearer" });
+    if (!who.ok) return json({ ok: false, error: who.error }, 401, { "www-authenticate": wwwAuthenticate(ORIGIN) });
     return json(await journalClient(env)("GET", "/gaps"));
   }
 
   if (pathname === "/v1/mcp" && request.method === "POST") {
     const caller = await identifyCaller(request, env, identify, nowMs);
-    if (!caller.ok) return json(rpcErr(null, -32001, `unauthorized: ${caller.error}`), 401, { "www-authenticate": "Bearer" });
+    if (!caller.ok) return json(rpcErr(null, -32001, `unauthorized: ${caller.error}`), 401, { ...CORS, "www-authenticate": wwwAuthenticate(ORIGIN) });
     let payload;
     try {
       payload = await request.json();
@@ -590,10 +657,10 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
         const o = await dispatch(m, caller, env, request, nowMs);
         if (o) outs.push(o);
       }
-      return outs.length ? json(outs) : new Response(null, { status: 202 });
+      return outs.length ? json(outs, 200, CORS) : new Response(null, { status: 202, headers: CORS });
     }
     const o = await dispatch(payload, caller, env, request, nowMs);
-    return o ? json(o) : new Response(null, { status: 202 });
+    return o ? json(o, 200, CORS) : new Response(null, { status: 202, headers: CORS });
   }
 
   if (pathname === "/v1/mcp" && request.method === "GET") {
@@ -617,7 +684,24 @@ export class ToolGatewayDO {
     const s = this.state.storage;
     const reply = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
+    if (url.pathname === "/revoked") {
+      const gid = url.searchParams.get("gid") ?? "";
+      const rv = await s.get(`rv:${gid}`);
+      return reply(rv ? { revoked: true, at: new Date(rv.at).toISOString() } : { revoked: false });
+    }
+
+    if (url.pathname === "/revoke") {
+      const k = `rv:${body.gid}`;
+      const ex = await s.get(k);
+      if (ex) return reply({ ok: true, already: true, at: new Date(ex.at).toISOString() });
+      await s.put(k, { gid: body.gid, at: body.at, by: body.by, reason: body.reason });
+      await this.bump({ revoked: 1 });
+      return reply({ ok: true, at: new Date(body.at).toISOString() });
+    }
+
     if (url.pathname === "/begin") {
+      // The fence: one writer, so a revocation stored before this point always wins.
+      if (body.grant_id && (await s.get(`rv:${body.grant_id}`))) return reply({ state: "revoked", error: `GRANT_REVOKED: grant ${body.grant_id} was revoked before this call began` });
       const xk = `x:${await sha256Hex(`${body.principal}\u0000${body.key}`)}`;
       const ex = await s.get(xk);
       if (ex) {
@@ -770,8 +854,11 @@ export class ToolGatewayDO {
       const st = (await s.get("stats")) ?? {};
       const head = (await s.get("head")) ?? { seq: 0, hash: GENESIS_HASH };
       const intake = (await s.get("intake:status")) ?? null;
-      return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, gaps: st.gaps ?? 0, instructions_taken: st.instructions_taken ?? 0, head_seq: head.seq, head_hash: head.hash, intake_last: intake ? { at: new Date(intake.at).toISOString(), ok: intake.ok, taken: intake.taken ?? 0, error: intake.error ?? null } : null });
+      return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, revoked: st.revoked ?? 0, oauth_clients: st.oauth_clients ?? 0, oauth_tokens: st.oauth_tokens ?? 0, gaps: st.gaps ?? 0, instructions_taken: st.instructions_taken ?? 0, head_seq: head.seq, head_hash: head.hash, intake_last: intake ? { at: new Date(intake.at).toISOString(), ok: intake.ok, taken: intake.taken ?? 0, error: intake.error ?? null } : null });
     }
+
+    const webAgents = await webAgentJournal(s, url, body, reply, (d) => this.bump(d));
+    if (webAgents) return webAgents;
 
     return reply({ error: "not found" }, 404);
   }
@@ -800,8 +887,15 @@ function scopeFromBody(body) {
 
 function userCode() {
   const alphabet = "BCDFGHJKLMNPQRSTVWXZ23456789";
-  const bytes = crypto.getRandomValues(new Uint8Array(8));
-  const c = [...bytes].map((b) => alphabet[b % alphabet.length]).join("");
+  // Rejection sampling: 252 is the largest multiple of the alphabet's 28 letters below 256, so a
+  // byte at or above it is discarded, never folded onto the first letters (CodeQL: modulo bias).
+  const limit = 256 - (256 % alphabet.length);
+  let c = "";
+  while (c.length < 8) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) {
+      if (b < limit && c.length < 8) c += alphabet[b % alphabet.length];
+    }
+  }
   return `${c.slice(0, 4)}-${c.slice(4)}`;
 }
 
@@ -935,6 +1029,8 @@ const INTAKE_TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const INTAKE_PRINCIPAL = "edge:instruction-intake";
 const INTAKE_REPO = "chidionyema/idp";
 const INTAKE_BATCH = 10;
+const INTAKE_PAGES = 5;
+const INTAKE_CLAIMS = 200;
 
 export function parseInstructionBlock(text) {
   const m = String(text ?? "").match(INTAKE_BLOCK_RE);
@@ -949,16 +1045,106 @@ export function parseInstructionBlock(text) {
   return { surface: (head.surface || "unknown").slice(0, 64), provider: (head.provider || "unknown").slice(0, 64), said_at: head.said_at || null, verbatim };
 }
 
+// The surface a gateway caller belongs to: its declared surface and its grant's principal must both name it.
+const SURFACE_ALIASES = {
+  "surface:telegram": ["telegram", "tg"],
+  "surface:antigravity": ["antigravity", "agy"],
+  "surface:claude-desktop": ["claude-desktop"],
+  "surface:claude-code": ["claude-code"],
+  "surface:opencode": ["opencode"],
+  "surface:chatgpt": ["chatgpt"],
+  "surface:kimi-web": ["kimi"],
+  "surface:gemini-web": ["gemini"],
+  "surface:live.meridianlabs.cloud": ["founder-surface"],
+};
+export function surfaceFor(declared, principal) {
+  const d = String(declared ?? "").toLowerCase().replace(/^surface:/, "");
+  const p = String(principal ?? "").toLowerCase().replace(/^grant:/, "");
+  if (!d || !p) return null;
+  for (const c of CANONICAL_SURFACES) {
+    const names = SURFACE_ALIASES[c.surface_id];
+    if (!names) continue;
+    const named = (x) => names.some((n) => x === n || x.startsWith(`${n}-`) || x.startsWith(`${n}:`) || x.endsWith(`-${n}`));
+    if (named(d) && named(p)) return c;
+  }
+  return null;
+}
+
+const PULLS_READ = { issues: "read", contents: "read", metadata: "read", pull_requests: "read" };
+
+/** A claim's path or glob (`**` any depth, `*` within a directory) against a changed file. */
+export function pathMatchesClaim(file, globs) {
+  const f = String(file ?? "");
+  return (globs ?? []).some((g) => {
+    const re = new RegExp(`^${String(g).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*")}$`);
+    return re.test(f);
+  });
+}
+
+/** Action and progress are what the edge sees on GitHub: a trusted pull request that changes a claimed path, and whether it merged. */
+async function observeActions(env, gh) {
+  let watch;
+  try {
+    watch = (await (await ledgerStub(env).fetch(new Request("https://live-state/instructions/action-watch", { method: "GET" }))).json()).watch ?? [];
+  } catch {
+    return { observed: 0, errors: 1 };
+  }
+  let observed = 0;
+  let errors = 0;
+  for (const item of watch) {
+    try {
+      const prs = new Map();
+      for (let page = 1; page <= 5; page++) {
+        const tl = await gh.call(INTAKE_REPO, PULLS_READ, "GET", `/repos/${INTAKE_REPO}/issues/${item.issue}/timeline?per_page=100&page=${page}`);
+        for (const ev of Array.isArray(tl) ? tl : []) {
+          const i = ev?.source?.issue;
+          if (ev?.event === "cross-referenced" && i?.pull_request && Number.isInteger(i.number) && i.number !== item.issue && (INTAKE_TRUSTED.has(i.author_association) || i.user?.type === "Bot")) prs.set(i.number, i);
+        }
+        if (!Array.isArray(tl) || tl.length < 100) break;
+      }
+      const found = [];
+      for (const [n, i] of [...prs].slice(0, 10)) {
+        const files = await gh.call(INTAKE_REPO, PULLS_READ, "GET", `/repos/${INTAKE_REPO}/pulls/${n}/files?per_page=100`);
+        const matched = (Array.isArray(files) ? files : []).filter((f) => pathMatchesClaim(f.filename, item.paths)).length;
+        if (matched > 0 && typeof i.html_url === "string") found.push({ number: n, url: i.html_url, state: i.state === "open" ? "open" : "closed", merged_at: i.pull_request.merged_at ?? null, matched_paths: matched });
+      }
+      const r = await ledgerPost(env, "/instructions/actions", { issue: item.issue, observed: found });
+      if (r.status === 200) observed += found.length;
+      else errors += 1;
+    } catch {
+      errors += 1;
+    }
+  }
+  return { observed, errors };
+}
+
+export const CLAIM_RE = /^CLAIM[ \t]+agent=(\S+)[ \t]+paths=(\S+)(?:[ \t]+heartbeat=(\S+))?/m;
+
+/** A claim comment names the agent and the paths it will touch; anything else is not a work packet. */
+export function parseClaimComment(text) {
+  const m = String(text ?? "").match(CLAIM_RE);
+  if (!m) return null;
+  const agent = m[1].replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 64);
+  const paths = m[2].split(",").map((x) => x.trim()).filter(Boolean).slice(0, 40);
+  if (!agent || paths.length === 0) return null;
+  return { agent, paths };
+}
+
+async function ledgerPost(env, path, body) {
+  const r = await ledgerStub(env).fetch(new Request(`https://live-state${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+
 function ledgerStub(env) {
   if (!env?.LIVE_STATE) throw new Error("LIVE_STATE binding not provisioned: no instruction ledger");
   return env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
 }
 
-async function ledgerIntake(env, { verbatim, surface, provider, said_at, actor, session }) {
+async function ledgerIntake(env, { verbatim, surface, provider, said_at, actor, session, source_issue, source_url }) {
   const r = await ledgerStub(env).fetch(new Request("https://live-state/instructions/intake", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ verbatim_text: verbatim, surface, provider: provider || "unknown", issuer: "founder", actor: String(actor).slice(0, 64), session_id: String(session ?? "").slice(0, 96), said_at: said_at ?? null }),
+    body: JSON.stringify({ verbatim_text: verbatim, surface, provider: provider || "unknown", issuer: "founder", actor: String(actor).slice(0, 64), session_id: String(session ?? "").slice(0, 96), said_at: said_at ?? null, source_issue: source_issue ?? null, source_url: source_url ?? null, attested_actor: true }),
   }));
   const d = await r.json();
   if (r.status >= 300 || !d.instruction) throw new ToolInputError(`ledger refused the instruction: ${d.error ?? r.status}${d.detail ? ` (${JSON.stringify(d.detail).slice(0, 200)})` : ""}`);
@@ -982,9 +1168,16 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
   const journal = journalClient(env);
   const gh = githubClient(env, nowMs);
   const cursor = (await journal("GET", "/intake/cursor")).since ?? new Date(nowMs - 48 * 3600 * 1000).toISOString(); // first tick: the last two days, so nothing said before the deploy is lost
-  let comments;
+  // Up to INTAKE_PAGES pages of 100 per tick: a busy repository writes hundreds of comments a day
+  // (1,000+ in 48 h measured 2026-12-04), and one page of 50 a minute left founder prompts queued
+  // behind the backlog for over 20 minutes.
+  let comments = [];
   try {
-    comments = await gh.call(INTAKE_REPO, READ, "GET", `/repos/${INTAKE_REPO}/issues/comments?since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=50`);
+    for (let page = 1; page <= INTAKE_PAGES; page++) {
+      const batch = await gh.call(INTAKE_REPO, READ, "GET", `/repos/${INTAKE_REPO}/issues/comments?since=${encodeURIComponent(cursor)}&sort=updated&direction=asc&per_page=100&page=${page}`);
+      comments = comments.concat(batch ?? []);
+      if (!Array.isArray(batch) || batch.length < 100) break;
+    }
   } catch (e) {
     await journal("POST", "/intake/status", { at: nowMs, ok: false, error: String(e.message).slice(0, 300) });
     return { ok: false, error: e.message };
@@ -1002,7 +1195,7 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
     let receiptText;
     let entry;
     try {
-      entry = (await ledgerIntake(env, { ...block, actor: INTAKE_PRINCIPAL, session: `github-comment-${c.id}` })).output;
+      entry = (await ledgerIntake(env, { ...block, actor: INTAKE_PRINCIPAL, session: `github-comment-${c.id}`, source_issue: Number.isInteger(issue) && issue > 0 ? issue : null, source_url: c.html_url })).output;
       receiptText = [
         "INSTRUCTION-RECEIPT",
         `instruction: ${entry.instruction_id}`,
@@ -1023,10 +1216,29 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
       ? await callTool({ name: "github.issue.comment", arguments: { repo: INTAKE_REPO, issue, body: receiptText, idempotency_key: `intake-${c.id}` } }, caller, scope, env, new Request("https://tool-gateway/"), nowMs)
       : { error: [-32602, "comment has no issue"] };
     const receipt = posted.result?.structuredContent?.receipt ?? null;
+    // The surface is enforced only while its door has just answered: this instruction went in, and its receipt is on the issue.
+    // The falsifier is the hash of the comment as GitHub returned it (the gateway's readback), never of what we meant to post.
+    if (entry && receipt?.status === "VERIFIED" && /^[0-9a-f]{64}$/.test(String(receipt.output?.body_sha256 ?? ""))) {
+      await ledgerPost(env, "/instructions/coverage", { surface_id: "surface:github", provider: "github", status: "ENFORCED", door: "worker minute clock: FOUNDER-INSTRUCTION comment -> ledger -> INSTRUCTION-RECEIPT", falsifier_receipt_sha256: receipt.output.body_sha256, notes: `receipt ${receipt.receipt_id}` }).catch(() => {});
+    }
     await journal("POST", "/intake/seen", { id: c.id, instruction_id: entry?.instruction_id ?? null, receipt_id: receipt?.receipt_id ?? null, at: nowMs });
     results.push({ comment: c.id, instruction_id: entry?.instruction_id ?? null, receipt_status: receipt?.status ?? `ERROR ${posted.error?.[1] ?? ""}`.trim() });
   }
+  // Work packets: a trusted agent's CLAIM comment binds to every instruction captured from that issue. Second pass, so a
+  // claim written before the instruction in the same tick still binds. Idempotent by claim URL, so overlap is harmless.
+  let bound = 0;
+  for (const c of comments ?? []) {
+    if (bound >= INTAKE_CLAIMS) break;
+    if (!(INTAKE_TRUSTED.has(c.author_association) || c.user?.type === "Bot")) continue;
+    const claim = parseClaimComment(c.body);
+    const issue = Number(String(c.issue_url ?? "").split("/").pop());
+    if (!claim || !Number.isInteger(issue) || issue <= 0 || !c.html_url) continue;
+    const r = await ledgerPost(env, "/instructions/work-packet", { issue, agent: claim.agent, paths: claim.paths, claim_url: c.html_url }).catch(() => null);
+    if (r?.status === 200) bound += r.body.instructions_bound ?? 0;
+  }
+  await ledgerPost(env, "/instructions/adversarial-backfill", {}).catch(() => {});
+  const acted = await observeActions(env, gh);
   await journal("POST", "/intake/cursor", { since: newest });
-  await journal("POST", "/intake/status", { at: nowMs, ok: true, taken: results.length });
-  return { ok: true, taken: results };
+  await journal("POST", "/intake/status", { at: nowMs, ok: true, taken: results.length, work_packets_bound: bound, actions_observed: acted.observed, action_errors: acted.errors });
+  return { ok: true, taken: results, work_packets_bound: bound, actions_observed: acted.observed, action_errors: acted.errors };
 }

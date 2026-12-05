@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# bin/proof-run <sha> [<base>]: run the proof the submit door runs, judged by the door's own rule.
+#
+# One contract, two callers (idp#8925, 2026-12-05): submit-gate's promote step and bin/lane-preflight
+# both call this file, so a proof the door cannot count is refused before the push, not after
+# parity, fast-gate and rehearsal have spent their minutes (submit-gate run 47498119256: six
+# assertions passed, rc 0, and the door refused it because the output carried no runner counts).
+#
+# The command: bin/submit-proof-command (the head's Proof-Command:, else the lane's newest).
+# The rule: rc 0 AND the output carries a test runner's own counts (node --test "# pass N",
+# pytest "N passed", cargo "test result: ok."). Counts are never fabricated: a proof that prints
+# none is refused with the reason, so the fix is to run a real runner, not to print a number.
+#
+# Env: PROOF_TIMEOUT (seconds, default 600; lane-preflight passes 95), PROOF_SUMMARY_FILE (where the
+# counted lines are written for the caller). Exit 0 proven, 1 refused, 2 nothing to run.
+set -uo pipefail
+sha=${1:?usage: proof-run <sha> [<base>]}
+base=${2:-origin/main}
+here=$(cd "$(dirname "$0")" && pwd)
+cmd=$(bash "$here/submit-proof-command" "$sha" "$base") || { echo "FAIL    proof-run  nothing proves ${sha:0:9}" >&2; exit 2; }
+rc=0
+out=$(timeout "${PROOF_TIMEOUT:-600}" bash -c "$cmd" 2>&1) || rc=$?
+# The one copy of the door's counting rule.
+summary=$(printf '%s\n' "$out" | grep -E '^# (tests|pass|fail) |[0-9]+ passed( in [0-9.]+s)?|test result: ok\.' | tail -4) || summary=""
+printf '%s\n' "$out" | tail -20 >&2
+[ -n "${PROOF_SUMMARY_FILE:-}" ] && printf '%s\n' "$summary" > "$PROOF_SUMMARY_FILE"
+if [ "$rc" -eq 124 ]; then
+  echo "FAIL    proof-run  the proof ran past ${PROOF_TIMEOUT:-600}s: $cmd" >&2
+  exit 1
+fi
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL    proof-run  the proof exited $rc: $cmd" >&2
+  exit 1
+fi
+if [ -z "$summary" ]; then
+  echo "FAIL    proof-run  the proof passed but printed no test-runner counts the door can read (node --test, pytest or cargo test): $cmd" >&2
+  exit 1
+fi
+echo "ok      proof-run  $(printf '%s' "$summary" | tr '\n' ' ')"

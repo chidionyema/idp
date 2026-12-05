@@ -1,0 +1,34 @@
+{
+  "browser_plane.macro_replay_hit_ratio": {
+    "aggregation": "ratio",
+    "id": "browser_plane.macro_replay_hit_ratio",
+    "owner": "platform/browser-plane",
+    "target_min": 0.7
+  },
+  "browser_plane.step_latency_p95_ms": {
+    "aggregation": "gauge",
+    "id": "browser_plane.step_latency_p95_ms",
+    "owner": "platform/browser-plane",
+    "target_max": 1500
+  },
+  "presence_core.operational_dedup_hits_total": {
+    "aggregation": "counter",
+    "id": "presence_core.operational_dedup_hits_total",
+    "owner": "platform/presence-core"
+  },
+  "presence_core.pending_passkey_seals_total": {
+    "aggregation": "counter",
+    "id": "presence_core.pending_passkey_seals_total",
+    "owner": "platform/presence-core"
+  },
+  "presence_core.voice_barge_in_fences_total": {
+    "aggregation": "counter",
+    "id": "presence_core.voice_barge_in_fences_total",
+    "owner": "platform/presence-core"
+  },
+  "presence_core.voice_turns_total": {
+    "aggregation": "counter",
+    "id": "presence_core.voice_turns_total",
+    "owner": "platform/presence-core"
+  }
+}

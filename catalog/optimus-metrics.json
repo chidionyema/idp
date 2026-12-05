@@ -27,6 +27,18 @@
       "description": "how many components of catalog/dof-registry.json have a repairScope that cannot reach a path deciding security-scan (.trivyignore.yaml), so a repair lane for an open incident can never pass the check every merge needs (idp#8880 gate-exit-unreachable). 3 when measured 2026-12-01 (llm-router, otto, estate-doors); 0 means every freeze has a reachable exit. A registry that cannot be read is BLIND, never 0."
     },
     {
+      "name": "estate.generaliser_loop_open_steps",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/trace-proof.mjs",
+        "--optimus"
+      ],
+      "unit": "steps",
+      "better": "lower",
+      "owner": "founder-surface",
+      "description": "Of the six steps of the Generaliser's closed loop exercised end to end by its real code (discover, derive with attribution, DoF and Solomon admit, a request is not execution, the executor's own receipt binds, independent verification by another identity), how many did not hold (idp#8415). 6 before the spine existed; target 0. Production certification is separate and stricter: scripts/trace-proof.mjs --live requires real verified yield and an independent readback."
+    },
+    {
       "name": "recovery.idle_queue_judged_blind",
       "measure": [
         "python3",
@@ -216,6 +228,18 @@
       "description": "Images bin/dockerfiles lists whose OS-upgrade layer has no ARG OS_PACKAGES_AS_OF before it, so the GHCR layer cache replays it and published OS fixes never arrive. 15 on main 618156854; 0 with idp#8655."
     },
     {
+      "name": "ci.merge_verdict_unrun_jobs",
+      "measure": [
+        "python3",
+        "-c",
+        "import yaml\n\njobs = yaml.safe_load(open(\".github/workflows/ci.yml\"))[\"jobs\"]\nneeded = set(jobs[\"ci-success\"][\"needs\"])\nskipped = [n for n in needed if \"!= 'pull_request'\" in str(jobs[n].get(\"if\", \"\"))]\nscoped = any(\n    \"idp-tests-for\" in str(s.get(\"run\", \"\"))\n    and str((s.get(\"env\") or {}).get(\"TESTS_FOR_ALL\")) == \"0\"\n    for s in jobs[\"bdd-suites\"][\"steps\"]\n)\nprint(\"optimus.ci.merge_verdict_unrun_jobs=%d\" % (len(skipped) + int(scoped)))\n"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "governance",
+      "description": "Jobs ci-success needs that a pull_request run of ci.yml skips by its own `if`, plus 1 when the bdd-suites tests leg runs only the diff's selection (TESTS_FOR_ALL=0). Since Greenlane's queue/** runs were retired (2026-12-04) a pull request merges on that verdict alone, so each one is a suite main can go red on with no PR check failing: #9326 merged with bdd-suites skipped and broke tests/test_every_test_file_has_a_runner.py on main (DBG-049). 6 on main bf13a5d (2026-12-05)."
+    },
+    {
       "name": "admission.code_plus_test_refusals",
       "unit": "rules",
       "better": "lower",
@@ -285,6 +309,29 @@
       "better": "lower",
       "owner": "greenlane",
       "description": "Minutes of a three-hour lane hold in which the claim sat past bin/claim-gate's own MAX_AGE, read by driving the shipped Engine._heartbeat_lanes and GitHubBackend.heartbeat once per simulated minute (only the clock is faked). 117 measured on main dcb7b68df7 (45-50 min cadence under a comment claiming a 2h limit), 0 on the lane that mirrors the gate's lapse (idp#8742)."
+    },
+    {
+      "name": "tool_gateway.grant_revocation_failing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-revocation.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 when the gateway revocation falsifier (AC-G14, idp#8302) is absent or red: a revoked grant still acts, the journal does not fence /begin, or an unanswering journal admits; 0 when all hold. 1 on main bf13a5d, 0 with this lane."
+    },
+    {
+      "name": "prepush.d1_migration_cases_failing",
+      "measure": [
+        "node",
+        "tests/idp_asset_check_sql.test.mjs",
+        "--optimus"
+      ],
+      "unit": "cases",
+      "better": "lower",
+      "owner": "governance",
+      "description": "D1 migration cases the pre-push judge (bin/idp-asset-check) gets wrong: valid/broken/ATTACH/NUL migrations, non-D1 SQL left refused, every tracked D1 migration parses, and the real hook admits a good migration and refuses a broken one. 6 on main before (every D1 migration refused), 0 with this lane."
     },
     {
       "name": "estate.discovery_contradictions",
@@ -549,6 +596,17 @@
       "description": "of the two doors the plan lock's refusal sends an agent to (the estate-memory MCP plan tools, and the estate-plan shell fallback), how many the installer does NOT write into permissions.allow beside the lock: 2 before idp#8762, 0 after. Measured 2026-11-28: 55 of 523 Claude sessions in 3 days ended handing the turn to the founder on this deadlock."
     },
     {
+      "name": "instructions.estate_failure_classes_without_probe",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-adversarial-coverage.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many failure classes recorded in catalog/issue-classes.json are routed to no adversarial probe family in the instruction-entry catalogue (idp#9172), so a class the estate has already paid for could pass entry untested. 0 when every recorded class has a probe; BLIND if the catalog is unreadable or empty."
+    },
+    {
       "name": "consult_plane.dream_vip_proofs_passing",
       "measure": [
         "python3",
@@ -591,6 +649,18 @@
       "description": "Committed generated pages that differ from what their generator writes. 1 on main (docs/scheduling/CLOCKS.md, 2026-12-04, lane-tests red for every lane), 0 once the page is regenerated. Target 0; a change that leaves one stale is refused by GOV-017 in law-gate, and bin/idp-ci --fix writes the page first (idp#9221)."
     },
     {
+      "name": "legion.lane_census_matches_writer",
+      "measure": [
+        "python3",
+        "tests/test_lane_fitness_census.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when the lane-fitness auth census, run as the workflow runs it with the provider call stubbed, passes with an unset optional key and fails on a refused key; 0 when it fails on the unset key (6 of 6 scheduled runs, 29 Nov to 3 Dec, #8283); BLIND when the workflow script cannot be read. 0 before this change, 1 after."
+    },
+    {
       "name": "bootstrap.r2_scoped_measure_reads",
       "measure": [
         "python3",
@@ -601,6 +671,17 @@
       "better": "higher",
       "owner": "greenlane",
       "description": "1 when the registered measure for bootstrap.r2_scoped_failures runs on main and prints a well-formed optimus.<name>=<number> line -- the readback is the deliverable, and a measure that cannot read is a metric that cannot fail (idp#8575); baseline 0, target 1"
+    },
+    {
+      "name": "constitutional_boundary.certification_failures",
+      "measure": [
+        "node",
+        "packages/constitutional-boundary/scripts/optimus.mjs"
+      ],
+      "unit": "suites",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Red suites of the constitutional boundary (node certification matrix + Rust admission kernel), idp#7760. 2 on the suite as first authored (cursor-recovery clock reset on adapter re-registration; one-leaf Merkle root returned the raw leaf); 0 with this lane."
     },
     {
       "name": "consult_plane.proofs_passing",
@@ -671,6 +752,17 @@
       "description": "Percent of agent tool results in the last 6 hours that were errors. BLIND under 20 results, never 0."
     },
     {
+      "name": "tool_gateway.web_binding_failing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-web-binding.mjs"
+      ],
+      "unit": "tests",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "Web-agent binding acceptance tests (AC-W1..AC-W5, idp#8302) red or missing: discovery, registration, founder-only approval, single-use PKCE-bound code exchange to a Solomon grant, deny and revocation. 5 on main bf13a5d, 0 with this lane."
+    },
+    {
       "name": "fleet_exchange.falsifiers_passing",
       "measure": [
         "node",
@@ -705,6 +797,17 @@
       "better": "lower",
       "owner": "governance",
       "description": "Of the DoF repair lock, the founder's governance and the pin, how many a copy of bin/estate-memory-enforce deployed alone (as bin/estate-memory-install deploys it) cannot read when it judges a path in an idp checkout. 3 on main 0f9d86375, 0 with idp#8660's sweep."
+    },
+    {
+      "name": "instructions.conservation_falsifiers_missed",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-conservation-trace.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many of eleven seeded breaches the instruction-custody audit and write path fail to catch (idp#9172, parent #8415): in the audit an omitted requirement, a weakened acceptance criterion, a settlement with a receipt but no production URL, a self-verification, a verifier that cannot be proven independent of an unattested raiser, a workflow verifying what it claimed, a precedent that is not in memory, and a claim nobody acted on; at the door a criterion that cannot fail accepted at intake, a closure by a typed name, and a closure with no production URL. 0 when all eleven are caught."
     },
     {
       "name": "legion.launch_refusals_named",
@@ -826,6 +929,17 @@
       "description": "of four state reports on a tracked object (PR #N still open, a status-table row, a pull URL, a lane branch), how many the Stop hook's hand-back judge refuses (idp#8622)"
     },
     {
+      "name": "edge_cron.mirror_not_dispatched",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-edge-cron.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 unless the edge clock dispatches the AI Studio mirror workflow in a due minute (:00 :15 :30 :45), dispatches nothing in other minutes, and returns every refusal (App not provisioned, token without actions:write, dispatch error) by name (idp#9260). BLIND when the module cannot be measured."
+    },
+    {
       "name": "estate.aistudio_custody_fails_open",
       "measure": [
         "node",
@@ -900,6 +1014,17 @@
       "description": "Percent of agent sessions started in the last 24 hours whose first tool call was refused by a hook or a permission gate (measured 2026-11-28 over 1,924 sessions: 69.3% hit the plan gate). BLIND under 10 sessions, never 0."
     },
     {
+      "name": "web_agent.task_door_not_serving",
+      "measure": [
+        "node",
+        "platform/lifeboat/scripts/optimus-web-task.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 when the lifeboat's web-task door fails to refuse a wrong key, compile a MERIDIAN-TASK-V1 packet, or leave a validated proposal PROPOSED_UNTRUSTED (idp#8430). In-process; the live probe is sync:web-task-door on /syncs."
+    },
+    {
       "name": "incidents.failures_without_a_class",
       "measure": [
         "python3",
@@ -910,6 +1035,18 @@
       "better": "lower",
       "owner": "governance",
       "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
+    },
+    {
+      "name": "prepush.pinless_python_refusals",
+      "measure": [
+        "python3",
+        "-c",
+        "import subprocess\nimport sys\nimport tempfile\nfrom pathlib import Path\n\nsys.path.insert(0, \"tests\")\nimport test_lane_preflight as t\n\nenv = {k: v for k, v in t.ENV.items() if k not in (\"CI\", \"GITHUB_ACTIONS\")}\nwith tempfile.TemporaryDirectory() as d:\n    work = t._repo(Path(d), pin=\"0.0.1\")\n    t._lane(work, {\"tests/test_fmt.py\": t.FORMATTED})\n    p = subprocess.run(\n        [\"bash\", str(t.PREFLIGHT), \"HEAD\"],\n        cwd=work,\n        env=env,\n        capture_output=True,\n        text=True,\n        timeout=60,\n    )\n    said = p.stdout + p.stderr\nrefused = p.returncode == 2 and \"BLIND lane-preflight ruff\" in said\nprint(\"optimus.prepush.pinless_python_refusals=%d\" % int(refused))\n"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "1 when bin/lane-preflight, off CI on a host with no pinned ruff, refuses (BLIND, rc 2) a correctly formatted Python change; 0 when it defers the format and strict checks to submit-gate's fast-gate, which runs them with the pin on the exact commit. 1 on main 6d16b6d (2026-12-05): every Python push from a session with no package network was refused, so the fixes for main's hidden reds could not leave it (idp#9137)."
     },
     {
       "name": "estate.syncs_uncovered",
@@ -957,6 +1094,17 @@
       "better": "lower",
       "owner": "governance",
       "description": "Parts of the AI Studio programme (identity and mandate, candidate submission and feedback, Legion allocation, mission #7838) that no source in the estate reports, so /aistudio shows them BLIND. 4 on 2026-12-04 (idp#9302); each moves to 0 only when a live source for it exists."
+    },
+    {
+      "name": "instructions.custody_mutants_surviving",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-custody-mutants.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many of thirteen single-guard deletions in the instruction-custody write path (verifier identity, receipt hash, self-verification, touched-by, production URL, the two adversarial receipts, criterion that cannot fail, exact span, duplicate id, dropped requirement, caller-supplied adversarial scenarios, body-named attestation) the custody suites still pass (idp#9172). Deterministic: fixed list, fixed order, scratch copy. 0 when every deleted guard fails a test; BLIND if the unmutated control fails or a target text is stale."
     },
     {
       "name": "gemini_outbox.verifier_falsifiers_declared",
@@ -1052,6 +1200,18 @@
       "description": "How many known polling, worktree, daemon and local-heavy-build payloads the MITP PreToolUse gate (platform/estate/hooks/mitp-gate) admits. 4 before this lane (every `while/until/for ...; sleep N; done` loop passed the separator-bounded regex); 0 with it."
     },
     {
+      "name": "aistudio.intake_mismatched",
+      "measure": [
+        "node",
+        "bin/aistudio-intake.mjs",
+        "--verify"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate-forge",
+      "description": "landed AI Studio apps and Drive bundles under intake/aistudio/ whose archive is missing or whose sha256 differs from intake/aistudio/MANIFEST.json (idp#9343). 0 on 2026-12-04 with 48 landed."
+    },
+    {
       "name": "greenlane.cross_main_failure_cap",
       "measure": [
         "python3",
@@ -1089,6 +1249,18 @@
       "description": "1 when an R2 mint failure gates only R2: DNS and Workers always mint, verify and vault (I-8455 Stage 1, idp#8519); baseline 0, target 1"
     },
     {
+      "name": "estate.generaliser_certification_failing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/trace-proof.mjs",
+        "--certificate-failing"
+      ],
+      "unit": "predicates",
+      "better": "lower",
+      "owner": "founder-surface",
+      "description": "Of the eleven certification predicates of the failure law (uncaptured failures, D, C, R and O for every failure, unsupported causes, unchanged retries, unclassified observations, recurrences of eliminated classes, unmapped critical surfaces, independently verified coverage), how many do not PASS against the full register catalog/failure-surfaces.json, read from the public certificate GET https://live.meridianlabs.cloud/api/trace/certificate (idp#8415). Unknown counts as failing. Target 0."
+    },
+    {
       "name": "mumchimp.storefront_live",
       "measure": [
         "python3",
@@ -1101,6 +1273,17 @@
       "description": "1 when https://mumchimp.com/ answers 200 with the real storefront, 0 when it serves the 'moving the store to new infrastructure' placeholder or does not answer. 0 on 2026-12-04: every mumchimp-deploy run since 2026-12-03 20:43 failed at hydrate (the workflow passed the parsed receipt dict where hydrate_store_db reads a receipt path)."
     },
     {
+      "name": "estate.aistudio_untitled_apps_skipped",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/aistudio-untitled-check.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "how many real AI Studio repo name shapes (an app with no title yet is ais-<8 hex> with no slug) the custody mirror cannot name an app id for and so never ingests (idp#9260). 1 or more before the fix, 0 after; BLIND when the titled control shape is not recognised."
+    },
+    {
       "name": "hooks.enforce_shared_name_unresolved_when_relocated",
       "measure": [
         "python3",
@@ -1111,6 +1294,17 @@
       "better": "lower",
       "owner": "governance",
       "description": "1 when estate-memory-enforce, copied alone into a bin/ without claim-open (the deployed layout), refuses a live claim's holder under ESTATE_AGENT=estate-agent. 1 on main 43af9f558; 0 with idp#8660."
+    },
+    {
+      "name": "browser_plane.live_browser_unready",
+      "measure": [
+        "node",
+        "platform/browser-plane/scripts/optimus-live.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 unless the deployed browser plane (https://browser-plane.meridianlabs.cloud/healthz) answers 200 with checks.browserOk true (idp#9315). 1 at 6d16b6d (browserError: RPC receiver does not implement openPage), 0 once this lane deploys."
     },
     {
       "name": "delivery.landable_livelock_scenarios",
@@ -1147,6 +1341,17 @@
       "better": "lower",
       "owner": "delivery",
       "description": "CRITICAL advisories in the hindsight-api vendor venv (ADVISORIES in the test) that hindsight-api.Dockerfile does not floor at the fixed version. 4 on main 43af9f558; 0 with idp#6113."
+    },
+    {
+      "name": "browser_plane.certification_failures",
+      "measure": [
+        "node",
+        "platform/browser-plane/scripts/optimus.mjs"
+      ],
+      "unit": "tests",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Red tests in the browser plane certification suite (idp#9315): caller authority before navigation, consequential re-judgement on skill replay, readiness from demonstrated execution. 3 on the plane as merged (cf1bd8bb), 0 with this lane."
     },
     {
       "name": "registry.repos_blind_on_manifest",
@@ -1207,6 +1412,16 @@
       "better": "lower",
       "owner": "governance",
       "description": "Guarded `import door`/`import local_store` sites in bin, platform, greenlane and mcp whose handlers let SystemExit escape (local_store exits on a missing dependency), so the caller crashes instead of returning its verdict. 4 on main 6b7932fd3; 0 with idp#8672."
+    },
+    {
+      "name": "estate.drive_bundles_5d_unproven",
+      "measure": [
+        "bin/drive-bundles-5d-proof"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "estate-forge",
+      "description": "of the four Drive bundles of 29 Nov - 4 Dec 2026 (presence+actuation, lightspeed, 8415 dreaming, morphism), how many fail the proof they carry once placed in the estate (idp#9324). 0 on 2026-12-04 on the landing lane."
     },
     {
       "name": "capability_admission.pushback_violations",

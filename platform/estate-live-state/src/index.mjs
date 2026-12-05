@@ -4,6 +4,7 @@ import { AgentSessionDO } from "./agent-session-do.mjs";
 import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
+import { TRACE_PAGE } from "./trace-page.mjs";
 import { SYNCS_PAGE } from "./syncs-page.mjs";
 import { AISTUDIO_PAGE } from "./aistudio-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
@@ -21,6 +22,7 @@ import {
 } from "./passkey-auth.mjs";
 import { FleetExchangeDO } from "./fleet-exchange-do.mjs";
 import { ToolGatewayDO, handleToolGateway, runInstructionIntake } from "./tool-gateway.mjs";
+import { PresenceDO } from "./presence.mjs";
 import { jwksCache, verifyGithubOidc } from "./oidc.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
@@ -32,8 +34,10 @@ import {
   simulateMpcHorizon,
   superviseEstate,
 } from "./control-theory.mjs";
+import { githubReader } from "./trace-github.mjs";
+import { runEdgeCrons, clockedFiles } from "./edge-cron.mjs";
 
-export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO, ToolGatewayDO };
+export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO, ToolGatewayDO, PresenceDO };
 
 // The only kinds readable without the read token. The capability registry is
 // catalog/estate-capability-registry.json in the public idp repository, so this exposes nothing that
@@ -193,7 +197,7 @@ export default {
     }
 
     // The fleet tool gateway (src/tool-gateway.mjs): one MCP endpoint for every agent.
-    if (pathname === "/v1/mcp" || pathname.startsWith("/v1/mcp/")) {
+    if (pathname === "/v1/mcp" || pathname.startsWith("/v1/mcp/") || pathname.startsWith("/.well-known/oauth-")) {
       return handleToolGateway(request, env, {
         identify: fleetIdentity,
         authorizeIngest: (req) => authorize(req, env.LIVE_STATE_INGEST_TOKEN),
@@ -262,6 +266,23 @@ export default {
       const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
       return json(
         { enrolled: credentials.length > 0, count: credentials.length, rp_id: sharedRpId },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    // The founder's PUBLIC passkey credentials, for sibling planes that verify his Face ID
+    // themselves (browser-plane escrow seals, idp#9315). One passkey authority: the planes never
+    // enrol their own copy. Public keys only (credentialId, SPKI, rpId); read-token gated anyway.
+    if (pathname === "/auth/passkey/credentials" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
+      return json(
+        {
+          rp_id: sharedRpId,
+          credentials: credentials.map((c) => ({ credentialId: c.credentialId, publicKeySpki: c.publicKeySpki, rpId: c.rpId || sharedRpId })),
+        },
         200,
         { "cache-control": "no-store" },
       );
@@ -887,6 +908,110 @@ export default {
         },
       });
     }
+    if (pathname === "/trace" && request.method === "GET") {
+      return new Response(TRACE_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+        },
+      });
+    }
+    // The certificate is public: predicate counts and verdicts only (#8415 ship contract).
+    if (pathname === "/api/trace/certificate" && request.method === "GET") {
+      const res = await stub.fetch(new Request("https://live-state/trace/certificate", { method: "GET" }));
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" } });
+    }
+    if (["/api/trace", "/api/trace/entity", "/api/trace/pending", "/api/trace/fitness", "/api/trace/export"].includes(pathname)) {
+      if (request.method !== "GET") return json({ error: "method not allowed" }, 405);
+      let auth = await authorizeAny(request, [env.LIVE_STATE_READ_TOKEN, env.LIVE_STATE_INGEST_TOKEN]);
+      if (!auth.ok && !request.headers.has("authorization")) auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const inner = pathname === "/api/trace" ? "/trace/view" : pathname.replace("/api/trace/", "/trace/");
+      const res = await stub.fetch(new Request(`https://live-state${inner}${url.search}`, { method: "GET" }));
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    // The writer door for observers without a GitHub identity (AEI on any host, agents): the ingest
+    // credential and the spine's own admission (Conscience) rules. Restore and a forced tick (the
+    // second home's recovery) take the same credential.
+    if ((pathname === "/api/trace/append" || pathname === "/api/trace/restore" || pathname === "/api/trace/tick") && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const res = await stub.fetch(
+        new Request(`https://live-state${pathname.replace("/api/trace/", "/trace/")}`, { method: "POST", headers: { "content-type": "application/json" }, body: await request.text() }),
+      );
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    // Attestations: a GitHub Actions OIDC token from a workflow on main, and nothing else. The
+    // identity and run come from the verified token; the Durable Object checks each role.
+    if (pathname === "/api/trace/attest" && request.method === "POST") {
+      const header = request.headers.get("authorization") ?? "";
+      if (!header.startsWith("Bearer ") || header.slice(7).split(".").length !== 3) return json({ error: "attestations take a GitHub Actions OIDC token" }, 401);
+      const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
+      if (!v.ok) return json({ error: v.error }, 401);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "body is not JSON" }, 400);
+      }
+      const res = await stub.fetch(
+        new Request("https://live-state/trace/attest", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ identity: v.identity, claims: v.claims, body }) }),
+      );
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    // Founder doors: a prompt typed on this surface, or sent to the estate's Telegram bot, becomes an instruction here.
+    // Each names its raiser from a credential the edge checks, and each is ENFORCED only after the ledger read the prompt back.
+    if ((pathname === "/api/instructions/founder" || pathname === "/api/instructions/telegram") && request.method === "POST") {
+      const isTelegram = pathname.endsWith("/telegram");
+      let text = "";
+      let session = "";
+      if (isTelegram) {
+        // Telegram sends its secret in a header; only the founder's chat counts. Unprovisioned secrets fail closed.
+        if (!env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_FOUNDER_CHAT_ID) return json({ error: "telegram door not provisioned" }, 503);
+        const got = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
+        if (got.length === 0 || !(await sameSecret(got, env.TELEGRAM_WEBHOOK_SECRET))) return json({ error: "unauthorized" }, 401);
+        let upd;
+        try {
+          upd = await request.json();
+        } catch {
+          return json({ error: "body is not JSON" }, 400);
+        }
+        const msg = upd?.message;
+        if (!msg || typeof msg.text !== "string") return json({ ok: true, ignored: "not a text message" }, 200);
+        if (String(msg.chat?.id) !== String(env.TELEGRAM_FOUNDER_CHAT_ID) || String(msg.from?.id) !== String(env.TELEGRAM_FOUNDER_CHAT_ID)) return json({ ok: true, ignored: "not the founder" }, 200);
+        text = msg.text;
+        session = `telegram-${upd.update_id}-${msg.message_id}`;
+      } else {
+        // The founder's passkey session cookie only: no Authorization header, and the request must come from this origin.
+        if (request.headers.has("authorization")) return json({ error: "the founder door takes the founder session" }, 401);
+        const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        if (request.headers.get("origin") !== url.origin) return json({ error: "cross-origin capture refused" }, 403);
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return json({ error: "body is not JSON" }, 400);
+        }
+        if (typeof body?.text !== "string") return json({ error: "text required" }, 422);
+        text = body.text;
+        session = `founder-surface-${Date.now()}`;
+      }
+      const surface = isTelegram ? "surface:telegram" : "surface:live.meridianlabs.cloud";
+      const res = await stub.fetch(new Request("https://live-state/instructions/intake", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ verbatim_text: text, surface, provider: isTelegram ? "telegram" : "meridian-edge", issuer: "founder", actor: isTelegram ? "edge:telegram-door" : "edge:founder-door", attested_actor: true, session_id: session }) }));
+      const out = await res.json().catch(() => ({}));
+      if (res.status < 300 && out.instruction?.instruction_id) {
+        const receipt = await (async () => {
+          const d = new TextEncoder().encode(`${out.instruction.instruction_id}|${out.instruction.verbatim_sha256}|${surface}`);
+          return [...new Uint8Array(await crypto.subtle.digest("SHA-256", d))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        })();
+        await stub.fetch(new Request("https://live-state/instructions/coverage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ surface_id: surface, provider: isTelegram ? "telegram" : "meridian-edge", status: "ENFORCED", door: isTelegram ? "Telegram webhook (secret header, founder chat only) -> ledger intake" : "founder session cookie, same-origin POST -> ledger intake", falsifier_receipt_sha256: receipt, notes: `instruction ${out.instruction.instruction_id}` }) }));
+        return json({ ok: true, instruction_id: out.instruction.instruction_id, verbatim_sha256: out.instruction.verbatim_sha256, status: out.instruction.status, scenarios: (out.instruction.scenarios ?? []).length, deduplicated: out.deduplicated === true }, 200);
+      }
+      return json({ error: out.error ?? "ledger refused the instruction", detail: out.detail ?? null }, res.status >= 400 ? res.status : 422);
+    }
     if (pathname.startsWith("/api/instructions/")) {
       const subPath = pathname.slice("/api".length);
       if (request.method === "GET") {
@@ -902,13 +1027,56 @@ export default {
         });
       }
       if (request.method === "POST") {
-        const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
-        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const isVerify = /^\/instructions\/[^/]+\/scenarios\/[^/]+\/verify$/.test(subPath);
+        const header = request.headers.get("authorization") ?? "";
+        let bodyText;
+        if (isVerify) {
+          // Closing a scenario takes a GitHub Actions OIDC identity from a workflow on main; the ingest token alone is
+          // not a verifier. The identity comes from the verified token, never from the body.
+          if (!header.startsWith("Bearer ") || header.slice(7).split(".").length !== 3) return json({ error: "VERIFIER_NOT_ATTESTED", detail: "verification takes a GitHub Actions OIDC token" }, 403);
+          const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
+          if (!v.ok) return json({ error: "VERIFIER_NOT_ATTESTED", detail: v.error }, 403);
+          let parsed;
+          try {
+            parsed = JSON.parse(await request.text());
+          } catch {
+            return json({ error: "body is not JSON" }, 400);
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "body must be an object" }, 400);
+          bodyText = JSON.stringify({ ...parsed, attested_identity: v.identity });
+        } else if ((subPath === "/instructions/intake" || subPath === "/instructions/work-packet") && header.startsWith("Bearer ") && header.slice(7).split(".").length === 3) {
+          // A workflow raising or claiming an instruction is named by its verified identity, so it can never be its own independent verifier.
+          const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
+          if (!v.ok) return json({ error: "UNAUTHORIZED_WORKFLOW", detail: v.error }, 401);
+          let parsed;
+          try {
+            parsed = JSON.parse(await request.text());
+          } catch {
+            return json({ error: "body is not JSON" }, 400);
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "body must be an object" }, 400);
+          delete parsed.attested_actor;
+          bodyText = JSON.stringify({ ...parsed, attested_identity: v.identity });
+        } else {
+          const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+          if (!auth.ok) return json({ error: auth.error }, auth.status);
+          bodyText = await request.text();
+          try {
+            const parsed = JSON.parse(bodyText);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && ("attested_identity" in parsed || "attested_actor" in parsed)) {
+              delete parsed.attested_identity;
+              delete parsed.attested_actor;
+              bodyText = JSON.stringify(parsed);
+            }
+          } catch {
+            /* the Durable Object refuses a body that is not JSON */
+          }
+        }
         const res = await stub.fetch(
           new Request(`https://live-state${subPath}`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: await request.text(),
+            body: bodyText,
           }),
         );
         return new Response(res.body, {
@@ -924,8 +1092,21 @@ export default {
 
   /** The edge's own clock (wrangler.toml [triggers]): redeliver lapsed fleet exchanges every minute. */
   async scheduled(_event, env, ctx) {
+    // The edge keeps the clocks GitHub's cron cannot (idp#9260): a clocked workflow's own declared cron decides when it is dispatched;
+    // a refusal is logged by name and the minute's beat goes to /syncs so the founder sees the clock alive or dead.
+    ctx.waitUntil((async () => {
+      const gh = githubReader({ repo: env.FLEET_REPO ?? "chidionyema/idp", appId: env.FLEET_GH_APP_ID, privateKeyPem: env.FLEET_GH_APP_PEM });
+      const { results, beat } = await runEdgeCrons({ gh, nowMs: Date.now(), files: clockedFiles(env.EDGE_CLOCKED) });
+      for (const r of results) if (!r.ok) console.error(`FAIL edge-cron ${r.name}: ${r.error}`);
+      if (env.LIVE_STATE) await env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate")).fetch(new Request("https://live-state/heartbeats", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([beat]) }));
+    })().catch((e) => console.error(`FAIL edge-cron: ${String(e?.message ?? e).slice(0, 160)}`)));
     // Founder instructions written on GitHub by any agent surface enter the ledger within a minute.
     if (env.TOOL_GATEWAY && env.LIVE_STATE) ctx.waitUntil(runInstructionIntake(env).catch(() => {}));
+    // The trace spine's minute: GitHub's live state, one replay page, one Generaliser tick (#8415).
+    if (env.LIVE_STATE) {
+      const ls = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
+      ctx.waitUntil(ls.fetch(new Request("https://live-state/trace/tick", { method: "POST" })).catch(() => {}));
+    }
     if (!env.FLEET_EXCHANGE) return;
     const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
     ctx.waitUntil(xStub.fetch(new Request("https://fleet-exchange/tick", { method: "POST" })));

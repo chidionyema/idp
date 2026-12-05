@@ -87,6 +87,53 @@ def _collector_get(path: str, token: str) -> dict:
         return json.loads(response.read())
 
 
+def _mirror_to_spine(result: dict, started_ms: int, ok: bool) -> str:
+    """Write this observation into the trace spine too (#8415 D2: AEI supplies observations).
+
+    The collector stays the record of the run until the spine is proven to displace it; this is
+    the second write, never a replacement. Credential by name only (LIVE_STATE_INGEST_TOKEN, from
+    the vault); without it the answer is BLIND, never a silent skip."""
+    token = os.environ.get("LIVE_STATE_INGEST_TOKEN", "")
+    if not token:
+        return "BLIND: LIVE_STATE_INGEST_TOKEN is not set"
+    import urllib.request
+
+    run_id = str(result.get("run_id"))
+    now_ms = int(time.time() * 1000)
+    event = {
+        "id": f"aei:{run_id}",
+        "source": "aei",
+        "kind": "aei.observed",
+        "entity": f"aei:run:{run_id}",
+        "t": {"occurred": started_ms, "observed": now_ms},
+        "value": {
+            "model": result.get("model"),
+            "latency_ms": result.get("latency_ms"),
+            "input_tokens": result.get("input_tokens"),
+            "events": result.get("events"),
+            "verified": ok,
+        },
+    }
+    if not ok:
+        event["consequential"] = True
+        event["evidence"] = str(result.get("error", "the AEI run did not verify"))[:300]
+    url = os.environ.get("LIVE_STATE_URL", "https://live.meridianlabs.cloud")
+    req = urllib.request.Request(
+        f"{url}/api/trace/append",
+        data=json.dumps([event]).encode(),
+        headers={
+            "authorization": f"Bearer {token}",
+            "content-type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return f"accepted: {resp.read(200).decode(errors='replace')}"
+    except Exception as exc:  # noqa: BLE001 - the mirror never decides the run
+        return f"refused: {type(exc).__name__}: {exc}"[:200]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -124,6 +171,7 @@ def main() -> int:
     )
     client = emitter(ident, endpoint=_collector_url(), token=_token())
     started = time.monotonic()
+    started_ms = int(time.time() * 1000)
     exit_code = 0
     result: dict = {}
     try:
@@ -199,6 +247,7 @@ def main() -> int:
         }
     )
     result.pop("router", None)
+    result["spine"] = _mirror_to_spine(result, started_ms, exit_code == 0)
     print(json.dumps(result, indent=2, default=str))
     return exit_code
 

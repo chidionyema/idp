@@ -557,6 +557,26 @@ done <<<"$refs"
 # required-checks ruleset refuses on the server. A local hook is a convenience that saves a CI
 # cycle; it is never the guarantee, and it must not pretend to be one.
 
+# The submit door (idp#8304; founder approval 2026-12-04 05:27Z on the #9048 protocol-change
+# proposal). A push of ONLY submit/** refs is graded by .github/workflows/submit-gate.yml, which
+# runs the identical pinned fast-gate.yml on that exact SHA in the cloud; nothing reaches lane/ or
+# main unless it is green there. A host without the pinned toolchain (a web sandbox with no
+# package network) could otherwise never reach the door built for it. Every rung above this one
+# (claim guard, Layer 0, structure) has already run and still refuses. A mixed push, or any
+# lane/ or release/ ref, is graded here as before.
+_only_submit_refs() {
+  local l ls r rs any=0
+  while IFS=' ' read -r l ls r rs; do
+    [ -z "${l:-}" ] && continue
+    case "$r" in refs/heads/submit/*) any=1 ;; *) return 1 ;; esac
+  done <<<"$push_refs"
+  [ "$any" = 1 ]
+}
+if _only_submit_refs; then
+  echo "ok    idp-fast-gate: submit/** only -- offloaded to submit-gate.yml (identical pinned fast-gate on this exact SHA; nothing reaches lane/ or main unless it is green)" >&2
+  exit 0
+fi
+
 if [ ! -x "$repo_root/bin/idp-ci" ]; then
   # No local CI script on this checkout (e.g. a partial clone). The remote is the
   # only enforcement; nothing to refuse here.
