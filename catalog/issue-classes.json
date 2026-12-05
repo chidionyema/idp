@@ -552,6 +552,19 @@
       "recurrence_checks": []
     },
     {
+      "class": "work-admitted-without-a-proven-route",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "two built candidates (521ddb2f instruction integrity, c115413 release assurance) were authored by a connector that cannot sign and were refused at parity after the work was spent (runs 47490187172, 47490363648)",
+        "the same class covers unavailable executors, exhausted providers, unreadable verification and missing deploy authority (founder 2026-12-05 06:55)"
+      ],
+      "gap": "an agent could start engineering before anything proved that its output could reach production, and an existing candidate could only re-enter the signed path through another model run",
+      "compensating_action": "platform/estate-live-state/src/git-door.mjs: session.bootstrap probes authority, verification, executor and deploy live and grants a 30-minute path-bound lease only when all hold; custody.import re-authors an existing candidate's exact tree as a GitHub-signed App commit with no model call",
+      "falsifier": "platform/estate-live-state/test/git-door.test.mjs",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "legion-admits-unfit-lane",
       "first_seen": "2026-11-23",
       "instances": [

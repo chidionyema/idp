@@ -464,6 +464,16 @@
       "law": "AGENTS.md section 3a (a silent gap must never look like a fact) and section 9 R1 (a gate that cannot judge must refuse with a verdict, never report the permissive answer)"
     },
     {
+      "id": "DBG-097",
+      "title": "session.bootstrap grants no lease, or custody.import is refused",
+      "symptom": "session.bootstrap returns admitted:false and lease:null with refused: ['<leg>: <why>'], or custody.import answers -32602 (no lease, lease belongs to another principal, expired, paths outside the lease, branch not submit/*, message without Claim:/Agent:), or its receipt is not VERIFIED because GitHub did not sign the commit.",
+      "cause": "The door admits work only on a route proven live: the App can mint a contents:write token (authority), main's required checks are not red and submit-gate is active (verification), Actions is executing (executor), and no touched deploying workflow is unrehearsed (deploy).",
+      "falsifier": "platform/estate-live-state/test/git-door.test.mjs",
+      "remedy": "Fix the named leg, not the agent: a red required check on main, a stalled runner queue, an uninstalled or under-scoped App, or an unrehearsed deploy is an estate defect with its own owner. Then bootstrap again. An unsigned readback means the App wrote with a token GitHub does not sign; check the App's installation.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 06:55 (pre-work admission, deterministic patch custody); idp#8925"
+    },
+    {
       "id": "DBG-009",
       "title": "fs_guard refuses the estate's own intents, so the estate's doors are taxed as if they were agents",
       "symptom": "REFUSED: RAW_WRITE_REDIRECT_BANNED  /  REFUSED: RAW_READ_BANNED",

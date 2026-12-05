@@ -24,6 +24,7 @@
 
 import { canonicalJson, sha256Hex, CANONICAL_SURFACES } from "./instruction-custody.mjs";
 import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
+import { DOOR_TOOLS } from "./git-door.mjs";
 import { solomonDecide, solomonScope, vendorToken, scopeCovers } from "./solomon.mjs";
 import { CORS, handleWebAgentDoor, webAgentJournal, wwwAuthenticate } from "./mcp-oauth.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
@@ -354,6 +355,8 @@ export const TOOLS = Object.freeze([
   },
   // Presence core (src/presence.mjs): memory and voice-turn state for every inhabitant.
   ...PRESENCE_TOOLS,
+  // The git door (src/git-door.mjs): pre-work admission and deterministic patch custody.
+  ...DOOR_TOOLS,
   {
     name: "web.task.lease",
     tier: TIER.MUTATE,
