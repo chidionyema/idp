@@ -60,5 +60,7 @@ const grade = gradeCustody({ apps, custody: custody.map });
 grade.metrics.mirrored_this_run = done;
 console.log(`optimus.estate.aistudio_apps_behind=${grade.metrics.behind}`);
 console.log(`${grade.verdict}  apps=${grade.metrics.apps} mirrored=${grade.metrics.mirrored} behind=${grade.metrics.behind}`);
+console.log(`optimus.estate.aistudio_apps_unparsed=${list.unparsed.length}`);
 await post(grade);
+if (list.unparsed.length) { console.error(`FAIL    ${list.unparsed.length} ais- repo(s) have no app id and were not ingested: ${list.unparsed.join(", ")}`); process.exit(1); }
 process.exit(grade.exit_code);
