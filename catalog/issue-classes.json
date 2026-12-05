@@ -218,7 +218,8 @@
       "instances": [
         "pre-push refused every launchd plist (#7714, 2026-11-05)",
         "pre-push refused every TOML file (2026-11-10)",
-        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)"
+        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)",
+        "pre-push refused every Cloudflare D1 migration (*.sql), so platform/browser-plane/migrations/0002_agent_grants.sql could not be pushed and the five D1 planes' 0001 migrations reached main only by a path that runs no hook (idp#9315, 2026-12-05)"
       ],
       "gap": "the pre-push classifier sends any file type it has no case for to an unknown bucket that only bash -n or py_compile can pass, so each new legitimate file type is discovered by a refused push, one type at a time",
       "compensating_action": "each declarative type gets a real parser that can fail (plistlib, tomllib, PNG signature + IHDR CRC, strict UTF-8, XML); the unknown bucket stays fail-closed",
@@ -569,6 +570,21 @@
       "compensating_action": "the senders build their URL from one door per runtime (bin/estate-fleet-telegram, platform/lifeboat/src/telegram.js); GOV-016 runs the ratchet in law-gate, which ci-success needs, so the merge refuses; the edge-regex twin follows the edge, the manifest is wired from the vault, and the tombstone is restored; rulesets-apply is dispatch-only (tests/test_pull_request_workflows_cancel_superseded_runs.py::test_the_ruleset_is_applied_from_the_sealed_file_not_by_an_agent), so no push to main can run a capability the installation lacks",
       "falsifier": "python3 tests/test_founder_telegram_ratchet.py --allow-none exits 1 (GOV-016 falsifier); --optimus reads 9 on d4a747301 and 0 after idp#9228",
       "owner": "governance"
+    },
+    {
+      "class": "key-material-defaulted-in-source",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "packages/constitutional-boundary/src/kernel.mjs as first authored defaulted the Optimus verifier key, the custody HMAC key and the surface session key to literals, so anyone reading the source could mint a valid attestation, provenance MAC or surface token (idp#7760, measured 2026-12-05)"
+      ],
+      "gap": "a constructor default made an engine run without injected key material, and no test refused it",
+      "compensating_action": "every engine refuses construction without injected key material of at least 32 characters (ERR_KEY_MATERIAL_REQUIRED); tests inject test-only keys the way production injects vault keys",
+      "falsifier": "packages/constitutional-boundary/test/commercial_and_constitutional.test.mjs::Key custody: no engine constructs without injected key material; ::Source carries no defaulted key material",
+      "owner": "delivery",
+      "status": "closed-by-construction",
+      "surfaces": [
+        "packages/constitutional-boundary"
+      ]
     },
     {
       "class": "aistudio-app-source-never-ingested",
