@@ -790,6 +790,18 @@
       "owner": "governance"
     },
     {
+      "class": "instruction-span-lost-in-custody",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "instruction custody could treat identical instructions given on different occasions as duplicates, drop short spans and original whitespace, and let a multi-part instruction lose a clause without the anti-dilution check noticing (idp#9172)"
+      ],
+      "gap": "custody judged an instruction by normalised content alone, so the founder's own words could be merged, trimmed or partially dropped",
+      "compensating_action": "platform/estate-live-state/src/instruction-custody.mjs preserves short and repeated spans and rejects omitted clauses",
+      "falsifier": "platform/estate-live-state/test/instruction-custody.test.mjs",
+      "owner": "founder-surface",
+      "status": "open"
+    },
+    {
       "class": "FC_PROOF_FORMAT_WITHOUT_FALSIFICATION",
       "first_seen": "2026-11-19",
       "gap": "the proof gate matched a 'N passed' line from any suite, bound to no path",

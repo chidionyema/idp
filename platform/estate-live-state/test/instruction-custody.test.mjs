@@ -370,3 +370,29 @@ test("GET /instructions serves pure 7-bit ASCII Founder Surface HTML with zero p
   assert.equal(compilePromptToScenarios("Every surface must work.").length >= 2, true);
   assert.equal(detectDilution({ verbatimText: "all surfaces", candidateText: "enrolled surfaces" }).ok, false);
 });
+
+
+test("short and repeated requirements retain distinct exact source spans", () => {
+  const prompt = "  Protect the estate. Ship. Ship.  ";
+  const scenarios = compilePromptToScenarios(prompt);
+  assert.equal(scenarios.filter(s => s.source_quote === "Ship.").length, 2);
+  for (const sc of scenarios) {
+    assert.equal(prompt.slice(sc.start_offset, sc.end_offset), sc.source_quote);
+  }
+  assert.equal(detectDilution({ verbatimText: prompt, candidateScenarios: scenarios }).ok, true);
+  assert.equal(detectDilution({ verbatimText: prompt, candidateScenarios: scenarios.slice(0, -1) }).error, "DILUTION_REQUIREMENT_DROPPED");
+  assert.equal(detectDilution({ verbatimText: prompt, candidateScenarios: [...scenarios, scenarios[0]] }).error, "DILUTION_DUPLICATE_SCENARIO_ID");
+  const forged = scenarios.map((s, i) => i === 0 ? { ...s, start_offset: s.start_offset + 1 } : s);
+  assert.equal(detectDilution({ verbatimText: prompt, candidateScenarios: forged }).error, "DILUTION_UNTRACED_SCENARIO");
+});
+
+test("intake preserves whitespace and short imperatives", async () => {
+  const { call } = rig();
+  const prompt = "  Go.  ";
+  const res = await call("/api/instructions/intake", { method: "POST", token: "i-secret", body: { prompt } });
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.instruction.verbatim_text, prompt);
+  assert.equal(body.instruction.verbatim_sha256, sha256(prompt));
+  assert.equal(body.instruction.scenarios[0].start_offset, 2);
+});
