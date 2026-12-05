@@ -17,7 +17,17 @@ export function classifyIssue(repo,n,classes){
   const declared=classes.filter(c=>docs.some(d=>d.split(/\r?\n/).some(line=>/^\s*(?:[-*]\s*)?failure-classes?\s*:/i.test(line)&&line.split(":").slice(1).join(":").split(/[\s,;`]+/).includes(c.class))));
   const names=[...new Set([...catalog,...declared].map(c=>c.class))].sort();
   const t=title.toLowerCase(), ls=labels.map(l=>l.toLowerCase());
+  const incident=String(n.body??"").match(/^\s*-\s*incident:\s*`([a-f0-9]{16})`\s*$/mi)?.[1]??null;
+  const periodic=/^weekly estate review\b/i.test(title)&&ls.includes("estate-review");
+  const broadcast=/^## FLEET BROADCAST\b/m.test(String(n.body??""));
   const signals=[];
+  if(incident)signals.push("incident-record");
+  if(periodic)signals.push("periodic-report");
+  if(broadcast)signals.push("fleet-broadcast");
+  if(ls.includes("founder-request"))signals.push("founder-obligation");
+  if(ls.includes("legion-run")||ls.includes("estate-run"))signals.push("execution-obligation");
+  if(ls.includes("requirement"))signals.push("requirement");
+  if(ls.includes("proposal"))signals.push("specification");
   if(ls.some(l=>l==="incident"||l==="outage")||/^(?:\[[^\]]+\]\s*)*(?:p[012]\s*[:—-]\s*)?(?:incident\b|outage\b|alert\b|\[incident\])/.test(t)) signals.push("incident");
   if(ls.includes("bug")||/^(?:fix\b|bug\b|defect\b|regression\b)/.test(t))signals.push("defect");
   if(/dependabot|dependency (?:bump|update)|bump the .*group/.test(t)||ls.includes("dependencies"))signals.push("dependency");
@@ -25,8 +35,9 @@ export function classifyIssue(repo,n,classes){
   if(/^(?:spec\b|rfc\b|research\b|design\b|proposal\b|law\b)/.test(t))signals.push("specification");
   if(/^(?:docs\b|documentation\b)/.test(t))signals.push("documentation");
   const kinds=[...new Set(signals)];
+  const type=incident?"incident-record":periodic?"periodic-report":broadcast?"fleet-broadcast":kinds.length===1?kinds[0]:kinds.length?"AMBIGUOUS":"UNCLASSIFIED";
   const hasCause=docs.some(d=>/^\s*(?:#{1,6}\s*|[-*]\s*|\*\*)?(?:root cause|causal mechanism|cause proved|measured root cause)\b/im.test(d));
-  return {key,number:n.number,title:title.slice(0,350),url:"https://github.com/"+repo+"/issues/"+n.number,updated_at:n.updatedAt,created_at:n.createdAt,priority:labels.find(l=>/^P[0-2]$/.test(l))??"UNSET",type:kinds.length===1?kinds[0]:kinds.length?"AMBIGUOUS":"UNCLASSIFIED",type_candidates:kinds,classes:names,class_basis:catalog.length?"catalogue-reference":declared.length?"issue-declaration":"none",cause_status:hasCause||catalog.length?"REPORTED_NOT_VERIFIED":"UNKNOWN",investigation:"EVIDENCE_REQUIRED",comment_count:n.comments?.totalCount??0,comments_read:comments.length,comment_evidence:comments.map(c=>({url:c.url,updated_at:c.updatedAt})),label_count:n.labels?.totalCount??labels.length,labels_read:labels.length};
+  return {key,number:n.number,title:title.slice(0,350),url:"https://github.com/"+repo+"/issues/"+n.number,updated_at:n.updatedAt,created_at:n.createdAt,priority:labels.find(l=>/^P[0-2]$/.test(l))??"UNSET",type,incident_id:incident,type_candidates:kinds,classes:names,class_basis:catalog.length?"catalogue-reference":declared.length?"issue-declaration":"none",cause_status:hasCause||catalog.length?"REPORTED_NOT_VERIFIED":"UNKNOWN",investigation:"EVIDENCE_REQUIRED",comment_count:n.comments?.totalCount??0,comments_read:comments.length,comment_evidence:comments.map(c=>({url:c.url,updated_at:c.updatedAt})),label_count:n.labels?.totalCount??labels.length,labels_read:labels.length};
 }
 const QUERY=`query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){issues(states:OPEN,first:50,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){totalCount pageInfo{hasNextPage endCursor} nodes{number title body createdAt updatedAt labels(first:100){totalCount nodes{name}} comments(last:3){totalCount nodes{body url updatedAt}}}}}}`;
 const metaKey=repo=>PREFIX+repo+":meta";
@@ -136,6 +147,17 @@ export async function issueAuditReport(storage,now=Date.now()){
     const status=m.error||missing?"BLIND":c&&seen===c.count&&now-c.finished_at<=fresh?"SCANNED":c?"STALE":s?"SCANNING":"UNSCANNED";
     repos.push({repo,status,seen,expected:source?.expected??null,finished_at:c?.finished_at??null,scan_seen:s?.count??null,error:m.error??(missing?"Missing stored page":null)});
   }
-  const counts={};for(const row of rows)counts[row.type]=(counts[row.type]??0)+1;
-  return {scope:"incident-policy repositories plus Prospector, Estate Graph, Crew and Hermes v2; open issues only",coverage:repos.every(r=>r.status==="SCANNED")?"SCANNED_NOT_ATOMIC":"INCOMPLETE",generated_at:now,repos,counts,total_rows:rows.length,unknown_cause:rows.filter(r=>r.cause_status==="UNKNOWN").length,unclassified:rows.filter(r=>["UNCLASSIFIED","AMBIGUOUS"].includes(r.type)).length,unmapped:rows.filter(r=>!r.classes.length).length,verified_root_causes:0,full_comment_review:rows.filter(r=>r.source_review==="ALL_COMMENTS_READ").length,comment_review_outstanding:rows.filter(r=>r.source_review!=="ALL_COMMENTS_READ").length,rows};
+  const counts={},groups=new Map();
+  for(const row of rows){
+    counts[row.type]=(counts[row.type]??0)+1;
+    if(row.incident_id){const key=row.key.split("#")[0]+":"+row.incident_id;const g=groups.get(key)??[];g.push(row);groups.set(key,g);}
+  }
+  const duplicate_groups=[];
+  for(const [identity,group] of groups){
+    if(group.length<2)continue;
+    group.sort((a,b)=>a.number-b.number);
+    duplicate_groups.push({identity,canonical:group[0].key,records:group.map(r=>r.key)});
+    for(const row of group)row.duplicate_candidate_of=row===group[0]?null:group[0].key;
+  }
+  return {scope:"incident-policy repositories plus Prospector, Estate Graph, Crew and Hermes v2; open issues only",coverage:repos.every(r=>r.status==="SCANNED")?"SCANNED_NOT_ATOMIC":"INCOMPLETE",generated_at:now,repos,counts,duplicate_groups,unique_incident_identities:groups.size,duplicate_incident_candidates:duplicate_groups.reduce((n,g)=>n+g.records.length-1,0),total_rows:rows.length,unknown_cause:rows.filter(r=>r.cause_status==="UNKNOWN").length,unclassified:rows.filter(r=>["UNCLASSIFIED","AMBIGUOUS"].includes(r.type)).length,unmapped:rows.filter(r=>!r.classes.length).length,verified_root_causes:0,full_comment_review:rows.filter(r=>r.source_review==="ALL_COMMENTS_READ").length,comment_review_outstanding:rows.filter(r=>r.source_review!=="ALL_COMMENTS_READ").length,rows};
 }

@@ -467,3 +467,19 @@ def test_unknown_git_hub_response_fails_closed_without_main_exception(monkeypatc
     assert loop.ci_resolved("chidionyema/idp", row) == (False, "")
     monkeypatch.setattr(loop, "run_gh", lambda *a, **k: (0, "{}", ""))
     assert loop.ci_resolved("chidionyema/idp", row) == (False, "")
+
+
+@pytest.mark.parametrize("reason,body,expected", [
+    ("duplicate", "", False),
+    ("not_planned", "", False),
+    (None, "", False),
+    ("completed", "Archive disposition (2026-12-05)", False),
+    ("completed", "Duplicate disposition (2026-12-05)", False),
+    ("completed", "actual issue", True),
+])
+def test_administrative_close_is_not_incident_settlement(monkeypatch, reason, body, expected):
+    import json
+    monkeypatch.setattr(loop, "run_gh", lambda *a, **k: (
+        0, json.dumps({"state": "closed", "state_reason": reason, "body": body}), ""
+    ))
+    assert loop.ticket_resolved({"ticket": 9449})[0] is expected

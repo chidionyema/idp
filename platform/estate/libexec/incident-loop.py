@@ -1791,17 +1791,31 @@ def door_resolved(policy: dict, row: sqlite3.Row) -> tuple[bool, str]:
 
 
 def ticket_resolved(row: sqlite3.Row) -> tuple[bool, str]:
-    """A reported incident is resolved when its ticket is closed."""
+    """Only completed remote disposition can attest closure, never duplicate or archive."""
     if not row["ticket"]:
         return False, ""
     code, out, _ = run_gh(
-        ["api", f"repos/chidionyema/idp/issues/{row['ticket']}", "--jq", ".state"]
+        ["api", f"repos/chidionyema/idp/issues/{row['ticket']}", "--jq",
+         "{state, state_reason, body}"]
     )
     if code != 0:
         return False, ""
-    if out.strip().lower() == "closed":
-        return True, f"issue #{row['ticket']} is closed"
-    return False, ""
+    try:
+        ticket = json.loads(out)
+    except (TypeError, ValueError):
+        return False, ""
+    if not isinstance(ticket, dict):
+        return False, ""
+    if ticket.get("state") == "closed" and ticket.get("state_reason") == "duplicate":
+        return False, "duplicate-disposition"
+    if ticket.get("state") != "closed" or ticket.get("state_reason") != "completed":
+        return False, ""
+    body = ticket.get("body") or ""
+    if not isinstance(body, str):
+        return False, ""
+    if "Archive disposition (" in body or "Duplicate disposition (" in body:
+        return False, ""
+    return True, f"issue #{row['ticket']} is closed with completed disposition"
 
 
 def finalize_verified_incident(
@@ -1814,6 +1828,9 @@ def finalize_verified_incident(
     """
     if row["state"] != "verified":
         return False
+    # A verified incident may point at an archived duplicate. Rebind to the
+    # surviving exact-identity ticket before remote closure; never close an
+    # unrelated issue or turn administrative disposition into source recovery.
     if not row["ticket"]:
         try:
             raise_ticket(conn, policy, row)
@@ -1822,6 +1839,16 @@ def finalize_verified_incident(
         row = get_incident(conn, row["id"])
     confirmed, witness = ticket_resolved(row)
     if not confirmed:
+        if witness == "duplicate-disposition":
+            try:
+                canonical = find_existing_ticket(row)
+            except LoopError:
+                return False
+            if not canonical or canonical == row["ticket"]:
+                return False
+            set_field(conn, row["id"], ticket=canonical,
+                      event=f"verified incident rebound to open ticket #{canonical}")
+            row = get_incident(conn, row["id"])
         code, _, _ = run_gh(
             [
                 "issue",
