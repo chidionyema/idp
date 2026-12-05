@@ -666,3 +666,34 @@ def test_submit_lane_bootstraps_exact_hook_python_and_falsifies_missing_pytest()
     assert "python3 -m pytest --version" in cmd
     assert "bin/idp-production-readiness" in cmd
     assert "sudo apt-get install -y -qq shellcheck" in cmd
+
+
+def test_issue_mission_preserves_scope_at_first_body_line():
+    """GitHub issue transport must not hide Scope: behind its title (#8283)."""
+    expected = r"""format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body)"""
+    issue_task_steps = [
+        step["env"]["TASK"]
+        for job in JOBS
+        for step in _steps(job)
+        if "TASK" in step.get("env", {})
+        and "github.event.issue.body" in step["env"]["TASK"]
+    ]
+    assert len(issue_task_steps) == 4
+    assert all(expected in expr for expr in issue_task_steps)
+    assert all("format('{0} -- {1}'" not in expr for expr in issue_task_steps)
+    # Replay the transport's separator through the real admission parser.
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader(
+        "legion_admit_scope_transport", str(ROOT / "bin/legion-admit")
+    )
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    body = "Scope: app.py, lib.rs"
+    with pytest.raises(ValueError, match="SCOPE_UNDECLARED"):
+        module.declared_scope("Issue title -- " + body)
+    assert module.declared_scope("Issue title\n" + body) == ["app.py", "lib.rs"]
+    with pytest.raises(ValueError, match="SCOPE_AMBIGUOUS"):
+        module.declared_scope("Issue title\n" + body + "\nScope: other.py")

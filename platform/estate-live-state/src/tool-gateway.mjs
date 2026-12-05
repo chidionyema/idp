@@ -27,6 +27,7 @@ import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
 import { solomonDecide, solomonScope, vendorToken, scopeCovers } from "./solomon.mjs";
 import { CORS, handleWebAgentDoor, webAgentJournal, wwwAuthenticate } from "./mcp-oauth.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
+import { issueLease, submitLease, LeaseError } from "./web-task-lease.mjs";
 
 export const GATEWAY_SCHEMA = "estate-tool-gateway.v1";
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -353,6 +354,80 @@ export const TOOLS = Object.freeze([
   },
   // Presence core (src/presence.mjs): memory and voice-turn state for every inhabitant.
   ...PRESENCE_TOOLS,
+  {
+    name: "web.task.lease",
+    tier: TIER.MUTATE,
+    description: "Lease a MERIDIAN-TASK-V1 packet: exact bytes and modes of up to 3 files on main for an issue. The lease belongs to the calling principal, is single-use and expires.",
+    inputSchema: {
+      type: "object",
+      required: ["repo", "issue", "paths", "idempotency_key"],
+      properties: {
+        repo: { type: "string" },
+        issue: { type: "integer", minimum: 1 },
+        paths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 3 },
+        acceptance: { type: "string" },
+        ttl_ms: { type: "integer" },
+        idempotency_key: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    target: (a) => needRepo(a),
+    async execute(a, ctx) {
+      const repo = needRepo(a);
+      try {
+        const l = await issueLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, repo, issue: a.issue, paths: a.paths, acceptance: a.acceptance, ttlMs: a.ttl_ms, nowMs: Date.now() });
+        return { output: { lease_id: l.lease_id, expires_at_ms: l.expires_at_ms, task_id: l.task_id, payload_sha256: l.payload_sha256, packet: l.packet }, ref: l.lease_id };
+      } catch (e) {
+        if (e instanceof LeaseError || e?.name === "PacketError") throw new ToolInputError(e.code ?? e.message);
+        throw e;
+      }
+    },
+    async readback(a, out, ctx) {
+      const r = await ctx.journal("GET", `/wtlease/get?id=${encodeURIComponent(out.lease_id)}`);
+      const rec = r.record;
+      const verified = !!rec && rec.role === ctx.principal && rec.packet?.payload_sha256 === out.payload_sha256;
+      return { verified, state: { status: rec?.status ?? null, payload_sha256: rec?.packet?.payload_sha256 ?? null }, summary: `lease ${out.lease_id}: ${rec?.status ?? "absent"}` };
+    },
+  },
+  {
+    name: "web.task.submit",
+    tier: TIER.MUTATE,
+    description: "Spend a lease: validate a MERIDIAN-PATCH-V1 proposal and push submit/wt-<issue>-<sha> with the Claim, Agent and Proof-Command trailers and a SHIP-CONTRACT claim comment.",
+    inputSchema: {
+      type: "object",
+      required: ["repo", "lease_id", "proposal", "proof_command", "ship_contract", "idempotency_key"],
+      properties: {
+        repo: { type: "string" },
+        lease_id: { type: "string" },
+        proposal: { type: "object" },
+        proof_command: { type: "string" },
+        ship_contract: {
+          type: "object",
+          required: ["accept", "optimus", "failure_classes", "debug_pack"],
+          properties: { accept: { type: "string" }, optimus: { type: "string" }, failure_classes: { type: "string" }, debug_pack: { type: "string" } },
+          additionalProperties: false,
+        },
+        idempotency_key: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    target: (a) => needRepo(a),
+    async execute(a, ctx) {
+      needRepo(a);
+      try {
+        const r = await submitLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, leaseId: a.lease_id, proposal: a.proposal, proofCommand: a.proof_command, shipContract: a.ship_contract, nowMs: Date.now() });
+        return { output: r, ref: r.submit_ref };
+      } catch (e) {
+        if (e instanceof LeaseError || e?.name === "PacketError") throw new ToolInputError(e.code ?? e.message);
+        throw e;
+      }
+    },
+    async readback(a, out, ctx) {
+      const repo = needRepo(a);
+      const d = await ctx.gh.call(repo, READ, "GET", `/repos/${repo}/git/ref/heads/${out.submit_ref}`);
+      return { verified: d.object?.sha === out.commit_sha, state: { ref: out.submit_ref, sha: d.object?.sha ?? null }, summary: `GET ref ${out.submit_ref}: ${String(d.object?.sha ?? "").slice(0, 8)}` };
+    },
+  },
 ]);
 
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
@@ -587,6 +662,7 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
       tools: TOOLS.map((t) => ({ name: t.name, tier: t.tier })),
       grant_key: (await grantKey(env)) ? "provisioned" : "BLIND",
       revocation: "POST /v1/mcp/grants/revoke",
+      introspection: "POST /v1/mcp/grants/introspect",
       web_agents: `${ORIGIN}/.well-known/oauth-protected-resource`,
       github_app: env.FLEET_GH_APP_ID && env.FLEET_GH_APP_PEM ? "provisioned" : "BLIND",
       journal: stats,
@@ -612,6 +688,17 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
     const m = await mintGrant(env, { sub: String(body?.principal ?? ""), tools, prefix: body?.prefix ?? DEFAULT_PREFIX, tier: body?.tier ?? TIER.READ, ttlDays: body?.ttl_days ?? 7 }, nowMs);
     if (!m.ok) return json({ ok: false, error: m.error }, m.status);
     return json({ ok: true, grant: m.grant, claims: m.claims, endpoint: "/v1/mcp" }, 201);
+  }
+
+  // Introspection (#8302, #9315): another estate surface (the browser plane) asks whether the
+  // grant it was handed still stands, with the grant itself as the bearer. Signature, expiry and the
+  // journal's revocation set decide, exactly as for /v1/mcp; only grants are introspected.
+  if (pathname === "/v1/mcp/grants/introspect" && request.method === "POST") {
+    const header = request.headers.get("authorization") ?? "";
+    if (!header.startsWith(`Bearer ${GRANT_PREFIX}`)) return json({ active: false, error: "only a gateway grant is introspected" }, 401);
+    const who = await identifyCaller(request, env, identify, nowMs);
+    if (!who.ok) return json({ active: false, error: who.error }, 401);
+    return json({ active: true, principal: who.principal, grant_id: who.grant_id, tools: who.tools, tier: who.tier, prefix: who.prefix });
   }
 
   // Revocation (#8302): the founder session or the ingest credential withdraws one grant by id.
@@ -688,6 +775,36 @@ export class ToolGatewayDO {
       const gid = url.searchParams.get("gid") ?? "";
       const rv = await s.get(`rv:${gid}`);
       return reply(rv ? { revoked: true, at: new Date(rv.at).toISOString() } : { revoked: false });
+    }
+
+    // The web-task lease fence (idp#8430). A Durable Object serialises these, and no network I/O sits
+    // between a read and its write, so a lease is spent exactly once.
+    if (url.pathname === "/wtlease/put") {
+      await s.put(`wtl:${body.id}`, body.record);
+      return reply({ ok: true });
+    }
+    if (url.pathname === "/wtlease/get") {
+      return reply({ record: (await s.get(`wtl:${url.searchParams.get("id") ?? ""}`)) ?? null });
+    }
+    if (url.pathname === "/wtlease/fence") {
+      const k = `wtl:${body.id}`;
+      const rec = await s.get(k);
+      if (!rec) return reply({ error: "LEASE_NOT_FOUND" });
+      if (rec.role !== body.role) return reply({ error: "LEASE_PRINCIPAL_MISMATCH" });
+      if (rec.status !== "ACTIVE") return reply({ error: `LEASE_${rec.status}` });
+      if (rec.expires_at_ms <= body.at) {
+        await s.put(k, { ...rec, status: "EXPIRED" });
+        return reply({ error: "LEASE_EXPIRED" });
+      }
+      await s.put(k, { ...rec, status: "CONSUMING" });
+      return reply({ record: rec });
+    }
+    if (url.pathname === "/wtlease/finish") {
+      const k = `wtl:${body.id}`;
+      const rec = await s.get(k);
+      if (!rec) return reply({ error: "LEASE_NOT_FOUND" });
+      await s.put(k, { ...rec, status: body.status, submit_ref: body.submit_ref ?? null, commit_sha: body.commit_sha ?? null, error: body.error ?? null });
+      return reply({ ok: true });
     }
 
     if (url.pathname === "/revoke") {

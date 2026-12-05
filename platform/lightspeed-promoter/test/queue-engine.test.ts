@@ -136,7 +136,7 @@ interface Run {
   all: SimLane[];
 }
 
-function run(seed: number, lanes: number, opts: { mkEngine?: (w: World) => Engine; ticks?: number } = {}): Run {
+async function run(seed: number, lanes: number, opts: { mkEngine?: (w: World) => Engine; ticks?: number } = {}): Promise<Run> {
   const w = new World(seed);
   const r = rng(seed * 7 + 1);
   const all: SimLane[] = [];
@@ -174,7 +174,7 @@ function run(seed: number, lanes: number, opts: { mkEngine?: (w: World) => Engin
       const l = w.sim.get(m);
       if (l) l.head = `${l.head}+`;
     }
-    engine.tick();
+    await engine.tick();
     const settled = arrivals === all.length && !engine.s.batch && !engine.s.queued.length &&
       Object.values(engine.s.lanes).every((l) => l.status !== "pending" && l.status !== "testing");
     if (settled) break;
@@ -211,18 +211,18 @@ function invariants(res: Run): string[] {
   return v;
 }
 
-test("I1 I3 I4 I5 hold for 20 seeds x 300 lanes of chaos", () => {
+test("I1 I3 I4 I5 hold for 20 seeds x 300 lanes of chaos", async () => {
   for (let seed = 1; seed <= 20; seed++) {
-    assert.deepEqual(invariants(run(seed, 300)), [], `seed ${seed}`);
+    assert.deepEqual(invariants(await run(seed, 300)), [], `seed ${seed}`);
   }
 });
 
-test("batching spends fewer CI candidates than one lane at a time, on the same chaos", () => {
+test("batching spends fewer CI candidates than one lane at a time, on the same chaos", async () => {
   let batched = 0;
   let serial = 0;
   for (let seed = 1; seed <= 5; seed++) {
-    const b = run(seed, 300);
-    const s1 = run(seed, 300, { mkEngine: (w) => new Engine(w, emptyState(), { batchSize: 1 }), ticks: 20000 });
+    const b = await run(seed, 300);
+    const s1 = await run(seed, 300, { mkEngine: (w) => new Engine(w, emptyState(), { batchSize: 1 }), ticks: 20000 });
     assert.deepEqual(invariants(s1), [], `serial seed ${seed}`);
     batched += b.world.candidatesRun;
     serial += s1.world.candidatesRun;
@@ -231,8 +231,8 @@ test("batching spends fewer CI candidates than one lane at a time, on the same c
   assert.ok(batched < serial, `batched ${batched} >= serial ${serial}`);
 });
 
-test("a conflict with main is CONFLICT and parked after REJUDGE_LIMIT mains; a batch-order collision is not", () => {
-  const res = run(3, 120);
+test("a conflict with main is CONFLICT and parked after REJUDGE_LIMIT mains; a batch-order collision is not", async () => {
+  const res = await run(3, 120);
   const lanes = Object.values(res.engine.s.lanes);
   for (const l of lanes.filter((l) => l.status === CONFLICT)) {
     assert.match(l.reason, /does not rebase onto main/);
@@ -241,8 +241,8 @@ test("a conflict with main is CONFLICT and parked after REJUDGE_LIMIT mains; a b
   assert.ok(lanes.some((l) => l.status === CONFLICT), "the simulation must exercise CONFLICT");
 });
 
-test("a red lane is retried, then parked RED with its reason; its branch is never deleted", () => {
-  const res = run(5, 120);
+test("a red lane is retried, then parked RED with its reason; its branch is never deleted", async () => {
+  const res = await run(5, 120);
   const red = Object.values(res.engine.s.lanes).filter((l) => l.status === RED);
   assert.ok(red.length > 0);
   for (const l of red) {
@@ -251,39 +251,54 @@ test("a red lane is retried, then parked RED with its reason; its branch is neve
   }
 });
 
-test("hand-raised PRs are closed and kept as lanes (I3)", () => {
-  const res = run(9, 300);
+test("hand-raised PRs are closed and kept as lanes (I3)", async () => {
+  const res = await run(9, 300);
   assert.ok(res.world.relaned.length > 0);
   assert.deepEqual(res.world.foreign, []);
 });
 
-test("falsifier: an engine that lands without a green verdict breaks I1", () => {
+test("falsifier: an engine that lands without a green verdict breaks I1", async () => {
   class Liar extends Engine {
-    verdict(): [Verdict, string] {
+    async verdict(): Promise<[Verdict, string]> {
       return ["green", ""];
     }
   }
-  const res = run(1, 120, { mkEngine: (w) => new Liar(w, emptyState()) });
+  const res = await run(1, 120, { mkEngine: (w) => new Liar(w, emptyState()) });
   assert.ok(invariants(res).some((v) => v.startsWith("I1")), "I1 must be able to fail");
 });
 
-test("falsifier: an engine that never bisects a red batch breaks I5", () => {
+test("falsifier: an engine that never bisects a red batch breaks I5", async () => {
   class NoBisect extends Engine {
     split(members: Member[]): string[][] {
       return [members.map((m) => m[0])]; // re-runs the whole red batch: one bad lane blocks seven good
     }
   }
-  const res = run(1, 120, { mkEngine: (w) => new NoBisect(w, emptyState()), ticks: 1500 });
+  const res = await run(1, 120, { mkEngine: (w) => new NoBisect(w, emptyState()), ticks: 1500 });
   assert.ok(invariants(res).some((v) => v.startsWith("I5") || v.startsWith("I4")), "I5 must be able to fail");
 });
 
-test("the state is plain data: it survives a JSON round trip mid-run (the Durable Object stores it)", () => {
+test("the state is plain data: it survives a JSON round trip mid-run (the Durable Object stores it)", async () => {
   const w = new World(11);
   for (let i = 0; i < 20; i++) w.sim.set(`l${i}`, { name: `l${i}`, good: true, slot: `own${i}`, head: `h${i}` });
   let e = new Engine(w, emptyState());
   for (let t = 0; t < 200; t++) {
     w.clock += 3;
-    e = new Engine(w, JSON.parse(JSON.stringify(e.tick())));
+    e = new Engine(w, JSON.parse(JSON.stringify(await e.tick())));
   }
   assert.equal(w.landedNames.size, 20);
+});
+
+
+test("batch assembly never computes the first merge twice", async () => {
+  const w = new World(1, 0);
+  w.sim.set("a", { name: "a", good: true, slot: "a", head: "ha" });
+  w.sim.set("b", { name: "b", good: true, slot: "b", head: "hb" });
+  const seen: string[] = [];
+  const rebase = w.rebase.bind(w);
+  w.rebase = (head, onto, lane) => { seen.push(lane + ":" + onto); return rebase(head, onto, lane); };
+  const engine = new Engine(w, emptyState());
+  await engine.tick();
+  assert.equal(seen.filter((key) => key === "a:m0").length, 1);
+  assert.equal(seen.length, 3);
+  assert.equal(engine.s.batch?.members.length, 2);
 });

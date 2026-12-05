@@ -36,6 +36,8 @@ async function plane(opts: { formMethod?: string; text?: string; pageFactory?: (
   });
   const env = {
     DB: db,
+    LIVE_STATE_READ_TOKEN: "fixture-token",
+    LIVE_STATE_HTTP: { async fetch() { return new Response(JSON.stringify({credentials:[{credentialId:"fixture",publicKeySpki: (await import("../src/webauthn.ts")).toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", signer.publicKey))),rpId:"meridianlabs.cloud"}]})); } },
     RECEIPT_SIGNING_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey("jwk", signer.privateKey)),
     EXPECTED_RP_ID: "meridianlabs.cloud",
     EXPECTED_ORIGIN: "https://live.meridianlabs.cloud",

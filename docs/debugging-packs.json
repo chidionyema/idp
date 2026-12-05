@@ -264,6 +264,16 @@
       "law": "founder 2026-12-05 06:22 (Solomon non-bypassable); idp#8925, idp#8302"
     },
     {
+      "id": "DBG-111",
+      "title": "An agent's browser action is refused, or the founder cannot approve an escrowed step",
+      "symptom": "POST https://browser-plane.meridianlabs.cloud/v1/act answers 401 FC_BROWSER_CALLER_UNAUTHENTICATED / FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE or 403 FC_BROWSER_GRANT_NOT_AUTHORISED; or the approveUrl page shows no Face ID button.",
+      "cause": "The plane admits a gateway grant only when live-state's /v1/mcp/grants/introspect says it stands (signature, expiry, revocation), at tier 1, naming browser.act or *. UNREACHABLE means the LIVE_STATE_HTTP binding did not answer. The page offers the tap only while the escrow is PENDING_PASSKEY_SEAL and unexpired.",
+      "falsifier": "platform/browser-plane/test/gateway-grant.test.ts",
+      "remedy": "Grant the agent through enrolment or the web-agent flow with read-and-change (tier 1); check GET /v1/mcp/health and the plane's /healthz; an expired escrow is retried by the agent, which yields a new approveUrl.",
+      "status": "fixed",
+      "law": "idp#9315, idp#8302; founder 2026-12-05 16:55 (get it all done now)"
+    },
+    {
       "id": "DBG-058",
       "title": "A fleet exchange never reaches Answer verified",
       "symptom": "the founder screen says 'Waiting for the agent', 'Agent answered, being checked', 'Answer did not check out' or 'No agent answered'; or the release proof prints 'FAIL fleet-exchange'",
@@ -330,6 +340,16 @@
       "cause": "custody checked dilution once at intake and counted scenarios afterwards; nothing audited each requirement's trace to a criterion, an effect and an independent verifier",
       "falsifier": "platform/estate-live-state/test/conservation-trace.test.mjs",
       "remedy": "read Unaccounted Requirements, Settled Without Effect / Self-Verified / Independence Unproven, Requirements Without Work Packet, Without Action and Decisions Without Memory on /instructions; conservation.instructions_in_breach names the instruction ids. No work packet: post a trusted CLAIM comment on the issue the instruction was said on. No action: open a pull request that changes a claimed path. Independence unproven: the instruction was raised under a typed actor, so raise it through the founder surface, Telegram, the MCP gateway or a workflow identity. Adversarial gap: ADVERSARIAL_MISSING or ADVERSARIAL_TAMPERED means the instruction's deterministic edge-case and adversarial scenarios were deleted or softened in the stored record; POST /api/instructions/adversarial-backfill restores them, and each closes only on two distinct receipts (the effect and the refused breach). If a custody guard is changed, run scripts/optimus-custody-mutants.mjs: a SURVIVED line names the guard no test defends",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
+      "id": "DBG-083",
+      "title": "A cloud worker returns an empty patch and the mission dies with a second route unused",
+      "symptom": "agent-sandbox ends `harness exit 2 launcher_refusals=1 files_changed=0` after several minutes, provider said: no status, ADMITTED_FALLBACK set but never tried.",
+      "cause": "auto_launch failed over only on a timeout or a non-zero exit. A worker that exits 0 and leaves nothing raises AGENT_EMPTY_PATCH from verify_agent_scope, which was re-raised without trying the second admitted route.",
+      "falsifier": "tests/test_legion_admit.py::test_a_worker_that_exits_zero_with_an_empty_patch_fails_over",
+      "remedy": "FALLBACK_ELIGIBLE_REFUSALS lists AGENT_TIMEOUT and AGENT_EMPTY_PATCH; failover requires a clean tree and an admitted fallback key, runs once, and never carries a scope escape to a second provider.",
       "status": "fixed",
       "law": "AGENTS.md law 2 (proof, not assertion)"
     },

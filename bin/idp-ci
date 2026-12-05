@@ -914,6 +914,7 @@ if [ "$FAST" = 1 ]; then
     platform/internet-plane/test/internet-plane.integration.test.ts \
     platform/phone-plane/test/phone-plane.integration.test.ts \
     platform/presence-core/test/presence-core.integration.test.ts \
+    packages/constitutional-boundary/test/commercial_and_constitutional.test.mjs \
     platform/concierge-edge/test/mum.test.ts; do
     ts_root=${ts_suite%%/test/*}/
     touched "$ts_root" 'bin/idp-ci' || continue

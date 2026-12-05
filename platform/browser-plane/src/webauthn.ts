@@ -73,9 +73,10 @@ export async function verifyWebAuthnPasskeyAssertion(params: {
   assertion: WebAuthnAssertionPayload;
   publicKeyJwkJson: string;
   expectedRpId: string;
-  expectedOrigin: string;
+  expectedOrigin: string | string[];
   expectedChallengeB64Url: string;
   storedSignCount: number;
+  allowZeroCounter?: boolean;
 }): Promise<{ verified: true; newSignCount: number }> {
   const authData = fromBase64Url(params.assertion.authenticatorDataB64Url);
   if (authData.length < 37) throw new Error("AUTH_DATA_TOO_SHORT");
@@ -90,7 +91,7 @@ export async function verifyWebAuthnPasskeyAssertion(params: {
 
   const view = new DataView(authData.buffer, authData.byteOffset, authData.byteLength);
   const newSignCount = view.getUint32(33, false);
-  if (newSignCount <= params.storedSignCount) throw new Error("SIGN_COUNT_REPLAY");
+  if (newSignCount <= params.storedSignCount && !(params.allowZeroCounter === true && newSignCount === 0 && params.storedSignCount === 0)) throw new Error("SIGN_COUNT_REPLAY");
 
   const clientDataBytes = fromBase64Url(params.assertion.clientDataJsonB64Url);
   const clientData = JSON.parse(new TextDecoder().decode(clientDataBytes)) as {
@@ -99,7 +100,8 @@ export async function verifyWebAuthnPasskeyAssertion(params: {
     origin?: string;
   };
   if (clientData.type !== "webauthn.get") throw new Error("CLIENT_DATA_TYPE_INVALID");
-  if (clientData.origin !== params.expectedOrigin) throw new Error("ORIGIN_MISMATCH");
+  const origins = Array.isArray(params.expectedOrigin) ? params.expectedOrigin : [params.expectedOrigin];
+  if (!origins.includes(clientData.origin)) throw new Error("ORIGIN_MISMATCH");
   if (clientData.challenge !== params.expectedChallengeB64Url) throw new Error("CHALLENGE_MISMATCH");
 
   const publicKey = await crypto.subtle.importKey(

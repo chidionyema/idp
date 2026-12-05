@@ -139,6 +139,8 @@ jobs:
           EXPECT_SHA: ${{ github.sha }}
           EXPECT_MODE: production
           EXPECT_TARGET_BRANCH: main
+          EXPECT_GITHUB_AUTH: app
+          EXPECT_V1_READY: "1"
         run: |
           set -euo pipefail
           out=$(npm run --silent probe)
@@ -148,3 +150,13 @@ jobs:
           echo "github_auth=$auth"
           [ "$auth" = "app" ] || { echo "FAIL    github  /health reports github_auth=$auth, expected app"; exit 1; }
           { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Proof - the queue ticks on the canary as the App (#9277)
+        env:
+          BUS_T: ${{ steps.tokens.outputs.bus }}
+        run: |
+          set -euo pipefail
+          r=$(curl -fsS -m 60 -X POST -H "Authorization: Bearer $BUS_T" https://lightspeed.meridianlabs.cloud/v1/queue/tick)
+          printf '%s\n' "$r"
+          printf '%s' "$r" | jq -e '.ok == true and (.queues | type == "object") and (.queues | keys == ["chidionyema/idp:lightspeed-canary"]) and .queues["chidionyema/idp:lightspeed-canary"].ok == true' >/dev/null \
+            || { echo "FAIL    queue  the canary queue did not tick: $r"; exit 1; }
+          echo "ok      queue  canary registered and ticking as the App; the Durable Object alarm drives it from here"

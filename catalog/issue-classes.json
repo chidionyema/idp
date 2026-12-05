@@ -64,6 +64,18 @@
       "owner": "claude-continuity"
     },
     {
+      "class": "worker-empty-patch-never-fails-over",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "agent-sandbox run 47055835238 (#8283): admission passed, the worker ran 444 s with 66 transcript lines and no files, the launcher refused AGENT_EMPTY_PATCH and the mission died with ADMITTED_FALLBACK unused"
+      ],
+      "gap": "bin/legion-admit auto_launch failed over to the second admitted route only on a harness timeout or a non-zero exit, so a worker that exited 0 with an empty patch on a clean tree killed the mission although a safe retry existed",
+      "compensating_action": "auto_launch fails over on FALLBACK_ELIGIBLE_REFUSALS (AGENT_TIMEOUT, AGENT_EMPTY_PATCH) when the tree is clean and a fallback key is admitted; a scope escape or a dirty tree never reaches the second provider",
+      "falsifier": "python3 tests/test_legion_admit.py --optimus prints optimus.legion.empty_patch_failover=0 against main's legion-admit before the change and 1 with it",
+      "owner": "greenlane",
+      "status": "fixed"
+    },
+    {
       "class": "gate-refusal-names-the-rule-not-the-repair",
       "first_seen": "2026-12-04",
       "instances": [
@@ -329,6 +341,18 @@
       "falsifier": "platform/estate-live-state/test/trace-spine.test.mjs 'the ultimate invariant'",
       "owner": "founder-surface",
       "status": "open"
+    },
+    {
+      "class": "capability-without-a-grant-path",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "the browser plane (idp#9315) was live (/healthz 200, browserOk) but no agent could be given authority to act: agent_grants had no issuer, and a consequential step escrowed for the founder's Face ID had no page to approve it on"
+      ],
+      "gap": "a capability was certified by its health check while the path by which an agent is authorised to use it, and by which the founder approves its consequential steps, did not exist",
+      "compensating_action": "the plane admits Solomon gateway grants (issued through the founder's Face ID enrolment or the web-agent authorization flow, revocable) by asking live-state's /v1/mcp/grants/introspect; GET /escrow/<id> is the founder's one-tap Face ID approval page, and /v1/act's 202 names it",
+      "falsifier": "platform/browser-plane/test/gateway-grant.test.ts and platform/estate-live-state/test/tool-gateway.test.mjs AC-G15",
+      "owner": "continuity",
+      "status": "fixed"
     },
     {
       "class": "aistudio-app-skipped-by-its-name",
@@ -912,7 +936,8 @@
       "class": "head-promoted-without-its-proof",
       "first_seen": "2026-12-04",
       "instances": [
-        "idp#9260: the submit door promoted #9287's heads db5e64131 (a fold) and its merge-with-main successor with no Proof-Command: trailer, ran no proof, and the PR was born red on fast-gate bddproof with handover's adcae50f9 proof; the unrun proof also hid a failing sync-visibility test (founder: \"ive seen that failure too many times\")"
+        "idp#9260: the submit door promoted #9287's heads db5e64131 (a fold) and its merge-with-main successor with no Proof-Command: trailer, ran no proof, and the PR was born red on fast-gate bddproof with handover's adcae50f9 proof; the unrun proof also hid a failing sync-visibility test (founder: \"ive seen that failure too many times\")",
+        "idp#9221: the door's proof step installed only pytest and pyyaml, so #9283's Proof-Command died on ModuleNotFoundError: redis at the door while lane-tests (sovereign/requirements-dev.txt) passed it; the head was not promoted and the PR kept its old, conflicting head for 40 minutes"
       ],
       "gap": "the door read Proof-Command: from the head commit alone and promoted with no proof when it was absent, so every merge, refresh or fold head reached the pull request unproven and red",
       "compensating_action": "bin/submit-proof-command resolves the head's trailer, else the newest Proof-Command: in the lane's range re-run on the exact head, else refuses promotion and prints the repair; the promote job reads the full range (fetch-depth 0)",

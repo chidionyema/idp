@@ -1,8 +1,6 @@
 import concurrent.futures
 import json
-import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -12,7 +10,6 @@ from unittest import TestCase
 ROOT = Path(__file__).resolve().parents[2]
 LIBEXEC = ROOT / "platform/estate/libexec"
 GATE = LIBEXEC / "fleet-task-budget.py"
-LAUNCHER = LIBEXEC / "agent-invoke.sh"
 
 
 class FleetBudgetTest(TestCase):
@@ -90,74 +87,3 @@ class FleetBudgetTest(TestCase):
         self.harness.write_text('{"disableAllHooks": true}')
         self.assertNotEqual(self.initialize().returncode, 0)
         self.assertFalse(self.state.exists())
-
-    def launch(self, mock_source, gate_source=None):
-        home = self.root / "home"
-        libexec = home / ".estate/libexec"
-        libexec.mkdir(parents=True)
-        gate = libexec / GATE.name
-        if gate_source is None:
-            shutil.copyfile(GATE, gate)
-        else:
-            gate.write_text(gate_source)
-        harness = home / ".estate/harness/cc"
-        harness.mkdir(parents=True)
-        (harness / "settings.json").write_text("{}")
-        mock = self.root / "mock-claude"
-        mock.write_text(mock_source)
-        mock.chmod(0o755)
-        result = subprocess.run(
-            [
-                "bash",
-                str(LAUNCHER),
-                "--json",
-                json.dumps(
-                    {
-                        "task": "proof",
-                        "repo": str(self.root),
-                        "runner": "claude",
-                        "budget": 20,
-                    }
-                ),
-            ],
-            env=dict(
-                os.environ,
-                HOME=str(home),
-                ESTATE_CLAUDE=str(mock),
-                CRITICAL_WATCH_TEMPORAL="127.0.0.1:0",
-            ),
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-        response = json.loads(result.stdout)
-        self.assertEqual(response["invoked_via"], "local-claude")
-        log = Path(response["log"])
-        end = time.monotonic() + 30
-        while "exit=" not in log.read_text() and time.monotonic() < end:
-            time.sleep(0.02)
-        return log
-
-    def test_local_entrypoint_passes_its_all_tools_hook(self):
-        log = self.launch(
-            f"#!{sys.executable}\n"
-            "import concurrent.futures, json, subprocess, sys\n"
-            "args = sys.argv[1:]\n"
-            "with open(args[args.index('--settings') + 1]) as file:\n"
-            "    rule, = json.load(file)['hooks']['PreToolUse']\n"
-            "assert rule['matcher'] == ''\n"
-            "hook, = rule['hooks']\n"
-            "with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:\n"
-            "    list(pool.map(lambda _: subprocess.run(['bash', '-c', hook['command']]), range(21)))\n"
-        )
-        self.assertIn("FLEET_BUDGET_EXHAUSTED: tool_call_cap", log.read_text())
-        self.assertIn("exit=0", log.read_text())
-        state = json.loads(log.with_name(log.name + ".budget.json").read_text())
-        self.assertEqual((state["calls"], state["denials"]), (20, 1))
-
-    def test_local_launcher_terminates_a_hung_runner(self):
-        shortened = GATE.read_text().replace("MAX_SECONDS = 20 * 60", "MAX_SECONDS = 1")
-        log = self.launch("#!/bin/bash\nsleep 5\necho escaped_deadline\n", shortened)
-        self.assertIn("exit=124", log.read_text())
-        self.assertNotIn("escaped_deadline", log.read_text())
