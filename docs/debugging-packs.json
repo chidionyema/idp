@@ -264,6 +264,16 @@
       "law": "founder 2026-12-05 06:22 (Solomon non-bypassable); idp#8925, idp#8302"
     },
     {
+      "id": "DBG-111",
+      "title": "An agent's browser action is refused, or the founder cannot approve an escrowed step",
+      "symptom": "POST https://browser-plane.meridianlabs.cloud/v1/act answers 401 FC_BROWSER_CALLER_UNAUTHENTICATED / FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE or 403 FC_BROWSER_GRANT_NOT_AUTHORISED; or the approveUrl page shows no Face ID button.",
+      "cause": "The plane admits a gateway grant only when live-state's /v1/mcp/grants/introspect says it stands (signature, expiry, revocation), at tier 1, naming browser.act or *. UNREACHABLE means the LIVE_STATE_HTTP binding did not answer. The page offers the tap only while the escrow is PENDING_PASSKEY_SEAL and unexpired.",
+      "falsifier": "platform/browser-plane/test/gateway-grant.test.ts",
+      "remedy": "Grant the agent through enrolment or the web-agent flow with read-and-change (tier 1); check GET /v1/mcp/health and the plane's /healthz; an expired escrow is retried by the agent, which yields a new approveUrl.",
+      "status": "fixed",
+      "law": "idp#9315, idp#8302; founder 2026-12-05 16:55 (get it all done now)"
+    },
+    {
       "id": "DBG-058",
       "title": "A fleet exchange never reaches Answer verified",
       "symptom": "the founder screen says 'Waiting for the agent', 'Agent answered, being checked', 'Answer did not check out' or 'No agent answered'; or the release proof prints 'FAIL fleet-exchange'",
@@ -763,6 +773,16 @@
       "remedy": "The shared parser requires agent, instruction, plan, paths and heartbeat, validates the INS-* id and requires a 64-character SHA-256 plan digest.",
       "status": "diagnosed",
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
+    },
+    {
+      "id": "DBG-112",
+      "title": "An AI Studio app with no title is never ingested",
+      "symptom": "the founder's newest AI Studio work (an app repo named ais-<8 hex> with no slug) is on GitHub but absent from custody and from the founder surface, while sync:aistudio-app-custody reads green",
+      "cause": "appId required a hyphen after the 8 hex, so an untitled app matched no id and was skipped silently",
+      "falsifier": "platform/estate-live-state/test/aistudio-apps.test.mjs",
+      "remedy": "appId accepts the untitled shape and listAppRepos returns every ais- name it cannot name an id for, which the mirror reports and fails on",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
     },
     {
       "id": "DBG-003",

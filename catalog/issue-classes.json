@@ -331,6 +331,30 @@
       "status": "open"
     },
     {
+      "class": "capability-without-a-grant-path",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "the browser plane (idp#9315) was live (/healthz 200, browserOk) but no agent could be given authority to act: agent_grants had no issuer, and a consequential step escrowed for the founder's Face ID had no page to approve it on"
+      ],
+      "gap": "a capability was certified by its health check while the path by which an agent is authorised to use it, and by which the founder approves its consequential steps, did not exist",
+      "compensating_action": "the plane admits Solomon gateway grants (issued through the founder's Face ID enrolment or the web-agent authorization flow, revocable) by asking live-state's /v1/mcp/grants/introspect; GET /escrow/<id> is the founder's one-tap Face ID approval page, and /v1/act's 202 names it",
+      "falsifier": "platform/browser-plane/test/gateway-grant.test.ts and platform/estate-live-state/test/tool-gateway.test.mjs AC-G15",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
+      "class": "aistudio-app-skipped-by-its-name",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "ais-4ce54b9b and ais-c25dad3e (AI Studio apps with no title yet, pushed 2026-12-05 16:35) were never ingested: the custody mirror required a hyphen and a slug after the 8 hex, so it skipped them without a line in its log and graded the rest green"
+      ],
+      "gap": "a name filter decided what counts as an app, and a repo it could not parse vanished from the count instead of being reported",
+      "compensating_action": "appId accepts ais-<8 hex> with or without a slug; the mirror lists every ais- repo it cannot name an id for and fails loud; optimus.estate.aistudio_untitled_apps_skipped measures it",
+      "falsifier": "node platform/estate-live-state/scripts/aistudio-untitled-check.mjs prints optimus.estate.aistudio_untitled_apps_skipped=0, and platform/estate-live-state/test/aistudio-apps.test.mjs fails if an untitled app name is dropped or an unparsed ais- name is skipped silently",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "unbounded-verification-wait",
       "first_seen": "2026-11-27",
       "instances": [

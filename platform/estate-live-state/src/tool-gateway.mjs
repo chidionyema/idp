@@ -587,6 +587,7 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
       tools: TOOLS.map((t) => ({ name: t.name, tier: t.tier })),
       grant_key: (await grantKey(env)) ? "provisioned" : "BLIND",
       revocation: "POST /v1/mcp/grants/revoke",
+      introspection: "POST /v1/mcp/grants/introspect",
       web_agents: `${ORIGIN}/.well-known/oauth-protected-resource`,
       github_app: env.FLEET_GH_APP_ID && env.FLEET_GH_APP_PEM ? "provisioned" : "BLIND",
       journal: stats,
@@ -612,6 +613,17 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
     const m = await mintGrant(env, { sub: String(body?.principal ?? ""), tools, prefix: body?.prefix ?? DEFAULT_PREFIX, tier: body?.tier ?? TIER.READ, ttlDays: body?.ttl_days ?? 7 }, nowMs);
     if (!m.ok) return json({ ok: false, error: m.error }, m.status);
     return json({ ok: true, grant: m.grant, claims: m.claims, endpoint: "/v1/mcp" }, 201);
+  }
+
+  // Introspection (#8302, #9315): another estate surface (the browser plane) asks whether the
+  // grant it was handed still stands, with the grant itself as the bearer. Signature, expiry and the
+  // journal's revocation set decide, exactly as for /v1/mcp; only grants are introspected.
+  if (pathname === "/v1/mcp/grants/introspect" && request.method === "POST") {
+    const header = request.headers.get("authorization") ?? "";
+    if (!header.startsWith(`Bearer ${GRANT_PREFIX}`)) return json({ active: false, error: "only a gateway grant is introspected" }, 401);
+    const who = await identifyCaller(request, env, identify, nowMs);
+    if (!who.ok) return json({ active: false, error: who.error }, 401);
+    return json({ active: true, principal: who.principal, grant_id: who.grant_id, tools: who.tools, tier: who.tier, prefix: who.prefix });
   }
 
   // Revocation (#8302): the founder session or the ingest credential withdraws one grant by id.

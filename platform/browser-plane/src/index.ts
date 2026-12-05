@@ -116,6 +116,7 @@ type CallerAuthority = { ok: true; principal: string } | { ok: false; status: 40
 async function authenticateCaller(request: Request, env: Env, nowMs: number): Promise<CallerAuthority> {
   const m = /^Bearer\s+(\S{32,})$/.exec(request.headers.get("authorization") ?? "");
   if (!m) return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
+  if (m[1].startsWith("mtg1_")) return gatewayGrantAuthority(m[1], env);
   const grant = await env.DB.prepare(
     `SELECT principal, scope, expires_at_ms, revoked_at_ms FROM agent_grants WHERE grant_sha256 = ?`
   ).bind(await sha256Hex(m[1])).first<{ principal: string; scope: string; expires_at_ms: number; revoked_at_ms: number | null }>();
@@ -124,6 +125,40 @@ async function authenticateCaller(request: Request, env: Env, nowMs: number): Pr
     return { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" };
   }
   return { ok: true, principal: grant.principal };
+}
+
+/**
+ * One grant layer (#8302, #9315): a Solomon gateway grant (mtg1_, issued through the founder's Face
+ * ID enrolment or the web-agent authorization flow, revocable at /v1/mcp/grants/revoke) acts here
+ * when live-state says it stands, its tier allows changes (1) and its tools name browser.act or *.
+ * No answer from live-state is no authority.
+ */
+export async function gatewayGrantAuthority(grant: string, env: Env): Promise<CallerAuthority> {
+  if (!env.LIVE_STATE_HTTP) return { ok: false, status: 401, error: "FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE" };
+  let g: { active?: boolean; principal?: string; tools?: string[]; tier?: number } = {};
+  try {
+    const r = await env.LIVE_STATE_HTTP.fetch(new Request("https://live.meridianlabs.cloud/v1/mcp/grants/introspect", { method: "POST", headers: { authorization: `Bearer ${grant}` } }));
+    g = (await r.json()) as typeof g;
+  } catch {
+    return { ok: false, status: 401, error: "FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE" };
+  }
+  if (g.active !== true || typeof g.principal !== "string") return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
+  const tools = Array.isArray(g.tools) ? g.tools : [];
+  if (g.tier !== 1 || !(tools.includes("*") || tools.includes("browser.act"))) return { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" };
+  return { ok: true, principal: g.principal };
+}
+
+/** The founder's approval page for one escrowed step: one Face ID tap seals it (POST .../seal). */
+export function escrowPage(e: { escrow_id: string; instruction_id: string; target_url: string; payload_json: string; challenge_b64url: string; status: string; expires_at_ms: number }, rpId: string, nowMs: number): string {
+  const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+  const live = e.status === "PENDING_PASSKEY_SEAL" && nowMs <= e.expires_at_ms;
+  const state = live ? "" : `<p class="state">${esc(nowMs > e.expires_at_ms && e.status === "PENDING_PASSKEY_SEAL" ? "EXPIRED" : e.status)}</p>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Approve a browser action</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#0b0d10;color:#e8eaed}main{max-width:460px;margin:auto}h1{font-size:20px}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px}dt{color:#9aa0a6}dd{margin:0;word-break:break-word}pre{white-space:pre-wrap;font-size:13px;background:#15181d;padding:10px;border-radius:8px}button{width:100%;padding:16px;border:0;border-radius:12px;font:600 18px system-ui;background:#2e7d32;color:#fff}.state{font-weight:600}</style></head>
+<body><main><h1>An agent asks to act on a page</h1><dl><dt>Instruction</dt><dd>${esc(e.instruction_id)}</dd><dt>Page</dt><dd>${esc(e.target_url)}</dd><dt>Expires</dt><dd>${esc(new Date(e.expires_at_ms).toISOString())}</dd></dl><pre>${esc(e.payload_json)}</pre>
+${live ? `<button id="go">Approve with Face ID</button><p id="out"></p>` : state}</main>
+${live ? `<script>const b64=(s)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((s.length+3)%4)),c=>c.charCodeAt(0));const u=(a)=>btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");document.getElementById("go").onclick=async()=>{const out=document.getElementById("out");const btn=document.getElementById("go");btn.disabled=true;out.textContent="Waiting for Face ID...";try{const c=await navigator.credentials.get({publicKey:{challenge:b64(${JSON.stringify(e.challenge_b64url)}),rpId:${JSON.stringify(rpId)},userVerification:"required",timeout:60000}});out.textContent="Sealing...";const r=await fetch(location.pathname.replace(/^\/escrow\//,"/v1/escrow/")+"/seal",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({assertion:{credentialId:c.id,authenticatorDataB64Url:u(c.response.authenticatorData),clientDataJsonB64Url:u(c.response.clientDataJSON),signatureB64Url:u(c.response.signature)}})});const j=await r.json().catch(()=>({}));out.textContent=r.ok?"Approved and executed: "+(j.status||"done"):"Not done: "+(j.error||r.status);if(!r.ok)btn.disabled=false;}catch(err){out.textContent="Not done: "+err.message;btn.disabled=false;}};</script>` : ""}
+</body></html>`;
 }
 
 /** Readiness is a demonstrated execution: open a page, load it, hash it, close it. Binding presence is not readiness. */
@@ -189,6 +224,17 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
         return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", commit: env.COMMIT_SHA ?? null, checks: { d1SchemaReady: sk !== null, passkeyAuthorityOk, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk, browserError: browser.error } }, ok ? 200 : 503);
       }
 
+      const pageMatch = /^\/escrow\/([A-Za-z0-9_\-]+)$/.exec(url.pathname);
+      if (request.method === "GET" && pageMatch) {
+        const e = await env.DB.prepare(
+          `SELECT escrow_id, instruction_id, target_url, payload_json, challenge_b64url, status, expires_at_ms FROM browser_action_escrow WHERE escrow_id = ?`
+        ).bind(pageMatch[1]).first<{ escrow_id: string; instruction_id: string; target_url: string; payload_json: string; challenge_b64url: string; status: string; expires_at_ms: number }>();
+        if (!e) return jsonRes({ error: "FC_BROWSER_ESCROW_NOT_FOUND" }, 404);
+        return new Response(escrowPage(e, env.EXPECTED_RP_ID, nowMs), {
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'" },
+        });
+      }
+
       if (request.method === "POST" && url.pathname === "/v1/act") {
         const caller = await authenticateCaller(request, env, nowMs);
         if (!caller.ok) return jsonRes({ error: caller.error }, caller.status);
@@ -230,7 +276,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
             `INSERT INTO browser_action_escrow (escrow_id, instruction_id, domain, target_url, payload_json, action_digest_sha256, pre_submit_dom_hash, challenge_b64url, status, expires_at_ms, created_at_ms)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PASSKEY_SEAL', ?, ?)`
           ).bind(escrowId, req.instructionId, parsed.hostname, req.targetUrl, payloadJson, digest, preDom, challengeB64Url, expiresAtMs, nowMs).run();
-          return jsonRes({ status: "PENDING_PASSKEY_SEAL", callerPrincipal: caller.principal, escrow: { escrowId, challengeB64Url, preSubmitDomHash: preDom, expiresAtMs } }, 202);
+          return jsonRes({ status: "PENDING_PASSKEY_SEAL", callerPrincipal: caller.principal, escrow: { escrowId, challengeB64Url, preSubmitDomHash: preDom, expiresAtMs, approveUrl: `${url.origin}/escrow/${escrowId}` } }, 202);
         };
         try {
           await page.goto(req.targetUrl);
@@ -315,7 +361,8 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
             assertion: body.assertion,
             publicKeyJwkJson: pk.public_key_jwk,
             expectedRpId: env.EXPECTED_RP_ID,
-            expectedOrigin: env.EXPECTED_ORIGIN,
+            // The approval page is served by the plane itself; the live-state origin stays accepted.
+            expectedOrigin: [env.EXPECTED_ORIGIN, url.origin],
             expectedChallengeB64Url: esc.challenge_b64url,
             storedSignCount: pk.sign_count,
           });
