@@ -4,7 +4,7 @@
   "type": "module",
   "main": "./src/kernel.mjs",
   "scripts": {
-    "test": "node --test test/commercial_and_constitutional.test.mjs",
+    "test": "node --test test/commercial_and_constitutional.test.mjs && cargo test --quiet --offline --manifest-path ../../crates/constitutional-kernel/Cargo.toml",
     "optimus": "node scripts/optimus.mjs"
   }
 }
