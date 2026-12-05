@@ -35,6 +35,8 @@
  *        production verification receipt (`verified_by !== author`, 64-hex `receipt_sha256`).
  */
 
+import { compileAdversarialScenarios, adversarialAudit, isAdversarial } from "./adversarial-classes.mjs";
+
 export const INSTRUCTION_CUSTODY_SCHEMA = "estate-instruction-custody.v1";
 export const GENESIS_HASH = "0".repeat(64);
 
@@ -458,6 +460,11 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
       return;
     }
 
+    // Every instruction carries the same adversarial and edge-case scenarios for its words. A caller cannot supply, soften
+    // or omit them: any scenario of that kind or id is replaced by the deterministic one.
+    for (let i = compiled.length - 1; i >= 0; i--) if (isAdversarial(compiled[i]) || String(compiled[i].id).startsWith("adv-")) compiled.splice(i, 1);
+    compiled.push(...compileAdversarialScenarios(verbatim_text));
+
     const rec = {
       schema: INSTRUCTION_CUSTODY_SCHEMA,
       instruction_id,
@@ -551,6 +558,7 @@ export async function verifyScenario(storage, instructionId, scenarioId, body, n
   const receipt_sha256 = str(body?.receipt_sha256).toLowerCase();
   const evidence_summary = str(body?.evidence_summary);
   const production_evidence_url = str(body?.production_evidence_url);
+  const refusal_receipt_sha256 = str(body?.refusal_receipt_sha256).toLowerCase();
 
   if (!/^gha:\S+$/.test(verified_by)) return { status: 403, body: { error: "VERIFIER_NOT_ATTESTED", detail: "Verification takes a GitHub Actions OIDC identity; a typed name is not a verifier." } };
   if (!SHA256_RE.test(receipt_sha256)) return { status: 422, body: { error: "VALID_RECEIPT_SHA256_REQUIRED" } };
@@ -594,6 +602,12 @@ export async function verifyScenario(storage, instructionId, scenarioId, body, n
       outcome = { status: 422, body: { error: "PRODUCTION_EVIDENCE_URL_REQUIRED", detail: "Closure needs the live URL where the effect can be observed; a receipt alone is not an effect." } };
       return;
     }
+    // An adversarial scenario closes on two receipts: the effect, and the attempted breach that was refused.
+    if (isAdversarial(sc) && (!SHA256_RE.test(refusal_receipt_sha256) || refusal_receipt_sha256 === receipt_sha256)) {
+      outcome = { status: 422, body: { error: "REFUSAL_RECEIPT_REQUIRED", detail: "An adversarial scenario closes only with the hash of the refused breach, distinct from the effect receipt." } };
+      return;
+    }
+    if (isAdversarial(sc)) sc.refusal_receipt_sha256 = refusal_receipt_sha256;
     sc.status = "VERIFIED";
     sc.verified_by = verified_by;
     sc.receipt_sha256 = receipt_sha256;
@@ -643,6 +657,29 @@ export async function reportSurfaceCoverage(storage, body, nowMs = Date.now()) {
   };
   await storage.put(`${COV_PREFIX}${surface_id}`, rec);
   return { status: 200, body: { ok: true, coverage: rec } };
+}
+
+/** Give every stored instruction the adversarial scenarios its words require. Never alters an existing scenario's words; an altered one is restored. A VERIFIED instruction with new scenarios is open again. */
+export async function backfillAdversarial(storage, nowMs = Date.now()) {
+  let changed = 0;
+  await storage.transaction(async (txn) => {
+    const all = await txn.list({ prefix: INST_PREFIX });
+    for (const rec of all.values()) {
+      const audit = adversarialAudit(rec);
+      if (audit.missing.length === 0 && audit.altered.length === 0) continue;
+      const expected = compileAdversarialScenarios(rec.verbatim_text);
+      const byId = new Map(expected.map((e) => [e.id, e]));
+      rec.scenarios = (Array.isArray(rec.scenarios) ? rec.scenarios : []).filter((x) => !(isAdversarial(x) && audit.altered.includes(x.id)));
+      const have = new Set(rec.scenarios.map((x) => x.id));
+      for (const id of [...audit.altered, ...audit.missing]) if (!have.has(id)) rec.scenarios.push(byId.get(id));
+      if (rec.status === "VERIFIED") rec.status = "FORMALIZED";
+      rec.updated_at_ms = nowMs;
+      await appendHistory(rec, { event: "adversarial.backfilled", actor: "edge:adversarial-catalogue", ts_ms: nowMs, detail: { added: audit.missing.length, restored: audit.altered.length } });
+      await txn.put(`${INST_PREFIX}${rec.instruction_id}`, rec);
+      changed += 1;
+    }
+  });
+  return { status: 200, body: { ok: true, instructions_changed: changed } };
 }
 
 /** The issues whose work packets have not yet been seen acting: oldest-observed first, so every issue is looked at in turn. */

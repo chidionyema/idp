@@ -1,14 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compilePromptToScenarios, sha256Hex } from "../src/instruction-custody.mjs";
+import { compileAdversarialScenarios, isAdversarial } from "../src/adversarial-classes.mjs";
 import fs from "node:fs";
 import { traceRequirements, conservationSummary, LEARNING } from "../src/conservation-trace.mjs";
 
 const PROMPT = "Every founder prompt must be captured verbatim. The estate must prove the outcome operational in production.";
 const RECEIPT = "a".repeat(64);
-const record = (over = {}) => ({ instruction_id: "inst-t", actor: "agent-a", actor_attested: true, verbatim_text: PROMPT, scenarios: compilePromptToScenarios(PROMPT), ...over });
+const record = (over = {}) => ({ instruction_id: "inst-t", actor: "agent-a", actor_attested: true, verbatim_text: PROMPT, scenarios: [...compilePromptToScenarios(PROMPT), ...compileAdversarialScenarios(PROMPT)], ...over });
 const verify = (rec, by = "independent-b", url = "https://live.meridianlabs.cloud/health") =>
-  rec.scenarios.forEach((s) => Object.assign(s, { status: "VERIFIED", verified_by: by, receipt_sha256: RECEIPT, production_evidence_url: url }));
+  rec.scenarios.forEach((s) => Object.assign(s, { status: "VERIFIED", verified_by: by, receipt_sha256: RECEIPT, production_evidence_url: url, ...(isAdversarial(s) ? { refusal_receipt_sha256: "b".repeat(64) } : {}) }));
 
 test("a freshly compiled instruction traces every requirement to a scenario and a criterion that can fail, and names W unbound", () => {
   const rows = traceRequirements(record());
@@ -45,10 +46,11 @@ test("the actor verifying its own requirement is SELF_VERIFIED, never VERIFIED",
 });
 test("repeated identical clauses stay distinct requirements with their own spans", async () => {
   const text = "Fix it. Fix it.";
-  const rec = { instruction_id: "inst-r", actor: "a", verbatim_text: text, scenarios: compilePromptToScenarios(text) };
+  const positive = compilePromptToScenarios(text);
+  const rec = { instruction_id: "inst-r", actor: "a", verbatim_text: text, scenarios: [...positive, ...compileAdversarialScenarios(text)] };
   const rows = traceRequirements(rec);
   assert.equal(rows.length, 2); assert.notEqual(rows[0].start_offset, rows[1].start_offset);
-  rec.scenarios.pop();
+  rec.scenarios.splice(positive.length - 1, 1);
   assert.deepEqual(traceRequirements(rec).map((r) => r.state), ["OPEN", "UNTRACED"]);
   assert.ok(await sha256Hex(text));
 });
@@ -107,4 +109,26 @@ test("failure -> learning: every breach state names a failure class and a debug 
   }
   for (const state of ["UNTRACED", "WEAKENED", "SELF_VERIFIED", "SETTLED_WITHOUT_EFFECT", "INDEPENDENCE_UNPROVEN"]) assert.ok(LEARNING[state], `${state} has no learning entry`);
   assert.equal(conservationSummary([record()]).breach_states_without_learning, 0);
+});
+
+test("layer 1: an instruction whose adversarial scenarios were deleted is ADVERSARIAL_MISSING, and closing everything else does not settle it", () => {
+  const rec = record(); rec.scenarios = rec.scenarios.filter((s) => !isAdversarial(s));
+  assert.ok(traceRequirements(rec).every((r) => r.state === "ADVERSARIAL_MISSING"));
+  verify(rec);
+  assert.ok(traceRequirements(rec).every((r) => r.state === "ADVERSARIAL_MISSING"), "verified positives cannot hide missing adversarial scenarios");
+  const sum = conservationSummary([rec]);
+  assert.equal(sum.requirements_adversarial_gap, 2);
+  assert.deepEqual(sum.instructions_in_breach, ["inst-t"]);
+});
+test("layer 1: an adversarial scenario whose criterion was softened is ADVERSARIAL_TAMPERED", () => {
+  const rec = record(); const adv = rec.scenarios.find(isAdversarial); adv.then = "It works";
+  assert.ok(traceRequirements(rec).every((r) => r.state === "ADVERSARIAL_TAMPERED"));
+  assert.equal(conservationSummary([rec]).requirements_adversarial_gap, 2);
+});
+test("layer 1: an adversarial scenario closed with one receipt (no distinct refusal receipt) leaves the requirement OPEN", () => {
+  const rec = record(); verify(rec);
+  const adv = rec.scenarios.find(isAdversarial); adv.refusal_receipt_sha256 = adv.receipt_sha256;
+  assert.ok(traceRequirements(rec).every((r) => r.state === "OPEN"));
+  adv.refusal_receipt_sha256 = null;
+  assert.ok(traceRequirements(rec).every((r) => r.state === "OPEN"));
 });
