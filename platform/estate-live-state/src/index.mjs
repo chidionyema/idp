@@ -34,6 +34,8 @@ import {
   simulateMpcHorizon,
   superviseEstate,
 } from "./control-theory.mjs";
+import { githubReader } from "./trace-github.mjs";
+import { runEdgeCrons } from "./edge-cron.mjs";
 
 export { EstateLiveStateDO, AgentSessionDO, BatchGrantDO, FleetExchangeDO, ToolGatewayDO, PresenceDO };
 
@@ -1090,6 +1092,11 @@ export default {
 
   /** The edge's own clock (wrangler.toml [triggers]): redeliver lapsed fleet exchanges every minute. */
   async scheduled(_event, env, ctx) {
+    // The edge keeps the clocks GitHub's cron cannot (idp#9260): due workflows are dispatched here, and a refusal is logged by name.
+    ctx.waitUntil((async () => {
+      const gh = githubReader({ repo: env.FLEET_REPO ?? "chidionyema/idp", appId: env.FLEET_GH_APP_ID, privateKeyPem: env.FLEET_GH_APP_PEM });
+      for (const r of await runEdgeCrons({ gh, nowMs: Date.now() })) if (!r.ok) console.error(`FAIL edge-cron ${r.name}: ${r.error}`);
+    })().catch((e) => console.error(`FAIL edge-cron: ${String(e?.message ?? e).slice(0, 160)}`)));
     // Founder instructions written on GitHub by any agent surface enter the ledger within a minute.
     if (env.TOOL_GATEWAY && env.LIVE_STATE) ctx.waitUntil(runInstructionIntake(env).catch(() => {}));
     // The trace spine's minute: GitHub's live state, one replay page, one Generaliser tick (#8415).
