@@ -268,6 +268,23 @@ export default {
       );
     }
 
+    // The founder's PUBLIC passkey credentials, for sibling planes that verify his Face ID
+    // themselves (browser-plane escrow seals, idp#9315). One passkey authority: the planes never
+    // enrol their own copy. Public keys only (credentialId, SPKI, rpId); read-token gated anyway.
+    if (pathname === "/auth/passkey/credentials" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const { credentials = [] } = await (await stub.fetch(new Request("https://live-state/passkey/credentials"))).json();
+      return json(
+        {
+          rp_id: sharedRpId,
+          credentials: credentials.map((c) => ({ credentialId: c.credentialId, publicKeySpki: c.publicKeySpki, rpId: c.rpId || sharedRpId })),
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
     if (pathname === "/auth/passkey/invite" && request.method === "POST") {
       let auth = await authorizeAny(request, [env.LIVE_STATE_INGEST_TOKEN, env.LIVE_STATE_READ_TOKEN]);
       if (!auth.ok && !request.headers.has("authorization")) {
