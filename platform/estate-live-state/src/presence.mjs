@@ -15,6 +15,8 @@
 //   P5 supersession is one transaction: the wiki row and its search row never disagree.
 //   P6 a barged-in speech token is refused before audio leaves.
 //   P7 reads never write.
+//   P8 withdrawing an event withdraws what rests on it: every active fact citing it becomes SUSPECT
+//      and leaves recall and boot in the same transaction, and no new fact may cite it.
 
 import { sha256Hex } from "./instruction-custody.mjs";
 
@@ -86,7 +88,7 @@ export function toSafeFts5Query(raw) {
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sessions (session_id TEXT PRIMARY KEY, inhabitant_id TEXT NOT NULL, ns TEXT NOT NULL, surface TEXT NOT NULL, turn_seq INTEGER NOT NULL DEFAULT 0, speech_token TEXT, speech_state TEXT NOT NULL DEFAULT 'IDLE', updated_at_ms INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS events (event_id TEXT PRIMARY KEY, ns TEXT NOT NULL, session_id TEXT NOT NULL, inhabitant_id TEXT NOT NULL, principal TEXT NOT NULL, authority TEXT NOT NULL, modality TEXT NOT NULL, content TEXT NOT NULL, content_sha256 TEXT NOT NULL, receipt_id TEXT, created_at_ms INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS events (event_id TEXT PRIMARY KEY, ns TEXT NOT NULL, session_id TEXT NOT NULL, inhabitant_id TEXT NOT NULL, principal TEXT NOT NULL, authority TEXT NOT NULL, modality TEXT NOT NULL, content TEXT NOT NULL, content_sha256 TEXT NOT NULL, receipt_id TEXT, created_at_ms INTEGER NOT NULL, withdrawn_at_ms INTEGER, withdrawn_reason TEXT)`,
   `CREATE INDEX IF NOT EXISTS events_ns ON events(ns, created_at_ms)`,
   `CREATE TABLE IF NOT EXISTS scratch (ns TEXT NOT NULL, session_id TEXT NOT NULL, bucket TEXT NOT NULL, item_key TEXT NOT NULL, value_json TEXT NOT NULL, updated_at_ms INTEGER NOT NULL, PRIMARY KEY (ns, session_id, bucket, item_key))`,
   `CREATE TABLE IF NOT EXISTS wiki (wiki_id TEXT PRIMARY KEY, ns TEXT NOT NULL, topic_key TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, keywords TEXT NOT NULL, source_event_ids TEXT NOT NULL, origin_proof TEXT NOT NULL, omission_cost REAL NOT NULL, decay_rate REAL NOT NULL, byte_length INTEGER NOT NULL, access_count INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, superseded_by TEXT, content_sha256 TEXT NOT NULL, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL)`,
@@ -159,8 +161,9 @@ export class PresenceDO {
     }
     const authorities = [];
     for (const id of b.source_event_ids) {
-      const ev = this.row(`SELECT authority FROM events WHERE event_id = ? AND ns = ?`, String(id), b.ns);
+      const ev = this.row(`SELECT authority, withdrawn_at_ms FROM events WHERE event_id = ? AND ns = ?`, String(id), b.ns);
       if (!ev) throw this.fail("FC_MEMORY_UNGROUNDED_PROMOTION_BLOCKED", `event ${String(id).slice(0, 64)} is not in ${b.ns}`);
+      if (ev.withdrawn_at_ms !== null) throw this.fail("FC_MEMORY_UNGROUNDED_PROMOTION_BLOCKED", `event ${id} was withdrawn`);
       if (ev.authority === "UNTRUSTED_EXTERNAL") throw this.fail("FC_MEMORY_TAINTED_PROMOTION_BLOCKED", `event ${id} is untrusted external text`);
       if (ev.authority === "MODEL_INFERENCE") throw this.fail("FC_MEMORY_UNGROUNDED_PROMOTION_BLOCKED", `event ${id} is model inference with no receipt`);
       authorities.push(ev.authority);
@@ -192,6 +195,30 @@ export class PresenceDO {
       this.bump(prior ? "presence.supersessions_total" : "presence.wiki_created_total");
       return { action: prior ? "SUPERSEDED_PRIOR" : "CREATED", wiki_id, superseded_wiki_id: prior?.wiki_id ?? null, content_sha256 };
     });
+  }
+
+  // P8: one transaction marks the event and every active fact that cites it.
+  op_withdraw(b) {
+    return this.storage.transactionSync(() => {
+      const ev = this.row(`SELECT principal, withdrawn_at_ms FROM events WHERE event_id = ? AND ns = ?`, b.event_id, b.ns);
+      if (!ev) throw this.fail("FC_MEMORY_UNGROUNDED_PROMOTION_BLOCKED", `event ${b.event_id} is not in ${b.ns}`);
+      if (b.principal !== FOUNDER && b.principal !== ev.principal) throw this.fail("FC_PRESENCE_CAPABILITY_NOT_INHERITED", `${b.principal} may withdraw only its own events`);
+      if (ev.withdrawn_at_ms === null) this.sql.exec(`UPDATE events SET withdrawn_at_ms = ?, withdrawn_reason = ? WHERE event_id = ?`, b.at, b.reason, b.event_id);
+      const dependents = this.rows(`SELECT DISTINCT w.wiki_id, w.topic_key FROM wiki w, json_each(w.source_event_ids) j WHERE w.ns = ? AND w.status = 'ACTIVE' AND j.value = ?`, b.ns, b.event_id);
+      for (const d of dependents) {
+        this.sql.exec(`UPDATE wiki SET status = 'SUSPECT', updated_at_ms = ? WHERE wiki_id = ?`, b.at, d.wiki_id);
+        this.sql.exec(`DELETE FROM wiki_fts WHERE wiki_id = ?`, d.wiki_id);
+      }
+      this.bump("presence.withdrawals_total");
+      if (dependents.length) this.bump("presence.facts_made_suspect_total", dependents.length);
+      return { event_id: b.event_id, ns: b.ns, suspect: dependents };
+    });
+  }
+
+  op_withdraw_get(b) {
+    const ev = this.row(`SELECT withdrawn_at_ms FROM events WHERE event_id = ? AND ns = ?`, b.event_id, b.ns);
+    const still = this.rows(`SELECT w.wiki_id FROM wiki w, json_each(w.source_event_ids) j WHERE w.ns = ? AND j.value = ? AND (w.status = 'ACTIVE' OR w.wiki_id IN (SELECT wiki_id FROM wiki_fts))`, b.ns, b.event_id);
+    return { withdrawn: !!ev && ev.withdrawn_at_ms !== null, still_live: still.map((r) => r.wiki_id) };
   }
 
   op_wiki_get(b) {
@@ -418,6 +445,22 @@ export const PRESENCE_TOOLS = Object.freeze([
     async execute(a, ctx) {
       const i = inhabitantFor(ctx.principal, a.inhabitant_id);
       return { output: { inhabitant_id: i.id, ring: i.ring, voice: i.voice, ...(await presence(ctx.env, "boot", { ns: i.ns, session_id: a.session_id === undefined ? null : ident(a, "session_id"), at: now(ctx) })) } };
+    },
+  },
+  {
+    name: "memory.event.withdraw",
+    tier: 1,
+    description: "Withdraw an event that turned out false. Every active fact that cites it becomes SUSPECT and leaves recall and boot in the same transaction; it can no longer ground a new fact. The founder may withdraw any event; an agent only its own.",
+    inputSchema: { type: "object", required: ["inhabitant_id", "event_id", "reason", "idempotency_key"], properties: { inhabitant_id: inhab, event_id: { type: "string" }, reason: { type: "string" }, idempotency_key: { type: "string" } }, additionalProperties: false },
+    target,
+    async execute(a, ctx) {
+      const i = inhabitantFor(ctx.principal, a.inhabitant_id);
+      return { output: await presence(ctx.env, "withdraw", { ns: i.ns, event_id: ident(a, "event_id"), reason: text(a, "reason", 500), principal: ctx.principal, at: now(ctx) }) };
+    },
+    async readback(_a, out, ctx) {
+      const r = await presence(ctx.env, "withdraw_get", { event_id: out.event_id, ns: out.ns });
+      const ok = r.withdrawn && r.still_live.length === 0;
+      return { verified: ok, state: r, summary: `event ${out.event_id} ${r.withdrawn ? "withdrawn" : "NOT withdrawn"}; ${r.still_live.length} dependent fact(s) still live` };
     },
   },
   {
