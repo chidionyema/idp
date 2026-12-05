@@ -33,6 +33,16 @@
       "law": "AGENTS.md section 3a (a door must never report 'no match' when it could not look) and section 9 R1 (a gate that cannot judge must fail closed with a verdict, not report the permissive answer)"
     },
     {
+      "id": "DBG-091",
+      "title": "Founder surface labels pile up on a phone while the overlap counter reads 0",
+      "symptom": "On live.meridianlabs.cloud at phone width the Capabilities lens shows dozens of stacked cap:intent labels, ring captions run through node labels, and the Home cards show universe labels behind them; window.__AEI_LABEL_OVERLAPS__ is 0.",
+      "cause": "resolveLabelOverlaps nudged boxes apart for 40 rounds then clamped them into the frame, which put them back on each other when the frame was too small, and it never dropped a label. Ring captions and the Home cards were outside its count, and the canvas drew the universe under Home.",
+      "falsifier": "platform/estate-live-state/test/aei-layout.test.mjs",
+      "remedy": "placeLabels: greedy by priority over four spots per node with horizontal slide; a label that fits nowhere is dropped and its node stays tappable; captions take only space labels left; Home renders no scene. Measure: window.__AEI_LAYOUT__.overlaps and .offFrame are 0 at 390x844 on every lens.",
+      "status": "fixed",
+      "law": "founder 2026-12-04 23:41 (UI looks terrible in mobile); idp#8415"
+    },
+    {
       "id": "DBG-008",
       "title": "the estate-memory door answers TLS EOF, and its gate fails open",
       "symptom": "URLError: <urlopen error EOF occurred in violation of protocol (_ssl.c:1129)>",
@@ -343,6 +353,16 @@
       "remedy": "Use platform/estate/context/claim_contract.py as the only parser and formatter. The gate and broker import it directly; the test proves both resolve the same source file.",
       "status": "fixed",
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
+    },
+    {
+      "id": "DBG-090",
+      "title": "A landed Drive bundle's own test fails in the estate though the bundle is correct",
+      "symptom": "bin/drive-custody-operate judges a bundle FAILING (or its test raises UnicodeDecodeError) with a message naming a file the bundle does not ship, e.g. greenlane/__init__.py.",
+      "cause": "The bundle was authored as a standalone tree; a whole-tree scan (ROOT.rglob) for forbidden tokens reads the whole estate once the bundle is placed in it, where those tokens are legitimate or files are binary.",
+      "falsifier": "python3 tests/verify_dream_portfolio_8415.py and python3 -m pytest tests/test_universal_delivery_lifecycle.py: both scan only the files their bundle ships and pass; with ROOT.rglob restored each fails on an estate file",
+      "remedy": "Scope the scan to the bundle's shipped paths, listed in the test; keep the assertion itself unchanged. Class: bundle-test-scans-whole-repo.",
+      "law": "AGENTS.md section 3 (proof, not assertion); idp#9324",
+      "status": "fixed"
     },
     {
       "id": "DBG-053",
