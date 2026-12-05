@@ -61350,7 +61350,8 @@
         "window_s": 2592000
       },
       "consumers": [
-        "cap:tool/lane-push-api"
+        "cap:tool/lane-push-api",
+        "cap:tool/proof-run"
       ],
       "cost": {
         "estimate": null,
@@ -61378,6 +61379,10 @@
         },
         {
           "id": "cap:tool/language-gate",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/proof-run",
           "edge": "invokes"
         },
         {
@@ -64764,6 +64769,65 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/proof-run",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env bash",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [
+        "cap:tool/lane-preflight",
+        "cap:workflow/gha-submit-gate"
+      ],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/proof-run",
+      "depends_on": [
+        {
+          "id": "cap:tool/lane-preflight",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/submit-proof-command",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/quad",
       "schema_version": 1,
       "kind": "tool",
@@ -66267,6 +66331,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/proof-run",
         "cap:workflow/gha-submit-gate"
       ],
       "cost": {
@@ -74514,6 +74579,10 @@
         },
         {
           "id": "cap:tool/idp-ci-guarded-paths",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/proof-run",
           "edge": "invokes"
         },
         {
