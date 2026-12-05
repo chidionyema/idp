@@ -114,6 +114,9 @@ jobs:
           EXPECT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          out=$(npm run --silent probe)
+          # The probe's own lines are the proof either way: capture them, print them, then exit with the
+          # probe's code (set -e swallowed every FAIL line on the first deploy, run 47532767555).
+          rc=0; out=$(npm run --silent probe 2>&1) || rc=$?
           printf '%s\n' "$out"
           { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
