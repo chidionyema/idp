@@ -1,0 +1,62 @@
+{
+  "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT": {
+    "failure_class": "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT",
+    "owner_component": "platform/browser-plane",
+    "verification_probe": "https://browser-plane.meridianlabs.cloud/healthz"
+  },
+  "FC_BROWSER_PASSKEY_ASSERTION_INVALID": {
+    "failure_class": "FC_BROWSER_PASSKEY_ASSERTION_INVALID",
+    "owner_component": "platform/browser-plane",
+    "verification_probe": "https://browser-plane.meridianlabs.cloud/healthz"
+  },
+  "FC_BROWSER_REPLAY_SELECTOR_DRIFT": {
+    "failure_class": "FC_BROWSER_REPLAY_SELECTOR_DRIFT",
+    "owner_component": "platform/browser-plane",
+    "verification_probe": "https://browser-plane.meridianlabs.cloud/healthz"
+  },
+  "FC_BROWSER_SCREEN_TAINT_ESCALATION": {
+    "failure_class": "FC_BROWSER_SCREEN_TAINT_ESCALATION",
+    "owner_component": "platform/browser-plane",
+    "verification_probe": "https://browser-plane.meridianlabs.cloud/healthz"
+  },
+  "FC_COMPUTER_LEASE_TTL_EXCEEDED": {
+    "failure_class": "FC_COMPUTER_LEASE_TTL_EXCEEDED",
+    "owner_component": "platform/computer-plane",
+    "verification_probe": "https://computer-plane.meridianlabs.cloud/healthz"
+  },
+  "FC_INTERNET_SSRF_OR_EGRESS_DENIED": {
+    "failure_class": "FC_INTERNET_SSRF_OR_EGRESS_DENIED",
+    "owner_component": "platform/internet-plane",
+    "verification_probe": "https://internet-plane.meridianlabs.cloud/healthz"
+  },
+  "FC_MEMORY_TAINTED_PROMOTION_BLOCKED": {
+    "failure_class": "FC_MEMORY_TAINTED_PROMOTION_BLOCKED",
+    "owner_component": "platform/presence-core",
+    "verification_probe": "https://presence-core.meridianlabs.cloud/healthz"
+  },
+  "FC_MEMORY_UNGROUNDED_PROMOTION_BLOCKED": {
+    "failure_class": "FC_MEMORY_UNGROUNDED_PROMOTION_BLOCKED",
+    "owner_component": "platform/presence-core",
+    "verification_probe": "https://presence-core.meridianlabs.cloud/healthz"
+  },
+  "FC_PHONE_HEARTBEAT_STALE_OR_MISSING": {
+    "failure_class": "FC_PHONE_HEARTBEAT_STALE_OR_MISSING",
+    "owner_component": "platform/phone-plane",
+    "verification_probe": "https://phone-plane.meridianlabs.cloud/healthz"
+  },
+  "FC_PRESENCE_CAPABILITY_NOT_INHERITED": {
+    "failure_class": "FC_PRESENCE_CAPABILITY_NOT_INHERITED",
+    "owner_component": "platform/presence-core",
+    "verification_probe": "https://presence-core.meridianlabs.cloud/healthz"
+  },
+  "FC_PRESENCE_RING_NAMESPACE_VIOLATION": {
+    "failure_class": "FC_PRESENCE_RING_NAMESPACE_VIOLATION",
+    "owner_component": "platform/presence-core",
+    "verification_probe": "https://presence-core.meridianlabs.cloud/healthz"
+  },
+  "FC_VOICE_STALE_TURN_FENCED": {
+    "failure_class": "FC_VOICE_STALE_TURN_FENCED",
+    "owner_component": "platform/presence-core",
+    "verification_probe": "https://presence-core.meridianlabs.cloud/healthz"
+  }
+}

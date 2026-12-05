@@ -1,0 +1,24 @@
+name = "meridian-presence-core"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+routes = [
+  { pattern = "presence.meridianlabs.cloud/*", zone_name = "meridianlabs.cloud" }
+]
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "meridian-presence-core-d1"
+database_id = "REPLACE_AT_PROVISIONING"
+migrations_dir = "migrations"
+
+[[services]]
+binding = "TOOL_GATEWAY"
+service = "meridian-tool-gateway"
+
+[vars]
+DEFAULT_BOOT_BUDGET_BYTES = "16384"
