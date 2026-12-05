@@ -27,6 +27,18 @@
       "description": "how many components of catalog/dof-registry.json have a repairScope that cannot reach a path deciding security-scan (.trivyignore.yaml), so a repair lane for an open incident can never pass the check every merge needs (idp#8880 gate-exit-unreachable). 3 when measured 2026-12-01 (llm-router, otto, estate-doors); 0 means every freeze has a reachable exit. A registry that cannot be read is BLIND, never 0."
     },
     {
+      "name": "estate.generaliser_loop_open_steps",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/trace-proof.mjs",
+        "--optimus"
+      ],
+      "unit": "steps",
+      "better": "lower",
+      "owner": "founder-surface",
+      "description": "Of the six steps of the Generaliser's closed loop exercised end to end by its real code (discover, derive with attribution, DoF and Solomon admit, a request is not execution, the executor's own receipt binds, independent verification by another identity), how many did not hold (idp#8415). 6 before the spine existed; target 0. Production certification is separate and stricter: scripts/trace-proof.mjs --live requires real verified yield and an independent readback."
+    },
+    {
       "name": "recovery.idle_queue_judged_blind",
       "measure": [
         "python3",
@@ -1122,6 +1134,18 @@
       "better": "higher",
       "owner": "greenlane",
       "description": "1 when an R2 mint failure gates only R2: DNS and Workers always mint, verify and vault (I-8455 Stage 1, idp#8519); baseline 0, target 1"
+    },
+    {
+      "name": "estate.generaliser_certification_failing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/trace-proof.mjs",
+        "--certificate-failing"
+      ],
+      "unit": "predicates",
+      "better": "lower",
+      "owner": "founder-surface",
+      "description": "Of the eleven certification predicates of the failure law (uncaptured failures, D, C, R and O for every failure, unsupported causes, unchanged retries, unclassified observations, recurrences of eliminated classes, unmapped critical surfaces, independently verified coverage), how many do not PASS against the full register catalog/failure-surfaces.json, read from the public certificate GET https://live.meridianlabs.cloud/api/trace/certificate (idp#8415). Unknown counts as failing. Target 0."
     },
     {
       "name": "mumchimp.storefront_live",
