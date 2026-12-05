@@ -1,0 +1,74 @@
+{
+  "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT": {
+    "category": "SECURITY_GATE",
+    "id": "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT",
+    "owner_component": "platform/browser-plane",
+    "severity": "P0"
+  },
+  "FC_BROWSER_PASSKEY_ASSERTION_INVALID": {
+    "category": "CRYPTO_AUTH",
+    "id": "FC_BROWSER_PASSKEY_ASSERTION_INVALID",
+    "owner_component": "platform/browser-plane",
+    "severity": "P0"
+  },
+  "FC_BROWSER_REPLAY_SELECTOR_DRIFT": {
+    "category": "ACTUATION_DRIFT",
+    "id": "FC_BROWSER_REPLAY_SELECTOR_DRIFT",
+    "owner_component": "platform/browser-plane",
+    "severity": "P2"
+  },
+  "FC_BROWSER_SCREEN_TAINT_ESCALATION": {
+    "category": "PROMPT_INJECTION_FIREWALL",
+    "id": "FC_BROWSER_SCREEN_TAINT_ESCALATION",
+    "owner_component": "platform/browser-plane",
+    "severity": "P0"
+  },
+  "FC_COMPUTER_LEASE_TTL_EXCEEDED": {
+    "category": "SANDBOX_GOVERNANCE",
+    "id": "FC_COMPUTER_LEASE_TTL_EXCEEDED",
+    "owner_component": "platform/computer-plane",
+    "severity": "P1"
+  },
+  "FC_INTERNET_SSRF_OR_EGRESS_DENIED": {
+    "category": "EGRESS_FIREWALL",
+    "id": "FC_INTERNET_SSRF_OR_EGRESS_DENIED",
+    "owner_component": "platform/internet-plane",
+    "severity": "P0"
+  },
+  "FC_MEMORY_TAINTED_PROMOTION_BLOCKED": {
+    "category": "PROMPT_INJECTION_FIREWALL",
+    "id": "FC_MEMORY_TAINTED_PROMOTION_BLOCKED",
+    "owner_component": "platform/presence-core",
+    "severity": "P0"
+  },
+  "FC_MEMORY_UNGROUNDED_PROMOTION_BLOCKED": {
+    "category": "KARMA_EPISTEMIC_FIREWALL",
+    "id": "FC_MEMORY_UNGROUNDED_PROMOTION_BLOCKED",
+    "owner_component": "platform/presence-core",
+    "severity": "P0"
+  },
+  "FC_PHONE_HEARTBEAT_STALE_OR_MISSING": {
+    "category": "DEVICE_LIVENESS",
+    "id": "FC_PHONE_HEARTBEAT_STALE_OR_MISSING",
+    "owner_component": "platform/phone-plane",
+    "severity": "P1"
+  },
+  "FC_PRESENCE_CAPABILITY_NOT_INHERITED": {
+    "category": "CAPABILITY_ATTENUATION",
+    "id": "FC_PRESENCE_CAPABILITY_NOT_INHERITED",
+    "owner_component": "platform/presence-core",
+    "severity": "P1"
+  },
+  "FC_PRESENCE_RING_NAMESPACE_VIOLATION": {
+    "category": "GEBURAH_RING_ISOLATION",
+    "id": "FC_PRESENCE_RING_NAMESPACE_VIOLATION",
+    "owner_component": "platform/presence-core",
+    "severity": "P0"
+  },
+  "FC_VOICE_STALE_TURN_FENCED": {
+    "category": "REALTIME_VOICE_FENCE",
+    "id": "FC_VOICE_STALE_TURN_FENCED",
+    "owner_component": "platform/presence-core",
+    "severity": "P2"
+  }
+}

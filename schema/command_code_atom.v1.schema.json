@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Meridian Command Code Atom v1",
+  "type": "object",
+  "required": [
+    "cid",
+    "name",
+    "version",
+    "aspect",
+    "coordinate",
+    "provenance",
+    "reversible"
+  ],
+  "properties": {
+    "cid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string"
+    },
+    "aspect": {
+      "type": "string"
+    },
+    "reversible": {
+      "type": "boolean"
+    },
+    "provenance": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "coordinate": {
+      "type": "object",
+      "required": [
+        "input_schema",
+        "output_schema",
+        "authority",
+        "effect",
+        "epistemic_min",
+        "budget"
+      ],
+      "properties": {
+        "authority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "epistemic_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "effect": {
+          "type": "object",
+          "required": [
+            "read_set",
+            "write_set",
+            "zone",
+            "reversible"
+          ],
+          "properties": {
+            "zone": {
+              "type": "string",
+              "enum": [
+                "ZONE_B_CLOUD"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
