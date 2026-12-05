@@ -357,6 +357,18 @@
       "description": "Deploy workflows that resolve a Cloudflare zone with the root token, which cannot see meridianlabs.cloud. 2 on 2026-12-03 (founder-passkey-deploy, zone-bind); 1 after idp#9143."
     },
     {
+      "name": "legion.empty_patch_failover",
+      "measure": [
+        "python3",
+        "tests/test_legion_admit.py",
+        "--optimus"
+      ],
+      "unit": "bool",
+      "better": "higher",
+      "owner": "greenlane",
+      "description": "1 when bin/legion-admit auto_launch, given a first worker that leaves an empty patch on a clean tree and a second admitted route, tries the second route and succeeds; 0 when it refuses on the first worker (run 47055835238, #8283); BLIND when the launcher cannot be loaded. 0 before this change, 1 after."
+    },
+    {
       "name": "images.hindsight_api_floor_sites_unchecked",
       "measure": [
         "python3",
