@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test test/browser-plane.integration.test.ts test/browser-plane.certification.test.ts test/cloudflare-browser.test.ts test/passkey-authority.test.ts test/gateway-grant.test.ts",
+    "test": "node --experimental-strip-types --test test/browser-plane.integration.test.ts test/browser-plane.certification.test.ts test/cloudflare-browser.test.ts test/passkey-authority.test.ts test/gateway-grant.test.ts test/pre-effect-fence.test.mjs test/profile-custody.test.mjs",
     "probe": "node scripts/probe.mjs"
   },
   "devDependencies": {

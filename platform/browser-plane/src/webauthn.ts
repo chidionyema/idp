@@ -76,6 +76,7 @@ export async function verifyWebAuthnPasskeyAssertion(params: {
   expectedOrigin: string | string[];
   expectedChallengeB64Url: string;
   storedSignCount: number;
+  allowZeroCounter?: boolean;
 }): Promise<{ verified: true; newSignCount: number }> {
   const authData = fromBase64Url(params.assertion.authenticatorDataB64Url);
   if (authData.length < 37) throw new Error("AUTH_DATA_TOO_SHORT");
@@ -90,7 +91,7 @@ export async function verifyWebAuthnPasskeyAssertion(params: {
 
   const view = new DataView(authData.buffer, authData.byteOffset, authData.byteLength);
   const newSignCount = view.getUint32(33, false);
-  if (newSignCount <= params.storedSignCount) throw new Error("SIGN_COUNT_REPLAY");
+  if (newSignCount <= params.storedSignCount && !(params.allowZeroCounter === true && newSignCount === 0 && params.storedSignCount === 0)) throw new Error("SIGN_COUNT_REPLAY");
 
   const clientDataBytes = fromBase64Url(params.assertion.clientDataJsonB64Url);
   const clientData = JSON.parse(new TextDecoder().decode(clientDataBytes)) as {

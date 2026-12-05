@@ -26,6 +26,10 @@ describe("gateway grants on the browser plane", () => {
     assert.deepEqual(await gatewayGrantAuthority(G, env(live({ active: true, principal: "grant:r", tools: ["*"], tier: 0 }))), { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" });
     assert.deepEqual(await gatewayGrantAuthority(G, env(live({ active: true, principal: "grant:g", tools: ["github.issue.comment"], tier: 1 }))), { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" });
     assert.equal((await gatewayGrantAuthority(G, env(undefined))).error, "FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE");
+    assert.equal((await gatewayGrantAuthority(G, env(live(null)))).ok, false);
+    assert.equal((await gatewayGrantAuthority(G, env(live({active: true, principal: "", tools: ["*"], tier: 1})))).ok, false);
+    const rejected = { async fetch() { return new Response(JSON.stringify({active:true, principal:"grant:x",tools:["*"],tier:1}), {status:503}); } };
+    assert.equal((await gatewayGrantAuthority(G, env(rejected))).ok, false);
     const down = { async fetch() { throw new Error("down"); } };
     assert.equal((await gatewayGrantAuthority(G, env(down))).error, "FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE");
   });
@@ -36,8 +40,11 @@ describe("the founder's escrow approval page", () => {
   it("a pending step offers one Face ID button bound to its own challenge and rp id, escaping what the agent sent", () => {
     const html = escrowPage({ ...e, target_url: "https://x.example/<script>" }, "meridianlabs.cloud", 1_000);
     assert.match(html, /Approve with Face ID/);
-    assert.match(html, /"Y2hhbGxlbmdl"/);
-    assert.match(html, /rpId:"meridianlabs.cloud"/);
+    assert.match(html, /data-challenge="Y2hhbGxlbmdl"/);
+    assert.match(html, /data-rp-id="meridianlabs.cloud"/);
+    const hostile = escrowPage({ ...e, challenge_b64url: "</script><script>alert(1)</script>" }, "meridianlabs.cloud", 1_000);
+    assert.doesNotMatch(hostile, /<script>alert\(1\)<\/script>/);
+    assert.match(hostile, /&lt;\/script&gt;/);
     assert.match(html, /\/v1\/escrow\//);
     assert.doesNotMatch(html, /x\.example\/<script>/);
   });
