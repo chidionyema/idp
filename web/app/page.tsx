@@ -3,8 +3,8 @@ import Link from "next/link";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Meridian Intelligence | AI laboratory, consultancy and ventures",
-  description: "Meridian Intelligence researches artificial intelligence, engineers systems for organisations, and develops commercial AI ventures.",
+  title: "Meridian Intelligence · Autonomous Learning Systems",
+  description: "Meridian Intelligence researches and engineers autonomous learning systems designed to transform human intent into independently verified outcomes and cumulative organisational knowledge.",
 };
 
 const disciplines = [
@@ -56,14 +56,15 @@ export default function HomePage() {
     <>
       <section className="mi-hero mi-editorial-hero" aria-labelledby="mi-hero-title">
         <div className="mi-shell">
-          <div className="mi-editorial-kicker"><span>INDEPENDENT AI LABORATORY</span><span>UNITED KINGDOM / GLOBAL</span></div>
+          <div className="mi-editorial-kicker"><span>MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS</span><span>UNITED KINGDOM / GLOBAL</span></div>
           <div className="mi-editorial-grid">
             <div className="mi-editorial-copy">
-              <p className="mi-editorial-overline">RESEARCH. ENGINEERING. VENTURES.</p>
-              <h1 id="mi-hero-title" className="mi-hero-title">INTELLIGENCE,<br/><em>MADE REAL.</em></h1>
-              <p className="mi-editorial-intro">Intelligence that learns. Intelligence that acts. Intelligence that proves. We investigate the foundations of intelligence and engineer systems designed to turn human intent into verified outcomes and cumulative knowledge.</p>
+              <p className="mi-editorial-overline">RESEARCH. ENGINEERING. VENTURES. / INTELLIGENCE, MADE REAL.</p>
+              <h1 id="mi-hero-title" className="mi-hero-title" style={{fontSize:"clamp(2rem, 4.2vw, 4.5rem)",lineHeight:1.06,whiteSpace:"normal",overflowWrap:"break-word",letterSpacing:"-.035em",wordSpacing:"normal"}}>Intelligence that learns.<br/>Intelligence that acts.<br/><em>Intelligence that proves.</em></h1>
+              <p className="mi-editorial-intro">We investigate the foundations of intelligence and engineer autonomous learning systems designed to turn human intent into independently verified outcomes and cumulative organisational knowledge.</p>
+              <p className="mi-editorial-intro" style={{fontSize:"0.9rem",marginTop:"1rem"}}>BYOK developer preview — bring your own model credentials. Request access; installation availability is not yet verified.</p>
               <div className="mi-hero-actions">
-                <Link href="/research" className="mi-button mi-button-gold">Explore the laboratory <span aria-hidden="true">→</span></Link>
+                <Link href="/contact" className="mi-button mi-button-gold">Request Developer Access <span aria-hidden="true">→</span></Link>
                 <Link href="/research#playground" className="mi-button mi-button-outline">Explore the scientific playground <span aria-hidden="true">→</span></Link>
                 <Link href="/consulting" className="mi-button mi-button-outline">Work with us <span aria-hidden="true">→</span></Link>
               </div>
