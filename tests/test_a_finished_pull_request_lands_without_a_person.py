@@ -100,6 +100,17 @@ def test_behind_main_is_refreshed_rather_than_skipped():
     assert verdict(pull_request(mergeStateStatus="BEHIND")) == "UPDATE"
 
 
+def test_only_the_queue_head_is_refreshed_onto_main_in_one_tick():
+    """idp#9412: a merge commit on every open lane restarted every lane's CI when main moved."""
+    body = open(BOT).read()
+    update = body[
+        body.index("              UPDATE)") : body.index("              MERGE)")
+    ]
+    assert 'if [ "$refreshed" -ge 1 ]' in update
+    assert update.index("continue") < update.index("update-branch")
+    assert update.count("update-branch") == 1
+
+
 def test_the_bot_loads_the_verdict_from_the_tool_and_does_not_restate_it():
     """One copy of the rule. crew typed its required checks into a heredoc and went blind."""
     body = open(BOT).read()
