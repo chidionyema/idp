@@ -317,6 +317,21 @@
       "falsifier": "tests/test_claim_gate_renews_its_own_lapsed_claim.py: 3 of 6 fail on main, 6/6 on the fix; --optimus reads 1 on main, 0 fixed"
     },
     {
+      "class": "compiled-skill-exempt-from-consequential-gate",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "platform/browser-plane replayed a cached otto_skills entry step by step without re-running the consequential check, so a page that became a payment form executed with no passkey seal (idp#9315)"
+      ],
+      "gap": "the consequential-action check lived only on the fresh path; the replay path was a second door around it",
+      "compensating_action": "one isConsequentialStep judgement on both paths; a consequential replayed step goes to passkey escrow and is not executed",
+      "falsifier": "platform/browser-plane/test/browser-plane.certification.test.ts::2. re-judges a cached skill on replay",
+      "owner": "delivery",
+      "status": "closed-by-construction",
+      "surfaces": [
+        "platform/browser-plane"
+      ]
+    },
+    {
       "class": "FC_BROKEN_CUSTODY_ACK_AS_COMPLETION",
       "first_seen": "2026-11-19",
       "gap": "a session could ack completion with no authenticated custody",
@@ -1281,6 +1296,21 @@
         "discovery"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "actuation-endpoint-without-caller-authority",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "platform/browser-plane POST /v1/act (merged cf1bd8bb) opened a browser and navigated for any caller; the only check was a self-declared authorizationSource field in the request body (idp#9315)"
+      ],
+      "gap": "an actuation endpoint trusted a field the caller writes about itself instead of a grant the estate issued",
+      "compensating_action": "/v1/act requires a bearer grant whose SHA-256 is in agent_grants with scope browser.act, unexpired and unrevoked, before the browser is opened (401/403 otherwise)",
+      "falsifier": "platform/browser-plane/test/browser-plane.certification.test.ts::1. refuses /v1/act without a valid grant, before any browser is opened",
+      "owner": "delivery",
+      "status": "closed-by-construction",
+      "surfaces": [
+        "platform/browser-plane"
+      ]
     },
     {
       "class": "gate-blocks-its-own-repair",

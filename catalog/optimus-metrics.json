@@ -1184,6 +1184,17 @@
       "description": "CRITICAL advisories in the hindsight-api vendor venv (ADVISORIES in the test) that hindsight-api.Dockerfile does not floor at the fixed version. 4 on main 43af9f558; 0 with idp#6113."
     },
     {
+      "name": "browser_plane.certification_failures",
+      "measure": [
+        "node",
+        "platform/browser-plane/scripts/optimus.mjs"
+      ],
+      "unit": "tests",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Red tests in the browser plane certification suite (idp#9315): caller authority before navigation, consequential re-judgement on skill replay, readiness from demonstrated execution. 3 on the plane as merged (cf1bd8bb), 0 with this lane."
+    },
+    {
       "name": "registry.repos_blind_on_manifest",
       "measure": [
         "python3",

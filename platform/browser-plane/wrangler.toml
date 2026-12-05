@@ -16,12 +16,13 @@ binding = "BROWSER"
 [[d1_databases]]
 binding = "DB"
 database_name = "meridian-browser-plane-d1"
+# Resolved (or created) by .github/workflows/browser-plane-release.yml in the runner, never committed.
 database_id = "REPLACE_AT_PROVISIONING"
 migrations_dir = "migrations"
 
-[[services]]
-binding = "TOOL_GATEWAY"
-service = "meridian-tool-gateway"
+# No [[services]] TOOL_GATEWAY binding: no worker named meridian-tool-gateway exists (the estate's
+# tool gateway is a Durable Object inside estate-live-state), and a binding to a missing service
+# fails the deploy (idp#9315). The code treats TOOL_GATEWAY as optional; tier 0 is skipped.
 
 [vars]
 EXPECTED_RP_ID = "meridianlabs.cloud"
