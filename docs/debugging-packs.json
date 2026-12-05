@@ -44,6 +44,16 @@
       "law": "AGENTS.md section 13 (a row that cannot be measured says so, never PASS)"
     },
     {
+      "id": "DBG-093",
+      "title": "Two lanes register the same debug-pack id for different packs",
+      "symptom": "A pull request touching docs/debugging-packs.json conflicts on merge, or one lane's pack silently replaces another's under the same DBG id (2026-12-05: DBG-090 in #9326 and #9360).",
+      "cause": "Ids are sequential and each lane takes the next number on its own branch; the keyed merge driver merges by id, so equal ids are one entry.",
+      "falsifier": "tests/test_claim_gate_keyed_ids.py",
+      "remedy": "claim-gate refuses the push or PR and names the next free id; renumber the entry and push again. The lower open PR keeps a contested id.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 06:00 (go); idp#9048"
+    },
+    {
       "id": "DBG-041",
       "title": "Greenlane refused a lane for formatting alone and handed the fix back, so each format miss cost an owner turn",
       "symptom": "greenlane commit status failure: 'pre-CI ruff format: <files>' on lane/rust-ctrl001-kernel-and-gate 079acce9 and lane/ctrl001-s11-bounded-verification 25ba38f9, both pushed through the git-data API",
