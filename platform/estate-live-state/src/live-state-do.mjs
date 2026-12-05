@@ -119,7 +119,12 @@ export class EstateLiveStateDO {
     if (pathname === "/passkey/invite/check" && request.method === "POST") return this.passkeyInviteCheck(request);
     if (pathname === "/passkey/invite/consume" && request.method === "POST") return this.passkeyInviteConsume(request);
     if (pathname.startsWith("/delivery/")) return this.handleDelivery(request);
-    if (pathname.startsWith("/instructions/")) return this.handleInstructions(request);
+    if (pathname.startsWith("/instructions/")) {
+      const res = await this.handleInstructions(request);
+      // Founder surface realtime: every accepted change to instruction custody is pushed, so /instructions never shows a stale count.
+      if (request.method === "POST" && res.status < 300) this.pushLight("instructions");
+      return res;
+    }
     if (pathname.startsWith("/trace/")) return this.handleTrace(request);
     return json({ error: "not found" }, 404);
   }
@@ -1006,6 +1011,18 @@ export class EstateLiveStateDO {
     server.send(JSON.stringify({ type: "snapshot", snapshot: await this.snapshot() }));
     await this.arm();
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** A small push for pages that only need to know something changed (they reload their own data). */
+  pushLight(type) {
+    const payload = JSON.stringify({ type, at_ms: Date.now() });
+    for (const ws of this.state.getWebSockets()) {
+      try {
+        ws.send(payload);
+      } catch {
+        /* a dead socket costs that socket */
+      }
+    }
   }
 
   async broadcast(type) {
