@@ -7,7 +7,7 @@ test("Meridian homepage explicitly offers consultancy, research and ventures", f
   for (const label of ["CONSULTANCY", "LABORATORY", "VENTURES", "Mumchimp", "Genesis"]) {
     assert.ok(page.includes(label), "missing positioning: "+label);
   }
-  assert.ok(page.includes("href= "/consulting ""));
+  assert.ok(page.includes('href="/consulting"'));
   assert.ok(!page.includes("github.com"), "customer homepage must never link to source control");
 });
 test("Portfolio keeps Genesis internal and verifies a commercial route", function() {
