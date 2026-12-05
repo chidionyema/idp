@@ -1298,6 +1298,18 @@
       "status": "fixed-pending-landing"
     },
     {
+      "class": "pinless-host-refused-before-the-door",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "idp#9137: a cloud session with ruff 0.16.9 and no package network could not commit or push the Python fixes for main's hidden reds: pre-commit `BLIND ruff-format expected ruff 0.15.18; got ruff 0.16.9`, pre-push `BLIND lane-preflight ruff: Greenlane pins ruff 0.15.18 and none is installed here`; the same wall stranded #8719 (2026-11-28, 2026-12-04)"
+      ],
+      "gap": "the local gates refused a Python change for want of the pinned formatter although the submit door it is pushed to runs that exact check with the pin on the exact commit, so a session that cannot install the pin could not deliver Python at all",
+      "compensating_action": "off CI, bin/lane-preflight (and bin/idp-ci --fix, #8719) say DEFER and leave the pinned checks to submit-gate's fast-gate; in CI a missing pin is still BLIND",
+      "falsifier": "optimus.prepush.pinless_python_refusals: 1 on main 6d16b6d, 0 with the change",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "actuation-endpoint-without-caller-authority",
       "first_seen": "2026-12-05",
       "instances": [

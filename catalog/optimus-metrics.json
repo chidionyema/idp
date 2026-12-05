@@ -947,6 +947,18 @@
       "description": "Real failing log lines (2026-12-02..04 corpus) that no signature in catalog/failure-signatures.json names. Live reading 2026-12-04: 265 of 291 failing workflow groups classed in one tick; the 26 unnamed become UNCLASSIFIED incidents whose fix is a signature (idp#9197). Target 0."
     },
     {
+      "name": "prepush.pinless_python_refusals",
+      "measure": [
+        "python3",
+        "-c",
+        "import subprocess\nimport sys\nimport tempfile\nfrom pathlib import Path\n\nsys.path.insert(0, \"tests\")\nimport test_lane_preflight as t\n\nenv = {k: v for k, v in t.ENV.items() if k not in (\"CI\", \"GITHUB_ACTIONS\")}\nwith tempfile.TemporaryDirectory() as d:\n    work = t._repo(Path(d), pin=\"0.0.1\")\n    t._lane(work, {\"tests/test_fmt.py\": t.FORMATTED})\n    p = subprocess.run(\n        [\"bash\", str(t.PREFLIGHT), \"HEAD\"],\n        cwd=work,\n        env=env,\n        capture_output=True,\n        text=True,\n        timeout=60,\n    )\n    said = p.stdout + p.stderr\nrefused = p.returncode == 2 and \"BLIND lane-preflight ruff\" in said\nprint(\"optimus.prepush.pinless_python_refusals=%d\" % int(refused))\n"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "1 when bin/lane-preflight, off CI on a host with no pinned ruff, refuses (BLIND, rc 2) a correctly formatted Python change; 0 when it defers the format and strict checks to submit-gate's fast-gate, which runs them with the pin on the exact commit. 1 on main 6d16b6d (2026-12-05): every Python push from a session with no package network was refused, so the fixes for main's hidden reds could not leave it (idp#9137)."
+    },
+    {
       "name": "estate.syncs_uncovered",
       "measure": [
         "node",
