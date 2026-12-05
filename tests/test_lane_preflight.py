@@ -489,7 +489,9 @@ def _commit_time_fix(tmp_path, *, ci):
     fake = tmp_path / "bin"
     fake.mkdir()
     ruff = fake / "ruff"
-    ruff.write_text('#!/bin/sh\n[ "$1" = "--version" ] && echo "ruff 0.16.9" && exit 0\nexit 9\n')
+    ruff.write_text(
+        '#!/bin/sh\n[ "$1" = "--version" ] && echo "ruff 0.16.9" && exit 0\nexit 9\n'
+    )
     ruff.chmod(0o755)
     (tmp_path / "t.py").write_text(FORMATTED)
     env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")}
