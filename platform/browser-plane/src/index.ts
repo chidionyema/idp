@@ -74,7 +74,9 @@ export async function syncFounderPasskeys(env: Env, nowMs: number): Promise<bool
       headers: { authorization: `Bearer ${env.LIVE_STATE_READ_TOKEN}` },
     }));
     if (!r.ok) return false;
-    creds = ((await r.json()) as { credentials?: typeof creds }).credentials ?? [];
+    const body = (await r.json()) as { credentials?: typeof creds };
+    if (!Array.isArray(body?.credentials) || !body.credentials.every(c => c && typeof c.credentialId === "string" && c.credentialId.length > 0 && typeof c.publicKeySpki === "string" && typeof c.rpId === "string")) return false;
+    creds = body.credentials;
   } catch {
     return false;
   }
@@ -116,6 +118,7 @@ type CallerAuthority = { ok: true; principal: string } | { ok: false; status: 40
 async function authenticateCaller(request: Request, env: Env, nowMs: number): Promise<CallerAuthority> {
   const m = /^Bearer\s+(\S{32,})$/.exec(request.headers.get("authorization") ?? "");
   if (!m) return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
+  if (m[1].startsWith("mtg1_")) return gatewayGrantAuthority(m[1], env);
   const grant = await env.DB.prepare(
     `SELECT principal, scope, expires_at_ms, revoked_at_ms FROM agent_grants WHERE grant_sha256 = ?`
   ).bind(await sha256Hex(m[1])).first<{ principal: string; scope: string; expires_at_ms: number; revoked_at_ms: number | null }>();
@@ -124,6 +127,48 @@ async function authenticateCaller(request: Request, env: Env, nowMs: number): Pr
     return { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" };
   }
   return { ok: true, principal: grant.principal };
+}
+
+/**
+ * One grant layer (#8302, #9315): a Solomon gateway grant (mtg1_, issued through the founder's Face
+ * ID enrolment or the web-agent authorization flow, revocable at /v1/mcp/grants/revoke) acts here
+ * when live-state says it stands, its tier allows changes (1) and its tools name browser.act or *.
+ * No answer from live-state is no authority.
+ */
+export async function gatewayGrantAuthority(grant: string, env: Env): Promise<CallerAuthority> {
+  if (!env.LIVE_STATE_HTTP) return { ok: false, status: 401, error: "FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE" };
+  let g: { active?: boolean; principal?: string; tools?: string[]; tier?: number } = {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const read = async () => {
+      const r = await env.LIVE_STATE_HTTP!.fetch(new Request("https://live.meridianlabs.cloud/v1/mcp/grants/introspect", { method: "POST", headers: { authorization: `Bearer ${grant}` } }));
+      if (!r.ok) throw new Error("authority refused introspection");
+      return (await r.json()) as typeof g;
+    };
+    g = await Promise.race([read(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("authority timeout")), 5000); })]);
+  } catch {
+    return { ok: false, status: 401, error: "FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE" };
+  } finally { if (timer) clearTimeout(timer); }
+  if (!g || g.active !== true || typeof g.principal !== "string" || !g.principal.trim()) return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
+  const tools = Array.isArray(g.tools) ? g.tools : [];
+  if (g.tier !== 1 || !(tools.includes("*") || tools.includes("browser.act"))) return { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" };
+  return { ok: true, principal: g.principal };
+}
+
+// Static executable code only. All request-derived values are inert, HTML-escaped attributes.
+export const ESCROW_APPROVAL_SCRIPT = String.raw`const b64=(s)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((s.length+3)%4)),c=>c.charCodeAt(0));const u=(a)=>btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");document.getElementById("go").onclick=async()=>{const out=document.getElementById("out");const btn=document.getElementById("go");btn.disabled=true;out.textContent="Waiting for Face ID...";try{const c=await navigator.credentials.get({publicKey:{challenge:b64(btn.dataset.challenge),rpId:btn.dataset.rpId,userVerification:"required",timeout:60000}});out.textContent="Sealing...";const r=await fetch(location.pathname.replace(/^\/escrow\//,"/v1/escrow/")+"/seal",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({assertion:{credentialId:c.id,authenticatorDataB64Url:u(c.response.authenticatorData),clientDataJsonB64Url:u(c.response.clientDataJSON),signatureB64Url:u(c.response.signature)}})});const j=await r.json().catch(()=>({}));out.textContent=r.ok&&j.status==="COMPLETED"?"Approved and executed: "+j.status:"Not done: "+(j.error||r.status);if(!r.ok)btn.disabled=false;}catch(err){out.textContent="Not done: "+err.message;btn.disabled=false;}};`;
+
+/** The founder's approval page for one escrowed step: one Face ID tap seals it (POST .../seal). */
+export function escrowPage(e: { escrow_id: string; instruction_id: string; target_url: string; payload_json: string; challenge_b64url: string; status: string; expires_at_ms: number }, rpId: string, nowMs: number): string {
+  const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+  const live = e.status === "PENDING_PASSKEY_SEAL" && nowMs <= e.expires_at_ms;
+  const state = live ? "" : `<p class="state">${esc(nowMs > e.expires_at_ms && e.status === "PENDING_PASSKEY_SEAL" ? "EXPIRED" : e.status)}</p>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Approve a browser action</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#0b0d10;color:#e8eaed}main{max-width:460px;margin:auto}h1{font-size:20px}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px}dt{color:#9aa0a6}dd{margin:0;word-break:break-word}pre{white-space:pre-wrap;font-size:13px;background:#15181d;padding:10px;border-radius:8px}button{width:100%;padding:16px;border:0;border-radius:12px;font:600 18px system-ui;background:#2e7d32;color:#fff}.state{font-weight:600}</style></head>
+<body><main><h1>An agent asks to act on a page</h1><dl><dt>Instruction</dt><dd>${esc(e.instruction_id)}</dd><dt>Page</dt><dd>${esc(e.target_url)}</dd><dt>Expires</dt><dd>${esc(new Date(e.expires_at_ms).toISOString())}</dd></dl><pre>${esc(e.payload_json)}</pre>
+${live ? `<button id="go" data-challenge="${esc(e.challenge_b64url)}" data-rp-id="${esc(rpId)}">Approve with Face ID</button><p id="out"></p>` : state}</main>
+${live ? `<script>${ESCROW_APPROVAL_SCRIPT}</script>` : ""}
+</body></html>`;
 }
 
 /** Readiness is a demonstrated execution: open a page, load it, hash it, close it. Binding presence is not readiness. */
@@ -185,8 +230,20 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
         }
         const browser = await probeBrowserExecution(env);
         const browserOk = browser.ok;
-        const ok = sk !== null && (pk?.cnt ?? 0) >= 1 && signerOk && browserOk;
+        const ok = sk !== null && passkeyAuthorityOk && (pk?.cnt ?? 0) >= 1 && signerOk && browserOk;
         return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", commit: env.COMMIT_SHA ?? null, checks: { d1SchemaReady: sk !== null, passkeyAuthorityOk, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk, browserError: browser.error } }, ok ? 200 : 503);
+      }
+
+      const pageMatch = /^\/escrow\/([A-Za-z0-9_\-]+)$/.exec(url.pathname);
+      if (request.method === "GET" && pageMatch) {
+        const e = await env.DB.prepare(
+          `SELECT escrow_id, instruction_id, target_url, payload_json, challenge_b64url, status, expires_at_ms FROM browser_action_escrow WHERE escrow_id = ?`
+        ).bind(pageMatch[1]).first<{ escrow_id: string; instruction_id: string; target_url: string; payload_json: string; challenge_b64url: string; status: string; expires_at_ms: number }>();
+        if (!e) return jsonRes({ error: "FC_BROWSER_ESCROW_NOT_FOUND" }, 404);
+        const scriptHash = btoa(String.fromCharCode(...await sha256Bytes(new TextEncoder().encode(ESCROW_APPROVAL_SCRIPT))));
+        return new Response(escrowPage(e, env.EXPECTED_RP_ID, nowMs), {
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "content-security-policy": `default-src 'none'; script-src 'sha256-${scriptHash}'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'` },
+        });
       }
 
       if (request.method === "POST" && url.pathname === "/v1/act") {
@@ -230,7 +287,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
             `INSERT INTO browser_action_escrow (escrow_id, instruction_id, domain, target_url, payload_json, action_digest_sha256, pre_submit_dom_hash, challenge_b64url, status, expires_at_ms, created_at_ms)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PASSKEY_SEAL', ?, ?)`
           ).bind(escrowId, req.instructionId, parsed.hostname, req.targetUrl, payloadJson, digest, preDom, challengeB64Url, expiresAtMs, nowMs).run();
-          return jsonRes({ status: "PENDING_PASSKEY_SEAL", callerPrincipal: caller.principal, escrow: { escrowId, challengeB64Url, preSubmitDomHash: preDom, expiresAtMs } }, 202);
+          return jsonRes({ status: "PENDING_PASSKEY_SEAL", callerPrincipal: caller.principal, escrow: { escrowId, challengeB64Url, preSubmitDomHash: preDom, expiresAtMs, approveUrl: `${url.origin}/escrow/${escrowId}` } }, 202);
         };
         try {
           await page.goto(req.targetUrl);
@@ -267,10 +324,12 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
             if (isConsequentialStep(st, snap)) return await escrowStep(st);
             if (snap) {
               const r = await page.actStructuredDom(st.selector, st.action, st.value);
+              if (!r.ok) return jsonRes({ error: "FC_BROWSER_EFFECT_RECONCILIATION_REQUIRED" }, 409);
               outputs.push(taintScreen(r.extractedText));
             } else if (st.pixel) {
               tierUsed = "TIER_3_PIXEL_FALLBACK";
               const r = await page.clickPixelFallback(st.pixel.x, st.pixel.y);
+              if (!r.ok) return jsonRes({ error: "FC_BROWSER_EFFECT_RECONCILIATION_REQUIRED" }, 409);
               outputs.push(taintScreen(r.extractedText));
             } else {
               return jsonRes({ error: "FC_BROWSER_TIER_WATERFALL_EXHAUSTED" }, 422);
@@ -303,7 +362,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
         if (!esc || esc.status !== "PENDING_PASSKEY_SEAL" || nowMs > esc.expires_at_ms) {
           return jsonRes({ error: "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT" }, 409);
         }
-        await syncFounderPasskeys(env, nowMs);
+        if (!await syncFounderPasskeys(env, nowMs)) return jsonRes({ error: "FC_BROWSER_PASSKEY_AUTHORITY_UNREACHABLE" }, 503);
         const pk = await env.DB.prepare(`SELECT credential_id, public_key_jwk, rp_id, sign_count FROM founder_passkeys WHERE credential_id = ?`)
           .bind(body.assertion.credentialId).first<{ credential_id: string; public_key_jwk: string; rp_id: string; sign_count: number }>();
         if (!pk || pk.rp_id !== env.EXPECTED_RP_ID) {
@@ -315,7 +374,9 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
             assertion: body.assertion,
             publicKeyJwkJson: pk.public_key_jwk,
             expectedRpId: env.EXPECTED_RP_ID,
-            expectedOrigin: env.EXPECTED_ORIGIN,
+            // The approval page is served by the plane itself; the live-state origin stays accepted.
+            expectedOrigin: [env.EXPECTED_ORIGIN, "https://browser-plane.meridianlabs.cloud"],
+            allowZeroCounter: true,
             expectedChallengeB64Url: esc.challenge_b64url,
             storedSignCount: pk.sign_count,
           });
@@ -327,23 +388,32 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
           .bind(verifiedCount, nowMs, pk.credential_id, pk.sign_count).run();
         if (cas.meta.changes !== 1) return jsonRes({ error: "FC_BROWSER_PASSKEY_ASSERTION_INVALID" }, 409);
 
-        const page = await browserOf(env).openPage();
+        // Consume the escrow before any browser activity. Even zero-counter authenticators cannot replay it.
+        const consumed = await env.DB.prepare(`UPDATE browser_action_escrow SET status = 'EXECUTING', sealed_at_ms = ?, passkey_credential_id = ? WHERE escrow_id = ? AND status = 'PENDING_PASSKEY_SEAL' AND expires_at_ms >= ?`)
+          .bind(nowFn(), pk.credential_id, esc.escrow_id, nowFn()).run();
+        if (consumed.meta.changes !== 1) return jsonRes({ error: "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT" }, 409);
+        let page: BrowserPageSession | undefined;
         try {
+          page = await browserOf(env).openPage();
           await page.goto(esc.target_url);
           const liveDom = await page.computeDomHash();
           if (liveDom !== esc.pre_submit_dom_hash) {
-            await env.DB.prepare(`UPDATE browser_action_escrow SET status = 'ABORTED_DOM_DRIFT' WHERE escrow_id = ?`).bind(esc.escrow_id).run();
+            await env.DB.prepare(`UPDATE browser_action_escrow SET status = 'ABORTED_DOM_DRIFT' WHERE escrow_id = ? AND status = 'EXECUTING'`).bind(esc.escrow_id).run();
             return jsonRes({ error: "FC_BROWSER_CONSEQUENTIAL_UNSEALED_COMMIT" }, 409);
           }
-          await env.DB.prepare(`UPDATE browser_action_escrow SET status = 'SEALED_EXECUTED', sealed_at_ms = ?, passkey_credential_id = ? WHERE escrow_id = ?`)
-            .bind(nowMs, pk.credential_id, esc.escrow_id).run();
           const st = JSON.parse(esc.payload_json) as { selector: string; action: "click" | "fill" | "read"; value?: string };
           const r = await page.actStructuredDom(st.selector, st.action, st.value);
+          if (!r.ok) throw new Error("browser action did not succeed");
           const postDom = await page.computeDomHash();
           const sig = await signReceiptEs256(env.RECEIPT_SIGNING_PRIVATE_JWK, `${esc.instruction_id}:SEALED:${postDom}`);
+          const completed = await env.DB.prepare(`UPDATE browser_action_escrow SET status = 'SEALED_EXECUTED' WHERE escrow_id = ? AND status = 'EXECUTING'`).bind(esc.escrow_id).run();
+          if (completed.meta.changes !== 1) throw new Error("escrow completion fence lost");
           return jsonRes({ status: "COMPLETED", modelInvoked: false, screenOutputs: [taintScreen(r.extractedText)], receipt: sig });
+        } catch {
+          await env.DB.prepare(`UPDATE browser_action_escrow SET status = 'RECOVERY_REQUIRED' WHERE escrow_id = ? AND status = 'EXECUTING'`).bind(esc.escrow_id).run();
+          return jsonRes({ error: "FC_BROWSER_EFFECT_RECONCILIATION_REQUIRED" }, 409);
         } finally {
-          await page.close();
+          await page?.close();
         }
       }
 
