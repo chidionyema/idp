@@ -309,7 +309,7 @@
       "symptom": "an instruction reads FORMALIZED or VERIFIED on /instructions while one of its requirements has no scenario, has a criterion that cannot fail, was verified by its own actor, or was settled with no production URL",
       "cause": "custody checked dilution once at intake and counted scenarios afterwards; nothing audited each requirement's trace to a criterion, an effect and an independent verifier",
       "falsifier": "platform/estate-live-state/test/conservation-trace.test.mjs",
-      "remedy": "read Unaccounted Requirements and Settled Without Effect / Self-Verified on /instructions; the summary's conservation.instructions_in_breach names the instruction ids; work-packet binding stays UNRESOLVED until custody holds work packets",
+      "remedy": "read Unaccounted Requirements, Settled Without Effect / Self-Verified and Requirements Without Work Packet on /instructions; the summary's conservation.instructions_in_breach names the instruction ids; a requirement without a work packet means no trusted CLAIM comment exists on the issue it was said on, so post one",
       "status": "fixed",
       "law": "AGENTS.md law 2 (proof, not assertion)"
     },
