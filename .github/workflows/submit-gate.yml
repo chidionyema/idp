@@ -170,7 +170,7 @@ jobs:
             echo "FAIL    submit-gate  nothing proves $SHA; not promoted (see the repair above)"
             exit 1
           }
-          python -m pip install --quiet pytest pyyaml
+          python -m pip install --quiet -r sovereign/requirements-dev.txt
           # The one contract (bin/proof-run, idp#8925): the same file bin/lane-preflight runs before
           # the push, so the door never refuses a proof the lane already passed.
           rc=0; PROOF_SUMMARY_FILE="$RUNNER_TEMP/proof-summary" bash bin/proof-run "$SHA" origin/main || rc=$?
@@ -201,25 +201,10 @@ jobs:
           private-key: ${{ steps.pem.outputs.key }}
           permission-contents: write
           permission-pull-requests: write
-      - name: Promote the checked commit to its lane
-        env:
-          TOKEN: ${{ steps.app.outputs.token }}
-          REF: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          name="${REF#submit/}"
-          case "$name" in ""|*..*|-*) echo "BLIND   submit-gate  refusing lane name '$name'"; exit 2 ;; esac
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          git fetch -q --depth=1 origin "$SHA"
-          git -c "http.extraHeader=Authorization: Basic $auth" push -q origin "+$SHA:refs/heads/lane/$name"
-          echo "promoted $SHA -> lane/$name after fast-gate passed on this exact commit" | tee -a "$GITHUB_STEP_SUMMARY"
-      # The machine opens the pull request (founder decision 2026-11-30: only the machine opens PRs;
-      # no agent credential may). Greenlane did this until #9012 retired it, and nothing replaced
-      # it: lanes were promoted and then sat with no PR, so nothing could land them (idp#9048).
-      # One PR per lane, opened once; a later promotion only moves its head.
-      - name: Open the lane's pull request if it has none
+      # Keep verification evidence and the lane update in one ordered operation.
+      # An existing PR must carry the new proof before synchronize triggers CI.
+      # Never force over a competing writer or push a superseded submission.
+      - name: Publish proof and promote the lane's pull request
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REF: ${{ github.ref_name }}
@@ -228,28 +213,49 @@ jobs:
         run: |
           set -euo pipefail
           name="${REF#submit/}"
+          [[ "$REF" == submit/* && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "REFUSED submit-gate invalid ref or sha"; exit 2; }
+          case "$name" in ""|*..*|-*) echo "REFUSED submit-gate invalid lane name"; exit 2 ;; esac
+          git check-ref-format "refs/heads/lane/$name"
+          proof_head=$(printf '%s\n' "$PROOF" | grep -Fx "head: $SHA" || true)
+          [ "$proof_head" = "head: $SHA" ] || { echo "REFUSED submit-gate missing exact-head proof"; exit 2; }
+          [ "$(printf '%s\n' "$PROOF" | sed -n '/^BDD-PROOF$/,/^END-BDD-PROOF$/p')" = "$PROOF" ] || { echo "REFUSED submit-gate incomplete proof"; exit 2; }
           owner="${GITHUB_REPOSITORY%%/*}"
-          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${owner}:lane/${name}" --jq '.[0].number // empty')
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          remote_sha() {
+            git -c "http.extraHeader=Authorization: Basic $auth" ls-remote --refs origin "$1" | cut -f1
+          }
+          submit_ref="refs/heads/$REF"
+          lane_ref="refs/heads/lane/$name"
+          [ "$(remote_sha "$submit_ref")" = "$SHA" ] || { echo "REFUSED submit-gate superseded submission"; exit 2; }
+          prior=$(remote_sha "$lane_ref")
+          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${owner}:lane/${name}" --jq 'if length > 1 then error("ambiguous lane PR") else .[0].number // empty end')
           if [ -n "$num" ]; then
-            echo "lane/$name already has #$num; its head moved to $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
-            if [ -n "$PROOF" ]; then
-              # The head moved, so the old proof names a commit that is no longer the PR's head.
-              old=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq .body)
-              new=$(printf '%s\n' "$old" | sed '/^BDD-PROOF$/,/^END-BDD-PROOF$/d')
-              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/$num" -f body="$(printf '%s\n\n%s\n' "$new" "$PROOF")" >/dev/null
-              echo "ok      submit-gate  #$num proof replaced for $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            [ -n "$prior" ] && [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq .head.sha)" = "$prior" ] || { echo "REFUSED submit-gate lane/PR mismatch"; exit 2; }
+            old=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq '.body // ""')
+            new=$(printf '%s\n' "$old" | sed '/^BDD-PROOF$/,/^END-BDD-PROOF$/d')
+            body=$(printf '%s\n\n%s\n' "$new" "$PROOF")
+            # Publish the machine proof BEFORE the ref changes and triggers PR CI.
+            if [ "$(printf '%s\n' "$old" | sed -n '/^BDD-PROOF$/,/^END-BDD-PROOF$/p')" != "$PROOF" ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/$num" -f body="$body" >/dev/null
+              [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq '.body // ""')" = "$body" ] || { echo "REFUSED submit-gate proof readback mismatch"; exit 2; }
             fi
-            exit 0
           fi
-          git fetch -q --depth=1 origin "$SHA"
-          title=$(git log -1 --format=%s "$SHA")
-          trailers=$(git log -1 --format=%B "$SHA" | grep -E '^(Claim|Agent): ' || true)
-          body=$(printf 'Opened by submit-gate after fast-gate and parity passed on %s.\n\n%s\n\n%s\n' "$SHA" "$trailers" "$PROOF")
-          # idp#9221: a lane's pull request opens as a DRAFT. merge-when-green marks a draft ready
-          # only when every required check is green on its head, so a red run is a candidate's
-          # verdict, never a pull request presented as finished.
-          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="lane/$name" -f base=main -f body="$body" -F draft=true --jq .number)
-          echo "opened #$num for lane/$name" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$(remote_sha "$submit_ref")" = "$SHA" ] || { echo "REFUSED submit-gate superseded before promotion"; exit 2; }
+          if [ "$prior" != "$SHA" ]; then
+            git fetch -q --depth=1 origin "$SHA"
+            git -c "http.extraHeader=Authorization: Basic $auth" push -q --force-with-lease="$lane_ref:$prior" origin "$SHA:refs/heads/lane/$name"
+          fi
+          [ "$(remote_sha "$lane_ref")" = "$SHA" ] || { echo "REFUSED submit-gate promotion readback mismatch"; exit 2; }
+          if [ -z "$num" ]; then
+            title=$(git log -1 --format=%s "$SHA")
+            trailers=$(git log -1 --format=%B "$SHA" | grep -E '^(Claim|Agent): ' || true)
+            body=$(printf 'Opened by submit-gate after fast-gate and parity passed on %s.\n\n%s\n\n%s\n' "$SHA" "$trailers" "$PROOF")
+            num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="lane/$name" -f base=main -f body="$body" -F draft=true --jq .number)
+          fi
+          [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq .head.sha)" = "$SHA" ] || { echo "REFUSED submit-gate final PR head mismatch"; exit 2; }
+          [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq '.body // ""' | sed -n '/^BDD-PROOF$/,/^END-BDD-PROOF$/p')" = "$PROOF" ] || { echo "REFUSED submit-gate final proof mismatch"; exit 2; }
+          echo "ok submit-gate #$num exact head $SHA with proof published" | tee -a "$GITHUB_STEP_SUMMARY"
 
   tell-the-owner:
     needs: [gate, parity, rehearse]

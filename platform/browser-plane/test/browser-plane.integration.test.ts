@@ -188,8 +188,12 @@ describe("All 5 Ring 1 Always-On Presence & Actuation Planes", () => {
     await bDb.prepare(`INSERT INTO agent_grants VALUES (?, 'otto', 'browser.act', ?, NULL, 1)`).bind(await sha256Hex(actGrant), 1764880000000 + 3_600_000).run();
     let domRev = "v1";
     const bWorker = createBrowserPlaneWorker(() => 1764880000000);
+    let passkeyAuthorityStatus = 200;
+    const spki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", founderKeys.publicKey)));
     const bEnv = {
       DB: bDb,
+      LIVE_STATE_READ_TOKEN: "fixture-token",
+      LIVE_STATE_HTTP: { async fetch() { return new Response(JSON.stringify({ credentials: [{ credentialId: "pk1", publicKeySpki: spki, rpId }] }), { status: passkeyAuthorityStatus }); } },
       RECEIPT_SIGNING_PRIVATE_JWK: signerPrivJwk,
       EXPECTED_RP_ID: rpId,
       EXPECTED_ORIGIN: origin,
@@ -212,11 +216,13 @@ describe("All 5 Ring 1 Always-On Presence & Actuation Planes", () => {
       body: JSON.stringify({ instructionId: "I-1", targetUrl: "https://vendor.example/checkout", intentSignature: "pay", steps: [{ kind: "dom_selector", selector: "#pay-btn", action: "click" }] }),
     }), bEnv)).json() as { escrow: { escrowId: string; challengeB64Url: string } };
     const bAssert = await signPasskeyAssertion({ credentialId: "pk1", privateKey: founderKeys.privateKey, rpId, origin, challengeB64Url: payEsc.escrow.challengeB64Url, signCount: 6 });
-    const bSealed = await bWorker.fetch(new Request(`https://browser-plane.meridianlabs.cloud/v1/escrow/${payEsc.escrow.escrowId}/seal`, {
-      method: "POST",
-      body: JSON.stringify({ assertion: bAssert }),
-    }), bEnv);
-    assert.equal(bSealed.status, 200);
+    const sealRequest = () => new Request(`https://browser-plane.meridianlabs.cloud/v1/escrow/${payEsc.escrow.escrowId}/seal`, { method: "POST", body: JSON.stringify({ assertion: bAssert }) });
+    passkeyAuthorityStatus = 503;
+    assert.equal((await bWorker.fetch(sealRequest(), bEnv)).status, 503);
+    passkeyAuthorityStatus = 200;
+    const outcomes = await Promise.all([bWorker.fetch(sealRequest(), bEnv), bWorker.fetch(sealRequest(), bEnv)]);
+    assert.deepEqual(outcomes.map(r => r.status).sort(), [200, 409]);
+    assert.equal((await bWorker.fetch(sealRequest(), bEnv)).status, 409);
 
     // Internet Plane: SSRF block + ETag zero-model replay
     const iDb = makeSqliteD1(join(__dirname, "../../internet-plane/migrations/0001_internet_plane.sql"));

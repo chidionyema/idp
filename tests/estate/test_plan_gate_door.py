@@ -287,3 +287,29 @@ def test_the_daemon_relays_the_refusal_with_its_envelope(contract, monkeypatch):
     assert out["refused"] is True
     assert out["reason"] == "plan_not_declared"
     assert "estate-plan" in (out["error"] or "")
+
+def test_missing_plan_contract_never_dispatches(monkeypatch):
+    monkeypatch.setattr(door, "_plan_module", lambda: None)
+    gate = door._plan_gate("echo gate-falsifier", "test-session")
+    assert gate["ok"] is False
+    assert gate["reason"] == "plan_gate_unavailable"
+    result = door.execute_command("echo gate-falsifier", session_id="test-session")
+    assert result["accepted"] is False
+    assert result["fatal"] is True
+    assert result["reason"] == "plan_gate_unavailable"
+
+@pytest.mark.parametrize("verdict", [None, {}, {"ok": "true"}, {"ok": 1}])
+def test_malformed_contract_never_dispatches(contract, monkeypatch, verdict):
+    monkeypatch.setattr(contract, "door_plan_gate", lambda *_args: verdict)
+    result = door.execute_command("echo gate-falsifier", session_id="sess-under-test")
+    assert result["accepted"] is False
+    assert result["reason"] == "plan_gate_invalid"
+
+def test_raising_contract_never_dispatches(contract, monkeypatch):
+    def broken(*_args):
+        raise RuntimeError("test-only fault")
+
+    monkeypatch.setattr(contract, "door_plan_gate", broken)
+    result = door.execute_command("echo gate-falsifier", session_id="sess-under-test")
+    assert result["accepted"] is False
+    assert result["reason"] == "plan_gate_invalid"

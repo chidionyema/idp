@@ -5,7 +5,7 @@
 // promoter = the edge). A guarded-path candidate needs the founder's seal and is reported, not forced.
 //
 // Env: GH_TOKEN (read), VERIFIER_KEY, ADMIT_TOKEN, PROMOTE_TOKEN, PROMOTER_URL, REPO.
-// Every PR's verdict is printed on one line; the run fails only when the edge itself is blind.
+// Every PR's verdict is printed; unresolved conflicts/refusals and blind reads are non-green.
 
 import { readFileSync } from "node:fs";
 import { certificateSig, isGuardedPath } from "../src/core.ts";
@@ -16,7 +16,8 @@ const PROMOTER = process.env.PROMOTER_URL || "https://lightspeed.meridianlabs.cl
 const VERIFIER_ID = "gha-lightspeed-verifier";
 const PROMOTER_ID = "lightspeed-edge";
 const HOLD = new Set(["hold", "do-not-merge", "wip"]);
-const MAX_REFRESH = 6; // each refresh starts a full CI run; the queue is the shared budget
+const MAX_REFRESH = 6; // accepted refreshes start full CI runs
+const MAX_REFRESH_REQUESTS = 12; // bound rejected requests separately
 
 export function requiredContexts(path = new URL("../../github/ruleset.idp.required-checks.json", import.meta.url)) {
   const rules = JSON.parse(readFileSync(path, "utf8")).rules ?? [];
@@ -54,6 +55,38 @@ export function judge(pr, checks, compare, required) {
   return ["READY", "every required check green on a head that contains main"];
 }
 
+// Query the exact PR after the list/compare snapshots. Dirty heads must go back through
+// the existing producer/catalog-merge path; GitHub's update-branch cannot resolve them.
+// This verifier never authors a replacement or certifies a stale tree.
+export function refreshEligibility(detail, head, main) {
+  if (detail.head?.sha !== head || detail.base?.sha !== main || detail.base?.ref !== "main")
+    return ["STALE", "PR head or base changed"];
+  if (detail.draft || (detail.labels ?? []).some(l => HOLD.has(String(l.name).toLowerCase())))
+    return ["SKIP", "PR became held or draft"];
+  if (detail.mergeable === false || detail.mergeable_state === "dirty")
+    return ["CONFLICT", "exact head/base conflict; producer reconciliation required"];
+  if (detail.mergeable !== true) return ["WAIT", "GitHub has not computed mergeability"];
+  return ["ELIGIBLE", "exact head and base are mergeable"];
+}
+
+export async function guardedRefresh({head, main, read, update}) {
+  const [before, why] = refreshEligibility(await read(), head, main);
+  if (before !== "ELIGIBLE") return {verdict: before, why, attempted: false, accepted: false};
+  const response = await update(head);
+  if (response.status === 202)
+    return {verdict: "REFRESH", why: "GitHub accepted refresh; new exact head must pass CI", attempted: true, accepted: true};
+  if (response.status === 422) {
+    const [after, detail] = refreshEligibility(await read(), head, main);
+    if (after !== "ELIGIBLE")
+      return {verdict: after, why: "HTTP 422: " + detail, attempted: true, accepted: false};
+  }
+  return {verdict: "REFUSED", why: "refresh HTTP " + response.status, attempted: true, accepted: false};
+}
+
+export function deliveryExitCode(conflicts, blind) {
+  return blind > 0 ? 2 : conflicts > 0 ? 1 : 0;
+}
+
 async function gh(path, init = {}) {
   const r = await fetch(path.startsWith("http") ? path : `${API}${path}`, {
     ...init,
@@ -74,6 +107,8 @@ export async function main() {
   const prs = await gh("/pulls?state=open&base=main&per_page=100");
   let blind = 0;
   let refreshed = 0;
+  let refreshRequests = 0;
+  let conflicts = 0;
   for (const pr of prs) {
     const head = pr.head.sha;
     try {
@@ -85,18 +120,36 @@ export async function main() {
       }
       const compare = await gh(`/compare/${main}...${head}`);
       const [verdict, why] = judge(pr, checks, compare, required);
-      if (verdict === "REFRESH" && refreshed < MAX_REFRESH) {
-        const r = await fetch(`${API}/pulls/${pr.number}/update-branch`, {
-          method: "PUT",
-          headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: "application/vnd.github+json", "User-Agent": "lightspeed-land", "Content-Type": "application/json" },
-          body: JSON.stringify({ expected_head_sha: head }),
+      if (verdict === "REFRESH") {
+        if (refreshed >= MAX_REFRESH || refreshRequests >= MAX_REFRESH_REQUESTS) {
+          console.log(`WAIT    #${pr.number} bounded refresh capacity exhausted`);
+          continue;
+        }
+        const outcome = await guardedRefresh({
+          head, main,
+          read: () => gh(`/pulls/${pr.number}`),
+          update: async expected => {
+            refreshRequests += 1;
+            return fetch(`${API}/pulls/${pr.number}/update-branch`, {
+              method: "PUT",
+              headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: "application/vnd.github+json", "User-Agent": "lightspeed-land", "Content-Type": "application/json" },
+              body: JSON.stringify({ expected_head_sha: expected }),
+            });
+          },
         });
-        refreshed += 1;
-        console.log(`REFRESH #${pr.number} ${why} -> HTTP ${r.status}`);
+        if (outcome.accepted) refreshed += 1;
+        if (["CONFLICT", "REFUSED"].includes(outcome.verdict)) conflicts += 1;
+        console.log(`${outcome.verdict.padEnd(7)} #${pr.number} ${outcome.why}`);
         continue;
       }
       if (verdict !== "READY") {
         console.log(`${verdict.padEnd(7)} #${pr.number} ${why}`);
+        continue;
+      }
+      const [eligible, detail] = refreshEligibility(await gh(`/pulls/${pr.number}`), head, main);
+      if (eligible !== "ELIGIBLE") {
+        if (eligible === "CONFLICT") conflicts += 1;
+        console.log(`${eligible.padEnd(7)} #${pr.number} ${detail}`);
         continue;
       }
       const files = (await gh(`/pulls/${pr.number}/files?per_page=100`)).map((f) => f.filename);
@@ -124,13 +177,13 @@ export async function main() {
       }
       const promoted = await edge("/promote", process.env.PROMOTE_TOKEN, { candidate_id: c.candidate_id, promoter_id: PROMOTER_ID });
       console.log(`${promoted.status === 200 ? "LANDED " : "REFUSED"} #${pr.number} ${JSON.stringify(promoted.body)}`);
-      if (promoted.status === 200) return 0; // one landing per run: every other head is now behind main
+      if (promoted.status === 200) return deliveryExitCode(conflicts, blind); // preserve unresolved failures
     } catch (e) {
       blind += 1;
       console.log(`BLIND   #${pr.number} ${String(e.message || e)}`);
     }
   }
-  return blind && blind === prs.length ? 2 : 0;
+  return deliveryExitCode(conflicts, blind);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

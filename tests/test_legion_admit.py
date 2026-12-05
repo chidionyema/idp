@@ -1577,6 +1577,65 @@ def test_an_empty_patch_on_a_dirty_tree_is_not_retried(tmp_path, monkeypatch):
     assert tried == [primary["model"]]
 
 
+def test_a_named_provider_is_the_only_route_admitted(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "zai", cls="paid", price=1, billing="subscription")
+    _registry(tmp_path, "north")
+    env = {"ZAI_API_KEY": "z", "NORTH_API_KEY": "n"}
+    routes = mod.select_named(mod.auto_candidates(tmp_path, env), "zai", "backup")
+    assert [(r["provider"], r["model"]) for r in routes] == [("zai", "backup")]
+    selected, _ = mod.auto_select(routes, env, lambda r, e: {"verdict": "capacity"})
+    assert selected["provider"] == "zai"
+
+
+def test_a_named_provider_cannot_widen_what_the_registry_admits(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "zai", cls="paid", price=1)
+    env = {"ZAI_API_KEY": "z"}
+    candidates = mod.auto_candidates(tmp_path, env)
+    assert candidates == []
+    assert mod.select_named(candidates, "zai") == []
+    assert mod.select_named(candidates, "ghost") == []
+
+
+def test_no_name_leaves_the_candidates_untouched(tmp_path):
+    mod = _auto_module()
+    _registry(tmp_path, "north")
+    env = {"NORTH_API_KEY": "n"}
+    routes = mod.auto_candidates(tmp_path, env)
+    assert mod.select_named(routes, "") == routes
+
+
+def test_agent_workflow_transports_only_the_admitted_fallback():
+    """The auto launcher supports a backup; the workflow must deliver it."""
+    workflow = (ROOT / ".github/workflows/agent-sandbox.yml").read_text()
+    admit, agent = workflow.split("\n  agent:\n", 1)
+    for field in ("provider", "model", "key_env", "key_secret"):
+        expected = (
+            "fallback_" + field + ": ${{ steps.admission.outputs.fallback_" + field + " }}"
+        )
+        assert expected in admit
+    for field in ("PROVIDER", "MODEL", "KEY_ENV"):
+        expected = (
+            "ADMITTED_FALLBACK_" + field
+            + ": ${{ needs.admit.outputs.fallback_" + field.lower() + " }}"
+        )
+        assert expected in agent
+    assert "secrets[needs.admit.outputs.fallback_key_secret]" in agent
+    assert "LEGION_FALLBACK_KEY:" in agent
+
+
+def test_native_worker_without_oauth_is_refused_at_admission():
+    workflow = (ROOT / ".github/workflows/agent-sandbox.yml").read_text()
+    admit, _agent = workflow.split("\n  agent:\n", 1)
+    assert "secrets.CLAUDE_CODE_OAUTH_TOKEN != ''" in admit
+    assert '[ "$NATIVE_OAUTH_READY" != true ]' in admit
+    assert "CLAUDE_NATIVE_OAUTH_UNPROVISIONED" in admit
+    assert admit.index("CLAUDE_NATIVE_OAUTH_UNPROVISIONED") < admit.index(
+        'python3 bin/legion-admit --out "$out"'
+    )
+
+
 def _optimus_empty_patch_failover() -> int:
     """optimus.legion.empty_patch_failover (idp#8283): 1 when a first worker that leaves an
     empty patch on a clean tree hands the mission to the second admitted route and the launch

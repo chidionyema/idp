@@ -613,3 +613,18 @@ test("AC-G14 a revoked grant acts no more: next request refused, begin fenced, u
   assert.equal(r.status, 401);
   assert.match((await r.json()).error.message, /GRANT_REVOCATION_UNKNOWN/);
 });
+
+test("AC-G18 introspection: a grant asks whether it stands; revoked or forged answers inactive", async () => {
+  const rig = await makeRig();
+  const g = await mintGrant(rig.env, { sub: "otto-browser", tools: ["*"], tier: 1 });
+  const ask = (bearer) => rig.http("/v1/mcp/grants/introspect", { body: {}, bearer });
+  const ok = await (await ask(g.grant)).json();
+  assert.deepEqual({ active: ok.active, principal: ok.principal, tier: ok.tier, tools: ok.tools, gid: ok.grant_id }, { active: true, principal: "grant:otto-browser", tier: 1, tools: ["*"], gid: g.claims.gid });
+  assert.equal((await ask(rig.oidc)).status, 401, "only grants are introspected");
+  assert.equal((await ask(`${GRANT_PREFIX}e30.AAAA`)).status, 401);
+  await rig.http("/v1/mcp/grants/revoke", { body: { grant_id: g.claims.gid }, cookie: await founderCookie() });
+  const gone = await ask(g.grant);
+  assert.equal(gone.status, 401);
+  assert.match((await gone.json()).error, /GRANT_REVOKED/);
+  assert.equal((await (await rig.http("/v1/mcp/health", { method: "GET" })).json()).introspection, "POST /v1/mcp/grants/introspect");
+});

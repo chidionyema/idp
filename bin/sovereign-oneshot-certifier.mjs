@@ -9,7 +9,8 @@
 //   #8410        Meridian model export: verified completed instructions -> JSONL + SHA-256 manifest
 //   ask 7        agy recovery: every agy/antigravity ref, with its unlanded commit count vs main
 //
-//   node bin/sovereign-oneshot-certifier.mjs [--live-probes] [--out DIR]   exit 0 all ok, 1 otherwise
+//   node bin/sovereign-oneshot-certifier.mjs [--live-probes] [--out DIR]
+//   Development diagnostics only: no universal production proof is collected by this program.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -170,9 +171,17 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       report.live_release_9048.push(await verifyWebsiteRelease(u));
     }
   }
+  const diagnosticOk = report.chronos_7799_7819.ok && report.fleet_7481_8133.ok &&
+    report.live_release_9048.length === 4 && report.live_release_9048.every((c) => c.ok);
+  // A synthetic detector and HTTP page probes cannot establish real effects, universal
+  // surface coverage, or independent production evidence. Do not certify even if they pass.
+  report.production_certification = {
+    status: "NOT_CERTIFIED",
+    diagnostics_ok: diagnosticOk,
+    reason: "MISSING_INDEPENDENT_EFFECT_PROOFS_AND_SURFACE_COVERAGE",
+  };
   console.log(JSON.stringify(report, null, 2));
-  const ok = report.chronos_7799_7819.ok && report.fleet_7481_8133.ok && report.live_release_9048.every((c) => c.ok);
-  return ok ? 0 : 1;
+  return 1;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

@@ -93,6 +93,10 @@ jobs:
       key_env: ${{ steps.admission.outputs.key_env }}
       key_secret: ${{ steps.admission.outputs.key_secret }}
       fallback: ${{ steps.admission.outputs.fallback }}
+      fallback_provider: ${{ steps.admission.outputs.fallback_provider }}
+      fallback_model: ${{ steps.admission.outputs.fallback_model }}
+      fallback_key_env: ${{ steps.admission.outputs.fallback_key_env }}
+      fallback_key_secret: ${{ steps.admission.outputs.fallback_key_secret }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -131,7 +135,7 @@ jobs:
         id: admission
         env:
           HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
-          TASK: ${{ github.event_name == 'issues' && format('{0} -- {1}', github.event.issue.title, github.event.issue.body) || inputs.task }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
           MINIMAX_API_KEY: ${{ secrets.SEED_MINIMAX_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.SEED_GEMINI_API_KEY }}
           ZAI_API_KEY: ${{ secrets.SEED_ZAI_API_KEY }}
@@ -140,6 +144,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.SEED_OPENROUTER_API_KEY }}
           LEGION_PAID_PROVIDERS: ${{ vars.LEGION_PAID_PROVIDERS }}
           LEGION_DISABLED_PROVIDERS: ${{ vars.LEGION_DISABLED_PROVIDERS }}
+          NATIVE_OAUTH_READY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           MODEL: ${{ inputs.model }}
           # Only founder-issued Legion missions receive a bounded provider fallback.
           LEGION_FAILOVER: ${{ github.event_name == 'issues' && '1' || '0' }}
@@ -148,6 +153,11 @@ jobs:
           out="$RUNNER_TEMP/admission"
           mkdir -p "$out"
           case "$HARNESS" in auto|gemini|pi|claude-code) ;; *) exit 2 ;; esac
+          if [ "$HARNESS" = claude-code ] && [ "$NATIVE_OAUTH_READY" != true ]; then
+            printf '%s\n' '{"decision":"REFUSED_CAPACITY","reason":"CLAUDE_NATIVE_OAUTH_UNPROVISIONED"}' > "$out/admission.json"
+            echo "::error::REFUSED: CLAUDE_NATIVE_OAUTH_UNPROVISIONED before inference"
+            exit 75
+          fi
           # pi's execution model is fixed; probe that exact model.
           if [ "$HARNESS" = pi ]; then export MODEL=MiniMax-M2.7; fi
           # The ledger step above writes even when it refuses (exit 1 for a missing key is the
@@ -213,12 +223,16 @@ jobs:
       - name: Run the agent (its output goes to a file, never to this public log)
         env:
           HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
-          TASK: ${{ github.event_name == 'issues' && format('{0} -- {1}', github.event.issue.title, github.event.issue.body) || inputs.task }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ (github.event.label.name == 'claude-native' || inputs.harness == 'claude-code') && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           MINIMAX_API_KEY: ${{ (inputs.harness == 'pi' || inputs.harness == 'gemini') && secrets.SEED_MINIMAX_API_KEY || '' }}
           GEMINI_API_KEY: ${{ inputs.harness == 'gemini' && secrets.SEED_GEMINI_API_KEY || '' }}
           LEGION_SELECTED_KEY: ${{ needs.admit.outputs.key_secret != '' && secrets[needs.admit.outputs.key_secret] || '' }}
           ADMITTED_KEY_ENV: ${{ needs.admit.outputs.key_env }}
+          LEGION_FALLBACK_KEY: ${{ needs.admit.outputs.fallback_key_secret != '' && secrets[needs.admit.outputs.fallback_key_secret] || '' }}
+          ADMITTED_FALLBACK_KEY_ENV: ${{ needs.admit.outputs.fallback_key_env }}
+          ADMITTED_FALLBACK_PROVIDER: ${{ needs.admit.outputs.fallback_provider }}
+          ADMITTED_FALLBACK_MODEL: ${{ needs.admit.outputs.fallback_model }}
           ADMITTED_MODEL: ${{ needs.admit.outputs.model }}
           LEGION_PAID_PROVIDERS: ${{ vars.LEGION_PAID_PROVIDERS }}
           LEGION_DISABLED_PROVIDERS: ${{ vars.LEGION_DISABLED_PROVIDERS }}
@@ -558,7 +572,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
-          TASK: ${{ github.event_name == 'issues' && format('{0} -- {1}', github.event.issue.title, github.event.issue.body) || inputs.task }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
           ISSUE: ${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -582,7 +596,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
-          TASK: ${{ github.event_name == 'issues' && format('{0} -- {1}', github.event.issue.title, github.event.issue.body) || inputs.task }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
           NUM: ${{ steps.claim.outputs.num }}
           AGENT: ${{ steps.claim.outputs.agent }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

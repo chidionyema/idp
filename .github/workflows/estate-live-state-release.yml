@@ -113,6 +113,8 @@ jobs:
           INGEST_T: ${{ steps.tokens.outputs.ingest }}
           FLEET_GH_APP_ID: ${{ secrets.SEED_GITHUB_APP_ID }}
           FLEET_GH_APP_PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+          TG_BOT: ${{ secrets.NOTIFY_TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.NOTIFY_TELEGRAM_CHAT_ID }}
         run: |
           set -euo pipefail
           npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
@@ -123,6 +125,34 @@ jobs:
           # idp#7481: the edge wakes fleet-exchange-worker/observer with the SEED App (repository_dispatch).
           printf '%s' "$FLEET_GH_APP_ID" | ./node_modules/.bin/wrangler secret put FLEET_GH_APP_ID
           printf '%s' "$FLEET_GH_APP_PEM_B64" | base64 -d | ./node_modules/.bin/wrangler secret put FLEET_GH_APP_PEM
+          # idp#9172: the founder's Telegram instruction door. Its webhook secret is derived from the
+          # one root exactly as the read and ingest tokens are (never stored, never printed); the
+          # founder's chat id is the one the notifications already use. Telegram holds one webhook per
+          # bot, so a webhook already pointing elsewhere is never overwritten: it is named (host only)
+          # and the door stays unprovisioned, which /api/instructions/telegram answers with 503.
+          echo "::add-mask::$TG_BOT"
+          # The method URL comes from the lifeboat's sender (idp#9228): the one place the API's host is named.
+          tg() { TG_METHOD="$1" node --input-type=module -e 'import { telegramMethodUrl } from "'"$GITHUB_WORKSPACE"'/platform/lifeboat/src/telegram.js"; process.stdout.write(telegramMethodUrl(process.env.TG_BOT, process.env.TG_METHOD));'; }
+          if [ -z "$TG_BOT" ] || [ -z "$TG_CHAT" ]; then
+            echo "BLIND   telegram  NOTIFY_TELEGRAM_BOT_TOKEN or NOTIFY_TELEGRAM_CHAT_ID is not a repository secret; the founder door stays unprovisioned"
+          else
+            hook=$(printf '%s' "estate-live-state:telegram-webhook:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+            echo "::add-mask::$hook"
+            want="https://live.meridianlabs.cloud/api/instructions/telegram"
+            have=$(curl -fsS --max-time 20 "$(tg getWebhookInfo)" | jq -r '.result.url // ""')
+            if [ -n "$have" ] && [ "$have" != "$want" ]; then
+              echo "BLIND   telegram  this bot's webhook already points at $(printf '%s' "$have" | sed -E 's#^(https?://[^/]+).*#\1#'); not overwritten, the founder door stays unprovisioned"
+            else
+              printf '%s' "$hook" | ./node_modules/.bin/wrangler secret put TELEGRAM_WEBHOOK_SECRET
+              printf '%s' "$TG_CHAT" | ./node_modules/.bin/wrangler secret put TELEGRAM_FOUNDER_CHAT_ID
+              curl -fsS --max-time 20 "$(tg setWebhook)" \
+                --data-urlencode "url=$want" --data-urlencode "secret_token=$hook" \
+                --data-urlencode 'allowed_updates=["message"]' >/dev/null
+              got=$(curl -fsS --max-time 20 "$(tg getWebhookInfo)" | jq -r '.result.url // ""')
+              [ "$got" = "$want" ] || { echo "FAIL    telegram  getWebhookInfo reads back '$got', expected the founder door"; exit 1; }
+              echo "ok      telegram  founder door webhook set and read back (secret derived; values not printed)"
+            fi
+          fi
       - name: Delete ephemeral Workers token (R5 - zero token leak)
         if: always() && steps.mint.outputs.id != ''
         env:

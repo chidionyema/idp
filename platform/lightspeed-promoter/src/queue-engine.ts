@@ -83,19 +83,22 @@ export const emptyState = (): State => ({
 
 export type Verdict = "green" | "red" | "pending";
 
+type Maybe<T> = T | Promise<T>;
+
+// Every call may be async: the Durable Object's backend is the GitHub API; the simulation is not.
 export interface Backend {
   now(): number; // minutes
-  main(): string;
-  lanes(): Record<string, string>; // lane name -> head sha
-  rebase(head: string, onto: string, lane: string): string | null; // null: does not apply
-  pushCandidate(id: string, tip: string): void; // refs/lightspeed/candidates/<id>
-  checks(tip: string): [Verdict, string];
-  land(members: Member[], tip: string): void; // CAS main from the batch base to tip; throws if refused
-  report(lane: string, head: string, status: Status, reason: string): void;
-  mainRed(sha: string): boolean;
-  foreignPrs(): { number: number; lane: string }[];
-  relane(pr: { number: number; lane: string }): void; // close it, keep the branch as a lane
-  unclaimed(head: string, base: string): string; // "" when the lane lands on a live claim
+  main(): Maybe<string>;
+  lanes(): Maybe<Record<string, string>>; // lane name -> head sha
+  rebase(head: string, onto: string, lane: string): Maybe<string | null>; // null: does not apply
+  pushCandidate(id: string, tip: string): Maybe<void>; // the candidate ref CI grades
+  checks(tip: string): Maybe<[Verdict, string]>;
+  land(members: Member[], tip: string, base: string): Maybe<void>; // CAS main base -> tip; throws if refused
+  report(lane: string, head: string, status: Status, reason: string): Maybe<void>;
+  mainRed(sha: string): Maybe<boolean>;
+  foreignPrs(): Maybe<{ number: number; lane: string }[]>;
+  relane(pr: { number: number; lane: string }): Maybe<void>; // close it, keep the branch as a lane
+  unclaimed(head: string, base: string): Maybe<string>; // "" when the lane lands on a live claim
 }
 
 export interface EngineOptions {
@@ -122,15 +125,15 @@ export class Engine {
 
   // One tick: observe, judge, act. Safe to run again at any moment; the Durable Object runs it
   // from its alarm and from a check-completion event, never two at once (single-threaded).
-  tick(): State {
-    for (const pr of this.b.foreignPrs()) {
-      this.b.relane(pr);
+  async tick(): Promise<State> {
+    for (const pr of await this.b.foreignPrs()) {
+      await this.b.relane(pr);
       this.log.push(`refused hand-raised PR #${pr.number} -> lane ${pr.lane}`);
     }
-    this.observeLanes();
-    this.retireStaleLanes();
-    if (this.s.batch) this.judgeBatch();
-    if (!this.s.batch) this.startBatch();
+    await this.observeLanes();
+    await this.retireStaleLanes();
+    if (this.s.batch) await this.judgeBatch();
+    if (!this.s.batch) await this.startBatch();
     return this.s;
   }
 
@@ -155,14 +158,14 @@ export class Engine {
     };
   }
 
-  observeLanes(): void {
-    const heads = this.b.lanes();
+  async observeLanes(): Promise<void> {
+    const heads = await this.b.lanes();
     for (const [name, head] of Object.entries(heads)) {
       if (this.s.retired[name] === head) continue;
       if (name in this.s.retired) delete this.s.retired[name]; // a different head is a new claim
       const lane = this.s.lanes[name];
       if (!lane || lane.head !== head) {
-        this.b.report(name, head, TESTING, "queued: the lane has not judged it yet");
+        await this.b.report(name, head, TESTING, "queued: the lane has not judged it yet");
         this.s.lanes[name] = this.newLane(name, head);
       }
     }
@@ -170,13 +173,13 @@ export class Engine {
       if (!(name in heads)) delete this.s.lanes[name]; // branch gone: nothing to prove
     }
     this.s.queued = this.s.queued.map((g) => g.filter((n) => n in this.s.lanes)).filter((g) => g.length);
-    const main = this.b.main();
+    const main = await this.b.main();
     let mainGreen: boolean | null = null;
     for (const lane of Object.values(this.s.lanes)) {
       if (lane.judgedOn === main) continue;
       if (!lane.judgedOn && lane.status !== CONFLICT) continue;
       if (lane.status === RED) {
-        if (mainGreen === null) mainGreen = !this.b.mainRed(main);
+        if (mainGreen === null) mainGreen = !(await this.b.mainRed(main));
         if (!mainGreen) continue;
       } else if (lane.status === CONFLICT) {
         if (lane.rejudged >= REJUDGE_LIMIT) continue; // I4: parked with its reason
@@ -189,22 +192,22 @@ export class Engine {
     }
   }
 
-  retireStaleLanes(): void {
+  async retireStaleLanes(): Promise<void> {
     const now = this.b.now();
     for (const name of Object.keys(this.s.lanes)) {
       const lane = this.s.lanes[name];
       if (now - lane.arrived < RETIRE_AFTER_MIN || !Engine.final(lane)) continue;
       const reason = `refused: retired after ${Math.round((now - lane.arrived) / 1440)} days, final: ${lane.reason || "no reason recorded"}`;
       this.s.retired[name] = lane.head;
-      this.b.report(name, lane.head, RED, reason);
+      await this.b.report(name, lane.head, RED, reason);
       delete this.s.lanes[name];
       this.log.push(`retired ${name}: ${reason}`);
     }
   }
 
   // The verdict on a candidate. A method so a falsifier can replace it and prove I1 can fail.
-  verdict(tip: string): [Verdict, string] {
-    return this.b.checks(tip);
+  async verdict(tip: string): Promise<[Verdict, string]> {
+    return await this.b.checks(tip);
   }
 
   // How a red batch is divided. A method so a falsifier can replace it and prove I5 can fail.
@@ -229,11 +232,11 @@ export class Engine {
     if (names.length) this.s.queued.unshift(names);
   }
 
-  judgeBatch(): void {
+  async judgeBatch(): Promise<void> {
     const b = this.s.batch;
     if (!b) return;
     const live = b.members.filter((m) => this.s.lanes[m[0]]?.head === m[1]);
-    if (this.b.main() !== b.base) {
+    if ((await this.b.main()) !== b.base) {
       this.log.push(`batch ${b.id}: main moved under it; requeued`);
       this.record(b, "main-moved");
       this.requeue(live.map((m) => m[0]));
@@ -247,7 +250,7 @@ export class Engine {
       this.s.batch = null;
       return;
     }
-    let [verdict, reason] = this.verdict(b.tip);
+    let [verdict, reason] = await this.verdict(b.tip);
     let outcome = "red";
     if (verdict === "pending") {
       if (this.b.now() - b.started <= this.timeout) return;
@@ -257,7 +260,7 @@ export class Engine {
     }
     if (verdict === "green") {
       try {
-        this.b.land(b.members, b.tip);
+        await this.b.land(b.members, b.tip, b.base);
       } catch (e) {
         verdict = "red";
         reason = `land refused: ${(e as Error).message}`;
@@ -269,7 +272,7 @@ export class Engine {
         const lane = this.s.lanes[name];
         lane.status = LANDED;
         lane.reason = `landed in ${b.id}`;
-        this.b.report(name, head, LANDED, lane.reason);
+        await this.b.report(name, head, LANDED, lane.reason);
         this.s.landed += 1;
       }
       this.log.push(`batch ${b.id}: landed ${b.members.length} lane(s) -> main ${b.tip}`);
@@ -287,13 +290,13 @@ export class Engine {
         lane.seq = this.s.seq;
         lane.status = PENDING;
         lane.reason = `retry after: ${reason}`;
-        this.b.report(name, head, TESTING, `retry ${lane.attempts}/${this.retries} queued after red in ${b.id}: ${reason}`);
+        await this.b.report(name, head, TESTING, `retry ${lane.attempts}/${this.retries} queued after red in ${b.id}: ${reason}`);
         this.record(b, outcome, "retried");
       } else {
         lane.status = RED;
         lane.reason = reason;
-        if (this.b.mainRed(b.base)) lane.judgedOn = b.base; // re-judged on a green main (#5618)
-        this.b.report(name, head, RED, lane.reason);
+        if (await this.b.mainRed(b.base)) lane.judgedOn = b.base; // re-judged on a green main (#5618)
+        await this.b.report(name, head, RED, lane.reason);
         this.record(b, outcome, "parked");
       }
     } else {
@@ -306,18 +309,18 @@ export class Engine {
     this.s.batch = null;
   }
 
-  private held(lane: Lane, base: string): boolean {
-    const why = this.b.unclaimed(lane.head, base);
+  private async held(lane: Lane, base: string): Promise<boolean> {
+    const why = await this.b.unclaimed(lane.head, base);
     if (!why) return false;
     if (lane.reason !== why) {
       lane.reason = why;
-      this.b.report(lane.name, lane.head, RED, why);
+      await this.b.report(lane.name, lane.head, RED, why);
     }
     return true;
   }
 
-  startBatch(): void {
-    const base = this.b.main();
+  async startBatch(): Promise<void> {
+    const base = await this.b.main();
     let names: string[] = [];
     if (this.s.queued.length) {
       names = this.s.queued.shift() as string[]; // bisection halves were admitted with their batch
@@ -328,7 +331,7 @@ export class Engine {
       for (const l of pend) {
         if (names.length === this.batchSize) break;
         if (l.attempts && names.length) continue; // a suspect runs alone
-        if (!this.held(l, base)) {
+        if (!(await this.held(l, base))) {
           names.push(l.name);
           if (l.attempts) break;
         }
@@ -340,17 +343,18 @@ export class Engine {
     const members: Member[] = [];
     for (const n of names) {
       const lane = this.s.lanes[n];
-      if (this.b.rebase(lane.head, base, n) === null) {
+      const onBase = await this.b.rebase(lane.head, base, n);
+      if (onBase === null) {
         // Does not apply to MAIN: the only thing CONFLICT may mean.
         lane.rejudged += 1;
         lane.status = CONFLICT;
         lane.reason = `does not rebase onto main ${base.slice(0, 12)}`;
         lane.judgedOn = base;
-        this.b.report(n, lane.head, CONFLICT, lane.reason);
+        await this.b.report(n, lane.head, CONFLICT, lane.reason);
         this.s.conflicts += 1;
         continue;
       }
-      const next = this.b.rebase(lane.head, tip, n);
+      const next = tip === base ? onBase : await this.b.rebase(lane.head, tip, n);
       if (next === null) {
         // Applies to main, not after a batch-mate: a batch-order collision, not a conflict.
         this.log.push(`batch: ${n} applies to main ${base.slice(0, 12)} but not after ${tip.slice(0, 12)}; own batch`);
@@ -362,11 +366,11 @@ export class Engine {
     if (!members.length) return;
     this.s.candidates += 1;
     const id = `b${this.s.candidates}`;
-    this.b.pushCandidate(id, tip);
+    await this.b.pushCandidate(id, tip);
     for (const [n, head] of members) {
       this.s.lanes[n].status = TESTING;
       this.s.lanes[n].reason = `testing in ${id}`;
-      this.b.report(n, head, TESTING, `testing in ${id} at ${tip.slice(0, 12)}`);
+      await this.b.report(n, head, TESTING, `testing in ${id} at ${tip.slice(0, 12)}`);
     }
     this.s.batch = { id, base, tip, members, started: this.b.now() };
     this.log.push(`batch ${id}: ${members.length} lane(s) on ${base.slice(0, 12)} -> candidate ${tip.slice(0, 12)}`);
