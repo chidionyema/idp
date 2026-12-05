@@ -33,16 +33,6 @@
       "law": "AGENTS.md section 3a (a door must never report 'no match' when it could not look) and section 9 R1 (a gate that cannot judge must fail closed with a verdict, not report the permissive answer)"
     },
     {
-      "id": "DBG-089",
-      "title": "Work is in Drive but not in custody, or in custody with no verdict",
-      "symptom": "A bundle or document the founder saved in Drive is missing from chidionyema/gemini-sync drive-custody/, or present there with nothing on /aistudio saying whether it is landed, failing or awaiting a decision.",
-      "cause": "Either the Drive sync is stalled, erroring or queued behind bulk files (read drive-custody/_sync-state.json: run_at age, note, head/work/backfill cursors, top_dirs), or the judge has not run since it landed (sync:aistudio-drive-operate).",
-      "falsifier": "platform/estate-live-state/test/drive-custody-sync.test.mjs (newest 48 h first; bundles before a flood; every file once) and test/drive-custody.test.mjs (STALLED, DRIVE_ERROR, NO_PROGRESS, CANNOT_SCAN_WINDOW, UNCONFIGURED are anomalies, never healthy)",
-      "remedy": "Read sync:aistudio-drive-sync on /aistudio: STALLED means the Apps Script trigger is not running; DRIVE_ERROR carries the Drive API error; DRAINING shows lag_hours and backlog. Then sync:aistudio-drive-operate gives each landed artifact its verdict.",
-      "law": "AGENTS.md section 3 (proof, not assertion); idp#9317",
-      "status": "fixed"
-    },
-    {
       "id": "DBG-091",
       "title": "Founder surface labels pile up on a phone while the overlap counter reads 0",
       "symptom": "On live.meridianlabs.cloud at phone width the Capabilities lens shows dozens of stacked cap:intent labels, ring captions run through node labels, and the Home cards show universe labels behind them; window.__AEI_LABEL_OVERLAPS__ is 0.",
@@ -342,6 +332,16 @@
       "remedy": "The gate must separate three outcomes and never collapse them: parsed, parsed-but-malformed (name the field), and no claim at all. Accept the extended key order in CLAIM, and make `if not claims:` fire only when no comment contains a CLAIM line. Interim workaround used and reported this session: post the claim in the shape main's gate parses (issue #7899 comment 6785856667) and record the gap rather than claiming it fixed.",
       "status": "diagnosed",
       "law": "AGENTS.md section 3a (a silent gap must never look like a fact) and section 9 R1 (a gate that cannot judge must refuse with a verdict, never report the permissive answer)"
+    },
+    {
+      "id": "DBG-097",
+      "title": "Work is in Drive but not in custody, or in custody with no verdict",
+      "symptom": "A bundle or document the founder saved in Drive is missing from chidionyema/gemini-sync drive-custody/, or present there with nothing on /aistudio saying whether it is landed, failing or awaiting a decision.",
+      "cause": "Either the Drive sync is stalled, erroring or queued behind bulk files (read drive-custody/_sync-state.json: run_at age, note, head/work/backfill cursors, top_dirs), or the judge has not run since it landed (sync:aistudio-drive-operate).",
+      "falsifier": "platform/estate-live-state/test/drive-custody-sync.test.mjs (newest 48 h first; bundles before a flood; every file once) and test/drive-custody.test.mjs (STALLED, DRIVE_ERROR, NO_PROGRESS, CANNOT_SCAN_WINDOW, UNCONFIGURED are anomalies, never healthy)",
+      "remedy": "Read sync:aistudio-drive-sync on /aistudio: STALLED means the Apps Script trigger is not running; DRIVE_ERROR carries the Drive API error; DRAINING shows lag_hours and backlog. Then sync:aistudio-drive-operate gives each landed artifact its verdict.",
+      "law": "AGENTS.md section 3 (proof, not assertion); idp#9317",
+      "status": "fixed"
     },
     {
       "id": "DBG-009",
