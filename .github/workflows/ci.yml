@@ -64,8 +64,17 @@ jobs:
   # a route to main (AGENTS.md §2) -- PR #5672 merged exactly that way, `bdd-suites` skipped and
   # `bdd` success. The lane is the route, and the lane is graded; the skip here is de-duplication
   # for the lane-raised PR, which re-runs this job on a commit the queue push already graded.
+  #
+  # THAT PREMISE IS GONE (idp#9137, 2026-12-05). Greenlane and its queue/** pushes were retired on
+  # 2026-12-04 (#8986, #9012); a lane-raised pull request now lands through merge-when-green on its
+  # own checks, so nothing graded its commit before it. With the `if:` it merged with offline-gate,
+  # bdd-suites, messaging-demo and migrate-domain skipped and `bdd` green: #9326 (74dc2d3,
+  # `bdd-suites skipped`, `bdd success`) broke tests/test_every_test_file_has_a_runner.py on main
+  # and no check failed (DBG-049). Founder: main may never go red. So every job ci-success needs
+  # runs on the pull request, the merge verdict. security-scan alone still skips there; it is pinned
+  # by tests/test_the_one_gated_check_judges_every_job.py and is the one job
+  # optimus.ci.merge_verdict_unrun_jobs still counts.
   offline-gate:
-    if: github.event_name != 'pull_request'
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
     # Provisioning now has a finite budget; no gate may hang unbounded or skip.
@@ -187,7 +196,6 @@ jobs:
       - uses: ./.github/actions/security-scan   # the steps every active estate repo runs
 
   bdd-suites:
-    if: github.event_name != 'pull_request'
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
     # crew#584, 2026-08-28: run 33203670180 measured this job at 2m13s, of which the acceptance
@@ -350,15 +358,18 @@ jobs:
       - name: ruff (crew#325 step 3; the rule set is pyproject.toml)
         if: matrix.suite == 'tests'
         run: pip install -q ruff==0.15.18 && ruff check .
-      - name: pytest tests (diff-scoped via bin/idp-tests-for)
+      - name: pytest tests (every cheap file, plus the slow ones the diff selects, via bin/idp-tests-for)
         if: matrix.suite == 'tests'
         env:
           IDP_KYVERNO_POLICIES: ${{ runner.temp }}/kyverno-policies/deploy/k8s/policies
           CI: "1"
-          # Selection only, never the blanket: CI must not re-run the whole tree on a
-          # one-line change. bin/idp-tests-for defaults to the blanket in CI (TESTS_FOR_ALL);
-          # this pin makes a commit pay only for the tests its diff actually reaches.
-          TESTS_FOR_ALL: "0"
+          # The blanket, not the selection (idp#9137, 2026-12-05). The selection judged only the
+          # tests a diff names, so a change that broke a test it never named merged green and main
+          # went red invisibly: #9326 added five unbound .ts suites, its selection never ran
+          # tests/test_every_test_file_has_a_runner.py, and main's own run of this leg then read
+          # `30 passed` while the full suite had five failures. TESTS_FOR_ALL=1 runs every cheap
+          # file (all but tests/slow-files.txt) plus the slow files the diff selects.
+          TESTS_FOR_ALL: "1"
         run: |
           # crew#325 step 2 was `pytest tests` -- every file on every commit. bin/idp-tests-for
           # selects only the tests that name/read the changed files (plus the cheap set in CI) and
@@ -376,7 +387,6 @@ jobs:
   # runner-second; the matrix underneath can change shape -- a third suite, a rename -- without
   # anyone touching the repository ruleset, which is the coupling that caused the stall.
   messaging-demo:
-    if: github.event_name != 'pull_request'
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
     # crew#639 CP9, founder 2026-08-30: the messaging demos run on every push, both of them, against
@@ -408,7 +418,6 @@ jobs:
   # carries is a scoped one-hour token rather than the root. Only on changes under
   # bin/idp/migrate-domain/, because nothing else in the repository can move them.
   migrate-domain:
-    if: github.event_name != 'pull_request'
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
     steps:
@@ -518,8 +527,12 @@ jobs:
           # main's newest run as red and refused every merge in the estate
           # while the whole Flux tree was stalled waiting for one of them.
           # Same class as the `skipped` case above, one case short.
+          #
+          # `skipped` is NOT a pass any more (idp#9137, 2026-12-05). bdd-suites now runs on every
+          # event, so it is skipped only when fast-gate or verifier failed -- and a pull request
+          # with no suite run must never read green. #9326 merged on exactly that skip.
           case "$result" in
-            success|skipped|cancelled) echo "bdd: pass" ;;
+            success|cancelled) echo "bdd: pass" ;;
             *) echo "bdd: FAIL ($result)"; exit 1 ;;
           esac
 
