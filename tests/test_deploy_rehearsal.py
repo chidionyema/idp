@@ -137,7 +137,7 @@ def head() -> str:
 def test_receipt_binds_head_digest_and_the_tools_own_probe(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(
-        DR, "probe", lambda url, deadline: (seen.append(url), (200, ""))[1]
+        DR, "probe", lambda url, deadline, *args: (seen.append(url), (200, ""))[1]
     )
     cat = surface(tmp_path, "echo 'origin web https://s.example.test/'")
     rc = DR.run(cat, "s", head(), str(tmp_path / "r.json"))
@@ -149,7 +149,7 @@ def test_receipt_binds_head_digest_and_the_tools_own_probe(tmp_path, monkeypatch
 
 
 def test_a_script_claiming_success_still_has_to_serve(tmp_path, monkeypatch):
-    monkeypatch.setattr(DR, "probe", lambda url, deadline: (404, "Not Found"))
+    monkeypatch.setattr(DR, "probe", lambda url, deadline, *args: (404, "Not Found"))
     cat = surface(
         tmp_path, "echo 'origin web https://s.example.test/'; echo all good; exit 0"
     )
@@ -160,7 +160,7 @@ def test_a_script_claiming_success_still_has_to_serve(tmp_path, monkeypatch):
 def test_failed_deploy_and_missing_origins_fail_and_teardown_still_runs(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(DR, "probe", lambda url, deadline: (200, ""))
+    monkeypatch.setattr(DR, "probe", lambda url, deadline, *args: (200, ""))
     assert DR.run(surface(tmp_path, "exit 3"), "s", head(), None) == 1
     assert (
         DR.run(
@@ -172,7 +172,7 @@ def test_failed_deploy_and_missing_origins_fail_and_teardown_still_runs(
 
 
 def test_a_proof_for_another_head_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setattr(DR, "probe", lambda url, deadline: (200, ""))
+    monkeypatch.setattr(DR, "probe", lambda url, deadline, *args: (200, ""))
     cat = surface(tmp_path, "echo 'origin web https://s.example.test/'")
     assert DR.run(cat, "s", "0" * 40, None) == 1
     assert not (tmp_path / "teardown.log").exists(), (
@@ -270,8 +270,56 @@ def test_teardown_never_waits_on_a_prompt():
 
 
 def test_a_failed_teardown_reports_what_the_command_said(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(DR, "probe", lambda url, deadline: (200, ""))
+    monkeypatch.setattr(DR, "probe", lambda url, deadline, *args: (200, ""))
     cat = surface(tmp_path, "echo 'origin web https://s.example.test/'")
     cat["surfaces"][0]["teardown"] = "echo 'Are you sure? [y/N]: Aborted'; exit 1"
     assert DR.run(cat, "s", head(), None) == 1
     assert "Aborted" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("body", "expected", "result"),
+    [
+        (b'{"ok":true,"commit_sha":"abc"}', {"ok": True, "commit_sha": "$HEAD"}, ""),
+        (b'{"ok":false,"commit_sha":"abc"}', {"ok": True, "commit_sha": "$HEAD"}, "RESPONSE_CONTRACT_MISMATCH:ok"),
+        (b'{"ok":1,"commit_sha":"abc"}', {"ok": True}, "RESPONSE_CONTRACT_MISMATCH:ok"),
+        (b'{"ok":true,"commit_sha":"stale"}', {"commit_sha": "$HEAD"}, "RESPONSE_CONTRACT_MISMATCH:commit_sha"),
+        (b"<html>holding page</html>", {"ok": True}, "INVALID_JSON"),
+        (b"{}", {"ok": True}, "RESPONSE_CONTRACT_MISMATCH:ok"),
+        (b"", {"ok": True}, "EMPTY_RESPONSE"),
+    ],
+)
+def test_response_contract_rejects_false_green(body, expected, result):
+    assert DR.response_problem(body, {"expect_json": expected}, "abc") == result
+
+
+def test_catalogue_shape_rejects_a_200_error_object():
+    assert DR.response_problem(b"[]", {"expect_json_type": "array"}, "abc") == ""
+    assert DR.response_problem(b'{"error":"offline"}', {"expect_json_type": "array"}, "abc") == "WRONG_JSON_SHAPE"
+
+
+def test_http_200_with_failed_semantics_cannot_admit(tmp_path, monkeypatch):
+    monkeypatch.setattr(DR, "probe", lambda *args: (200, "RESPONSE_CONTRACT_MISMATCH:commit_sha"))
+    cat = surface(tmp_path, "echo 'origin web https://s.example.test/'")
+    receipt = tmp_path / "r.json"
+    assert DR.run(cat, "s", head(), str(receipt)) == 1
+    assert json.loads(receipt.read_text())["ok"] is False
+    assert (tmp_path / "teardown.log").exists()
+
+
+def test_empty_probe_set_never_deploys(tmp_path):
+    cat = surface(tmp_path, "echo unexpected", probes=())
+    assert DR.run(cat, "s", head(), None) == 1
+    assert not (tmp_path / "teardown.log").exists()
+
+
+def test_changed_uncovered_workflow_cannot_silently_skip_rehearsal():
+    for workflow in CAT["uncovered"]:
+        with pytest.raises(ValueError, match="UNREHEARSED_DEPLOY_CHANGE"):
+            DR.plan(CAT, [workflow])
+
+
+def test_all_cloudflare_rehearsals_bind_the_exact_head():
+    for s in CAT["surfaces"]:
+        if "cloudflare" in s["needs"]:
+            assert s["probes"][0]["expect_json"]["commit_sha"] == "$HEAD"

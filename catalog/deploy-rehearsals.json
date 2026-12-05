@@ -24,7 +24,8 @@
         },
         {
           "origin": "api",
-          "path": "/catalog"
+          "path": "/catalog",
+          "expect_json_type": "array"
         }
       ],
       "deadline_s": 420
@@ -44,7 +45,12 @@
       "probes": [
         {
           "origin": "edge",
-          "path": "/health"
+          "path": "/health",
+          "expect_json": {
+            "ok": true,
+            "schema": "estate-live-state.v1",
+            "commit_sha": "$HEAD"
+          }
         }
       ],
       "deadline_s": 180
@@ -64,7 +70,11 @@
       "probes": [
         {
           "origin": "edge",
-          "path": "/health"
+          "path": "/health",
+          "expect_json": {
+            "service": "lightspeed-promoter",
+            "commit_sha": "$HEAD"
+          }
         }
       ],
       "deadline_s": 180
@@ -85,7 +95,12 @@
       "probes": [
         {
           "origin": "edge",
-          "path": "/_edge/health"
+          "path": "/_edge/health",
+          "expect_json": {
+            "ok": true,
+            "worker": "public-sites-edge",
+            "commit_sha": "$HEAD"
+          }
         }
       ],
       "deadline_s": 180
@@ -106,7 +121,11 @@
       "probes": [
         {
           "origin": "edge",
-          "path": "/health"
+          "path": "/health",
+          "expect_json": {
+            "ok": true,
+            "engine": "kokoro-82m-int8"
+          }
         }
       ],
       "deadline_s": 420
