@@ -78,6 +78,7 @@ jobs:
           value=$(jq -r .result.value <<<"$out")
           echo "::add-mask::$value"
           echo "token=$value" >> "$GITHUB_OUTPUT"
+          echo "id=$(jq -r .result.id <<<"$out")" >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  token minted (Scripts+D1@account, ZoneRead/Routes@$ZONE_NAME), expires $expires"
       - name: Resolve D1, apply migrations, deploy the exact main commit
         working-directory: platform/browser-plane
@@ -120,3 +121,19 @@ jobs:
           printf '%s\n' "$out"
           { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+      # The minted token is revoked whatever happened above (code 12144 leak class,
+      # tests/test_cloudflare_token_lifecycle_class.py): a failed deploy or proof must not leave a
+      # live Workers + D1 token behind until its two-hour expiry.
+      - name: Revoke the ephemeral release token
+        if: always() && steps.mint.outputs.id != ''
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          TOKEN_ID: ${{ steps.mint.outputs.id }}
+        run: |
+          set -euo pipefail
+          if curl -fsS -X DELETE -H "Authorization: Bearer $ROOT" "https://api.cloudflare.com/client/v4/user/tokens/$TOKEN_ID" >/dev/null; then
+            echo "ok      cloudflare  release token $TOKEN_ID revoked"
+          else
+            echo "FAIL    cloudflare  release token $TOKEN_ID not revoked; it expires on its own within two hours"
+            exit 1
+          fi
