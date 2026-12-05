@@ -25,7 +25,7 @@
 import { canonicalJson, sha256Hex } from "./instruction-custody.mjs";
 import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
 import { solomonDecide, solomonScope, vendorToken, scopeCovers } from "./solomon.mjs";
-import { CORS, handleMcpOAuth, oauthJournal, wwwAuthenticate } from "./mcp-oauth.mjs";
+import { CORS, handleWebAgentDoor, webAgentJournal, wwwAuthenticate } from "./mcp-oauth.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
 
 export const GATEWAY_SCHEMA = "estate-tool-gateway.v1";
@@ -565,8 +565,8 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
   if (!env.TOOL_GATEWAY) return json({ ok: false, error: "TOOL_GATEWAY binding not provisioned" }, 503);
 
   // Web agents bind here through the MCP authorization flow (src/mcp-oauth.mjs, #8302).
-  const oauth = await handleMcpOAuth(request, env, { json, journal: journalClient(env), identify, mintGrant, origin: ORIGIN, nowMs });
-  if (oauth) return oauth;
+  const door = await handleWebAgentDoor(request, env, { json, journal: journalClient(env), identify, mintGrant, origin: ORIGIN, nowMs });
+  if (door) return door;
 
   if (pathname === "/v1/mcp/health" && request.method === "GET") {
     const stats = await journalClient(env)("GET", "/stats");
@@ -850,8 +850,8 @@ export class ToolGatewayDO {
       return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, revoked: st.revoked ?? 0, oauth_clients: st.oauth_clients ?? 0, oauth_tokens: st.oauth_tokens ?? 0, gaps: st.gaps ?? 0, instructions_taken: st.instructions_taken ?? 0, head_seq: head.seq, head_hash: head.hash, intake_last: intake ? { at: new Date(intake.at).toISOString(), ok: intake.ok, taken: intake.taken ?? 0, error: intake.error ?? null } : null });
     }
 
-    const oauth = await oauthJournal(s, url, body, reply, (d) => this.bump(d));
-    if (oauth) return oauth;
+    const webAgents = await webAgentJournal(s, url, body, reply, (d) => this.bump(d));
+    if (webAgents) return webAgents;
 
     return reply({ error: "not found" }, 404);
   }

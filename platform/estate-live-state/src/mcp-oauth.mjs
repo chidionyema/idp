@@ -127,7 +127,7 @@ const PAGE_HEADERS = { "content-type": "text/html; charset=utf-8", "cache-contro
  * (the ToolGatewayDO client), identify(request, env), mintGrant(env, scope, nowMs), origin, nowMs.
  * Returns a Response, or null when the path is not this module's.
  */
-export async function handleMcpOAuth(request, env, ctx) {
+export async function handleWebAgentDoor(request, env, ctx) {
   const { json, journal, identify, mintGrant, origin, nowMs } = ctx;
   const url = new URL(request.url);
   const { pathname } = url;
@@ -230,7 +230,7 @@ export async function handleMcpOAuth(request, env, ctx) {
 }
 
 /** The journal side, inside ToolGatewayDO: one writer, so a code is consumed exactly once. */
-export async function oauthJournal(s, url, body, reply, bump) {
+export async function webAgentJournal(s, url, body, reply, bump) {
   if (url.pathname === "/oauth/client" && body) {
     const n = (await s.get("oauth:clients")) ?? 0;
     if (n >= OAUTH_MAX_CLIENTS) return reply({ ok: false, error: `OAUTH_FULL: ${n} clients registered` }, 429);
