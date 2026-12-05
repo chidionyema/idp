@@ -992,8 +992,15 @@ function scopeFromBody(body) {
 
 function userCode() {
   const alphabet = "BCDFGHJKLMNPQRSTVWXZ23456789";
-  const bytes = crypto.getRandomValues(new Uint8Array(8));
-  const c = [...bytes].map((b) => alphabet[b % alphabet.length]).join("");
+  // Rejection sampling: 252 is the largest multiple of the alphabet's 28 letters below 256, so a
+  // byte at or above it is discarded, never folded onto the first letters (CodeQL: modulo bias).
+  const limit = 256 - (256 % alphabet.length);
+  let c = "";
+  while (c.length < 8) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) {
+      if (b < limit && c.length < 8) c += alphabet[b % alphabet.length];
+    }
+  }
   return `${c.slice(0, 4)}-${c.slice(4)}`;
 }
 
