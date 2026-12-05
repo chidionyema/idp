@@ -1406,6 +1406,18 @@
       "status": "open"
     },
     {
+      "class": "declared-cron-not-kept-by-the-scheduler",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "aistudio-apps-sync declared */15 and GitHub ran it at 01:25 and 09:40 only, so nine AI Studio apps pushed 15:00-16:40 sat unmirrored until a manual dispatch at 17:38"
+      ],
+      "gap": "a clock the estate does not own (GitHub schedule:) was trusted to keep a cadence, and nothing measured delivered cadence against declared",
+      "compensating_action": "the live-state worker's own minute clock dispatches the mirror at :00 :15 :30 :45 through the estate App; a refusal is logged by name and the mirror's own heartbeat on /syncs goes stale when no run arrives",
+      "falsifier": "node platform/estate-live-state/scripts/optimus-edge-cron.mjs prints optimus.edge_cron.mirror_not_dispatched=0, and platform/estate-live-state/test/edge-cron.test.mjs fails if a due workflow is not dispatched or a refusal is swallowed",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "actuation-endpoint-without-caller-authority",
       "first_seen": "2026-12-05",
       "instances": [
