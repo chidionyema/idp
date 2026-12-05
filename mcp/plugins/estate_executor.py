@@ -968,19 +968,29 @@ def _plan_module():
 
 
 def _plan_gate(command: str, session_id: str = ""):
-    """The door's verdict on one command, or None when the contract could not be loaded."""
-    module = _plan_module()
-    if module is None:
-        return None
+    """A missing, broken or malformed contract cannot authorise execution."""
     try:
-        return module.door_plan_gate(command, session_id or None)
-    except Exception:  # noqa: BLE001 - fail open, but the fact is recorded
+        module = _plan_module()
+        if module is None:
+            return {
+                "ok": False,
+                "reason": "plan_gate_unavailable",
+                "detail": "The executor cannot load its plan contract; execution refused.",
+            }
+        verdict = module.door_plan_gate(command, session_id or None)
+        if isinstance(verdict, dict) and type(verdict.get("ok")) is bool:
+            return verdict
+    except Exception:  # noqa: BLE001 - a failed verifier is a refusal
         _record_gate_incident(command)
-        return None
+    return {
+        "ok": False,
+        "reason": "plan_gate_invalid",
+        "detail": "The plan contract did not return a valid verdict; execution refused.",
+    }
 
 
 def _record_gate_incident(command: str) -> None:
-    """The gate itself broke. The estate keeps working; the break is written down."""
+    """Record the broken gate independently of the refusal."""
     module = _plan_module()
     if module is None:
         return
@@ -1287,9 +1297,10 @@ def execute_command(
     session_id = session_id or _resolve_session_id()
     _plan_ledger_write(command, session_id)
     gate = _plan_gate(command, session_id)
-    if gate is not None and not gate.get("ok"):
-        reason = gate.get("reason", "plan_not_declared")
-        detail = gate.get("detail") or "this session has declared no plan"
+    if not isinstance(gate, dict) or gate.get("ok") is not True:
+        denial = gate if isinstance(gate, dict) else {}
+        reason = denial.get("reason", "plan_gate_invalid")
+        detail = denial.get("detail") or "No affirmative plan-gate verdict"
         record_friction(
             "refuse-plan",
             command,
@@ -1304,8 +1315,7 @@ def execute_command(
             "fatal": True,
             "reason": reason,
         }
-    if gate is not None:
-        _record_unenforced_work(command, session_id, gate)
+    _record_unenforced_work(command, session_id, gate)
 
     # 0b. A MACHINE WITH NO FREE SPACE CANNOT RUN A JOB, SO THE DOOR REFUSES INSTEAD OF ADDING TO IT.
     #
