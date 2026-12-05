@@ -22,9 +22,18 @@ export interface BrowserProvider {
   openPage(): Promise<BrowserPageSession>;
 }
 
+// A page provider is a plain object that owns openPage (the tests' fakes). The production binding is
+// a Cloudflare Fetcher, an RPC stub that answers ANY property with a callable, so `typeof
+// b.openPage === "function"` was true for it and the plane called openPage on the binding itself
+// ("The RPC receiver does not implement the method openPage", /healthz browserOk=false, release
+// run 47538402535). Only a plain object counts as a provider; everything else goes through the
+// Browser Rendering adapter.
+export function isPageProvider(b: unknown): b is BrowserProvider {
+  return typeof b === "object" && b !== null && Object.getPrototypeOf(b) === Object.prototype && typeof (b as Partial<BrowserProvider>).openPage === "function";
+}
+
 function browserOf(env: Env): BrowserProvider {
-  const b = env.BROWSER as Partial<BrowserProvider> | undefined;
-  return typeof b?.openPage === "function" ? (b as BrowserProvider) : cloudflareBrowser(env.BROWSER);
+  return isPageProvider(env.BROWSER) ? env.BROWSER : cloudflareBrowser(env.BROWSER);
 }
 
 export interface Env {
