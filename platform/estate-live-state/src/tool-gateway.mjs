@@ -25,6 +25,7 @@
 import { canonicalJson, sha256Hex } from "./instruction-custody.mjs";
 import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
 import { solomonDecide, solomonScope, vendorToken, scopeCovers } from "./solomon.mjs";
+import { CORS, handleMcpOAuth, oauthJournal, wwwAuthenticate } from "./mcp-oauth.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
 
 export const GATEWAY_SCHEMA = "estate-tool-gateway.v1";
@@ -563,6 +564,10 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
   const nowMs = env.__now ? env.__now() : now();
   if (!env.TOOL_GATEWAY) return json({ ok: false, error: "TOOL_GATEWAY binding not provisioned" }, 503);
 
+  // Web agents bind here through the MCP authorization flow (src/mcp-oauth.mjs, #8302).
+  const oauth = await handleMcpOAuth(request, env, { json, journal: journalClient(env), identify, mintGrant, origin: ORIGIN, nowMs });
+  if (oauth) return oauth;
+
   if (pathname === "/v1/mcp/health" && request.method === "GET") {
     const stats = await journalClient(env)("GET", "/stats");
     return json({
@@ -575,6 +580,7 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
       tools: TOOLS.map((t) => ({ name: t.name, tier: t.tier })),
       grant_key: (await grantKey(env)) ? "provisioned" : "BLIND",
       revocation: "POST /v1/mcp/grants/revoke",
+      web_agents: `${ORIGIN}/.well-known/oauth-protected-resource`,
       github_app: env.FLEET_GH_APP_ID && env.FLEET_GH_APP_PEM ? "provisioned" : "BLIND",
       journal: stats,
       presence: await presenceStats(env),
@@ -624,13 +630,13 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
 
   if (pathname === "/v1/mcp/gaps" && request.method === "GET") {
     const who = await identifyCaller(request, env, identify, nowMs);
-    if (!who.ok) return json({ ok: false, error: who.error }, 401, { "www-authenticate": "Bearer" });
+    if (!who.ok) return json({ ok: false, error: who.error }, 401, { "www-authenticate": wwwAuthenticate(ORIGIN) });
     return json(await journalClient(env)("GET", "/gaps"));
   }
 
   if (pathname === "/v1/mcp" && request.method === "POST") {
     const caller = await identifyCaller(request, env, identify, nowMs);
-    if (!caller.ok) return json(rpcErr(null, -32001, `unauthorized: ${caller.error}`), 401, { "www-authenticate": "Bearer" });
+    if (!caller.ok) return json(rpcErr(null, -32001, `unauthorized: ${caller.error}`), 401, { ...CORS, "www-authenticate": wwwAuthenticate(ORIGIN) });
     let payload;
     try {
       payload = await request.json();
@@ -644,10 +650,10 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
         const o = await dispatch(m, caller, env, request, nowMs);
         if (o) outs.push(o);
       }
-      return outs.length ? json(outs) : new Response(null, { status: 202 });
+      return outs.length ? json(outs, 200, CORS) : new Response(null, { status: 202, headers: CORS });
     }
     const o = await dispatch(payload, caller, env, request, nowMs);
-    return o ? json(o) : new Response(null, { status: 202 });
+    return o ? json(o, 200, CORS) : new Response(null, { status: 202, headers: CORS });
   }
 
   if (pathname === "/v1/mcp" && request.method === "GET") {
@@ -841,8 +847,11 @@ export class ToolGatewayDO {
       const st = (await s.get("stats")) ?? {};
       const head = (await s.get("head")) ?? { seq: 0, hash: GENESIS_HASH };
       const intake = (await s.get("intake:status")) ?? null;
-      return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, revoked: st.revoked ?? 0, gaps: st.gaps ?? 0, instructions_taken: st.instructions_taken ?? 0, head_seq: head.seq, head_hash: head.hash, intake_last: intake ? { at: new Date(intake.at).toISOString(), ok: intake.ok, taken: intake.taken ?? 0, error: intake.error ?? null } : null });
+      return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, revoked: st.revoked ?? 0, oauth_clients: st.oauth_clients ?? 0, oauth_tokens: st.oauth_tokens ?? 0, gaps: st.gaps ?? 0, instructions_taken: st.instructions_taken ?? 0, head_seq: head.seq, head_hash: head.hash, intake_last: intake ? { at: new Date(intake.at).toISOString(), ok: intake.ok, taken: intake.taken ?? 0, error: intake.error ?? null } : null });
     }
+
+    const oauth = await oauthJournal(s, url, body, reply, (d) => this.bump(d));
+    if (oauth) return oauth;
 
     return reply({ error: "not found" }, 404);
   }
