@@ -499,7 +499,14 @@ export class LightspeedBranchDO {
     if (!/^[0-9a-f]{40}$/.test(tree) || !/^[0-9a-f]{40}$/.test(String(body.tested_base_oid || "")) || !body.instruction_id) {
       return json(422, { ok: false, error: "SUBMISSION_NEEDS_INSTRUCTION_TREE_AND_BASE" });
     }
-    const candidateId = `cand-${nowMs}-${tree.slice(0, 8)}`;
+    const custody = this.one("SELECT prompt_sha256 FROM instruction_custody_ledger WHERE instruction_id = ?", String(body.instruction_id));
+    if (!custody) return json(409, { ok: false, error: "INSTRUCTION_CUSTODY_REQUIRED" });
+    if (!ROLE_NAMESPACES.includes(String(body.actor_role))) return json(422, { ok: false, error: "ROLE_NAMESPACE_REQUIRED" });
+    // A stable semantic candidate identity, not a timestamp or a caller-chosen retry key.
+    const candidateId = "cand-" + await sha256Hex(JSON.stringify([
+      String(body.repo), String(body.target_branch || "main"), String(body.instruction_id),
+      String(custody.prompt_sha256), String(body.tested_base_oid), tree,
+    ]));
     const guardedHits = detectD1GuardedPaths((body.changed_files as Array<{ filename: string }>) || []);
     let guardedHash: string | null = null;
     if (guardedHits.length > 0) {
@@ -521,18 +528,25 @@ export class LightspeedBranchDO {
         });
       }
     }
+    const prior = this.one("SELECT candidate_id, state FROM candidates WHERE instruction_id = ? AND repo = ? AND tested_base_oid = ? AND exact_tree_sha = ?", String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree);
+    if (prior) return json(409, { ok: false, error: "CANDIDATE_ALREADY_RESERVED", candidateId: prior.candidate_id, state: prior.state });
     const active = Number(this.one("SELECT COUNT(*) AS c FROM candidates WHERE state = 'ADMITTED'")?.c ?? 0);
     const state: CandidateState = active >= Number(this.env.HYSTERESIS_Q_HIGH || "6") ? "SUBMITTED" : "ADMITTED";
     const deadlineMs = nowMs + Number((state === "ADMITTED" ? this.env.VERIFY_DEADLINE_MS : this.env.CUSTODY_QUEUE_TTL_MS) || "600000");
     const canonical = `SUBMISSION_CUSTODY:${candidateId}:${body.instruction_id}:${tree}:${state}`;
     const sig = await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK, canonical);
     if (!sig) return json(503, { ok: false, error: "RECEIPT_KEY_UNPROVISIONED" });
+    // The receipt signature awaited above; repeat the reservation check at the write boundary.
+    // No await between this lookup and insert. The DO serialises the synchronous SQL operations.
+    const competing = this.one("SELECT candidate_id, state FROM candidates WHERE instruction_id = ? AND repo = ? AND tested_base_oid = ? AND exact_tree_sha = ?", String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree);
+    if (competing) return json(409, { ok: false, error: "CANDIDATE_ALREADY_RESERVED", candidateId: competing.candidate_id, state: competing.state });
     this.sql.exec(
       `INSERT INTO candidates (candidate_id, instruction_id, repo, tested_base_oid, exact_tree_sha, actor_role, state,
          deadline_ms, d1_guarded_hash, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       candidateId, String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree,
       String(body.actor_role || "role:unknown"), state, deadlineMs, guardedHash, nowMs,
     );
+    await this.scheduleEarliestDeadline();
     let candidateRef = "not_materialised";
     if (state === "ADMITTED" && this.env.GH_DISPATCHER_APP_TOKEN && body.candidate_commit_sha) {
       const r = await this.fetchImpl(`https://api.github.com/repos/${body.repo}/git/refs`, {
@@ -557,6 +571,7 @@ export class LightspeedBranchDO {
   private async verifyAndPromote(candidateId: string): Promise<Response> {
     const cand = this.one("SELECT * FROM candidates WHERE candidate_id = ?", candidateId);
     if (!cand) return json(404, { ok: false, error: "UNKNOWN_CANDIDATE" });
+    if (cand.state !== "ADMITTED" || Number(cand.deadline_ms) <= this.now()) return json(409, { ok: false, error: "CANDIDATE_NOT_ACTIVE" });
     if (!this.env.GH_DISPATCHER_APP_TOKEN || !this.env.GH_PROMOTER_APP_TOKEN) {
       return json(503, { ok: false, error: "PROMOTER_APP_UNPROVISIONED" });
     }
