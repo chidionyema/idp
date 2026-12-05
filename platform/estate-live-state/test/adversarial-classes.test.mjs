@@ -19,7 +19,7 @@ function prng(seed) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 const WORDS = ["token", "deploy", "every", "never", "hour", "queue", "url", "path", "founder", "surface", "build", "new", "secret", "3", "exactly", "retry", "lane", "limit", "show", "fix", "the", "estate", "must", "prove", "operational", "in", "production"];
-const EDGE = ["", " ", "\n", "\r\n", ".", "...", "?!", "\u0000", "a", "é́", "​​", "‮abc", "😀".repeat(50), "x".repeat(10000), "Fix it. Fix it.", "A\r\nB\r\nC", "\t\t", "no terminator", "!!!", "1", "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p"];
+const EDGE = ["", " ", "\n", "\r\n", ".", "...", "?!", "\u0000", "a", "\u00e9\u0301", "\u200b\u200b", "\u202eabc", "\ud83d\ude00".repeat(50), "x".repeat(10000), "Fix it. Fix it.", "A\r\nB\r\nC", "\t\t", "no terminator", "!!!", "1", "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p"];
 
 test("the same words always compile to the same scenarios, byte for byte, with unique ids and exact quotes", () => {
   const rnd = prng(20261205);

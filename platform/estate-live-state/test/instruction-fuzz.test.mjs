@@ -35,7 +35,7 @@ const ROUTES = ["/api/instructions/intake", "/api/instructions/summary", "/api/i
 const PATH_MUTATIONS = [(p) => p, (p) => `${p}/`, (p) => `${p}/..`, (p) => p.replace("/api/", "/api/%2e%2e/"), (p) => `${p}%00`, (p) => `${p}%2f..%2f`, (p) => p.toUpperCase(), (p) => `${p}?x=${"y".repeat(2000)}`, (p) => `${p};a=b`, (p) => `${p}#frag`, (p) => p.replace(/\//g, "//")];
 const METHODS = ["GET", "POST", "POST", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"];
 const AUTHS = [null, "Bearer i-secret", "Bearer r-secret", "Bearer ", "Bearer a.b.c", "Basic aTpz", "bearer i-secret", "Bearer i-secret ", "i-secret", `Bearer ${"x".repeat(5000)}`, "Bearer eyJhbGciOiJub25lIn0.e30."];
-const STRINGS = ["", " ", "x", "x".repeat(70000), "\u0000", "‮", "😀", "é́", "../../etc/passwd", "https://evil.example", "javascript:alert(1)", "<script>", "'; DROP TABLE x;--", "${jndi:ldap://x}", "{{7*7}}", "-1", "0", "NaN", "\r\nX: y", "inst-0123456789abcdef", "a".repeat(64)];
+const STRINGS = ["", " ", "x", "x".repeat(70000), "\u0000", "\u202e", "\ud83d\ude00", "\u00e9\u0301", "../../etc/passwd", "https://evil.example", "javascript:alert(1)", "<script>", "'; DROP TABLE x;--", "${jndi:ldap://x}", "{{7*7}}", "-1", "0", "NaN", "\r\nX: y", "inst-0123456789abcdef", "a".repeat(64)];
 const pick = (r, a) => a[Math.floor(r() * a.length)];
 function value(r, depth = 0) {
   const k = r();
