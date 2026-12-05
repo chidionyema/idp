@@ -555,6 +555,16 @@
       "law": "AGENTS.md section 9 P7 (every loop has a budget and a breaker) / R5"
     },
     {
+      "id": "DBG-104",
+      "title": "A session without the pinned ruff cannot commit or push Python",
+      "symptom": "pre-commit prints `BLIND  ruff-format  expected ruff 0.15.18; got ruff <other>` and refuses; pre-push prints `BLIND lane-preflight ruff: Greenlane pins ruff 0.15.18 and none is installed here` then `pre-push REFUSED`.",
+      "cause": "The local gates treated a missing pinned formatter as BLIND even off CI, though submit-gate's fast-gate runs ruff format --check and the strict rule set with ruff==0.15.18 on the exact pushed commit; a host with no package network can never satisfy the local check.",
+      "falsifier": "optimus.prepush.pinless_python_refusals (catalog/optimus-metrics.json): 1 on main 6d16b6d, 0 after. Runs with no ruff on PATH: python3 -m pytest -q -p no:cacheprovider tests/test_proof_run.py tests/test_submit_gate_door.py tests/lane_preflight_enforced.py && python3 -c \"$(jq -r '.metrics[]|select(.name==\"prepush.pinless_python_refusals\").measure[2]' catalog/optimus-metrics.json)\"",
+      "remedy": "Off CI, bin/lane-preflight prints DEFER and leaves the pinned checks to the door; in CI a missing pin stays BLIND. Never point LANE_PREFLIGHT_RUFF at a binary that reports a version it is not.",
+      "status": "fixed",
+      "law": "AGENTS.md section 2 (the one path to main: the submit door); idp#8304, idp#9137"
+    },
+    {
       "id": "DBG-006",
       "title": "the Cloudflare bootstrap preflight failed closed on the dashboard, in the configuration that needs no browser",
       "symptom": "FAIL    console              https://dash.cloudflare.com/profile/api-tokens answers 403",
@@ -713,16 +723,6 @@
       "remedy": "Build the outbound URL from the configured origin and assign pathname and search to it; refuse (upstream_origin_escape) if the result's origin differs; admit configured origins only as bare https origins. Measure: node platform/public-sites-edge/scripts/origin-escape-probe.mjs prints optimus.public_sites_edge.upstream_origin_escapes, must be 0.",
       "status": "fixed",
       "law": "AGENTS.md section 3 (proof, not assertion); idp#9048 release assurance"
-    },
-    {
-      "id": "DBG-104",
-      "title": "A session without the pinned ruff cannot commit or push Python",
-      "symptom": "pre-commit prints `BLIND  ruff-format  expected ruff 0.15.18; got ruff <other>` and refuses; pre-push prints `BLIND lane-preflight ruff: Greenlane pins ruff 0.15.18 and none is installed here` then `pre-push REFUSED`.",
-      "cause": "The local gates treated a missing pinned formatter as BLIND even off CI, though submit-gate's fast-gate runs ruff format --check and the strict rule set with ruff==0.15.18 on the exact pushed commit; a host with no package network can never satisfy the local check.",
-      "falsifier": "optimus.prepush.pinless_python_refusals (catalog/optimus-metrics.json): 1 on main 6d16b6d, 0 after. Runs with no ruff on PATH: python3 -m pytest -q -p no:cacheprovider tests/test_proof_run.py tests/test_submit_gate_door.py tests/lane_preflight_enforced.py && python3 -c \"$(jq -r '.metrics[]|select(.name==\"prepush.pinless_python_refusals\").measure[2]' catalog/optimus-metrics.json)\"",
-      "remedy": "Off CI, bin/lane-preflight prints DEFER and leaves the pinned checks to the door; in CI a missing pin stays BLIND. Never point LANE_PREFLIGHT_RUFF at a binary that reports a version it is not.",
-      "status": "fixed",
-      "law": "AGENTS.md section 2 (the one path to main: the submit door); idp#8304, idp#9137"
     }
   ]
 }
