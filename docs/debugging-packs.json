@@ -33,6 +33,16 @@
       "law": "AGENTS.md section 3a (a door must never report 'no match' when it could not look) and section 9 R1 (a gate that cannot judge must fail closed with a verdict, not report the permissive answer)"
     },
     {
+      "id": "DBG-091",
+      "title": "Founder surface labels pile up on a phone while the overlap counter reads 0",
+      "symptom": "On live.meridianlabs.cloud at phone width the Capabilities lens shows dozens of stacked cap:intent labels, ring captions run through node labels, and the Home cards show universe labels behind them; window.__AEI_LABEL_OVERLAPS__ is 0.",
+      "cause": "resolveLabelOverlaps nudged boxes apart for 40 rounds then clamped them into the frame, which put them back on each other when the frame was too small, and it never dropped a label. Ring captions and the Home cards were outside its count, and the canvas drew the universe under Home.",
+      "falsifier": "platform/estate-live-state/test/aei-layout.test.mjs",
+      "remedy": "placeLabels: greedy by priority over four spots per node with horizontal slide; a label that fits nowhere is dropped and its node stays tappable; captions take only space labels left; Home renders no scene. Measure: window.__AEI_LAYOUT__.overlaps and .offFrame are 0 at 390x844 on every lens.",
+      "status": "fixed",
+      "law": "founder 2026-12-04 23:41 (UI looks terrible in mobile); idp#8415"
+    },
+    {
       "id": "DBG-008",
       "title": "the estate-memory door answers TLS EOF, and its gate fails open",
       "symptom": "URLError: <urlopen error EOF occurred in violation of protocol (_ssl.c:1129)>",
