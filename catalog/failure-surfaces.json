@@ -388,6 +388,13 @@
       "ref": ".github/workflows/founder-passkey-deploy.yml"
     },
     {
+      "id": "workflow:founder-seal-request.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/founder-seal-request.yml"
+    },
+    {
       "id": "workflow:founder-sealed.yml",
       "kind": "delivery",
       "critical": true,
