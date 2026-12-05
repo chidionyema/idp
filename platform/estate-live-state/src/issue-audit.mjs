@@ -55,6 +55,66 @@ export async function scanIssuePage(storage,repo,gh,now=Date.now()){
   }else await storage.put(metaKey(repo),{...meta,scan,error:null,attempted_at:now});
   return true;
 }
+
+const COMMENT_QUERY=`query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){number state updatedAt comments(first:50,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id body url updatedAt}}}}}`;
+const deepKey=(repo,n)=>PREFIX+repo+":deep:"+n;
+const deepCursorKey=repo=>PREFIX+repo+":deep-cursor";
+const deepFresh=24*60*60*1000;
+export function deepOverlay(row,d,now){
+  if(row.comments_read===row.comment_count)return {...row,source_review:"ALL_COMMENTS_READ"};
+  if(!d||d.updated_at!==row.updated_at||d.expected!==row.comment_count)return {...row,source_review:"COMMENT_REVIEW_REQUIRED"};
+  if(d.finished_at&&now-d.finished_at>deepFresh)return {...row,source_review:"COMMENT_REVIEW_STALE"};
+  return {...row,classes:[...new Set([...row.classes,...(d.classes??[])])].sort(),class_basis:row.class_basis==="none"&&d.classes?.length?"issue-declaration":row.class_basis,cause_status:d.reported_cause?"REPORTED_NOT_VERIFIED":row.cause_status,comments_read:Math.max(row.comments_read,d.ids?.length??0),comment_evidence:[...new Map([...(row.comment_evidence??[]),...(d.evidence??[])].map(e=>[e.url,e])).values()].slice(0,20),source_review:d.error?"COMMENT_REVIEW_BLIND":d.finished_at?"ALL_COMMENTS_READ":"COMMENT_REVIEW_RUNNING",comment_review_error:d.error??null};
+}
+export async function deepIssuePage(storage,repo,gh,row,now=Date.now()){
+  const key=deepKey(repo,row.number);
+  let d=await storage.get(key);
+  if(!d||d.updated_at!==row.updated_at||d.expected!==row.comment_count||d.finished_at&&now-d.finished_at>deepFresh)d={updated_at:row.updated_at,expected:row.comment_count,cursor:null,ids:[],classes:[],evidence:[],reported_cause:false};
+  if(d.finished_at)return d;
+  const fail=async error=>{const f={...d,error,attempted_at:now};await storage.put(key,f);return f;};
+  if(!gh)return fail("GitHub App unavailable");
+  const result=await gh.graphql(COMMENT_QUERY,{number:row.number,after:d.cursor});
+  if(!result.ok)return fail(result.error??"Comment read refused");
+  const issue=result.data?.repository?.issue,c=issue?.comments;
+  if(issue?.state!=="OPEN"||issue.updatedAt!==row.updated_at||c?.totalCount!==row.comment_count)return fail("Issue changed; refresh inventory before concluding");
+  if(!Array.isArray(c.nodes)||!c.pageInfo)return fail("Malformed comment page");
+  const ids=new Set(d.ids),evidence=[...d.evidence],classes=new Set(d.classes);
+  let reported=d.reported_cause;
+  for(const n of c.nodes){
+    if(typeof n.id!=="string"||ids.has(n.id))return fail("Duplicate or missing comment identity");
+    ids.add(n.id);
+    const x=classifyIssue(repo,{number:row.number,title:"",comments:{nodes:[n],totalCount:1}},CATALOG.classes);
+    for(const name of x.classes)classes.add(name);
+    if(x.cause_status==="REPORTED_NOT_VERIFIED")reported=true;
+    if((x.classes.length||x.cause_status!=="UNKNOWN")&&evidence.length<20)evidence.push({url:n.url,updated_at:n.updatedAt});
+  }
+  if(c.pageInfo.hasNextPage&&(!c.pageInfo.endCursor||c.pageInfo.endCursor===d.cursor||!c.nodes.length))return fail("Comment pagination did not advance");
+  if(!c.pageInfo.hasNextPage&&ids.size!==d.expected)return fail("Comment count mismatch");
+  const next={...d,cursor:c.pageInfo.endCursor,ids:[...ids],classes:[...classes].sort(),reported_cause:reported,evidence,error:null,attempted_at:now,finished_at:c.pageInfo.hasNextPage?null:now};
+  await storage.put(key,next);return next;
+}
+async function deepTick(storage,repo,gh,now){
+  const m=await storage.get(metaKey(repo))??{},source=m.complete??m.scan;
+  if(!source?.pages)return;
+  const k=deepCursorKey(repo),pos=await storage.get(k)??{page:0,offset:0};
+  // At most one inventory page and two comment-page requests per repository per minute.
+  const page=pos.page%source.pages,rows=await storage.get(pageKey(repo,source.slot,page))??[];
+  const candidates=rows.slice(pos.offset);
+  let offset=pos.offset,calls=0;
+  for(const row of candidates){
+    if(calls>=2)break;
+    if(row.comment_count<=row.comments_read){offset++;continue;}
+    const prior=await storage.get(deepKey(repo,row.number));
+    const x=deepOverlay(row,prior,now);
+    if(x.source_review==="ALL_COMMENTS_READ"){offset++;continue;}
+    if(prior?.error&&now-(prior.attempted_at??0)<5*60*1000){offset++;continue;}
+    const d=await deepIssuePage(storage,repo,gh,row,now);calls++;
+    if(d.finished_at||d.error)offset++;
+    else break;
+  }
+  await storage.put(k,offset>=rows.length?{page:(page+1)%source.pages,offset:0}:{page,offset});
+}
+
 export async function tickIssueAudit(storage,env,readers,now=Date.now()){
   const idx=(await storage.get(PREFIX+"rotation"))??0;
   const other=REPOS.filter(r=>r!=="chidionyema/idp");
@@ -63,7 +123,7 @@ export async function tickIssueAudit(storage,env,readers,now=Date.now()){
   for(const repo of batch){
     if(!readers.has(repo))readers.set(repo,githubReader({repo,appId:env.FLEET_GH_APP_ID,privateKeyPem:env.FLEET_GH_APP_PEM}));
     const gh=readers.get(repo);
-    try{await scanIssuePage(storage,repo,gh,now);}catch(e){const meta=await storage.get(metaKey(repo))??{};await storage.put(metaKey(repo),{...meta,error:"Scan failed; inspect edge logs",attempted_at:now});console.error("issue audit failed",repo,String(e?.message??e).slice(0,120));}
+    try{await scanIssuePage(storage,repo,gh,now);await deepTick(storage,repo,gh,now);}catch(e){const meta=await storage.get(metaKey(repo))??{};await storage.put(metaKey(repo),{...meta,error:"Scan failed; inspect edge logs",attempted_at:now});console.error("issue audit failed",repo,String(e?.message??e).slice(0,120));}
   }
 }
 export async function issueAuditReport(storage,now=Date.now()){
@@ -72,10 +132,10 @@ export async function issueAuditReport(storage,now=Date.now()){
     const m=await storage.get(metaKey(repo))??{},c=m.complete,s=m.scan;
     const source=c??s;
     let seen=0,missing=false;
-    if(source){for(let p=0;p<source.pages;p++){const page=await storage.get(pageKey(repo,source.slot,p));if(!Array.isArray(page)){missing=true;continue;}seen+=page.length;rows.push(...page);}}
+    if(source){for(let p=0;p<source.pages;p++){const page=await storage.get(pageKey(repo,source.slot,p));if(!Array.isArray(page)){missing=true;continue;}seen+=page.length;const keys=page.filter(r=>r.comments_read!==r.comment_count).map(r=>deepKey(repo,r.number));const records=keys.length?await storage.get(keys):new Map();for(const row of page)rows.push(deepOverlay(row,records.get(deepKey(repo,row.number)),now));}}
     const status=m.error||missing?"BLIND":c&&seen===c.count&&now-c.finished_at<=fresh?"SCANNED":c?"STALE":s?"SCANNING":"UNSCANNED";
     repos.push({repo,status,seen,expected:source?.expected??null,finished_at:c?.finished_at??null,scan_seen:s?.count??null,error:m.error??(missing?"Missing stored page":null)});
   }
   const counts={};for(const row of rows)counts[row.type]=(counts[row.type]??0)+1;
-  return {scope:"incident-policy repositories plus Prospector, Estate Graph, Crew and Hermes v2; open issues only",coverage:repos.every(r=>r.status==="SCANNED")?"SCANNED_NOT_ATOMIC":"INCOMPLETE",generated_at:now,repos,counts,total_rows:rows.length,unknown_cause:rows.filter(r=>r.cause_status==="UNKNOWN").length,unclassified:rows.filter(r=>["UNCLASSIFIED","AMBIGUOUS"].includes(r.type)).length,unmapped:rows.filter(r=>!r.classes.length).length,verified_root_causes:0,rows};
+  return {scope:"incident-policy repositories plus Prospector, Estate Graph, Crew and Hermes v2; open issues only",coverage:repos.every(r=>r.status==="SCANNED")?"SCANNED_NOT_ATOMIC":"INCOMPLETE",generated_at:now,repos,counts,total_rows:rows.length,unknown_cause:rows.filter(r=>r.cause_status==="UNKNOWN").length,unclassified:rows.filter(r=>["UNCLASSIFIED","AMBIGUOUS"].includes(r.type)).length,unmapped:rows.filter(r=>!r.classes.length).length,verified_root_causes:0,full_comment_review:rows.filter(r=>r.source_review==="ALL_COMMENTS_READ").length,comment_review_outstanding:rows.filter(r=>r.source_review!=="ALL_COMMENTS_READ").length,rows};
 }
