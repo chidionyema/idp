@@ -33,6 +33,46 @@ export function projectResearchDreams(snap, verified, wsAlive, now) {
   return {connected:true,groups};
 }
 
+// Label layout for the spatial lenses (founder 2026-12-04 23:41, four phone screenshots: labels piled
+// on each other, on ring captions and on the Home cards). Greedy by priority: each label tries below,
+// above, right and left of its node, slides horizontally inside the frame, and is DROPPED (its node
+// stays tappable) rather than placed over a label, a node, a caption or the header and voice dock.
+// Overlap is impossible by construction; test/aei-layout.test.mjs proves it over random scenes at
+// phone, tablet and desktop sizes, and the page reports window.__AEI_LAYOUT__ for a browser check.
+export function placeLabels(cands, frame) {
+  const pad = 4, placed = [], dropped = [];
+  const obstacles = (frame.reserved || []).map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h }));
+  const hits = (b) => obstacles.some((o) => b.x < o.x + o.w + pad && b.x + b.w + pad > o.x && b.y < o.y + o.h + pad && b.y + b.h + pad > o.y);
+  const inside = (b) => b.x >= frame.minX && b.x + b.w <= frame.maxX && b.y >= frame.minY && b.y + b.h <= frame.maxY;
+  const order = cands.map((c, i) => ({ c, i })).sort((a, b) => (b.c.prio - a.c.prio) || (a.i - b.i));
+  for (const { c } of order) {
+    const g = c.gap === undefined ? 6 : c.gap, r = c.r || 0;
+    const spots = c.fixed ? [{ x: c.ax, y: c.ay }] : [
+      { x: c.ax - c.w / 2, y: c.ay + r + g },
+      { x: c.ax - c.w / 2, y: c.ay - r - g - c.h },
+      { x: c.ax + r + g, y: c.ay - c.h / 2 },
+      { x: c.ax - r - g - c.w, y: c.ay - c.h / 2 },
+    ];
+    let got = null;
+    for (const sp of spots) {
+      const b = { x: Math.round(sp.x), y: Math.round(sp.y), w: Math.ceil(c.w), h: Math.ceil(c.h) };
+      b.x = Math.max(frame.minX, Math.min(frame.maxX - b.w, b.x));
+      if (inside(b) && !hits(b)) { got = b; break; }
+    }
+    if (got) { obstacles.push(got); placed.push({ ...got, c }); } else dropped.push(c);
+  }
+  return { placed, dropped };
+}
+
+export function countOverlaps(boxes) {
+  let n = 0;
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) n++;
+  }
+  return n;
+}
+
 export const AEI_PAGE = `<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -94,7 +134,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 .home-ask[disabled]{opacity:0.6;cursor:progress}
 .home-ask-note{font-size:var(--xs);color:var(--tx2);margin-top:6px;text-align:right;min-height:1.2em}
 .home-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.home-card{background:color-mix(in srgb,var(--s2) 82%,transparent);border:1px solid color-mix(in srgb,var(--tx) 9%,var(--bd));border-radius:var(--r-md);padding:16px 18px;min-width:0}
+.home-card{background:var(--s2);border:1px solid color-mix(in srgb,var(--tx) 9%,var(--bd));border-radius:var(--r-md);padding:16px 18px;min-width:0}
 .home-card h2{margin:0 0 10px;font-size:var(--md);font-weight:700;display:flex;align-items:center;gap:8px}
 .home-count{font:600 var(--xs) var(--mono);padding:2px 8px;border-radius:var(--r-pill);background:var(--s3);color:var(--tx2)}
 .home-card ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
@@ -677,6 +717,7 @@ async function computeHash(snap) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
+function capName(id) { const tail = String(id || '').split('/').pop() || String(id || ''); return tail.split(/[-_.]+/).filter(Boolean).join(' ') || tail; }
 function kindOf(k) { const i = k.indexOf(':'); return i >= 0 ? k.slice(0, i) : 'other'; }
 function subjOf(k) { const i = k.indexOf(':'); return i >= 0 ? k.slice(i + 1) : k; }
 function stCol(st) {
@@ -805,10 +846,10 @@ function buildScene() {
       const rad = 300 - si * 44, y = (2.5 - si) * 42;
       arr.forEach((c, i) => {
         const a = (i / Math.max(1, arr.length)) * Math.PI * 2 + si * 0.6;
-        nodes.push({ id: c.key, label: c.id + ' (' + c.stage_code + ')', layer: si, x: Math.cos(a) * rad, y, z: Math.sin(a) * rad * 0.72, r: 9 + si * 1.2, status: c.do_status === 'BLIND' ? 'BLIND' : (si >= 4 ? 'DIRECT' : (si >= 2 ? 'ESTIMATED' : 'KNOWLEDGE')) });
+        nodes.push({ id: c.key, label: capName(c.id), layer: si, x: Math.cos(a) * rad, y, z: Math.sin(a) * rad * 0.72, r: 9 + si * 1.2, status: c.do_status === 'BLIND' ? 'BLIND' : (si >= 4 ? 'DIRECT' : (si >= 2 ? 'ESTIMATED' : 'KNOWLEDGE')) });
       });
     });
-    nodes.push({ id: 'cap_apex', label: 'Yielding Core (' + f.opY + '/' + f.capItems.length + ')', layer: 5, x: 0, y: -115, z: 0, r: 15, status: f.opY ? 'DIRECT' : 'ESTIMATED' });
+    nodes.push({ id: 'cap_apex', label: 'Operational ' + f.opY + '/' + f.capItems.length, layer: 5, x: 0, y: -115, z: 0, r: 15, status: f.opY ? 'DIRECT' : 'ESTIMATED' });
     for (const n of nodes) if (n.id !== 'cap_apex' && n.layer >= 3) edges.push({ from: n.id, to: 'cap_apex' });
     return { nodes, edges, rings: ['01 Discovered', '02 Constructed', '03 Verified', '04 Connected', '05 Operational', '06 Yielding'] };
   }
@@ -830,7 +871,7 @@ function buildScene() {
     const directN = list.filter(([, v]) => v.status === 'DIRECT').length;
     const declOnly = kind === 'capability' && f.declOnlyN === list.length && list.length > 0;
     const status = blindN === list.length ? 'BLIND' : ((blindN > 0 || declOnly) ? 'ESTIMATED' : 'DIRECT');
-    byL[layerFor(kind)].push({ id: 'k_' + kind, kind, label: kind + ' (' + directN + '/' + list.length + ')', layer: layerFor(kind), status, atoms: list.length, keys: list.map(([x]) => x) });
+    byL[layerFor(kind)].push({ id: 'k_' + kind, kind, label: kind + ' ' + directN + '/' + list.length + ' seen', layer: layerFor(kind), status, atoms: list.length, keys: list.map(([x]) => x) });
   }
   byL[4].push({ id: 'edge_do', kind: 'estate-live-state', label: 'live.meridianlabs.cloud DO', layer: 4, status: S.verified ? 'DIRECT' : 'BLIND', atoms: Object.keys(subjects).length, keys: [] });
   const nodes = [], edges = [];
@@ -845,39 +886,22 @@ function buildScene() {
   return { nodes, edges, rings: ['0 \\u00b7 Sessions & 5D', '1 \\u00b7 Authority & Legion', '2 \\u00b7 Capabilities (01-06)', '3 \\u00b7 Commerce & Telemetry', '4 \\u00b7 Cloud Edge DO'] };
 }
 
+const VIEW = { cx: null, cy: null };
+function viewFrame(w, h) {
+  const bar = document.querySelector('.lens-bar'), dock = document.querySelector('.voice-stage');
+  const top = bar ? Math.ceil(bar.getBoundingClientRect().bottom) + 10 : 78;
+  const bottom = dock ? Math.floor(dock.getBoundingClientRect().top) - 10 : h - 104;
+  const minX = w < 1080 ? 10 : 268, maxX = w - 10;
+  VIEW.cy = Math.round((top + bottom) / 2);
+  VIEW.cx = w < 1080 ? Math.round(w / 2) : null;
+  return { minX, maxX, minY: top, maxY: bottom };
+}
 function project3D(x, y, z, w, h) {
   const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
   const x1 = (x - cam.tx) * cy - z * sy, z1 = (x - cam.tx) * sy + z * cy;
   const y2 = (y - cam.ty) * cp - z1 * sp, z2 = (y - cam.ty) * sp + z1 * cp;
   const scale = (840 * cam.zoom * Math.min(1.1, Math.max(0.65, w / 1200))) / Math.max(240, 900 + z2);
-  return { sx: w * 0.52 + x1 * scale, sy: h * 0.47 + y2 * scale, scale, depth: z2 };
-}
-
-function resolveLabelOverlaps(boxes, w, h) {
-  const pad = 5, minX = w < 1080 ? 12 : 268, maxX = w - 20, minY = 78, maxY = h - 104;
-  for (let it = 0; it < 40; it++) {
-    let any = false;
-    for (let i = 0; i < boxes.length; i++) {
-      for (let j = i + 1; j < boxes.length; j++) {
-        const a = boxes[i], b = boxes[j];
-        const ox = Math.min(a.x + a.w + pad, b.x + b.w + pad) - Math.max(a.x, b.x);
-        const oy = Math.min(a.y + a.h + pad, b.y + b.h + pad) - Math.max(a.y, b.y);
-        if (ox > 0 && oy > 0) {
-          any = true;
-          if (oy <= ox) { const dy = oy * 0.5 + 1.2; if (a.y <= b.y) { a.y -= dy; b.y += dy; } else { a.y += dy; b.y -= dy; } }
-          else { const dx = ox * 0.5 + 1.2; if (a.x <= b.x) { a.x -= dx; b.x += dx; } else { a.x += dx; b.x -= dx; } }
-        }
-      }
-    }
-    for (const b of boxes) { b.x = Math.max(minX, Math.min(maxX - b.w, b.x)); b.y = Math.max(minY, Math.min(maxY - b.h, b.y)); }
-    if (!any) break;
-  }
-  let ov = 0;
-  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
-    const a = boxes[i], b = boxes[j];
-    if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) ov++;
-  }
-  window.__AEI_LABEL_OVERLAPS__ = ov;
+  return { sx: (VIEW.cx === null ? w * 0.52 : VIEW.cx) + x1 * scale, sy: (VIEW.cy === null ? h * 0.47 : VIEW.cy) + y2 * scale, scale, depth: z2 };
 }
 
 let fpsN = 0, fpsTs = performance.now();
@@ -902,9 +926,19 @@ function renderUniverse(now) {
   }
   ctx.globalAlpha = 1;
 
+  // Home is cards only: the universe never draws through them (founder screenshot 4, 2026-12-04).
+  if (S.lens === 'home') {
+    S.hitBoxes = [];
+    window.__AEI_LAYOUT__ = { lens: 'home', placed: 0, dropped: 0, overlaps: 0, offFrame: 0 };
+    renderVoiceOrb(now);
+    requestAnimationFrame(renderUniverse);
+    return;
+  }
+  const frame = viewFrame(w, h);
   const scene = buildScene();
   const byId = new Map(scene.nodes.map(n => [n.id, n]));
   const rCount = scene.rings.length;
+  const captions = [];
   for (let l = 0; l < rCount; l++) {
     const rad = S.mode === 'capabilities' ? (300 - l * 44) : (280 - Math.abs(l - 2) * 28);
     const y = S.mode === 'capabilities' ? ((2.5 - l) * 42) : (S.mode === 'flow5d' ? ((1 - l) * 95) : ((2 - l) * 64));
@@ -918,8 +952,9 @@ function renderUniverse(now) {
     ctx.globalAlpha = l === rCount - 1 ? 0.3 : 0.2;
     ctx.stroke();
     const lp = project3D(-rad - 24, y, 0, w, h);
-    ctx.globalAlpha = 0.55; ctx.fillStyle = THEME['--txm']; ctx.font = '600 10.5px ui-monospace, Menlo, monospace'; ctx.textAlign = 'right';
-    ctx.fillText(scene.rings[l], Math.max(305, lp.sx), lp.sy + 3); ctx.textAlign = 'left';
+    ctx.font = '600 10.5px ui-monospace, Menlo, monospace';
+    const cw = ctx.measureText(scene.rings[l]).width + 4;
+    captions.push({ key: 'ring' + l, text: scene.rings[l], fixed: true, ax: Math.max(frame.minX, lp.sx - cw), ay: lp.sy - 8, w: cw, h: 14, prio: -1 });
   }
   ctx.globalAlpha = 1;
 
@@ -947,7 +982,7 @@ function renderUniverse(now) {
   }
 
   const proj = scene.nodes.map(n => ({ n, p: project3D(n.x, n.y, n.z, w, h) })).sort((a, b) => b.p.depth - a.p.depth);
-  const labelBoxes = [], hitBoxes = [];
+  const labelBoxes = [], hitBoxes = [], discs = [];
   ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
   for (const { n, p } of proj) {
     const col = stCol(n.status);
@@ -959,13 +994,25 @@ function renderUniverse(now) {
     ctx.globalAlpha = 0.6; ctx.fillStyle = THEME['--tx']; ctx.beginPath(); ctx.arc(p.sx - r * 0.3, p.sy - r * 0.3, Math.max(1.8, r * 0.26), 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
     const tw = ctx.measureText(n.label).width;
-    labelBoxes.push({ x: p.sx - (tw + 14) / 2, y: p.sy + r + 8, w: tw + 14, h: 20, sx: p.sx, sy: p.sy + r, n, col });
+    const prio = n.id === 'cap_apex' || n.id === 'edge_do' ? 100 : (n.status === 'BLIND' ? 30 : n.status === 'ESTIMATED' ? 20 : 10) + Math.min(9, Math.log2(1 + (n.atoms || 0)));
+    labelBoxes.push({ key: n.id, ax: p.sx, ay: p.sy, r, w: tw + 14, h: 20, prio, n, col });
+    discs.push({ x: p.sx - r, y: p.sy - r, w: 2 * r, h: 2 * r });
     hitBoxes.push({ cx: p.sx, cy: p.sy, r: r + 10, n });
   }
-  resolveLabelOverlaps(labelBoxes, w, h);
-  for (const b of labelBoxes) {
-    ctx.globalAlpha = 0.32; ctx.strokeStyle = b.col; ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(b.x + b.w / 2, b.y); ctx.stroke();
-    ctx.globalAlpha = 0.86; ctx.fillStyle = THEME['--s1']; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 6); ctx.fill();
+  // Labels first (they carry meaning), ring captions only where space is left.
+  const lay = placeLabels(labelBoxes, { ...frame, reserved: discs });
+  const capLay = placeLabels(captions, { ...frame, reserved: discs.concat(lay.placed) });
+  ctx.font = '600 10.5px ui-monospace, Menlo, monospace'; ctx.fillStyle = THEME['--txm']; ctx.globalAlpha = 0.55;
+  for (const b of capLay.placed) ctx.fillText(b.c.text, b.x + 2, b.y + 11);
+  ctx.globalAlpha = 1; ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
+  const drawn = lay.placed.concat(capLay.placed);
+  window.__AEI_LABEL_OVERLAPS__ = countOverlaps(drawn);
+  window.__AEI_LAYOUT__ = { lens: S.mode, placed: lay.placed.length, dropped: lay.dropped.length, captions: capLay.placed.length, overlaps: window.__AEI_LABEL_OVERLAPS__,
+    offFrame: drawn.filter((b) => b.x < frame.minX || b.x + b.w > frame.maxX || b.y < frame.minY || b.y + b.h > frame.maxY).length, frame };
+  for (const pb of lay.placed) {
+    const b = { x: pb.x, y: pb.y, w: pb.w, h: pb.h, sx: pb.c.ax, sy: pb.c.ay, n: pb.c.n, col: pb.c.col };
+    ctx.globalAlpha = 0.32; ctx.strokeStyle = b.col; ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(Math.max(b.x, Math.min(b.x + b.w, b.sx)), b.sy < b.y ? b.y : b.y + b.h); ctx.stroke();
+    ctx.globalAlpha = 0.94; ctx.fillStyle = THEME['--s1']; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 6); ctx.fill();
     ctx.strokeStyle = THEME['--bd2']; ctx.stroke();
     ctx.globalAlpha = 1; ctx.fillStyle = THEME['--tx']; ctx.textAlign = 'center'; ctx.fillText(b.n.label, b.x + b.w / 2, b.y + 13.5); ctx.textAlign = 'left';
     hitBoxes.push({ rx: b.x, ry: b.y, rw: b.w, rh: b.h, n: b.n });
@@ -1036,6 +1083,8 @@ function setLens(lens) {
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
 
 ${projectResearchDreams.toString()}
+${placeLabels.toString()}
+${countOverlaps.toString()}
 const RESEARCH_GROUPS = [['dreams','Dream topology'],['simulations','ECHO / EIDOLON / TRIAD'],['coaching','Founder coaching receipts'],['consultation','Consultant / VIP'],['research','Research experiments'],['memory','Memory & inherited learning'],['cadence','Chronos delivered cadence']];
 function renderResearch() {
   if (S.lens !== 'research') return;
@@ -1120,8 +1169,14 @@ function renderHome() {
   ex.filter((x) => x.state === 'VERIFY_FAILED').forEach((x) => needs.push(homeItem('need', 'An answer did not check out: ' + x.question, 'Asked ' + agoText(x.age_ms) + ' \\u00b7 answered by ' + whoText(x.answered_by) + ', checked by ' + whoText(x.checked_by))));
   homeList('homeNeeds', 'homeNeedsN', needs, freshAll ? 'Nothing needs you.' : 'Can\\u2019t confirm yet: ' + (quiet.length ? quiet.length + ' feed(s) quiet, oldest last heard ' + agoText(quiet[0].age) : 'the fleet feed has not loaded') + '.');
   $('homeHello').textContent = needs.length ? (needs.length === 1 ? 'One thing needs you' : needs.length + ' things need you') : (freshAll ? 'Nothing needs you' : 'Checking what needs you');
-  const landed = ex.filter((x) => x.state === 'VERIFIED' && x.age_ms != null && x.age_ms < HOME_DAY_MS).map((x) =>
-    homeItem('good', x.headline + ': ' + x.question, 'Answered by ' + whoText(x.answered_by) + ', checked by ' + whoText(x.checked_by) + ' \\u00b7 ' + durText(x.elapsed_ms && x.elapsed_ms.verified) + (x.redeliveries ? ' \\u00b7 recovered after ' + durText(x.outage_ms) + ' outage' : '') + ' \\u00b7 ' + agoText(x.age_ms)));
+  // One row per question: a repeated verified answer shows once with its count (founder screenshot, 2026-12-04).
+  const seenQ = new Map();
+  for (const x of ex) if (x.state === 'VERIFIED' && x.age_ms != null && x.age_ms < HOME_DAY_MS) {
+    const q = x.headline + ': ' + x.question, prev = seenQ.get(q);
+    if (!prev) seenQ.set(q, { x, n: 1 }); else { prev.n++; if (x.age_ms < prev.x.age_ms) prev.x = x; }
+  }
+  const landed = [...seenQ.entries()].map(([q, { x, n }]) =>
+    homeItem('good', q + (n > 1 ? ' (x' + n + ')' : ''), 'Answered by ' + whoText(x.answered_by) + ', checked by ' + whoText(x.checked_by) + ' \\u00b7 ' + durText(x.elapsed_ms && x.elapsed_ms.verified) + (x.redeliveries ? ' \\u00b7 recovered after ' + durText(x.outage_ms) + ' outage' : '') + ' \\u00b7 ' + agoText(x.age_ms)));
   homeList('homeLanded', 'homeLandedN', landed, S.home.exLoaded ? 'No verified answers in the last 24 hours.' : 'Loading\\u2026');
   const broken = [];
   ex.filter((x) => x.state !== 'VERIFIED' && (x.state === 'EXPIRED' || x.state === 'VERIFY_FAILED' || (x.age_ms || 0) > 5 * 60 * 1000)).forEach((x) => {
@@ -1457,6 +1512,27 @@ async function speak(text) {
   }
 }
 function stopSpeaking() { KOKORO.gen++; if (KOKORO.ctx) { KOKORO.ctx.close().catch(() => {}); KOKORO.ctx = null; } S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); }
+/* Presence core (src/presence.mjs via /v1/mcp, founder session): every spoken turn enters Otto's memory with the founder's authority, an answer comes from grounded memory, and speaking over a reply fences it. */
+const PRESENCE = { sid: 'face-' + crypto.randomUUID().slice(0, 8), token: null, n: 0 };
+async function presenceCall(name, args) {
+  const r = await fetch('/v1/mcp', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++PRESENCE.n, method: 'tools/call', params: { name: name, arguments: args } }) });
+  const j = await r.json();
+  if (!r.ok || j.error) throw new Error((j.error && j.error.message) || ('presence ' + r.status));
+  const sc = j.result.structuredContent;
+  return sc.receipt ? sc.receipt.output : sc;
+}
+async function presenceTurn(text) {
+  try {
+    const out = await presenceCall('voice.turn', { inhabitant_id: 'otto', session_id: PRESENCE.sid, surface: 'WEB_PWA', modality: 'VOICE', utterance: text, idempotency_key: PRESENCE.sid + '-t' + (++PRESENCE.n) });
+    PRESENCE.token = out.speech_token;
+    return out;
+  } catch (_) { return null; }
+}
+function presenceBargeIn() {
+  if (!PRESENCE.token) return;
+  PRESENCE.token = null;
+  presenceCall('voice.barge_in', { inhabitant_id: 'otto', session_id: PRESENCE.sid, idempotency_key: PRESENCE.sid + '-b' + (++PRESENCE.n) }).catch(() => {});
+}
 function warmVoice() {
   voiceStatus('waking', 'Kokoro waking\\u2026');
   fetch('/voice/health', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).then((j) => {
@@ -1468,8 +1544,9 @@ function briefText() {
   const f = S.f5d, total = Object.keys(S.snap.subjects || {}).length, blind = (S.snap.blind || []).length;
   return 'Meridian cloud edge sequence ' + S.snap.seq + ', ' + (S.verified ? 'hash verified' : 'hash mismatch') + '. ' + total + ' subjects, ' + blind + ' blind. ' + f.committed.length + ' committed obligations, ' + f.knowledge.length + ' zero-authority knowledge items, ' + f.opY + ' of ' + f.capItems.length + ' capabilities operational or yielding, concierge ' + f.commerceLive + ' of 3 live.';
 }
-function execCmd(raw) {
+async function execCmd(raw) {
   const t = String(raw || '').toLowerCase().trim(); if (!t) return;
+  const turn = presenceTurn(String(raw).trim());
   if (t.includes('brief') || t.includes('status')) { speak(briefText()); return; }
   if (t.includes('5d flow') || t.includes('flow')) { setLens('flow5d'); speak('Showing 5D spatial flow.'); return; }
   if (t.includes('work') || t.includes('attention')) { setLens('work5d'); speak('Opening 5D work and cross-surface attention.'); return; }
@@ -1482,11 +1559,15 @@ function execCmd(raw) {
   if (t.includes('blind')) { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); speak('Showing blind and stale subjects.'); return; }
   if (t.includes('theme')) { $('themeBtn').click(); speak('Theme toggled.'); return; }
   if (t.includes('universe') || t.includes('reset')) { setLens('universe'); speak('Reset to full cloud constellation.'); return; }
+  const out = await turn;
+  const hit = out && Array.isArray(out.recalled) ? out.recalled.find((i) => i.layer === 'L3_CANONICAL_WIKI') : null;
+  if (hit) { speak(hit.title + '. ' + hit.summary); return; }
   speak(briefText());
 }
 function startVoice() {
   if (!VoiceCtor) { showHalo('Voice recognition unavailable in this browser; type a command below.'); $('cmdInput').focus(); return; }
   if (S.voiceState === 'listening' && voiceRec) { voiceRec.stop(); return; }
+  if (S.voiceState === 'speaking') presenceBargeIn();
   stopSpeaking();
   voiceRec = new VoiceCtor(); voiceRec.lang = 'en-GB'; voiceRec.interimResults = true; voiceRec.continuous = false;
   S.voiceState = 'listening'; $('voiceBtn').setAttribute('aria-pressed', 'true'); $('voiceDock').classList.add('listening');

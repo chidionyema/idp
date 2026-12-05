@@ -1,0 +1,139 @@
+# Browser plane release (idp#9315). Deploys an exact landed main commit of platform/browser-plane to
+# the Cloudflare edge and proves it operates: `npm run probe` reads the deployed commit back, sees
+# the D1 schema and receipt signer ready, sees the browser ready from a REAL page load at the edge
+# (not from the binding existing), and sees /v1/act refuse an anonymous caller with 401 before any
+# navigation, and that the founder's passkey is mirrored from estate-live-state. A wrangler exit 0
+# is not the proof.
+#
+# Pattern and authority: identical to lightspeed-promoter-release and estate-live-state-release
+# (R52: one Cloudflare root, code mints a short-lived scoped token and derives the receipt key; no
+# new secret is seeded, no value printed). The D1 database is resolved by name, created only if
+# absent, and its id written into wrangler.toml in the runner only; migrations apply with
+# `wrangler d1 migrations apply --remote`, so 0001 and 0002 (agent_grants) are both live.
+name: browser-plane-release
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/browser-plane/**"
+      - ".github/workflows/browser-plane-release.yml"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: browser-plane-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+      DB_NAME: meridian-browser-plane-d1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Falsifiers before anything touches Cloudflare
+        working-directory: platform/browser-plane
+        run: npm test
+      - name: Mint the ephemeral Workers + D1 token (R52 - one root, code mints the rest)
+        id: mint
+        env:
+          ACCOUNT: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          ZONE_NAME: meridianlabs.cloud
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          [ -n "$ACCOUNT" ] || { echo "BLIND   cloudflare  no SEED_R2_ACCOUNT_ID repository secret"; exit 2; }
+          API=https://api.cloudflare.com/client/v4
+          cf() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
+          groups=$(cf "$ROOT" "$API/user/tokens/permission_groups")
+          gid() { jq -r --arg n "$1" --arg s "$2" '.result[] | select((.name|test($n;"i")) and (.scopes|index($s))) | .id' <<<"$groups" | head -1; }
+          WS=$(gid '^Workers Scripts Write$' com.cloudflare.api.account)
+          D1=$(gid '^D1 (Write|Edit)$' com.cloudflare.api.account)
+          WR=$(gid '^Workers Routes Write$' com.cloudflare.api.account.zone)
+          ZREAD=$(gid '^Zone Read$' com.cloudflare.api.account.zone.read) || true
+          [ -n "$ZREAD" ] || ZREAD=$(jq -r '.result[] | select((.scopes|index("com.cloudflare.api.account.zone.read")) or (.name|test("Zone Read";"i"))) | .id' <<<"$groups" | head -1)
+          [ -n "$WS" ] && [ -n "$D1" ] && [ -n "$WR" ] && [ -n "$ZREAD" ] || { echo "FAIL    cloudflare  missing a permission group (scripts=$WS d1=$D1 routes=$WR zone-read=$ZREAD)"; exit 1; }
+          probe=$(cf "$ROOT" -X POST -d "$(jq -nc --arg n "browser-plane-release zone-read $GITHUB_RUN_ID" --arg g "$ZREAD" --arg e "$(date -u -d '+15 minutes' +%FT%TZ)" '{name:$n,expires_on:$e,policies:[{effect:"allow",resources:{"com.cloudflare.api.account.zone.*":"*"},permission_groups:[{id:$g}]}]}')" "$API/user/tokens")
+          jq -e '.success' <<<"$probe" >/dev/null || { echo "FAIL    cloudflare  zone-read child refused:"; jq -c '.errors' <<<"$probe"; exit 1; }
+          probe_id=$(jq -r .result.id <<<"$probe"); probe_value=$(jq -r .result.value <<<"$probe")
+          echo "::add-mask::$probe_value"
+          zone=$(cf "$probe_value" "$API/zones?name=$ZONE_NAME" | jq -r '.result[0] // empty')
+          cf "$ROOT" -X DELETE "$API/user/tokens/$probe_id" >/dev/null
+          [ -n "$zone" ] || { echo "FAIL    cloudflare  $ZONE_NAME is not a zone of the account this root can reach"; exit 1; }
+          zid=$(jq -r .id <<<"$zone")
+          expires=$(date -u -d '+2 hours' +%FT%TZ)
+          body=$(jq -nc --arg n "browser-plane-release $GITHUB_RUN_ID" --arg a "$ACCOUNT" --arg z "$zid" --arg ws "$WS" --arg d1 "$D1" --arg wr "$WR" --arg zr "$ZREAD" --arg e "$expires" \
+            '{name:$n, expires_on:$e, policies:[
+               {effect:"allow", resources:{("com.cloudflare.api.account."+$a):"*"}, permission_groups:[{id:$ws},{id:$d1}]},
+               {effect:"allow", resources:{("com.cloudflare.api.account.zone."+$z):"*"}, permission_groups:[{id:$zr},{id:$wr}]}]}')
+          out=$(cf "$ROOT" -X POST -d "$body" "$API/user/tokens")
+          jq -e '.success' <<<"$out" >/dev/null || { echo "FAIL    cloudflare  token mint refused:"; jq -c '.errors' <<<"$out"; exit 1; }
+          value=$(jq -r .result.value <<<"$out")
+          echo "::add-mask::$value"
+          echo "token=$value" >> "$GITHUB_OUTPUT"
+          echo "id=$(jq -r .result.id <<<"$out")" >> "$GITHUB_OUTPUT"
+          echo "ok      cloudflare  token minted (Scripts+D1@account, ZoneRead/Routes@$ZONE_NAME), expires $expires"
+      - name: Resolve D1, apply migrations, deploy the exact main commit
+        working-directory: platform/browser-plane
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          SEED_CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0 @cloudflare/puppeteer@^1.0.0
+          ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
+          W=./node_modules/.bin/wrangler
+          id=$($W d1 list --json | jq -r --arg n "$DB_NAME" '.[] | select(.name==$n) | .uuid' | head -1)
+          if [ -z "$id" ]; then
+            $W d1 create "$DB_NAME" >/dev/null
+            id=$($W d1 list --json | jq -r --arg n "$DB_NAME" '.[] | select(.name==$n) | .uuid' | head -1)
+            echo "ok      d1  created $DB_NAME"
+          fi
+          [ -n "$id" ] || { echo "FAIL    d1  $DB_NAME has no id after create"; exit 1; }
+          sed -i "s/REPLACE_AT_PROVISIONING/$id/" wrangler.toml
+          grep -q "database_id = \"$id\"" wrangler.toml || { echo "FAIL    d1  database_id not written"; exit 1; }
+          $W d1 migrations apply "$DB_NAME" --remote
+          $W deploy --var "COMMIT_SHA:$GITHUB_SHA"
+          node scripts/derive-receipt-jwk.mjs | $W secret put RECEIPT_SIGNING_PRIVATE_JWK
+          # The live-state read token, derived from the same root exactly as estate-live-state-release
+          # and the control-primitive freeze derive it, so the plane can read the founder's public
+          # passkeys from the one passkey authority (GET /auth/passkey/credentials).
+          printf '%s' "estate-live-state:read:v1" | openssl dgst -sha256 -hmac "$SEED_CLOUDFLARE_ROOT_TOKEN" -r | cut -d' ' -f1 | tr -d '\n' | $W secret put LIVE_STATE_READ_TOKEN
+          echo "ok      receipts  public key $(node scripts/derive-receipt-jwk.mjs --public)"
+      - name: Proof - read the deployed plane back from the edge
+        working-directory: platform/browser-plane
+        env:
+          PLANE_URL: https://browser-plane.meridianlabs.cloud
+          EXPECT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # The probe's own lines are the proof either way: capture them, print them, then exit with the
+          # probe's code (set -e swallowed every FAIL line on the first deploy, run 47532767555).
+          rc=0; out=$(npm run --silent probe 2>&1) || rc=$?
+          printf '%s\n' "$out"
+          { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      # The minted token is revoked whatever happened above (code 12144 leak class,
+      # tests/test_cloudflare_token_lifecycle_class.py): a failed deploy or proof must not leave a
+      # live Workers + D1 token behind until its two-hour expiry.
+      - name: Revoke the ephemeral release token
+        if: always() && steps.mint.outputs.id != ''
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+          TOKEN_ID: ${{ steps.mint.outputs.id }}
+        run: |
+          set -euo pipefail
+          if curl -fsS -X DELETE -H "Authorization: Bearer $ROOT" "https://api.cloudflare.com/client/v4/user/tokens/$TOKEN_ID" >/dev/null; then
+            echo "ok      cloudflare  release token $TOKEN_ID revoked"
+          else
+            echo "FAIL    cloudflare  release token $TOKEN_ID not revoked; it expires on its own within two hours"
+            exit 1
+          fi

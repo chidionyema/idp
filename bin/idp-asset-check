@@ -10,12 +10,18 @@ bytes, so adding a type is an ordinary lane with a falsifier (tests/test_idp_ass
 
 Every handled type gets a check that can fail; nothing is waved through on its extension.
 Exit 2 sends the file back to the hook's unknown bucket, which still refuses it.
+
+A D1 migration (<worker>/migrations/*.sql beside a wrangler.toml declaring d1_databases) is
+executed against an empty in-memory SQLite database with ATTACH/DETACH denied (idp#9315: the
+browser-plane migrations could not be pushed). Other SQL dialects stay unhandled.
 """
 
 from __future__ import annotations
 
+import sqlite3
 import struct
 import sys
+from pathlib import Path
 import xml.etree.ElementTree as ET  # noqa: S405 -- parses the pusher's own repo files
 import zlib
 
@@ -23,6 +29,7 @@ PARSED, MALFORMED, UNHANDLED = 0, 1, 2
 
 TEXT = (".html", ".htm", ".css", ".csv", ".svg")
 IMAGE = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico")
+SQL = (".sql",)
 
 
 def png(b: bytes) -> str | None:
@@ -63,16 +70,63 @@ def text(path: str, b: bytes) -> str | None:
     return None
 
 
+def _no_attach(action: int, *_: object) -> int:
+    # A migration is run against a private in-memory database; ATTACH/DETACH could reach a file
+    # on the pusher's disk, so they are denied rather than executed.
+    if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+def is_d1_migration(path: str) -> bool:
+    """A Cloudflare D1 migration: <worker>/migrations/*.sql beside a wrangler.toml with D1.
+
+    Only D1 is SQLite. Other SQL in the repo (Postgres schemas, Steampipe queries) is another
+    dialect this judge cannot parse, so it stays UNHANDLED and the hook keeps refusing it.
+    """
+    p = Path(path)
+    if p.parent.name != "migrations":
+        return False
+    wrangler = p.parent.parent / "wrangler.toml"
+    try:
+        return "d1_databases" in wrangler.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
+def sql(b: bytes) -> str | None:
+    """D1 is SQLite: a migration must execute cleanly against an empty in-memory database."""
+    why = text(".sql", b)
+    if why:
+        return why
+    con = sqlite3.connect(":memory:")
+    try:
+        con.set_authorizer(_no_attach)
+        con.executescript(b.decode("utf-8"))
+    except sqlite3.Error as e:
+        return f"not valid SQLite SQL: {e}"
+    finally:
+        con.close()
+    return None
+
+
 def judge(path: str) -> tuple[int, str]:
     low = path.lower()
-    if not low.endswith(TEXT + IMAGE):
+    if low.endswith(SQL) and not is_d1_migration(path):
+        return UNHANDLED, "SQL that is not a D1 (SQLite) migration"
+    if not low.endswith(TEXT + IMAGE + SQL):
         return UNHANDLED, "not a type this judge handles"
     try:
         with open(path, "rb") as fh:
             b = fh.read()
     except OSError as e:
         return MALFORMED, f"unreadable: {e}"
-    why = image(low, b) if low.endswith(IMAGE) else text(low, b)
+    if low.endswith(SQL):
+        why = sql(b)
+    elif low.endswith(IMAGE):
+        why = image(low, b)
+    else:
+        why = text(low, b)
     return (MALFORMED, why) if why else (PARSED, "ok")
 
 
