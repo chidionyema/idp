@@ -40,8 +40,14 @@ on:
   # `ci` used to be listed here too, and that is what caused the storm above: every one of its
   # many jobs completing fired a pass. A pull request that goes green now waits for the next
   # ten-minute tick, which is the price of the refresh actually running at all.
+  #
+  # Founder 2026-12-05 16:50: a green pull request waited hours. deploy-when-green's */10 cron fired
+  # three times in about 20 hours (measured 2026-12-05 10:29, #8415), so the tick also follows the
+  # two workflows that finish a pull request's own checks: lane-tests (lane/** pushes only) and
+  # deterministic-zero-agent-cicd (pull requests only). `ci` stays out (the 60-runs-an-hour storm
+  # below came from its main and image-update runs); these two fire once per candidate push.
   workflow_run:
-    workflows: [deploy-when-green]
+    workflows: [deploy-when-green, lane-tests, deterministic-zero-agent-cicd]
     types: [completed]
   workflow_dispatch:
 
@@ -184,13 +190,35 @@ jobs:
           cat todo.txt
 
           landed=0
+          # One landing, shared by MERGE and by READY: a green draft is marked ready and landed in the
+          # same tick. It used to wait for the next tick (founder 2026-12-05 16:50, "why are we waiting
+          # hours for it to land": #9400 and #9401 each spent a whole tick between "marked ready" and
+          # "landed" while the runner queue held 19 runs).
+          land() {
+            if [ "$landed" -ge "$MAX_PER_RUN" ]; then
+              echo "ok      merge-when-green  reached the $MAX_PER_RUN ceiling; the next tick takes the rest"
+              return 0
+            fi
+            # It can go stale between the read and this line. gh refuses on its own then, and
+            # the refusal is reported rather than failing the run: the next tick takes it.
+            if gh pr merge "$1" --squash --delete-branch; then
+              echo "ok      merge-when-green  landed #$1"
+              echo "$1" >> "$RUNNER_TEMP/landed.txt"
+              landed=$((landed + 1))
+            else
+              echo "ok      merge-when-green  #$1 went stale before the merge; next tick takes it"
+            fi
+          }
           while read -r number verdict why; do
             [ -n "$number" ] || continue
             case "$verdict" in
               READY)
-                gh pr ready "$number" \
-                  && echo "ok      merge-when-green  #$number was a green draft; marked ready, it lands next tick" \
-                  || echo "ok      merge-when-green  could not mark #$number ready"
+                if gh pr ready "$number"; then
+                  echo "ok      merge-when-green  #$number was a green draft; marked ready, landing it now"
+                  land "$number"
+                else
+                  echo "ok      merge-when-green  could not mark #$number ready"
+                fi
                 ;;
               UPDATE)
                 gh api --method PUT "repos/$GH_REPO/pulls/$number/update-branch" --input /dev/null >/dev/null \
@@ -198,19 +226,7 @@ jobs:
                   || echo "ok      merge-when-green  could not refresh #$number"
                 ;;
               MERGE)
-                if [ "$landed" -ge "$MAX_PER_RUN" ]; then
-                  echo "ok      merge-when-green  reached the $MAX_PER_RUN ceiling; the next tick takes the rest"
-                  continue
-                fi
-                # It can go stale between the read and this line. gh refuses on its own then, and
-                # the refusal is reported rather than failing the run: the next tick takes it.
-                if gh pr merge "$number" --squash --delete-branch; then
-                  echo "ok      merge-when-green  landed #$number"
-                  echo "$number" >> "$RUNNER_TEMP/landed.txt"
-                  landed=$((landed + 1))
-                else
-                  echo "ok      merge-when-green  #$number went stale before the merge; next tick takes it"
-                fi
+                land "$number"
                 ;;
               *) echo "ok      merge-when-green  #$number is not landable yet: $why" ;;
             esac
