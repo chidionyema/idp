@@ -1,0 +1,73 @@
+# button: Ask the founder for a Face ID seal the moment a pull request needs one
+# founder: When a pull request is green on everything except the Face ID freeze, its one-tap seal
+#   button reaches you on Telegram by itself, once per exact head. No agent has to ask.
+#
+# idp#9277 (founder 2026-12-04 15:01-15:05): a seal link pasted into a chat was a dead end, and
+# every workflow PR waited on an agent to dispatch founder-faceid.yml by hand. This closes that
+# loop with the estate's own sender (bin/idp-founder-seal-link.mjs), no new path:
+#   - only when the freeze failed AT the Face ID step (never for the trojan check or a broken run)
+#   - only when every other check on that exact head has finished and none is red: the founder is
+#     never asked to seal a red build
+#   - once per (pull request, head): a marker comment on the PR is the record; a new head asks again
+name: founder-seal-request
+on:
+  workflow_run:
+    workflows: [ci, deterministic-zero-agent-cicd]
+    types: [completed]
+permissions:
+  contents: read
+  pull-requests: write
+  checks: read
+  actions: read
+concurrency:
+  group: founder-seal-request-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  ask:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Send the seal button when the freeze is the only thing left
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SEED_HERMES_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.SEED_HERMES_TELEGRAM_HOME_CHANNEL }}
+        run: |
+          set -euo pipefail
+          freeze="deterministic-gate / control-primitive-freeze"
+          step="Control primitives change only with the founder's Face ID approval"
+          pr=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$HEAD_BRANCH" --jq ".[] | select(.head.sha == \"$HEAD_SHA\") | .number" | head -1)
+          [ -n "$pr" ] || { echo "ok      seal-request  no open PR at ${HEAD_SHA:0:12}"; exit 0; }
+          runs=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100")
+          fz=$(printf '%s' "$runs" | jq -r --arg n "$freeze" '[.check_runs[] | select(.name == $n)] | max_by(.started_at) | "\(.conclusion) \(.id)"')
+          [ "${fz%% *}" = failure ] || { echo "ok      seal-request  #$pr freeze is ${fz%% *}"; exit 0; }
+          job=${fz##* }
+          failed_step=$(gh api "repos/$REPO/actions/jobs/$job" --jq '[.steps[] | select(.conclusion == "failure") | .name] | first // ""')
+          [ "$failed_step" = "$step" ] || { echo "ok      seal-request  #$pr freeze failed at '$failed_step', not the Face ID step"; exit 0; }
+          # latest run per name; everything else finished and nothing else red
+          other=$(printf '%s' "$runs" | jq -r --arg n "$freeze" '
+            [.check_runs[] | select(.name != $n and .name != "founder-seal-request" and .name != "ask")]
+            | group_by(.name) | map(max_by(.started_at))
+            | {running: [.[] | select(.status != "completed") | .name],
+               red: [.[] | select(.status == "completed" and (.conclusion | IN("success","skipped","neutral") | not)) | .name]}')
+          running=$(printf '%s' "$other" | jq -r '.running | length')
+          red=$(printf '%s' "$other" | jq -r '.red | map(select(. != "ci-success")) | join(",")')
+          [ "$running" = 0 ] || { echo "ok      seal-request  #$pr waits: $running check(s) still running"; exit 0; }
+          [ -z "$red" ] || { echo "ok      seal-request  #$pr is red on $red: the founder is not asked to seal a red build"; exit 0; }
+          marker="<!-- founder-seal-requested head=$HEAD_SHA -->"
+          if gh api "repos/$REPO/issues/$pr/comments?per_page=100" --paginate --jq '.[].body' | grep -qF "$marker"; then
+            echo "ok      seal-request  #$pr at ${HEAD_SHA:0:12} already asked"; exit 0
+          fi
+          [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT" ] || { echo "BLIND   seal-request  the estate Telegram secrets are not set"; exit 2; }
+          title=$(gh api "repos/$REPO/pulls/$pr" --jq '.title' | tr -d '\r\n' | cut -c1-200)
+          node bin/idp-founder-seal-link.mjs --change "$title" --pr "$pr" >/dev/null
+          gh api "repos/$REPO/issues/$pr/comments" -f body="$marker
+          Face ID seal requested on Telegram for this exact head (${HEAD_SHA:0:12}): every other check is green." >/dev/null
+          echo "ok      seal-request  #$pr at ${HEAD_SHA:0:12}: seal button sent to the founder (link not printed)"
