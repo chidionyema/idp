@@ -31,6 +31,8 @@ import {
   clarifyInstruction,
   verifyScenario,
   bindWorkPacket,
+  listActionWatch,
+  recordActions,
   reportSurfaceCoverage,
   getInstructionCustodySummary,
   INST_PREFIX,
@@ -525,6 +527,16 @@ export class EstateLiveStateDO {
       const parsed = await readJson();
       if (!parsed.ok) return parsed.res;
       const out = await reportSurfaceCoverage(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/action-watch" && method === "GET") {
+      return json({ watch: await listActionWatch(this.state.storage, 5) }, 200);
+    }
+    if (pathname === "/instructions/actions" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await recordActions(this.state.storage, parsed.body, Date.now());
       if (out.status < 300) await this._mirrorInstructionSummary();
       return json(out.body, out.status);
     }

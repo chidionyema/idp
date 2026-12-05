@@ -383,7 +383,10 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
   const surface = String(body?.surface ?? "unknown").trim().slice(0, 64);
   const provider = String(body?.provider ?? "unknown").trim().slice(0, 64);
   const issuer = String(body?.issuer ?? "founder").trim().slice(0, 64);
-  const actor = String(body?.actor ?? "instruction-custody-compiler").trim().slice(0, 64);
+  // An attested raiser (a verified GitHub Actions workflow, or the edge itself) is named by the edge, never by the body.
+  const attestedIdentity = typeof body?.attested_identity === "string" && /^gha:\S+$/.test(body.attested_identity) ? body.attested_identity.slice(0, 160) : "";
+  const actor_attested = attestedIdentity !== "" || body?.attested_actor === true;
+  const actor = (attestedIdentity || String(body?.actor ?? "instruction-custody-compiler").trim()).slice(0, 160);
   const session_id = String(body?.session_id ?? "").trim().slice(0, 96);
   const source_issue = Number.isInteger(body?.source_issue) && body.source_issue > 0 ? body.source_issue : null;
   const source_url = typeof body?.source_url === "string" && /^https:\/\/\S+$/.test(body.source_url) ? body.source_url.slice(0, 240) : null;
@@ -462,6 +465,8 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
       verbatim_sha256,
       issuer,
       actor,
+      actor_attested,
+      touched_by: actor_attested && actor.startsWith("gha:") ? [actor] : [],
       surface,
       provider,
       session_id,
@@ -567,7 +572,7 @@ export async function verifyScenario(storage, instructionId, scenarioId, body, n
       };
       return;
     }
-    if (verified_by === rec.actor) {
+    if (verified_by === rec.actor || (Array.isArray(rec.touched_by) && rec.touched_by.includes(verified_by))) {
       outcome = {
         status: 403,
         body: { error: "SELF_VERIFICATION_FORBIDDEN", actor: rec.actor, verified_by },
@@ -640,6 +645,53 @@ export async function reportSurfaceCoverage(storage, body, nowMs = Date.now()) {
   return { status: 200, body: { ok: true, coverage: rec } };
 }
 
+/** The issues whose work packets have not yet been seen acting: oldest-observed first, so every issue is looked at in turn. */
+export async function listActionWatch(storage, limit = 5) {
+  const all = await storage.list({ prefix: INST_PREFIX });
+  const byIssue = new Map();
+  for (const rec of all.values()) {
+    if (rec.status === "VERIFIED" || !Array.isArray(rec.work_packets) || rec.work_packets.length === 0) continue;
+    for (const w of rec.work_packets) {
+      const e = byIssue.get(w.issue) ?? { issue: w.issue, paths: new Set(), observed: Infinity };
+      for (const x of w.paths ?? []) e.paths.add(x);
+      e.observed = Math.min(e.observed, Number(rec.actions_observed_at_ms ?? 0));
+      byIssue.set(w.issue, e);
+    }
+  }
+  return [...byIssue.values()].sort((a, b) => a.observed - b.observed || a.issue - b.issue).slice(0, limit).map((e) => ({ issue: e.issue, paths: [...e.paths].slice(0, 40) }));
+}
+
+/** Actions the edge itself observed on GitHub (a pull request that changes a claimed path), recorded against the instructions on that issue. */
+export async function recordActions(storage, body, nowMs = Date.now()) {
+  const issue = body?.issue;
+  if (!Number.isInteger(issue) || issue <= 0) return { status: 422, body: { error: "ISSUE_REQUIRED" } };
+  const observed = Array.isArray(body?.observed) ? body.observed.slice(0, 20) : [];
+  const clean = [];
+  for (const o of observed) {
+    if (!Number.isInteger(o?.number) || o.number <= 0 || typeof o?.url !== "string" || !/^https:\/\/\S+$/.test(o.url) || !Number.isInteger(o?.matched_paths) || o.matched_paths < 1) return { status: 422, body: { error: "ACTION_MALFORMED" } };
+    if (o.merged_at !== null && o.merged_at !== undefined && !(typeof o.merged_at === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(o.merged_at))) return { status: 422, body: { error: "ACTION_MALFORMED" } };
+    clean.push({ number: o.number, url: o.url.slice(0, 240), state: o.state === "open" ? "open" : "closed", merged_at: o.merged_at ?? null, matched_paths: o.matched_paths });
+  }
+  let touched = 0;
+  await storage.transaction(async (txn) => {
+    const all = await txn.list({ prefix: INST_PREFIX });
+    for (const rec of all.values()) {
+      if (!(Array.isArray(rec.work_packets) && rec.work_packets.some((w) => w.issue === issue))) continue;
+      rec.actions = Array.isArray(rec.actions) ? rec.actions : [];
+      for (const a of clean) {
+        const prev = rec.actions.find((x) => x.number === a.number);
+        if (prev && prev.merged_at === a.merged_at && prev.state === a.state) continue;
+        rec.actions = [...rec.actions.filter((x) => x.number !== a.number), { ...a, observed_at_ms: nowMs }].slice(-20);
+        await appendHistory(rec, { event: "action.observed", actor: "edge:action-observer", ts_ms: nowMs, detail: { issue, pull_request: a.number, state: a.state, merged: a.merged_at !== null } });
+      }
+      rec.actions_observed_at_ms = nowMs;
+      await txn.put(`${INST_PREFIX}${rec.instruction_id}`, rec);
+      touched += 1;
+    }
+  });
+  return { status: 200, body: { ok: true, instructions_touched: touched } };
+}
+
 /** Bind an agent's claim (a work packet) to every instruction captured from the same GitHub issue. Idempotent by claim URL. */
 export async function bindWorkPacket(storage, body, nowMs = Date.now()) {
   const issue = body?.issue;
@@ -649,6 +701,7 @@ export async function bindWorkPacket(storage, body, nowMs = Date.now()) {
   if (!agent) return { status: 422, body: { error: "AGENT_REQUIRED" } };
   if (!/^https:\/\/\S+$/.test(claim_url)) return { status: 422, body: { error: "CLAIM_URL_REQUIRED" } };
   const paths = Array.isArray(body?.paths) ? body.paths.map((x) => String(x).slice(0, 180)).slice(0, 40) : [];
+  const binder = typeof body?.attested_identity === "string" && /^gha:\S+$/.test(body.attested_identity) ? body.attested_identity.slice(0, 160) : "";
   const packet_id = `wp-${(await sha256Hex(claim_url)).slice(0, 16)}`;
   let bound = 0;
   await storage.transaction(async (txn) => {
@@ -656,7 +709,14 @@ export async function bindWorkPacket(storage, body, nowMs = Date.now()) {
     for (const rec of all.values()) {
       if (!(Array.isArray(rec.source_issues) && rec.source_issues.length ? rec.source_issues : [rec.source_issue]).includes(issue)) continue;
       rec.work_packets = Array.isArray(rec.work_packets) ? rec.work_packets : [];
-      if (rec.work_packets.some((w) => w.packet_id === packet_id)) continue;
+      if (binder) {
+        rec.touched_by = Array.isArray(rec.touched_by) ? rec.touched_by : [];
+        if (!rec.touched_by.includes(binder)) rec.touched_by.push(binder);
+      }
+      if (rec.work_packets.some((w) => w.packet_id === packet_id)) {
+        if (binder) await txn.put(`${INST_PREFIX}${rec.instruction_id}`, rec);
+        continue;
+      }
       rec.work_packets.push({ packet_id, agent, paths, claim_url, issue, bound_at_ms: nowMs });
       rec.updated_at_ms = nowMs;
       await appendHistory(rec, { event: "work_packet.bound", actor: agent, ts_ms: nowMs, detail: { packet_id, issue, claim_url } });

@@ -2,7 +2,10 @@
 // instruction I, is it accounted for at each transformation  r -> S (scenario) -> B (acceptance criterion) -> W (work
 // packet) -> E (observed effect) -> V (independent verification)?  Pure and read-only: it adds no engine and no ledger,
 // it audits the records instruction-custody.mjs already keeps. W is BOUND when an agent's claim on the instruction's
-// source issue has been recorded as a work packet, and UNBOUND otherwise: a gap shown, never a certification.
+// source issue has been recorded as a work packet, and UNBOUND otherwise: a gap shown, never a certification. A (action)
+// is a pull request the edge itself saw change a claimed path; P (progress) is that pull request merged. Both are observed
+// by the edge on GitHub, never reported by the agent. D (decision) names the precedent a clarification was resolved from,
+// and L (learning) maps every breach state to the failure class and debug pack that teach the estate about it.
 import { splitRequirementClauses, acceptanceCanFail } from "./instruction-custody.mjs";
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -33,36 +36,59 @@ export function traceRequirements(rec) {
     const S = covered && mine.length > 0;
     const B = S && mine.every((s) => nonEmpty(s.given) && nonEmpty(s.when) && acceptanceCanFail(s.then));
     const verified = mine.length > 0 && mine.every((s) => s.status === "VERIFIED" && SHA256_RE.test(String(s.receipt_sha256 ?? "")) && nonEmpty(s.verified_by));
-    const independent = verified && mine.every((s) => s.verified_by !== rec.actor);
+    const notRaiser = verified && mine.every((s) => s.verified_by !== rec.actor && !(Array.isArray(rec.touched_by) && rec.touched_by.includes(s.verified_by)));
+    // Independence is proven only when the raiser is itself attested: a typed actor name proves nothing about who else holds the ingest credential.
+    const independent = notRaiser && rec.actor_attested === true;
     const E = verified && mine.every((s) => /^https:\/\/\S+$/.test(String(s.production_evidence_url ?? "")));
     let state;
     if (!S) state = "UNTRACED";
     else if (!B) state = "WEAKENED";
-    else if (verified && !independent) state = "SELF_VERIFIED";
+    else if (verified && !notRaiser) state = "SELF_VERIFIED";
     else if (verified && !E) state = "SETTLED_WITHOUT_EFFECT";
+    else if (verified && !independent) state = "INDEPENDENCE_UNPROVEN";
     else if (verified) state = "VERIFIED";
     else state = "OPEN";
-    return { requirement: i + 1, quote: clause.quote.slice(0, 120), start_offset: clause.start_offset, end_offset: clause.end_offset, S, B, W: Array.isArray(rec.work_packets) && rec.work_packets.length > 0 ? "BOUND" : "UNBOUND", E, V: independent, state };
+    return { requirement: i + 1, quote: clause.quote.slice(0, 120), start_offset: clause.start_offset, end_offset: clause.end_offset, S, B, W: Array.isArray(rec.work_packets) && rec.work_packets.length > 0 ? "BOUND" : "UNBOUND", A: Array.isArray(rec.actions) && rec.actions.length > 0, P: Array.isArray(rec.actions) && rec.actions.some((a) => a.merged_at), E, V: independent, state };
   });
 }
 
-const BREACH = new Set(["UNTRACED", "WEAKENED", "SELF_VERIFIED", "SETTLED_WITHOUT_EFFECT"]);
+/** failure -> learning: each breach state is a failure class with a catalog entry and a debug pack (a test checks both exist). */
+export const LEARNING = Object.freeze({
+  UNTRACED: { class: "requirement-unaccounted-in-instruction-record", pack: "DBG-115" },
+  WEAKENED: { class: "requirement-unaccounted-in-instruction-record", pack: "DBG-115" },
+  SELF_VERIFIED: { class: "requirement-unaccounted-in-instruction-record", pack: "DBG-115" },
+  SETTLED_WITHOUT_EFFECT: { class: "requirement-unaccounted-in-instruction-record", pack: "DBG-115" },
+  INDEPENDENCE_UNPROVEN: { class: "requirement-unaccounted-in-instruction-record", pack: "DBG-115" },
+});
+
+const BREACH = new Set(["UNTRACED", "WEAKENED", "SELF_VERIFIED", "SETTLED_WITHOUT_EFFECT", "INDEPENDENCE_UNPROVEN"]);
 
 /** The estate-wide counts for the founder surface. unaccounted = a requirement lost or weakened on the way to a criterion. */
 export function conservationSummary(instructions) {
-  const out = { requirements_total: 0, requirements_unaccounted: 0, requirements_self_verified: 0, requirements_settled_without_effect: 0, requirements_verified: 0, requirements_without_work_packet: 0, instructions_in_breach: [] };
+  const out = { requirements_total: 0, requirements_unaccounted: 0, requirements_self_verified: 0, requirements_settled_without_effect: 0, requirements_independence_unproven: 0, requirements_verified: 0, requirements_without_work_packet: 0, requirements_without_action: 0, requirements_action_unmerged: 0, decisions_total: 0, decisions_without_memory: 0, breach_states_without_learning: 0, instructions_in_breach: [] };
+  const known = new Set((instructions ?? []).map((r) => r.instruction_id));
+  const unlearned = new Set();
   for (const rec of instructions ?? []) {
     let breach = false;
+    const precedent = rec?.clarification_resolution?.precedent_instruction_id;
+    if (precedent) {
+      out.decisions_total += 1;
+      if (!known.has(precedent) || precedent === rec.instruction_id) out.decisions_without_memory += 1;
+    }
     for (const row of traceRequirements(rec)) {
       out.requirements_total += 1;
       if (row.W === "UNBOUND") out.requirements_without_work_packet += 1;
+      if (row.W === "BOUND" && !row.A) out.requirements_without_action += 1;
+      if (row.A && !row.P) out.requirements_action_unmerged += 1;
       if (row.state === "UNTRACED" || row.state === "WEAKENED") out.requirements_unaccounted += 1;
       if (row.state === "SELF_VERIFIED") out.requirements_self_verified += 1;
       if (row.state === "SETTLED_WITHOUT_EFFECT") out.requirements_settled_without_effect += 1;
+      if (row.state === "INDEPENDENCE_UNPROVEN") out.requirements_independence_unproven += 1;
       if (row.state === "VERIFIED") out.requirements_verified += 1;
-      if (BREACH.has(row.state)) breach = true;
+      if (BREACH.has(row.state)) { breach = true; if (!LEARNING[row.state]) unlearned.add(row.state); }
     }
     if (breach && out.instructions_in_breach.length < 10) out.instructions_in_breach.push(rec.instruction_id);
   }
+  out.breach_states_without_learning = unlearned.size;
   return out;
 }
