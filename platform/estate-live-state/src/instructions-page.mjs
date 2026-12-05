@@ -60,6 +60,7 @@ export const INSTRUCTIONS_PAGE = `<!doctype html>
     <div class="card"><div class="k">Settled Without Effect / Self-Verified / Independence Unproven</div><div class="v" id="kBreach">0 / 0</div></div>
     <div class="card"><div class="k">Requirements Without Work Packet</div><div class="v" id="kW">0</div></div>
     <div class="card"><div class="k">Without Action / Action Unmerged</div><div class="v" id="kAct">0 / 0</div></div>
+    <div class="card"><div class="k">Adversarial Scenarios Missing Or Altered</div><div class="v" id="kAdv">0</div></div>
     <div class="card"><div class="k">Decisions Without Memory</div><div class="v" id="kDec">0 of 0</div></div>
   </section>
   <section class="card">
@@ -104,6 +105,7 @@ async function loadCustody() {
     $('kBreach').textContent = (c.requirements_settled_without_effect || 0) + ' / ' + (c.requirements_self_verified || 0) + ' / ' + (c.requirements_independence_unproven || 0);
     $('kW').textContent = String(c.requirements_without_work_packet || 0);
     $('kAct').textContent = (c.requirements_without_action || 0) + ' / ' + (c.requirements_action_unmerged || 0);
+    $('kAdv').textContent = String(c.requirements_adversarial_gap || 0);
     $('kDec').textContent = (c.decisions_without_memory || 0) + ' of ' + (c.decisions_total || 0);
 
     $('surfBody').innerHTML = (d.surfaces || []).map((s) =>

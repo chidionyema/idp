@@ -311,6 +311,7 @@ test("self-verification refused 403; independent verification transitions instru
   for (const sc of inst.scenarios) {
     last = await verify(inst, sc.id, {
       receipt_sha256: sha256(`prod:${sc.id}`),
+      refusal_receipt_sha256: sha256(`refused:${sc.id}`),
       evidence_summary: "operational HTTP 200 verified live in production",
       production_evidence_url: "https://live.meridianlabs.cloud/health",
     }, { job_workflow_ref: `${REPO}/.github/workflows/independent.yml@refs/heads/main` });
@@ -400,7 +401,7 @@ test("intake preserves whitespace and short imperatives", async () => {
 // ---- Adversarial stress: every way to close an instruction without an effect, or to forge who closed it. ----
 
 const EXPOSE = "Expose live health probe on meridianlabs.cloud and verify operational HTTP 200.";
-const GOOD = (sc) => ({ receipt_sha256: sha256(`prod:${sc}`), evidence_summary: "operational HTTP 200 verified live in production", production_evidence_url: "https://live.meridianlabs.cloud/health" });
+const GOOD = (sc) => ({ receipt_sha256: sha256(`prod:${sc}`), refusal_receipt_sha256: sha256(`refused:${sc}`), evidence_summary: "operational HTTP 200 verified live in production", production_evidence_url: "https://live.meridianlabs.cloud/health" });
 
 async function fresh(actor = "agent-a", prompt = EXPOSE) {
   const r = rig();
@@ -665,4 +666,31 @@ test("adversarial: the Telegram door fails closed unprovisioned, refuses a wrong
   const sum = await (await callS("/api/instructions/summary")).json();
   assert.equal(sum.surfaces.find((x) => x.surface_id === "surface:telegram").status, "ENFORCED");
   assert.equal(sum.recent_instructions[0].surface, "surface:telegram");
+});
+
+// Defence in depth (layer 3): the Durable Object's own functions refuse even when the edge in front of them is bypassed.
+test("verifyScenario itself refuses a verifier that is not a GitHub Actions identity, with no edge in front of it", async () => {
+  const { st, inst, sc } = await fresh();
+  const { verifyScenario } = await import("../src/instruction-custody.mjs");
+  const before = JSON.stringify([...st._m]);
+  for (const verified_by of ["agent-b", "", "gha:", "gha: x", "github-actions", "gha"]) {
+    const out = await verifyScenario(st.storage, inst.instruction_id, sc, { verified_by, ...GOOD(sc) });
+    assert.equal(out.status, 403, `${JSON.stringify(verified_by)} -> ${out.status}`);
+    assert.equal(out.body.error, "VERIFIER_NOT_ATTESTED");
+  }
+  assert.equal(JSON.stringify([...st._m]), before, "a refusal changes nothing");
+});
+test("intakeInstruction itself refuses a scenario whose quote is not the exact span it names, whatever the offsets say", async () => {
+  const { intakeInstruction } = await import("../src/instruction-custody.mjs");
+  const prompt = "Rotate the token every hour.";
+  const st = memoryState();
+  const base = { prompt, actor: "agent-a" };
+  const sc = (over) => ({ id: "sc-1", source_quote: prompt, start_offset: 0, end_offset: prompt.length, given: "a token", when: "an hour passes", then: "the token is rotated and a receipt with a 64-hex sha256 is recorded", ...over });
+  // same length, different words: only the exact-slice comparison can tell
+  const sameLength = prompt.replace("Rotate", "Rotted");
+  assert.equal(sameLength.length, prompt.length);
+  const out = await intakeInstruction(st.storage, { ...base, scenarios: [sc({ source_quote: sameLength })] });
+  assert.equal(out.status, 422);
+  assert.equal(out.body.error, "DILUTION_UNTRACED_SCENARIO");
+  assert.equal([...st._m].length, 0, "a refusal stores nothing");
 });

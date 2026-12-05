@@ -1229,6 +1229,7 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
     const r = await ledgerPost(env, "/instructions/work-packet", { issue, agent: claim.agent, paths: claim.paths, claim_url: c.html_url }).catch(() => null);
     if (r?.status === 200) bound += r.body.instructions_bound ?? 0;
   }
+  await ledgerPost(env, "/instructions/adversarial-backfill", {}).catch(() => {});
   const acted = await observeActions(env, gh);
   await journal("POST", "/intake/cursor", { since: newest });
   await journal("POST", "/intake/status", { at: nowMs, ok: true, taken: results.length, work_packets_bound: bound, actions_observed: acted.observed, action_errors: acted.errors });

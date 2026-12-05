@@ -32,6 +32,7 @@ import {
   verifyScenario,
   bindWorkPacket,
   listActionWatch,
+  backfillAdversarial,
   recordActions,
   reportSurfaceCoverage,
   getInstructionCustodySummary,
@@ -528,6 +529,11 @@ export class EstateLiveStateDO {
       if (!parsed.ok) return parsed.res;
       const out = await reportSurfaceCoverage(this.state.storage, parsed.body, Date.now());
       if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/adversarial-backfill" && method === "POST") {
+      const out = await backfillAdversarial(this.state.storage, Date.now());
+      if (out.body.instructions_changed > 0) await this._mirrorInstructionSummary();
       return json(out.body, out.status);
     }
     if (pathname === "/instructions/action-watch" && method === "GET") {
