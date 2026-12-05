@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../src/index.mjs";
-import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, parseInstructionBlock, runInstructionIntake } from "../src/tool-gateway.mjs";
+import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, parseInstructionBlock, parseClaimComment, runInstructionIntake } from "../src/tool-gateway.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 import { canonicalJson, sha256Hex } from "../src/instruction-custody.mjs";
 import { GITHUB_OIDC_ISSUER, OIDC_AUDIENCE } from "../src/oidc.mjs";
@@ -397,6 +397,61 @@ test("AC-G13 a FOUNDER-INSTRUCTION comment from any surface enters the ledger wi
   const health = await (await rig.http("/v1/mcp/health", { method: "GET" })).json();
   assert.equal(health.journal.instructions_taken, 1);
   assert.equal(health.journal.intake_last.ok, true);
+});
+
+const ledger = async (rig, p, method = "GET") => (await rig.env.LIVE_STATE.get("estate").fetch(new Request(`https://live-state${p}`, { method }))).json();
+const CLAIM = (agent = "continuity", paths = "platform/a/**,platform/b/**") => `CLAIM agent=${agent} paths=${paths} heartbeat=2026-12-05T18:00:00Z\nSHIP-CONTRACT`;
+
+test("AC-G15 a trusted agent's CLAIM comment binds a work packet to the instruction on that issue, once, whatever the order", async () => {
+  const rig = await makeRig();
+  assert.deepEqual(parseClaimComment(CLAIM()), { agent: "continuity", paths: ["platform/a/**", "platform/b/**"] });
+  for (const bad of ["", "CLAIM", "CLAIM agent=x", "CLAIM agent=x paths=", "hello CLAIM agent=x paths=y", "claim agent=x paths=y", "CLAIM agent= paths=y", "CLAIM agent=!!! paths=y"]) assert.equal(parseClaimComment(bad), null, JSON.stringify(bad));
+  // the claim is written BEFORE the instruction, in the same tick: it must still bind
+  rig.gh.post(9400, CLAIM());
+  rig.gh.post(9400, block(SAID));
+  const tick = await runInstructionIntake(rig.env);
+  assert.equal(tick.work_packets_bound, 1);
+  const s = await ledger(rig, "/instructions/summary");
+  assert.equal(s.conservation.requirements_without_work_packet, 0, JSON.stringify(s.conservation));
+  const replay = await runInstructionIntake(rig.env);
+  assert.equal(replay.work_packets_bound, 0, "a claim binds once");
+});
+
+test("AC-G15 adversarial: a stranger's claim, a claim on another issue, or a claim in prose binds nothing", async () => {
+  const rig = await makeRig();
+  rig.gh.post(9401, block(SAID));
+  rig.gh.post(9401, CLAIM("intruder"), "NONE");
+  rig.gh.post(9401, CLAIM("contributor"), "CONTRIBUTOR");
+  rig.gh.post(9401, CLAIM("first-timer"), "FIRST_TIME_CONTRIBUTOR");
+  rig.gh.post(9402, CLAIM("elsewhere"));
+  rig.gh.post(9401, "I will CLAIM agent=x paths=y soon", "OWNER");
+  const tick = await runInstructionIntake(rig.env);
+  assert.equal(tick.work_packets_bound, 0);
+  const s = await ledger(rig, "/instructions/summary");
+  assert.ok(s.conservation.requirements_without_work_packet >= 1);
+});
+
+const github = (cov) => (cov.surfaces ?? []).find((x) => x.surface_id === "surface:github");
+
+test("AC-G15 the GitHub surface is ENFORCED only on a receipt, and the falsifier is the hash of that receipt", async () => {
+  const rig = await makeRig();
+  assert.equal(github(await ledger(rig, "/instructions/summary")).status, "UNENFORCED");
+  rig.gh.post(9403, block(SAID));
+  await runInstructionIntake(rig.env);
+  const receipt = [...rig.gh.comments.values()].find((c) => c.body.startsWith("INSTRUCTION-RECEIPT"));
+  assert.ok(receipt);
+  const after = github(await ledger(rig, "/instructions/summary"));
+  assert.equal(after.status, "ENFORCED");
+  assert.equal(after.falsifier_receipt_sha256, await sha256Hex(receipt.body));
+  assert.match(after.door, /FOUNDER-INSTRUCTION comment -> ledger -> INSTRUCTION-RECEIPT/);
+});
+
+test("AC-G15 adversarial: a refused instruction or a receipt that never posted never marks the surface enforced", async () => {
+  const rig = await makeRig();
+  rig.gh.state.failPost = true;
+  rig.gh.post(9404, block(SAID));
+  await runInstructionIntake(rig.env);
+  assert.equal(github(await ledger(rig, "/instructions/summary")).status, "UNENFORCED");
 });
 
 test("AC-G-SOLOMON the live door refuses a vendor-named grant at mint and an unknown identity at call", async () => {

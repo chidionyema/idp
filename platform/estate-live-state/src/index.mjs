@@ -974,13 +974,42 @@ export default {
         });
       }
       if (request.method === "POST") {
-        const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
-        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        const isVerify = /^\/instructions\/[^/]+\/scenarios\/[^/]+\/verify$/.test(subPath);
+        const header = request.headers.get("authorization") ?? "";
+        let bodyText;
+        if (isVerify) {
+          // Closing a scenario takes a GitHub Actions OIDC identity from a workflow on main; the ingest token alone is
+          // not a verifier. The identity comes from the verified token, never from the body.
+          if (!header.startsWith("Bearer ") || header.slice(7).split(".").length !== 3) return json({ error: "VERIFIER_NOT_ATTESTED", detail: "verification takes a GitHub Actions OIDC token" }, 403);
+          const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
+          if (!v.ok) return json({ error: "VERIFIER_NOT_ATTESTED", detail: v.error }, 403);
+          let parsed;
+          try {
+            parsed = JSON.parse(await request.text());
+          } catch {
+            return json({ error: "body is not JSON" }, 400);
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "body must be an object" }, 400);
+          bodyText = JSON.stringify({ ...parsed, attested_identity: v.identity });
+        } else {
+          const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+          if (!auth.ok) return json({ error: auth.error }, auth.status);
+          bodyText = await request.text();
+          try {
+            const parsed = JSON.parse(bodyText);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "attested_identity" in parsed) {
+              delete parsed.attested_identity;
+              bodyText = JSON.stringify(parsed);
+            }
+          } catch {
+            /* the Durable Object refuses a body that is not JSON */
+          }
+        }
         const res = await stub.fetch(
           new Request(`https://live-state${subPath}`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: await request.text(),
+            body: bodyText,
           }),
         );
         return new Response(res.body, {

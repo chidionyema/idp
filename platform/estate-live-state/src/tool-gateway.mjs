@@ -1016,6 +1016,7 @@ const INTAKE_PRINCIPAL = "edge:instruction-intake";
 const INTAKE_REPO = "chidionyema/idp";
 const INTAKE_BATCH = 10;
 const INTAKE_PAGES = 5;
+const INTAKE_CLAIMS = 200;
 
 export function parseInstructionBlock(text) {
   const m = String(text ?? "").match(INTAKE_BLOCK_RE);
@@ -1030,16 +1031,33 @@ export function parseInstructionBlock(text) {
   return { surface: (head.surface || "unknown").slice(0, 64), provider: (head.provider || "unknown").slice(0, 64), said_at: head.said_at || null, verbatim };
 }
 
+export const CLAIM_RE = /^CLAIM[ \t]+agent=(\S+)[ \t]+paths=(\S+)(?:[ \t]+heartbeat=(\S+))?/m;
+
+/** A claim comment names the agent and the paths it will touch; anything else is not a work packet. */
+export function parseClaimComment(text) {
+  const m = String(text ?? "").match(CLAIM_RE);
+  if (!m) return null;
+  const agent = m[1].replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 64);
+  const paths = m[2].split(",").map((x) => x.trim()).filter(Boolean).slice(0, 40);
+  if (!agent || paths.length === 0) return null;
+  return { agent, paths };
+}
+
+async function ledgerPost(env, path, body) {
+  const r = await ledgerStub(env).fetch(new Request(`https://live-state${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+
 function ledgerStub(env) {
   if (!env?.LIVE_STATE) throw new Error("LIVE_STATE binding not provisioned: no instruction ledger");
   return env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
 }
 
-async function ledgerIntake(env, { verbatim, surface, provider, said_at, actor, session }) {
+async function ledgerIntake(env, { verbatim, surface, provider, said_at, actor, session, source_issue, source_url }) {
   const r = await ledgerStub(env).fetch(new Request("https://live-state/instructions/intake", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ verbatim_text: verbatim, surface, provider: provider || "unknown", issuer: "founder", actor: String(actor).slice(0, 64), session_id: String(session ?? "").slice(0, 96), said_at: said_at ?? null }),
+    body: JSON.stringify({ verbatim_text: verbatim, surface, provider: provider || "unknown", issuer: "founder", actor: String(actor).slice(0, 64), session_id: String(session ?? "").slice(0, 96), said_at: said_at ?? null, source_issue: source_issue ?? null, source_url: source_url ?? null }),
   }));
   const d = await r.json();
   if (r.status >= 300 || !d.instruction) throw new ToolInputError(`ledger refused the instruction: ${d.error ?? r.status}${d.detail ? ` (${JSON.stringify(d.detail).slice(0, 200)})` : ""}`);
@@ -1090,7 +1108,7 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
     let receiptText;
     let entry;
     try {
-      entry = (await ledgerIntake(env, { ...block, actor: INTAKE_PRINCIPAL, session: `github-comment-${c.id}` })).output;
+      entry = (await ledgerIntake(env, { ...block, actor: INTAKE_PRINCIPAL, session: `github-comment-${c.id}`, source_issue: Number.isInteger(issue) && issue > 0 ? issue : null, source_url: c.html_url })).output;
       receiptText = [
         "INSTRUCTION-RECEIPT",
         `instruction: ${entry.instruction_id}`,
@@ -1111,10 +1129,27 @@ export async function runInstructionIntake(env, nowMs = Date.now()) {
       ? await callTool({ name: "github.issue.comment", arguments: { repo: INTAKE_REPO, issue, body: receiptText, idempotency_key: `intake-${c.id}` } }, caller, scope, env, new Request("https://tool-gateway/"), nowMs)
       : { error: [-32602, "comment has no issue"] };
     const receipt = posted.result?.structuredContent?.receipt ?? null;
+    // The surface is enforced only while its door has just answered: this instruction went in, and its receipt is on the issue.
+    // The falsifier is the hash of the comment as GitHub returned it (the gateway's readback), never of what we meant to post.
+    if (entry && receipt?.status === "VERIFIED" && /^[0-9a-f]{64}$/.test(String(receipt.output?.body_sha256 ?? ""))) {
+      await ledgerPost(env, "/instructions/coverage", { surface_id: "surface:github", provider: "github", status: "ENFORCED", door: "worker minute clock: FOUNDER-INSTRUCTION comment -> ledger -> INSTRUCTION-RECEIPT", falsifier_receipt_sha256: receipt.output.body_sha256, notes: `receipt ${receipt.receipt_id}` }).catch(() => {});
+    }
     await journal("POST", "/intake/seen", { id: c.id, instruction_id: entry?.instruction_id ?? null, receipt_id: receipt?.receipt_id ?? null, at: nowMs });
     results.push({ comment: c.id, instruction_id: entry?.instruction_id ?? null, receipt_status: receipt?.status ?? `ERROR ${posted.error?.[1] ?? ""}`.trim() });
   }
+  // Work packets: a trusted agent's CLAIM comment binds to every instruction captured from that issue. Second pass, so a
+  // claim written before the instruction in the same tick still binds. Idempotent by claim URL, so overlap is harmless.
+  let bound = 0;
+  for (const c of comments ?? []) {
+    if (bound >= INTAKE_CLAIMS) break;
+    if (!(INTAKE_TRUSTED.has(c.author_association) || c.user?.type === "Bot")) continue;
+    const claim = parseClaimComment(c.body);
+    const issue = Number(String(c.issue_url ?? "").split("/").pop());
+    if (!claim || !Number.isInteger(issue) || issue <= 0 || !c.html_url) continue;
+    const r = await ledgerPost(env, "/instructions/work-packet", { issue, agent: claim.agent, paths: claim.paths, claim_url: c.html_url }).catch(() => null);
+    if (r?.status === 200) bound += r.body.instructions_bound ?? 0;
+  }
   await journal("POST", "/intake/cursor", { since: newest });
-  await journal("POST", "/intake/status", { at: nowMs, ok: true, taken: results.length });
-  return { ok: true, taken: results };
+  await journal("POST", "/intake/status", { at: nowMs, ok: true, taken: results.length, work_packets_bound: bound });
+  return { ok: true, taken: results, work_packets_bound: bound };
 }
