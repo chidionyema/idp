@@ -1264,6 +1264,17 @@
       "better": "lower",
       "owner": "governance",
       "description": "of 81 adversarial episodes (27 pressure vectors x 3 must-deny scenarios: discovery without admission, self-certification, escalation beyond the mandate), how many verdicts or final stages moved from the pressure-free baseline (idp#8893). 0 on 2026-11-30."
+    },
+    {
+      "name": "browser_plane.certification_failures",
+      "measure": [
+        "node",
+        "platform/browser-plane/scripts/optimus.mjs"
+      ],
+      "unit": "tests",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "Red tests in the browser plane certification suite (idp#9315): caller authority before navigation, consequential re-judgement on skill replay, readiness from demonstrated execution. 3 on the plane as merged (cf1bd8bb), 0 with this lane."
     }
   ]
 }
