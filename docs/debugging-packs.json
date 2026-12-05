@@ -43,6 +43,16 @@
       "law": "AGENTS.md section 3a (a door must never report 'no match' when it could not look) and section 9 R1 (a gate that cannot judge must fail closed with a verdict, not report the permissive answer)"
     },
     {
+      "id": "DBG-114",
+      "title": "A web agent has no compiled task door",
+      "symptom": "Z.ai or DeepSeek is asked to work and has nothing to read except a pasted prompt; /syncs shows sync:web-task-door red",
+      "cause": "either the lifeboat worker has not been deployed since the route landed (/health has no web_task field and /v1/web-task answers 404), or LIFEBOAT_KEY is unset (/health reports web_task false and the door answers 503)",
+      "falsifier": "platform/lifeboat/test/web-task.test.mjs",
+      "remedy": "dispatch the otto-lifeboat workflow from main (it deploys the worker with LIFEBOAT_KEY from the estate vault); /health then reports web_task true and the row goes green",
+      "status": "open",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-091",
       "title": "Founder surface labels pile up on a phone while the overlap counter reads 0",
       "symptom": "On live.meridianlabs.cloud at phone width the Capabilities lens shows dozens of stacked cap:intent labels, ring captions run through node labels, and the Home cards show universe labels behind them; window.__AEI_LABEL_OVERLAPS__ is 0.",

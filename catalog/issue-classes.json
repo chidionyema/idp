@@ -815,6 +815,18 @@
       ]
     },
     {
+      "class": "web-agent-has-no-compiled-task-door",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "Z.ai, DeepSeek and the other web agents had no door that hands them a compiled task and checks the patch they return: MERIDIAN-TASK-V1 (idp#8430) was source-only, imported by no route, so a chat that can only read a page and paste text had no path that needed neither MCP nor a laptop"
+      ],
+      "gap": "a contract was built and tested as source and counted as delivered, with no route serving it and no probe on the founder surface",
+      "compensating_action": "estate-lifeboat serves /v1/web-task, /v1/web-task/validate and /v1/web-task/openapi.json behind LIFEBOAT_KEY; sync:web-task-door on /syncs is red until the edge reports the door armed; optimus.web_agent.task_door_not_serving measures the logic",
+      "falsifier": "node platform/lifeboat/scripts/optimus-web-task.mjs prints optimus.web_agent.task_door_not_serving=0, and platform/lifeboat/test/web-task.test.mjs fails if the door is open without its secret or a proposal is not left PROPOSED_UNTRUSTED",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "failure-without-a-class",
       "first_seen": "2026-12-04",
       "instances": [
