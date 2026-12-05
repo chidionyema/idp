@@ -9,10 +9,10 @@ const record = (over = {}) => ({ instruction_id: "inst-t", actor: "agent-a", ver
 const verify = (rec, by = "independent-b", url = "https://live.meridianlabs.cloud/health") =>
   rec.scenarios.forEach((s) => Object.assign(s, { status: "VERIFIED", verified_by: by, receipt_sha256: RECEIPT, production_evidence_url: url }));
 
-test("a freshly compiled instruction traces every requirement to a scenario and a criterion that can fail, and names W unresolved", () => {
+test("a freshly compiled instruction traces every requirement to a scenario and a criterion that can fail, and names W unbound", () => {
   const rows = traceRequirements(record());
   assert.equal(rows.length, 2);
-  for (const r of rows) { assert.equal(r.S, true); assert.equal(r.B, true); assert.equal(r.state, "OPEN"); assert.equal(r.W, "UNRESOLVED"); }
+  for (const r of rows) { assert.equal(r.S, true); assert.equal(r.B, true); assert.equal(r.state, "OPEN"); assert.equal(r.W, "UNBOUND"); }
 });
 test("boundary 1: a requirement with its scenario removed is UNTRACED, not silently absent", () => {
   const rec = record(); rec.scenarios = rec.scenarios.filter((s) => !s.source_quote.startsWith("The estate must prove"));

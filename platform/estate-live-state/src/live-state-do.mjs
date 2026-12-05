@@ -30,6 +30,7 @@ import {
   intakeInstruction,
   clarifyInstruction,
   verifyScenario,
+  bindWorkPacket,
   reportSurfaceCoverage,
   getInstructionCustodySummary,
   INST_PREFIX,
@@ -524,6 +525,13 @@ export class EstateLiveStateDO {
       const parsed = await readJson();
       if (!parsed.ok) return parsed.res;
       const out = await reportSurfaceCoverage(this.state.storage, parsed.body, Date.now());
+      if (out.status < 300) await this._mirrorInstructionSummary();
+      return json(out.body, out.status);
+    }
+    if (pathname === "/instructions/work-packet" && method === "POST") {
+      const parsed = await readJson();
+      if (!parsed.ok) return parsed.res;
+      const out = await bindWorkPacket(this.state.storage, parsed.body, Date.now());
       if (out.status < 300) await this._mirrorInstructionSummary();
       return json(out.body, out.status);
     }
