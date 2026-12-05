@@ -264,6 +264,17 @@
       "description": "1 when bin/estate-state-page renders an unreadable claim ledger as UNKNOWN instead of a measured zero (idp#8781), 0 when it renders '0 of 0' or crashes"
     },
     {
+      "name": "estate.turn_custody_fails_open",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/turn-custody-check.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "delivery",
+      "description": "how many broken AI Studio / Gemini Web turn-custody states (GitHub writer unprovisioned, GitHub down, GitHub conflict, forged digest, unknown surface, empty turn) the edge would report KEPT. 0 when each reads QUEUED or is refused; BLIND when the healthy turn does not read KEPT with exactly one private file (idp#9260)."
+    },
+    {
       "name": "security_scan.expired_waivers",
       "measure": [
         "python3",

@@ -311,17 +311,19 @@
       "class": "manual-export-friction",
       "first_seen": "2026-11-16",
       "instances": [
-        "an AI Studio turn reached the fleet only after Save to GitHub or a zip download and a manual lane trigger"
+        "an AI Studio turn reached the fleet only after Save to GitHub or a zip download and a manual lane trigger",
+        "idp#9260 (2026-12-05): the zero-click channel never delivered one turn -- nothing answered the browser's CORS pre-flight on /api/ingest/stream (405), the only write path was public idp behind an unconfigured release manifest and a GitHub broker that does not exist, so AI Studio and Gemini Web work still reached the estate only by manual download"
       ],
       "gap": "capture depended on a human export step, so a finished turn was never an event the estate could observe",
-      "compensating_action": "channel 1 tees the AI Studio stream in the browser and channel 2 accepts Google Drive changes.watch pushes at the edge; both resolve to one (path, sha256) commit on lane/aistudio-auto-intake, post OMNIFLOW-EVENT/v1 to idp#8133, broadcast chronicle.aistudio_ready and dispatch greenlane.yml",
-      "falsifier": "tests/test_aistudio_zero_click_ingest.py",
+      "compensating_action": "channel 1 tees the AI Studio stream in the browser and channel 2 accepts Google Drive changes.watch pushes at the edge; both resolve to one (path, sha256) commit on lane/aistudio-auto-intake, post OMNIFLOW-EVENT/v1 to idp#8133, broadcast chronicle.aistudio_ready and dispatch greenlane.yml; since idp#9260 the lifeboat answers the pre-flight for aistudio.google.com and gemini.google.com only and relays every turn as MERIDIAN-TURN-V1 to the live state's TurnCustodyDO, which keeps it durably and writes it to PRIVATE gemini-sync custody/streams/<surface>/ with the estate GitHub App, posting sync:turn-custody; public idp is touched only by a reviewed release",
+      "falsifier": "tests/test_aistudio_zero_click_ingest.py; node platform/estate-live-state/scripts/turn-custody-check.mjs prints optimus.estate.turn_custody_fails_open=0; platform/lifeboat/test/turn-intake.test.mjs runs lifeboat -> live state -> custody end to end",
       "owner": "platform",
       "surfaces": [
         "aistudio",
         "edge",
         "git",
-        "omniflow"
+        "omniflow",
+        "gemini-web"
       ],
       "status": "closed",
       "recurrence_checks": [

@@ -40,6 +40,7 @@
 import { handleSeal, SEAL_OPTIONS } from "./seal.js";
 import { HOMES, ORIGIN_TIMEOUT_MS, keyMatches, think } from "./homes.js";
 import { DRIVE_PATH, INTAKE_PATH, handleIngest } from "./aistudio.js";
+import { handleTurnIngest, turnOptions } from "./turn-intake.js";
 import { NOTIFY_PATH, REPLIES_PATH, handleNotify, handleReplies } from "./replies.js";
 import { telegramMethodUrl } from "./telegram.js";
 import { WEB_TASK_PATH, WEB_TASK_VALIDATE_PATH, WEB_TASK_OPENAPI_PATH, handleWebTask } from "./web-task.js";
@@ -225,7 +226,13 @@ export default {
     // I-8096-REV2: the two zero-click capture channels. They authenticate with their own
     // secret rather than LIFEBOAT_KEY because the browser userscript and Google Drive's
     // webhook are not estate API clients, and a lifeboat key in a page would be a leaked key.
-    if (url.pathname === INTAKE_PATH || url.pathname === DRIVE_PATH) {
+    // idp#9260: the browser channel answers its CORS pre-flight and keeps every turn in private
+    // custody (src/turn-intake.js); the Drive channel keeps its own handler.
+    if (url.pathname === INTAKE_PATH) {
+      if (request.method === "OPTIONS") return turnOptions(request);
+      return handleTurnIngest(request, env);
+    }
+    if (url.pathname === DRIVE_PATH) {
       return handleIngest(request, env);
     }
 

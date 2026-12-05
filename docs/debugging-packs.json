@@ -244,6 +244,16 @@
       "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
     },
     {
+      "id": "DBG-098",
+      "title": "AI Studio or Gemini Web turns never reach the estate though the userscript runs",
+      "symptom": "The browser console on aistudio.google.com or gemini.google.com shows a CORS error or a failed pre-flight for /api/ingest/stream; sync:turn-custody is absent, QUEUED or UNPROVISIONED on live.meridianlabs.cloud; nothing new under custody/streams/ in chidionyema/gemini-sync.",
+      "cause": "Either the edge does not answer OPTIONS for the page's origin, the lifeboat lacks LIVE_STATE_INGEST_TOKEN (503 CUSTODY_TOKEN_ABSENT), the live state lacks FLEET_GH_APP_ID / FLEET_GH_APP_PEM (UNPROVISIONED), or the App cannot write gemini-sync (QUEUED with contents HTTP 403/404 in last_error).",
+      "falsifier": "node platform/estate-live-state/scripts/turn-custody-check.mjs; node --test platform/lifeboat/test/turn-intake.test.mjs",
+      "remedy": "Read GET /api/custody/turns (read token): writer, queued and last_error name the broken link. An origin refusal is fixed in platform/lifeboat/src/turn-intake.js ORIGIN_SURFACE; a token gap by redeploying the lifeboat (otto-lifeboat.yml); a writer gap by the live-state release; queued turns drain by themselves on the next minute's clock once the link is fixed.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 07:06 (do the work); idp#9260"
+    },
+    {
       "id": "DBG-109",
       "title": "A web agent cannot connect to the estate's MCP gateway",
       "symptom": "A chat product's remote-MCP connector pointed at https://live.meridianlabs.cloud/v1/mcp reports an authorization error, loops on sign-in, or its token request answers invalid_grant.",
