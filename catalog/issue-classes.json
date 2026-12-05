@@ -203,7 +203,8 @@
       "instances": [
         "pre-push refused every launchd plist (#7714, 2026-11-05)",
         "pre-push refused every TOML file (2026-11-10)",
-        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)"
+        "pre-push refused every PNG, HTML and CSS file, so the membrane Chrome extension could not be pushed (idp#8647, 2026-11-27)",
+        "pre-push refused every Cloudflare D1 migration (*.sql), so platform/browser-plane/migrations/0002_agent_grants.sql could not be pushed and the five D1 planes' 0001 migrations reached main only by a path that runs no hook (idp#9315, 2026-12-05)"
       ],
       "gap": "the pre-push classifier sends any file type it has no case for to an unknown bucket that only bash -n or py_compile can pass, so each new legitimate file type is discovered by a refused push, one type at a time",
       "compensating_action": "each declarative type gets a real parser that can fail (plistlib, tomllib, PNG signature + IHDR CRC, strict UTF-8, XML); the unknown bucket stays fail-closed",
