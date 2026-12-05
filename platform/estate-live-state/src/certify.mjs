@@ -38,13 +38,23 @@ export function certify({ events, surfaces, coverage, invariant, secondHomeLastM
   const retries = events.filter((e) => e.kind === "failure.unchanged_retry" && !evaluatedBy.has(e.id));
   const critical = surfaces.filter((s) => s.critical);
   const unmapped = critical.filter((s) => !CAPTURE_IMPLEMENTED.includes(s.capture));
-  const fresh = coverage && nowMs - coverage.at_ms < COVERAGE_FRESH_MS;
+  // Old sampled records, future timestamps and missing arrays are not complete evidence.
+  const fresh = coverage?.complete === true &&
+    Number.isSafeInteger(coverage.at_ms) && coverage.at_ms <= nowMs &&
+    nowMs - coverage.at_ms < COVERAGE_FRESH_MS &&
+    Number.isSafeInteger(coverage.window_start_ms) && Number.isSafeInteger(coverage.window_end_ms) &&
+    coverage.window_end_ms <= coverage.at_ms && nowMs - coverage.window_end_ms < COVERAGE_FRESH_MS &&
+    coverage.window_end_ms - coverage.window_start_ms === COVERAGE_FRESH_MS &&
+    Array.isArray(coverage.github_failed) && Array.isArray(coverage.missing) &&
+    new Set(coverage.github_failed).size === coverage.github_failed.length &&
+    coverage.github_failed.every(Number.isSafeInteger) &&
+    coverage.missing.every((id) => coverage.github_failed.includes(id));
   const homeFresh = secondHomeLastMs && nowMs - secondHomeLastMs < 45 * 60 * 1000;
   const verified = critical.filter(
     (s) => (s.capture === "gha-workflow" && fresh && (coverage.missing ?? []).length === 0) || (s.capture === "watchdog-heartbeat" && homeFresh),
   );
   const predicates = [
-    P("uncaptured_failures", "failures GitHub recorded that the spine did not capture (second home's count)", fresh ? (coverage.missing ?? []).length : null, 0, fresh && (coverage.missing ?? []).length === 0, fresh ? null : "no fresh coverage check from the second home"),
+    P("uncaptured_failures", "failures GitHub recorded that the spine did not capture (second home's count)", fresh ? (coverage.missing ?? []).length : null, 0, fresh && (coverage.missing ?? []).length === 0, fresh ? null : "no fresh complete bounded census from the second home"),
     P("failures_without_dependency_trace", "D(f)", noD.length, 0, noD.length === 0),
     P("failures_without_causal_trace", "C(f)", noC.length, 0, noC.length === 0),
     P("failures_without_owned_investigation", "R(f)", noR.length, 0, noR.length === 0),
