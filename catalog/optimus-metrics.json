@@ -500,6 +500,17 @@
       "description": "ordinary tool calls the plan gate refuses after a plan is declared: 1 before idp#8558, 0 after (a declared plan is LIVE; the scenario is required before the goal is claimed done)"
     },
     {
+      "name": "browser_plane.grant_path_failing",
+      "measure": [
+        "node",
+        "platform/browser-plane/scripts/optimus-grants.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 unless the browser plane's grant path holds (idp#9315): standing tier-1 gateway grants are admitted, revoked/read-only/unrelated ones and an unreachable live-state are refused, and the escrow page offers one Face ID tap only while the step is pending. 1 on main 4b52bf3, 0 with this lane."
+    },
+    {
       "name": "portal.install_time_downloads_enabled",
       "measure": [
         "python3",
