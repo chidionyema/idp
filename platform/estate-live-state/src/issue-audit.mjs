@@ -1,0 +1,81 @@
+import CATALOG from "../../../catalog/issue-classes.json" with { type: "json" };
+import POLICY from "../../../catalog/incident-policy.json" with { type: "json" };
+import { githubReader } from "./trace-github.mjs";
+// Read-only extension of the existing incident policy and Founder Surface. Never closes, reprioritises or certifies tickets.
+export const REPOS=[...new Set([...POLICY.cloud_repos,"chidionyema/prospector","chidionyema/estate-graph","chidionyema/crew","chidionyema/hermes-v2"])];
+export const PAGE_SIZE=50;
+const PREFIX="issue-audit:v1:";
+export function classifyIssue(repo,n,classes){
+  const key=repo.split("/").at(-1)+"#"+n.number;
+  const labels=(n.labels?.nodes??[]).map(x=>x.name).filter(x=>typeof x==="string");
+  const title=String(n.title??"");
+  const comments=n.comments?.nodes??[];
+  const docs=[String(n.body??""),...comments.map(c=>String(c.body??""))];
+  const esc=key.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  const ref=new RegExp("(?:^|[^\\w-])"+esc+"(?!\\d)","i");
+  const catalog=classes.filter(c=>(c.instances??[]).some(v=>ref.test(String(v))));
+  const declared=classes.filter(c=>docs.some(d=>d.split(/\r?\n/).some(line=>/^\s*(?:[-*]\s*)?failure-classes?\s*:/i.test(line)&&line.split(":").slice(1).join(":").split(/[\s,;`]+/).includes(c.class))));
+  const names=[...new Set([...catalog,...declared].map(c=>c.class))].sort();
+  const t=title.toLowerCase(), ls=labels.map(l=>l.toLowerCase());
+  const signals=[];
+  if(ls.some(l=>l==="incident"||l==="outage")||/^(?:\[[^\]]+\]\s*)*(?:p[012]\s*[:—-]\s*)?(?:incident\b|outage\b|alert\b|\[incident\])/.test(t)) signals.push("incident");
+  if(ls.includes("bug")||/^(?:fix\b|bug\b|defect\b|regression\b)/.test(t))signals.push("defect");
+  if(/dependabot|dependency (?:bump|update)|bump the .*group/.test(t)||ls.includes("dependencies"))signals.push("dependency");
+  if(ls.some(l=>["enhancement","feature","feature-request"].includes(l))||/^(?:feat\b|feature\b|enhancement\b)/.test(t))signals.push("feature");
+  if(/^(?:spec\b|rfc\b|research\b|design\b|proposal\b|law\b)/.test(t))signals.push("specification");
+  if(/^(?:docs\b|documentation\b)/.test(t))signals.push("documentation");
+  const kinds=[...new Set(signals)];
+  const hasCause=docs.some(d=>/^\s*(?:#{1,6}\s*|[-*]\s*|\*\*)?(?:root cause|causal mechanism|cause proved|measured root cause)\b/im.test(d));
+  return {key,number:n.number,title:title.slice(0,350),url:"https://github.com/"+repo+"/issues/"+n.number,updated_at:n.updatedAt,created_at:n.createdAt,priority:labels.find(l=>/^P[0-2]$/.test(l))??"UNSET",type:kinds.length===1?kinds[0]:kinds.length?"AMBIGUOUS":"UNCLASSIFIED",type_candidates:kinds,classes:names,class_basis:catalog.length?"catalogue-reference":declared.length?"issue-declaration":"none",cause_status:hasCause||catalog.length?"REPORTED_NOT_VERIFIED":"UNKNOWN",investigation:"EVIDENCE_REQUIRED",comment_count:n.comments?.totalCount??0,comments_read:comments.length,comment_evidence:comments.map(c=>({url:c.url,updated_at:c.updatedAt})),label_count:n.labels?.totalCount??labels.length,labels_read:labels.length};
+}
+const QUERY=`query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){issues(states:OPEN,first:50,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){totalCount pageInfo{hasNextPage endCursor} nodes{number title body createdAt updatedAt labels(first:100){totalCount nodes{name}} comments(last:3){totalCount nodes{body url updatedAt}}}}}}`;
+const metaKey=repo=>PREFIX+repo+":meta";
+const pageKey=(repo,slot,p)=>PREFIX+repo+":"+slot+":"+p;
+const fresh=120*60*1000;
+export async function scanIssuePage(storage,repo,gh,now=Date.now()){
+  let meta=await storage.get(metaKey(repo))??{};
+  let scan=meta.scan;
+  if(!scan){if(meta.complete&&now-meta.complete.finished_at<15*60*1000)return false;scan={slot:meta.complete?.slot===0?1:0,cursor:null,pages:0,count:0,expected:null,started_at:now,ids:[]};}
+  const fail=async error=>{await storage.put(metaKey(repo),{...meta,scan:null,error,attempted_at:now});return true;};
+  if(!gh)return fail("GitHub App unavailable");
+  const result=await gh.graphql(QUERY,{after:scan.cursor});
+  if(!result.ok)return fail(result.error??"GitHub read refused");
+  const data=result.data?.repository?.issues;
+  if(!data||!Array.isArray(data.nodes)||!Number.isSafeInteger(data.totalCount)||!data.pageInfo)return fail("Malformed GitHub inventory");
+  if(scan.expected!==null&&scan.expected!==data.totalCount)return fail("Open issue count changed during scan; retry required");
+  const ids=new Set(scan.ids),rows=[];
+  for(const n of data.nodes){if(!Number.isSafeInteger(n.number)||ids.has(n.number))return fail("Duplicate or invalid issue identity");ids.add(n.number);rows.push(classifyIssue(repo,n,CATALOG.classes));}
+  if(data.pageInfo.hasNextPage&&(!data.pageInfo.endCursor||data.pageInfo.endCursor===scan.cursor||!rows.length))return fail("Pagination did not advance");
+  await storage.put(pageKey(repo,scan.slot,scan.pages),rows);
+  scan={...scan,expected:data.totalCount,cursor:data.pageInfo.endCursor,pages:scan.pages+1,count:ids.size,ids:[...ids]};
+  if(!data.pageInfo.hasNextPage){
+    if(scan.count!==scan.expected)return fail("Inventory count mismatch");
+    const {ids:unused,...complete}=scan;
+    await storage.put(metaKey(repo),{complete:{...complete,finished_at:now},scan:null,error:null,attempted_at:now});
+  }else await storage.put(metaKey(repo),{...meta,scan,error:null,attempted_at:now});
+  return true;
+}
+export async function tickIssueAudit(storage,env,readers,now=Date.now()){
+  const idx=(await storage.get(PREFIX+"rotation"))??0;
+  const other=REPOS.filter(r=>r!=="chidionyema/idp");
+  const batch=["chidionyema/idp",other[idx%other.length],other[(idx+1)%other.length]];
+  await storage.put(PREFIX+"rotation",(idx+2)%other.length);
+  for(const repo of batch){
+    if(!readers.has(repo))readers.set(repo,githubReader({repo,appId:env.FLEET_GH_APP_ID,privateKeyPem:env.FLEET_GH_APP_PEM}));
+    const gh=readers.get(repo);
+    try{await scanIssuePage(storage,repo,gh,now);}catch(e){const meta=await storage.get(metaKey(repo))??{};await storage.put(metaKey(repo),{...meta,error:"Scan failed; inspect edge logs",attempted_at:now});console.error("issue audit failed",repo,String(e?.message??e).slice(0,120));}
+  }
+}
+export async function issueAuditReport(storage,now=Date.now()){
+  const repos=[],rows=[];
+  for(const repo of REPOS){
+    const m=await storage.get(metaKey(repo))??{},c=m.complete,s=m.scan;
+    const source=c??s;
+    let seen=0,missing=false;
+    if(source){for(let p=0;p<source.pages;p++){const page=await storage.get(pageKey(repo,source.slot,p));if(!Array.isArray(page)){missing=true;continue;}seen+=page.length;rows.push(...page);}}
+    const status=m.error||missing?"BLIND":c&&seen===c.count&&now-c.finished_at<=fresh?"SCANNED":c?"STALE":s?"SCANNING":"UNSCANNED";
+    repos.push({repo,status,seen,expected:source?.expected??null,finished_at:c?.finished_at??null,scan_seen:s?.count??null,error:m.error??(missing?"Missing stored page":null)});
+  }
+  const counts={};for(const row of rows)counts[row.type]=(counts[row.type]??0)+1;
+  return {scope:"incident-policy repositories plus Prospector, Estate Graph, Crew and Hermes v2; open issues only",coverage:repos.every(r=>r.status==="SCANNED")?"SCANNED_NOT_ATOMIC":"INCOMPLETE",generated_at:now,repos,counts,total_rows:rows.length,unknown_cause:rows.filter(r=>r.cause_status==="UNKNOWN").length,unclassified:rows.filter(r=>["UNCLASSIFIED","AMBIGUOUS"].includes(r.type)).length,unmapped:rows.filter(r=>!r.classes.length).length,verified_root_causes:0,rows};
+}

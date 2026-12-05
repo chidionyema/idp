@@ -433,6 +433,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
         <summary class="chip glass" aria-label="More">&#x22EF;</summary>
         <div class="hud-menu-pop glass">
           <a class="menu-item" href="/registry">Registry</a>
+          <a class="menu-item" href="/issue-audit">Issue investigation</a>
           <button class="menu-item" id="themeBtn" type="button">Theme</button>
           <button class="menu-item" id="logoutBtn" type="button">Sign out</button>
         </div>

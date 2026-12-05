@@ -5,6 +5,7 @@ import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
 import { TRACE_PAGE } from "./trace-page.mjs";
+import { ISSUE_AUDIT_PAGE } from "./issue-audit-page.mjs";
 import { SYNCS_PAGE } from "./syncs-page.mjs";
 import { AISTUDIO_PAGE } from "./aistudio-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
@@ -915,6 +916,15 @@ export default {
         },
       });
     }
+    if (pathname === "/issue-audit" && request.method === "GET") {
+      return new Response(ISSUE_AUDIT_PAGE,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","x-frame-options":"DENY"}});
+    }
+    if (pathname === "/api/issue-audit" && request.method === "GET") {
+      const auth=await authorizeRead(request,env.LIVE_STATE_READ_TOKEN);
+      if(!auth.ok)return json({error:auth.error},auth.status);
+      const res=await stub.fetch(new Request("https://live-state/issue-audit/report"));
+      return new Response(res.body,{status:res.status,headers:{"content-type":"application/json","cache-control":"no-store"}});
+    }
     if (pathname === "/trace" && request.method === "GET") {
       return new Response(TRACE_PAGE, {
         headers: {
@@ -1113,6 +1123,7 @@ export default {
     if (env.LIVE_STATE) {
       const ls = env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate"));
       ctx.waitUntil(ls.fetch(new Request("https://live-state/trace/tick", { method: "POST" })).catch(() => {}));
+      ctx.waitUntil(ls.fetch(new Request("https://live-state/issue-audit/tick",{method:"POST"})).catch(e=>console.error("issue audit tick",String(e))));
     }
     if (!env.FLEET_EXCHANGE) return;
     const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));

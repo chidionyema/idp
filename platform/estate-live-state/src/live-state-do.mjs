@@ -56,6 +56,7 @@ import {
 import { solomonDecide } from "./solomon.mjs";
 import { tickFailures, tickSilence } from "./failure-lifecycle.mjs";
 import { certify } from "./certify.mjs";
+import { tickIssueAudit, issueAuditReport } from "./issue-audit.mjs";
 import SURFACES from "../../../catalog/failure-surfaces.json" with { type: "json" };
 
 const TRACE_EV = "trace:ev:";
@@ -124,6 +125,13 @@ export class EstateLiveStateDO {
       // Founder surface realtime: every accepted change to instruction custody is pushed, so /instructions never shows a stale count.
       if (request.method === "POST" && res.status < 300) this.pushLight("instructions");
       return res;
+    }
+    if(pathname==="/issue-audit/report"&&request.method==="GET")return json(await issueAuditReport(this.state.storage));
+    if(pathname==="/issue-audit/tick"&&request.method==="POST"){
+      if(this.issueAuditRunning)return json({status:"running"});
+      this.issueAuditRunning=true;
+      try{this.issueAuditReaders??=new Map();await tickIssueAudit(this.state.storage,this.env,this.issueAuditReaders);this.pushLight("issue-audit");return json({status:"scanned-step"});}
+      finally{this.issueAuditRunning=false;}
     }
     if (pathname.startsWith("/trace/")) return this.handleTrace(request);
     return json({ error: "not found" }, 404);
