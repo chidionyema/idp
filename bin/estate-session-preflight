@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# estate-session-preflight: what this session can do, and where its work goes if it cannot do it.
+#
+# Why (founder P0, 2026-12-04): a session with another ruff and no package network could not commit
+# Python (idp#8719, measured 2026-11-28 and again six days later), and a session that cannot push
+# strands its work in a laptop. The founder is not the estate's formatter installer or courier. So
+# a session learns at its start, by machine, four things: toolchain compatibility, permissions,
+# submission capability, and the recovery route -- and never works around a hook to get past them.
+#
+#   ok     <key> <detail>      the capability is here
+#   DEFER  <key> <detail>      a local tool is missing or unpinned: the cloud door runs the pinned one
+#   BLIND  <key> <detail>      a permission or path is missing: the work cannot leave this session
+#   ROUTE  submit-door|transfer <why>
+#
+# Exit 0: READY or DEFER (push submit/<name>; .github/workflows/submit-gate.yml runs the pinned
+# fast-gate on that exact commit and promotes it). Exit 3: TRANSFER -- the session cannot submit, so
+# its conserved obligation moves to a capable authorised executor with the patch preserved as a
+# git bundle. Hooks are never disabled and no receipt is made here: verification stays mandatory
+# and stays in the cloud.
+set -uo pipefail
+IDP="$(cd "$(dirname "$0")/.." && pwd)"
+GIT="${ESTATE_PREFLIGHT_GIT:-git}"
+GH="${ESTATE_PREFLIGHT_GH:-gh}"
+FAST_GATE="$IDP/.github/requirements/proof.txt"  # the one pin file (idp#8925); fast-gate installs from it
+
+pin() { grep -o "$1==[0-9][0-9.]*" "$FAST_GATE" 2>/dev/null | head -1 | cut -d= -f3; }
+deferred=0
+blind=0
+
+tool() { # <tool> <pinned version>
+  local name=$1 want=$2 have
+  if [ -z "$want" ]; then echo "BLIND  toolchain.$name  no pin readable from .github/requirements/proof.txt"; blind=1; return; fi
+  have=$("$name" --version 2>/dev/null | grep -o '[0-9][0-9]*\.[0-9][0-9.]*' | head -1)
+  if [ -z "$have" ]; then
+    echo "DEFER  toolchain.$name  not installed; the cloud door runs $name $want"; deferred=1
+  elif [ "$have" != "$want" ]; then
+    echo "DEFER  toolchain.$name  have $have, pinned $want; the cloud door runs $want"; deferred=1
+  else
+    echo "ok     toolchain.$name  $have matches the pin"
+  fi
+}
+
+tool ruff "$(pin ruff)"
+tool yamllint "$(pin yamllint)"
+
+if timeout 25 "$GIT" -C "$IDP" ls-remote --exit-code origin HEAD >/dev/null 2>&1; then
+  echo "ok     permissions.git  origin answers to this session"
+else
+  echo "BLIND  permissions.git  origin refuses or is unreachable from this session"; blind=1
+fi
+if timeout 25 "$GH" api repos/chidionyema/idp --jq .full_name >/dev/null 2>&1; then
+  echo "ok     permissions.rest  the GitHub REST API answers to this session"
+else
+  echo "BLIND  permissions.rest  the GitHub REST API refuses or is unreachable from this session"; blind=1
+fi
+
+if grep -q "submit/\*\*" "$IDP/.github/workflows/submit-gate.yml" 2>/dev/null; then
+  echo "ok     submission.door  submit/** is verified and promoted by submit-gate.yml"
+else
+  echo "BLIND  submission.door  submit-gate.yml does not accept submit/**"; blind=1
+fi
+echo "ok     hooks  never disabled; mandatory verification runs in the cloud door on the exact commit"
+
+if [ "$blind" = 1 ]; then
+  echo "ROUTE  transfer  this session cannot submit: preserve the patch (git bundle create <name>.bundle origin/main..HEAD) and hand the obligation to a capable authorised executor"
+  exit 3
+elif [ "$deferred" = 1 ]; then
+  echo "ROUTE  submit-door  push submit/<name>; the cloud door formats and checks with the pins above"
+else
+  echo "ROUTE  submit-door  local checks match the pins; push submit/<name>"
+fi
+exit 0

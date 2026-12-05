@@ -67,6 +67,17 @@ if [ -x "$FLEET" ]; then
         fi
     fi
 
+    # Capability preflight (founder P0, 2026-12-04; idp#8719): toolchain pins, permissions, the
+    # submission door and the recovery route, by machine, before any work. A session that cannot
+    # submit advertises it as its blocker so its obligation is transferred, not stranded.
+    PREFLIGHT="$(dirname "$0")/estate-session-preflight"
+    if [ -x "$PREFLIGHT" ]; then
+        "$PREFLIGHT" >&2
+        if [ "$?" = 3 ] && [ -z "${ESTATE_BLOCKERS:-}" ]; then
+            export ESTATE_BLOCKERS="cannot-submit:transfer-obligation-to-an-authorised-executor"
+        fi
+    fi
+
     # Presence: advertise what this session holds before it edits anything, so a peer does
     # not duplicate the work. Display data only; a message is never execution authority.
     if [ "$ANNOUNCE" = "1" ] || [ -n "${ESTATE_TICKET:-}" ]; then

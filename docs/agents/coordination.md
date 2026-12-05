@@ -56,7 +56,9 @@ estate-session
 ```
 
 `estate-session` first proves the pack handshake, then calls `bin/idp-session-bootstrap
---announce --watch`, which:
+--announce --watch`, which runs `bin/estate-session-preflight` (toolchain pins, permissions, the
+submit door and the recovery route; a session that cannot submit exits 3 and advertises it as its
+blocker so its obligation is transferred, never worked around with a skipped hook) and then:
 
 1. reads the durable `estate-fleet` inbox (never acks on read);
 2. if the bus is silent, runs the approved recovery door `estate-execute bus-ensure` once and
