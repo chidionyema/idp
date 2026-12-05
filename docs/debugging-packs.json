@@ -43,6 +43,16 @@
       "law": "AGENTS.md section 3a (a door must never report 'no match' when it could not look) and section 9 R1 (a gate that cannot judge must fail closed with a verdict, not report the permissive answer)"
     },
     {
+      "id": "DBG-114",
+      "title": "A web agent has no compiled task door",
+      "symptom": "Z.ai or DeepSeek is asked to work and has nothing to read except a pasted prompt; /syncs shows sync:web-task-door red",
+      "cause": "either the lifeboat worker has not been deployed since the route landed (/health has no web_task field and /v1/web-task answers 404), or LIFEBOAT_KEY is unset (/health reports web_task false and the door answers 503)",
+      "falsifier": "platform/lifeboat/test/web-task.test.mjs",
+      "remedy": "dispatch the otto-lifeboat workflow from main (it deploys the worker with LIFEBOAT_KEY from the estate vault); /health then reports web_task true and the row goes green",
+      "status": "open",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-091",
       "title": "Founder surface labels pile up on a phone while the overlap counter reads 0",
       "symptom": "On live.meridianlabs.cloud at phone width the Capabilities lens shows dozens of stacked cap:intent labels, ring captions run through node labels, and the Home cards show universe labels behind them; window.__AEI_LABEL_OVERLAPS__ is 0.",
@@ -302,6 +312,16 @@
       "remedy": "The guard's failure is a VERDICT, and the verdict on 'I could not judge this' is DENY. The receipt is the proof. Both protocol_gate.py copies now call _deny_out naming the unmeasured budget, and bin/gate-can-fail refuses to trust any gate that has not been shown to reject a known-bad fixture.",
       "status": "diagnosed",
       "law": "section 9 R1 (a gate that cannot fail is not a gate) + R2 (no gate has a falsifier) + section 3 (proof, not assertion)"
+    },
+    {
+      "id": "DBG-115",
+      "title": "A founder requirement is lost, weakened or settled without effect and nothing shows it",
+      "symptom": "an instruction reads FORMALIZED or VERIFIED on /instructions while one of its requirements has no scenario, has a criterion that cannot fail, was verified by its own actor, or was settled with no production URL",
+      "cause": "custody checked dilution once at intake and counted scenarios afterwards; nothing audited each requirement's trace to a criterion, an effect and an independent verifier",
+      "falsifier": "platform/estate-live-state/test/conservation-trace.test.mjs",
+      "remedy": "read Unaccounted Requirements, Settled Without Effect / Self-Verified / Independence Unproven, Requirements Without Work Packet, Without Action and Decisions Without Memory on /instructions; conservation.instructions_in_breach names the instruction ids. No work packet: post a trusted CLAIM comment on the issue the instruction was said on. No action: open a pull request that changes a claimed path. Independence unproven: the instruction was raised under a typed actor, so raise it through the founder surface, Telegram, the MCP gateway or a workflow identity. Adversarial gap: ADVERSARIAL_MISSING or ADVERSARIAL_TAMPERED means the instruction's deterministic edge-case and adversarial scenarios were deleted or softened in the stored record; POST /api/instructions/adversarial-backfill restores them, and each closes only on two distinct receipts (the effect and the refused breach). If a custody guard is changed, run scripts/optimus-custody-mutants.mjs: a SURVIVED line names the guard no test defends",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
     },
     {
       "id": "DBG-005",
