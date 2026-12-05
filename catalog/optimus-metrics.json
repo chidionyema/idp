@@ -287,6 +287,17 @@
       "description": "Minutes of a three-hour lane hold in which the claim sat past bin/claim-gate's own MAX_AGE, read by driving the shipped Engine._heartbeat_lanes and GitHubBackend.heartbeat once per simulated minute (only the clock is faked). 117 measured on main dcb7b68df7 (45-50 min cadence under a comment claiming a 2h limit), 0 on the lane that mirrors the gate's lapse (idp#8742)."
     },
     {
+      "name": "tool_gateway.grant_revocation_failing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-revocation.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 when the gateway revocation falsifier (AC-G14, idp#8302) is absent or red: a revoked grant still acts, the journal does not fence /begin, or an unanswering journal admits; 0 when all hold. 1 on main bf13a5d, 0 with this lane."
+    },
+    {
       "name": "prepush.d1_migration_cases_failing",
       "measure": [
         "node",

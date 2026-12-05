@@ -213,6 +213,18 @@
       "recurrence_checks": []
     },
     {
+      "class": "grant-outlives-its-authority",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "a gateway grant (mtg1_) minted at /v1/mcp/grants or by enrolment stood until its expiry, up to 30 days: no route withdrew it, so a lost or leaked session token kept tier-1 authority (idp#8302)"
+      ],
+      "gap": "a signature proves who minted a grant, not that it still stands; nothing consulted a revocation set before an effect",
+      "compensating_action": "POST /v1/mcp/grants/revoke (founder session or ingest credential) stores the grant id in the tool-gateway journal; every grant request checks it (an unanswering journal denies), and the journal's /begin fences a call admitted before the revocation",
+      "falsifier": "platform/estate-live-state/test/tool-gateway.test.mjs AC-G14",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "gate-refuses-the-estates-own-file-types",
       "first_seen": "2026-11-05",
       "instances": [
