@@ -1606,6 +1606,7 @@ if __name__ == "__main__":
         raise SystemExit(_optimus_empty_patch_failover())
     raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))
 
+
 def test_a_named_provider_is_the_only_route_admitted(tmp_path):
     mod = _auto_module()
     _registry(tmp_path, "zai", cls="paid", price=1, billing="subscription")
