@@ -21,15 +21,13 @@ case "${1:-}" in
       exit 1
     fi
     changed="$(git diff --name-only "$base...$head")"
-    seal="$(git log -1 --format=%B "$head")"
     rc=0
     # founder decision D1 (2026-12-03): the seal covers the security/trust primitives only
     for protected in "dof-registry" ".github/workflows/guarded-paths.yml" ".github/workflows/deterministic-zero-agent-cicd.yml" ".github/workflows/founder-passkey-deploy.yml" "catalog/genesis-protocols.json" ".github/CODEOWNERS"; do
       if printf '%s\n' "$changed" | grep -q "^${protected}"; then
-        if ! printf '%s\n' "$seal" | grep -q "^X-Founder-Passkey-Seal: "; then
-          echo "FAIL control-primitive-freeze: ${protected} changed without an X-Founder-Passkey-Seal trailer"
-          rc=1
-        fi
+        # idp#8925: a typed seal line proves nothing; the seal is the founder's Face ID on the exact
+        # head, judged by platform/founder-passkey/freeze-check.mjs in CI.
+        echo "note control-primitive-freeze: ${protected} changed; the founder's Face ID on this head is judged in CI"
       fi
     done
     [ "$rc" = 0 ] && echo "ok   control-primitive-freeze"
