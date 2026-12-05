@@ -35784,6 +35784,53 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/drive-bundles-5d-proof",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env bash",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/drive-bundles-5d-proof",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/epistemic-loop",
       "schema_version": 1,
       "kind": "tool",
@@ -63474,7 +63521,8 @@
       "consumers": [
         "cap:tool/catalog-platform",
         "cap:tool/estate-twin-runtime",
-        "cap:tool/idp-estate-seed"
+        "cap:tool/idp-estate-seed",
+        "cap:tool/optimus_fitness_certifier.py"
       ],
       "cost": {
         "estimate": null,
@@ -63536,6 +63584,62 @@
       "depends_on": [
         {
           "id": "cap:tool/idp-bootstrap-cloudflare",
+          "edge": "invokes"
+        }
+      ],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:tool/optimus_fitness_certifier.py",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "Optimus Independent Three-Converging-Proofs Verifier & Fitness Certifier.",
+      "contract": {
+        "inputs": [
+          "--catalog",
+          "--input-json",
+          "--self-test"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/optimus_fitness_certifier.py",
+      "depends_on": [
+        {
+          "id": "cap:tool/observer",
           "edge": "invokes"
         }
       ],

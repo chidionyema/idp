@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# The Drive bundles of 29 Nov - 4 Dec 2026, each judged by the proof it carries (idp#9324).
+# Prints one line per bundle and optimus.estate.drive_bundles_5d_unproven=<bundles whose proof fails>.
+# Exit 0 when every bundle proves, 1 otherwise.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+unproven=0
+judge() {
+  local name="$1"; shift
+  if "$@" >/dev/null 2>&1; then echo "ok    $name"; else echo "FAIL  $name"; unproven=$((unproven + 1)); fi
+}
+planes() {
+  local p
+  for p in presence-core internet-plane phone-plane browser-plane computer-plane; do
+    (cd "platform/$p" && node --experimental-strip-types --experimental-sqlite --test test/*.test.ts) || return 1
+  done
+}
+judge "presence+actuation (5 planes)" planes
+judge "lightspeed" bash -c 'python3 -m pytest -q tests/test_universal_delivery_lifecycle.py && cd platform/lightspeed-promoter && node --experimental-strip-types --test test/universal_lifecycle.test.ts'
+judge "8415 dreaming" python3 tests/verify_dream_portfolio_8415.py
+judge "morphism" bash -c 'python3 -m pytest -q tests/test_meridian_morphism_falsifiers.py && cargo test -q --manifest-path beast/meridian-beast-v1/crates/meridian-morphism-core/Cargo.toml'
+echo "optimus.estate.drive_bundles_5d_unproven=$unproven"
+[ "$unproven" -eq 0 ]
