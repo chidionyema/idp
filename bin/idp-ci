@@ -905,6 +905,28 @@ fi
 if [ "$FAST" = 1 ]; then
   if "$MPY" -m ruff --version >/dev/null 2>&1; then RUFF=("$MPY" -m ruff); else RUFF=(ruff); fi
   (cd "$IDP" && "${RUFF[@]}" check --quiet .) && say "ok    ruff     pyproject rule set" || { say "FAIL  ruff"; fail=1; }
+  # 1d.0: the presence planes and the concierge edge carry their own TypeScript suites (#9326).
+  # Nothing ran them, so the runner ratchet (tests/test_every_test_file_has_a_runner.py) was red
+  # on main (DBG-099). Node 22's type stripping runs them as they are; scoped to their trees.
+  for ts_suite in \
+    platform/browser-plane/test/browser-plane.integration.test.ts \
+    platform/computer-plane/test/computer-plane.integration.test.ts \
+    platform/internet-plane/test/internet-plane.integration.test.ts \
+    platform/phone-plane/test/phone-plane.integration.test.ts \
+    platform/presence-core/test/presence-core.integration.test.ts \
+    platform/concierge-edge/test/mum.test.ts; do
+    ts_root=${ts_suite%%/test/*}/
+    touched "$ts_root" 'bin/idp-ci' || continue
+    ts_out=$(cd "$IDP" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE node --experimental-strip-types --no-warnings --test "$ts_suite" 2>&1)
+    ts_rc=$?
+    if [ "$ts_rc" -eq 0 ] && printf '%s' "$ts_out" | grep -qE '^# pass [1-9]'; then
+      say "ok    ts-suite ${ts_root%/} $(printf '%s' "$ts_out" | grep -E '^# (pass|fail) ' | tr '\n' ' ')"
+    else
+      say "FAIL  ts-suite ${ts_root%/} (rc=$ts_rc)"
+      printf '%s\n' "$ts_out" | tail -20 | sed 's/^/      /'
+      fail=1
+    fi
+  done
   # 1d.1: the Lifeboat's Worker source and Node falsifiers are one tested unit.
   # The existing submit-gate runs this same script: source cannot be promoted while
   # its own tests are unparsed, absent, or failing. No separate workflow or retries.
