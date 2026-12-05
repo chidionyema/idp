@@ -146,6 +146,19 @@ SETTLE_CODE = 10007  # "This Worker does not exist": the upload is not yet visib
 SETTLE_SECONDS = 90
 
 
+def upload_landed_before_subdomain_settled(output: str, name: str) -> bool:
+    """True only when wrangler printed that it uploaded `name` and then failed on that script's
+    /subdomain call with the one settle code. Any other failure, or no upload line, is a real one."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    uploaded = re.search(rf"^Uploaded {re.escape(name)} \(", text, re.M)
+    sync = re.search(
+        rf"/workers/scripts/{re.escape(name)}/subdomain\) failed\.\s+[^\n]*\[code: {SETTLE_CODE}\]",
+        text,
+    )
+    errors = re.findall(r"^\u2718 \[ERROR\]", text, re.M)
+    return bool(uploaded and sync and len(errors) == 1)
+
+
 def enable_subdomain(account: str, name: str, token: str) -> str | None:
     """Turn workers.dev on for the uploaded script. Cloudflare answers 10007 for a script that was
     uploaded moments ago (submit-gate run 47333599193); that one code is waited out, for a bounded
@@ -212,7 +225,17 @@ def deploy(worker: str) -> int:
         check=False,
     )
     sys.stderr.write((run.stdout + run.stderr)[-3000:])
-    if run.returncode != 0:
+    if run.returncode != 0 and upload_landed_before_subdomain_settled(
+        run.stdout + run.stderr, name
+    ):
+        # The script uploaded; only wrangler's own workers.dev sync raced the upload (code 10007,
+        # submit-gate run 47441318937). enable_subdomain below waits that one code out, bounded,
+        # and sets the state this rehearsal needs, so the deploy stands.
+        line(
+            "ok",
+            f"{name} uploaded; wrangler's workers.dev sync met {SETTLE_CODE}, settled below",
+        )
+    elif run.returncode != 0:
         line("FAIL", f"wrangler deploy exited {run.returncode}")
         return 1
     why = enable_subdomain(account, name, token)

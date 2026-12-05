@@ -22,6 +22,7 @@ import {
 import { FleetExchangeDO } from "./fleet-exchange-do.mjs";
 import { ToolGatewayDO, handleToolGateway, runInstructionIntake } from "./tool-gateway.mjs";
 import { PresenceDO } from "./presence.mjs";
+import { runEdgeClock } from "./edge-clock.mjs";
 import { jwksCache, verifyGithubOidc } from "./oidc.mjs";
 import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
@@ -924,9 +925,11 @@ export default {
   },
 
   /** The edge's own clock (wrangler.toml [triggers]): redeliver lapsed fleet exchanges every minute. */
-  async scheduled(_event, env, ctx) {
+  async scheduled(event, env, ctx) {
     // Founder instructions written on GitHub by any agent surface enter the ledger within a minute.
     if (env.TOOL_GATEWAY && env.LIVE_STATE) ctx.waitUntil(runInstructionIntake(env).catch(() => {}));
+    // Periodic workflows GitHub's schedule drops (idp#9048): dispatched from here, outcome recorded.
+    ctx.waitUntil(runEdgeClock(env, event?.scheduledTime ?? Date.now()).catch(() => {}));
     if (!env.FLEET_EXCHANGE) return;
     const xStub = env.FLEET_EXCHANGE.get(env.FLEET_EXCHANGE.idFromName("fleet-exchange"));
     ctx.waitUntil(xStub.fetch(new Request("https://fleet-exchange/tick", { method: "POST" })));
