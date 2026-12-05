@@ -314,6 +314,26 @@ test("AC-G9 health is public and honest; wrangler binds TOOL_GATEWAY with a v5 m
   assert.match(toml, /tag = "v5"\s*\nnew_sqlite_classes = \["ToolGatewayDO"\]/);
 });
 
+test("AC-G10b the enrollment user code is unbiased: a byte at or above 252 is rejected, never folded", async () => {
+  const rig = await makeRig();
+  const real = crypto.getRandomValues.bind(crypto);
+  let draws = 0;
+  crypto.getRandomValues = (a) => {
+    if (a.length !== 16) return real(a);
+    draws += 1;
+    a.set(draws === 1 ? new Uint8Array(16).fill(255) : Uint8Array.from({ length: 16 }, (_, i) => i));
+    return a;
+  };
+  try {
+    const ask = await rig.http("/v1/mcp/enroll", { body: { principal: "pi-coder-2", tools: ["github.repo.read"], tier: 1 } });
+    assert.equal(ask.status, 201);
+    assert.equal((await ask.json()).user_code, "BCDF-GHJK", "the all-255 draw is discarded; bytes 0..7 map to the first eight letters");
+    assert.equal(draws, 2);
+  } finally {
+    crypto.getRandomValues = real;
+  }
+});
+
 test("AC-G10 enrollment: an agent asks, only the founder's session approves, the grant is collected once", async () => {
   const rig = await makeRig();
   const ask = await rig.http("/v1/mcp/enroll", { body: { principal: "pi-coder-1", tools: ["github.repo.read", "github.issue.comment"], tier: 1 } });
@@ -594,7 +614,7 @@ test("AC-G14 a revoked grant acts no more: next request refused, begin fenced, u
   assert.match((await r.json()).error.message, /GRANT_REVOCATION_UNKNOWN/);
 });
 
-test("AC-G15 introspection: a grant asks whether it stands; revoked or forged answers inactive", async () => {
+test("AC-G18 introspection: a grant asks whether it stands; revoked or forged answers inactive", async () => {
   const rig = await makeRig();
   const g = await mintGrant(rig.env, { sub: "otto-browser", tools: ["*"], tier: 1 });
   const ask = (bearer) => rig.http("/v1/mcp/grants/introspect", { body: {}, bearer });
