@@ -194,6 +194,16 @@
       "law": "AGENTS.md section 9 R14 (a guard that refuses the estate's own scripts) and R1 (a guard that cannot judge must look, not refuse by default)"
     },
     {
+      "id": "DBG-098",
+      "title": "A guarded change is refused as not covered by the Face ID list",
+      "symptom": "git push (bin/lane-preflight) prints 'FAIL guarded-paths <path> is guarded but not in main's freeze-check PROTECTED list', or BLIND because main's freeze-check names no PROTECTED list.",
+      "cause": "Since idp#8925 (2026-12-05) a typed X-Founder-Passkey-Seal line is not read; the founder's Face ID on the exact head, judged in CI by platform/founder-passkey/freeze-check.mjs, is the only seal. A guarded path outside PROTECTED would never be asked for that seal, so it is refused rather than let through.",
+      "falsifier": "tests/test_lane_preflight.py::test_a_guarded_path_the_face_id_list_does_not_cover_is_refused and platform/founder-passkey/freeze-check.test.mjs",
+      "remedy": "Add the path to PROTECTED in platform/founder-passkey/freeze-check.mjs (itself a control primitive: one Face ID tap), land that, then push the guarded change.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 07:08 (go on item 2); idp#8925"
+    },
+    {
       "id": "DBG-096",
       "title": "A gateway call is refused with 'solomon: ...'",
       "symptom": "POST /v1/mcp answers JSON-RPC -32003 with a message starting 'solomon', or tools/list returns no tools, or minting a grant fails with 'names a model vendor'.",
