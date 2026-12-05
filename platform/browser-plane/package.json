@@ -5,10 +5,14 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test test/browser-plane.integration.test.ts test/browser-plane.certification.test.ts"
+    "test": "node --experimental-strip-types --test test/browser-plane.integration.test.ts test/browser-plane.certification.test.ts test/cloudflare-browser.test.ts",
+    "probe": "node scripts/probe.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.2",
     "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "@cloudflare/puppeteer": "^1.0.0"
   }
 }

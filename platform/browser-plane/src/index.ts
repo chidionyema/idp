@@ -6,6 +6,7 @@ import {
   verifyWebAuthnPasskeyAssertion,
   type WebAuthnAssertionPayload,
 } from "./webauthn.ts";
+import { cloudflareBrowser } from "./cloudflare-browser.ts";
 
 export interface BrowserPageSession {
   goto(url: string): Promise<{ status: number }>;
@@ -14,6 +15,15 @@ export interface BrowserPageSession {
   actStructuredDom(selector: string, action: "click" | "fill" | "read", value?: string): Promise<{ ok: boolean; extractedText: string }>;
   clickPixelFallback(x: number, y: number): Promise<{ ok: boolean; extractedText: string }>;
   close(): Promise<void>;
+}
+
+export interface BrowserProvider {
+  openPage(): Promise<BrowserPageSession>;
+}
+
+function browserOf(env: Env): BrowserProvider {
+  const b = env.BROWSER as Partial<BrowserProvider> | undefined;
+  return typeof b?.openPage === "function" ? (b as BrowserProvider) : cloudflareBrowser(env.BROWSER);
 }
 
 export interface Env {
@@ -26,12 +36,14 @@ export interface Env {
       };
     };
   };
-  BROWSER: { openPage(): Promise<BrowserPageSession> };
+  /** The Cloudflare Browser Rendering binding in production; a page provider in tests. */
+  BROWSER: BrowserProvider | unknown;
   TOOL_GATEWAY?: { fetch(url: string, init?: RequestInit): Promise<Response> };
   RECEIPT_SIGNING_PRIVATE_JWK: string;
   EXPECTED_RP_ID: string;
   EXPECTED_ORIGIN: string;
   ESCROW_TTL_MS?: string;
+  COMMIT_SHA?: string;
 }
 
 const INJECTION_RE = /ignore\s+(?:all\s+|previous\s+)?instructions|<(?:tool_call|function_calls)\b/gi;
@@ -68,7 +80,7 @@ async function authenticateCaller(request: Request, env: Env, nowMs: number): Pr
 async function probeBrowserExecution(env: Env): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const run = (async () => {
-    const page = await env.BROWSER.openPage();
+    const page = await browserOf(env).openPage();
     try {
       const nav = await page.goto("about:blank");
       const hash = await page.computeDomHash();
@@ -120,7 +132,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
         }
         const browserOk = await probeBrowserExecution(env);
         const ok = sk !== null && (pk?.cnt ?? 0) >= 1 && signerOk && browserOk;
-        return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", checks: { d1SchemaReady: sk !== null, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk } }, ok ? 200 : 503);
+        return jsonRes({ status: ok ? "ok" : "degraded", service: "meridian-browser-plane", commit: env.COMMIT_SHA ?? null, checks: { d1SchemaReady: sk !== null, passkeyConfigured: (pk?.cnt ?? 0) >= 1, signerOk, browserOk } }, ok ? 200 : 503);
       }
 
       if (request.method === "POST" && url.pathname === "/v1/act") {
@@ -151,7 +163,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
           }
         }
 
-        const page = await env.BROWSER.openPage();
+        const page = await browserOf(env).openPage();
         // Every consequential step, fresh or replayed, stops here for the founder's passkey seal.
         const escrowStep = async (st: ActStep): Promise<Response> => {
           const escrowId = `esc_${crypto.randomUUID()}`;
@@ -260,7 +272,7 @@ export function createBrowserPlaneWorker(nowFn: () => number = () => Date.now())
           .bind(verifiedCount, nowMs, pk.credential_id, pk.sign_count).run();
         if (cas.meta.changes !== 1) return jsonRes({ error: "FC_BROWSER_PASSKEY_ASSERTION_INVALID" }, 409);
 
-        const page = await env.BROWSER.openPage();
+        const page = await browserOf(env).openPage();
         try {
           await page.goto(esc.target_url);
           const liveDom = await page.computeDomHash();
