@@ -725,6 +725,16 @@
       "law": "AGENTS.md section 3b (instruction, plan, claim and proof are one chain)"
     },
     {
+      "id": "DBG-112",
+      "title": "An AI Studio app with no title is never ingested",
+      "symptom": "the founder's newest AI Studio work (an app repo named ais-<8 hex> with no slug) is on GitHub but absent from custody and from the founder surface, while sync:aistudio-app-custody reads green",
+      "cause": "appId required a hyphen after the 8 hex, so an untitled app matched no id and was skipped silently",
+      "falsifier": "platform/estate-live-state/test/aistudio-apps.test.mjs",
+      "remedy": "appId accepts the untitled shape and listAppRepos returns every ais- name it cannot name an id for, which the mirror reports and fails on",
+      "status": "fixed",
+      "law": "AGENTS.md law 2 (proof, not assertion)"
+    },
+    {
       "id": "DBG-003",
       "title": "__file__ trusted, so a copied script resolved the repository root to /private",
       "symptom": "FileNotFoundError: /private/bin/idp-cloud",
