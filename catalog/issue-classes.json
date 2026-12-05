@@ -690,6 +690,18 @@
       "owner": "governance"
     },
     {
+      "class": "requirement-unaccounted-in-instruction-record",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "An accepted instruction's requirement could vanish or weaken between the verbatim prompt, its scenario and its acceptance criterion, or be settled by a receipt with no production URL or by the actor itself, and custody reported only scenario counts, so the loss was invisible on the founder surface (idp#9172, parent #8415)"
+      ],
+      "gap": "custody refused dilution at intake but never audited the stored record again, and no surface showed a requirement that was lost, weakened, settled without effect or self-verified",
+      "compensating_action": "traceRequirements audits every stored instruction per requirement (scenario, criterion, work packet, action and progress observed by the edge on GitHub, effect, independent verification) and summarises decisions without memory and breach states without a learning entry; /instructions shows each count. The write path refuses a criterion that cannot fail (DILUTION_ACCEPTANCE_WEAKENED), a closure by anything but a GitHub Actions OIDC identity on main (VERIFIER_NOT_ATTESTED), a closure without an https production URL, and a closure by the raiser or any workflow that claimed it; independence is proven only when the raiser is attested. Surfaces are ENFORCED only by a door that has just read a prompt back: the GitHub intake loop, the MCP gateway for its own agents, the founder-surface form and the Telegram webhook. Every instruction also compiles, deterministically from its own words, a fixed catalogue of edge-case and adversarial scenarios (universal probes plus probes triggered by what the words name) that a caller cannot supply, soften or omit; each closes only on two distinct receipts, the effect and the refused breach, and a missing or altered one is ADVERSARIAL_MISSING or ADVERSARIAL_TAMPERED",
+      "falsifier": "node platform/estate-live-state/scripts/optimus-conservation-trace.mjs prints optimus.instructions.conservation_falsifiers_missed=0, and node --test in platform/estate-live-state (conservation-trace, instruction-custody and tool-gateway tests) fails if an omitted requirement, a weakened criterion, a settlement without effect, a self-verification, a typed-name verifier, a forged or branch-copy token, a coerced URL or hash, an untrusted claim, a spoofed surface, a cross-origin capture or a stranger's Telegram message is accepted; instruction-fuzz.test.mjs replays seeded hostile requests at every instruction door (no 5xx, no unauthenticated write, a refusal changes nothing, ids and hash chains still recompute); node platform/estate-live-state/scripts/optimus-custody-mutants.mjs deletes each custody guard in a scratch copy and prints optimus.instructions.custody_mutants_surviving=0; node platform/estate-live-state/scripts/optimus-adversarial-coverage.mjs prints optimus.instructions.estate_failure_classes_without_probe=0",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "gate-judges-the-wrong-commit",
       "first_seen": "2026-12-03",
       "instances": [
@@ -789,6 +801,18 @@
       "recurrence_checks": [
         "2026-11-09"
       ]
+    },
+    {
+      "class": "web-agent-has-no-compiled-task-door",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "Z.ai, DeepSeek and the other web agents had no door that hands them a compiled task and checks the patch they return: MERIDIAN-TASK-V1 (idp#8430) was source-only, imported by no route, so a chat that can only read a page and paste text had no path that needed neither MCP nor a laptop"
+      ],
+      "gap": "a contract was built and tested as source and counted as delivered, with no route serving it and no probe on the founder surface",
+      "compensating_action": "estate-lifeboat serves /v1/web-task, /v1/web-task/validate and /v1/web-task/openapi.json behind LIFEBOAT_KEY; sync:web-task-door on /syncs is red until the edge reports the door armed; optimus.web_agent.task_door_not_serving measures the logic",
+      "falsifier": "node platform/lifeboat/scripts/optimus-web-task.mjs prints optimus.web_agent.task_door_not_serving=0, and platform/lifeboat/test/web-task.test.mjs fails if the door is open without its secret or a proposal is not left PROPOSED_UNTRUSTED",
+      "owner": "continuity",
+      "status": "fixed"
     },
     {
       "class": "failure-without-a-class",
