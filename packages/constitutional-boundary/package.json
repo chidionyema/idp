@@ -1,0 +1,10 @@
+{
+  "name": "@meridian/constitutional-boundary",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./src/kernel.mjs",
+  "scripts": {
+    "test": "node --test test/commercial_and_constitutional.test.mjs",
+    "optimus": "node scripts/optimus.mjs"
+  }
+}
