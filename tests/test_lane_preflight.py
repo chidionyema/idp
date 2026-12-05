@@ -80,6 +80,9 @@ def _repo(tmp_path: Path, pin: str | None = None, guarded: bool = True) -> Path:
     _git(work, "checkout", "-q", "-b", "main")
     (work / "bin").mkdir()
     shutil.copy(ROOT / "bin" / "language-gate", work / "bin" / "language-gate")
+    # the submit door's proof contract: the preflight runs it before the push (idp#8925)
+    for name in ("proof-run", "submit-proof-command"):
+        shutil.copy(ROOT / "bin" / name, work / "bin" / name)
     if guarded:
         # main's own list of guarded paths: the preflight reads it from origin/main, never
         # from a copy of its own.
@@ -105,10 +108,16 @@ def _repo(tmp_path: Path, pin: str | None = None, guarded: bool = True) -> Path:
 
 
 def _lane(
-    work: Path, files: dict[str, str], message: str = "work", claim: bool = True
+    work: Path,
+    files: dict[str, str],
+    message: str = "work",
+    claim: bool = True,
+    proof: str = "printf '1 passed\\n'",
 ) -> str:
     if claim:
         message += "\n\nClaim: chidionyema/idp#1\nAgent: t"
+        if proof:
+            message += f"\nProof-Command: {proof}"
     _git(work, "checkout", "-q", "-B", "lane/x", "origin/main")
     for rel, text in files.items():
         path = work / rel
@@ -140,7 +149,7 @@ def test_a_clean_lane_passes_every_rule(tmp_path):
     proc = _run(work)
     assert proc.returncode == 0, _said(proc)
     assert (
-        "passes language-gate, ruff format, the merge trial and the claim lines"
+        "passes language-gate, ruff format, the merge trial, the claim lines, the guarded paths and the door's proof"
         in proc.stdout
     )
 
@@ -455,3 +464,21 @@ def test_a_guarded_diff_that_cannot_be_computed_is_blind_not_a_pass(tmp_path):
     assert proc.returncode != 0, _said(proc)
     assert "BLIND lane-preflight guarded-paths: git diff" in _said(proc)
     assert "no guarded path changed" not in _said(proc)
+
+
+def test_a_proof_the_door_cannot_count_is_refused_before_the_push(tmp_path):
+    """Run 47498119256: six assertions passed, rc 0, no runner counts, refused at promotion."""
+    work = _repo(tmp_path)
+    _lane(work, {"notes.txt": "x\n"}, proof="echo PASS discover")
+    proc = _run(work)
+    assert proc.returncode == 1, _said(proc)
+    assert "the submit door would refuse this head's proof" in proc.stdout
+    assert "no test-runner counts" in proc.stdout
+
+
+def test_a_counted_proof_passes_the_preflight(tmp_path):
+    work = _repo(tmp_path)
+    _lane(work, {"notes.txt": "x\n"})
+    proc = _run(work)
+    assert proc.returncode == 0, _said(proc)
+    assert "ok    lane-preflight proof" in proc.stdout
