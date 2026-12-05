@@ -1,4 +1,4 @@
-import test from "node:test";
+// Final Meridian autonomous learning release.import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const read = function(p) { return readFileSync(new URL("../" + p, import.meta.url), "utf8"); };
