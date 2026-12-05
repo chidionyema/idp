@@ -253,6 +253,54 @@ def test_a_refused_dispatch_is_a_note_never_a_red_tick(monkeypatch, tmp_path):
     assert any(n.startswith("dispatch blocked for") for n in summary["notes"]), summary
 
 
+def test_ticket_lookup_reuses_the_same_incident_not_another(monkeypatch):
+    row = {"id": "c0cc54bdd003048e", "url": "https://example.invalid/run"}
+    marker = f"- incident: `{row['id']}`"
+    replies = iter(
+        [
+            [{"number": 9450, "body": marker}, {"number": 9449, "body": marker}],
+            [{"number": 9000, "body": "- incident: `other`\n" + row["url"]}],
+        ]
+    )
+    monkeypatch.setattr(
+        loop, "run_gh", lambda *a, **kw: (0, json.dumps(next(replies)), "")
+    )
+    assert loop.find_existing_ticket(row) == 9449
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        (1, "", "HTTP 502"),
+        (0, "", ""),
+        (0, "{}", ""),
+        (0, "[{}]", ""),
+        (0, json.dumps([{"number": n} for n in range(1, 101)]), ""),
+    ],
+)
+def test_blind_ticket_lookup_never_authorises_creation(monkeypatch, response):
+    monkeypatch.setattr(loop, "run_gh", lambda *a, **kw: response)
+    with pytest.raises(loop.LoopError, match="ticket lookup BLIND"):
+        loop.find_existing_ticket({"id": "test-id", "url": "https://example.invalid"})
+
+
+def test_ticket_lookup_preserves_legacy_reuse_without_cross_incident_alias(monkeypatch):
+    row = {"id": "test-id", "url": "https://example.invalid/run"}
+    replies = iter(
+        [
+            [],
+            [
+                {"number": 1, "body": "- incident: `other`\n" + row["url"]},
+                {"number": 2, "body": row["url"]},
+            ],
+        ]
+    )
+    monkeypatch.setattr(
+        loop, "run_gh", lambda *a, **kw: (0, json.dumps(next(replies)), "")
+    )
+    assert loop.find_existing_ticket(row) == 2
+
+
 if __name__ == "__main__" and "--optimus" in __import__("sys").argv:
     # The reading: real failure lines the signature catalog cannot name. 0 is the target.
     sigs = _sigs()
