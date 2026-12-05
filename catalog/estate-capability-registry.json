@@ -68146,6 +68146,64 @@
       "mirrors": []
     },
     {
+      "id": "cap:workflow/gha-aistudio-argon-intake",
+      "schema_version": 1,
+      "kind": "workflow",
+      "summary": "aistudio-argon-intake -- the GitHub Actions workflow aistudio-argon-intake.yml.",
+      "contract": {
+        "inputs": [
+          "schedule",
+          "workflow_run",
+          "workflow_dispatch"
+        ],
+        "outputs": [
+          "job verdicts",
+          "artifacts"
+        ],
+        "errors": [
+          "non-zero exit",
+          "a required check that never reports"
+        ],
+        "cost_class": "free",
+        "latency_class": "batch",
+        "uses": [
+          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:.github/workflows"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": ".github/workflows/aistudio-argon-intake.yml",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics",
+        "dependencies"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:workflow/gha-aistudio-drive-sync",
       "schema_version": 1,
       "kind": "workflow",
