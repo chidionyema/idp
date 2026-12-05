@@ -244,6 +244,16 @@
       "law": "AGENTS.md section 9 R7 (duplicated contracts drift) and R2 (a gate with no falsifier lets the defect through -- the local rung passed, the remote rung refused)"
     },
     {
+      "id": "DBG-099",
+      "title": "A head that passed fast-gate is not promoted: its proof failed for a missing tool",
+      "symptom": "submit-gate promote prints 'FAIL submit-gate Proof-Command exited 1 ... not promoted' and the proof output shows a tool (ruff, yamllint, pytest) not installed, while fast-gate passed the same commit.",
+      "cause": "The promote job and fast-gate installed different toolchains; the pin was copied per job and drifted.",
+      "falsifier": "tests/test_proof_toolchain_one_pin.py",
+      "remedy": "Add the tool to .github/requirements/proof.txt, the one toolchain both jobs install; never pin it in a single workflow.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 07:27 (address the ruff root cause); idp#8925"
+    },
+    {
       "id": "DBG-023",
       "title": "The gate that failed open: a guard whose own failure mode is to allow",
       "symptom": "A guard answers with its permissive path when it could not judge: 'spawnSync python3 ETIMEDOUT -> proceeding', or protocol_gate logging budget_error_failopen and calling _allow_out. The agent is then left to decide what 'the gate could not run' means, and the estate records a pass nobody measured.",
