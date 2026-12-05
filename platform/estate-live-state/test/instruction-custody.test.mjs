@@ -96,7 +96,7 @@ function rig(secrets = {}) {
     );
   // Verification takes a signed workflow identity, not the ingest token.
   const verify = async (inst, scenarioId, body, claims) => call(`/api/instructions/${inst.instruction_id ?? inst}/scenarios/${scenarioId}/verify`, { method: "POST", token: await kit.token(claims), body });
-  return { call, obj, st, verify };
+  return { call, obj, st, verify, env };
 }
 
 const FOUNDER_LAW_PROMPT =
@@ -559,4 +559,110 @@ test("adversarial: surface coverage cannot be certified with a coerced receipt o
     assert.equal(r.status, 422, JSON.stringify(body));
   }
   assert.equal((await report({ door: "d", falsifier_receipt_sha256: hash })).status, 200);
+});
+
+// ---- Attested raiser: the closing hole (an agent raises under a typed name, then closes with its own workflow). ----
+
+const OTHER = { job_workflow_ref: `${REPO}/.github/workflows/independent.yml@refs/heads/main` };
+
+test("adversarial: a workflow that raised the instruction over OIDC cannot close it, and its actor is its identity not its words", async () => {
+  const r = rig();
+  const res = await r.call("/api/instructions/intake", { method: "POST", token: await kit.token(), body: { prompt: EXPOSE, actor: "somebody-else", attested_identity: "gha:forged", attested_actor: false } });
+  assert.equal(res.status, 201);
+  const inst = (await res.json()).instruction;
+  assert.equal(inst.actor, VERIFIER, "the verified identity replaces any typed actor and any body-supplied identity");
+  assert.equal(inst.actor_attested, true);
+  const self = await r.verify(inst, inst.scenarios[0].id, GOOD(inst.scenarios[0].id));
+  assert.equal(self.status, 403);
+  assert.equal((await self.json()).error, "SELF_VERIFICATION_FORBIDDEN");
+  const other = await r.verify(inst, inst.scenarios[0].id, GOOD(inst.scenarios[0].id), OTHER.job_workflow_ref ? OTHER : undefined);
+  assert.equal(other.status, 200);
+});
+
+test("adversarial: a typed actor or a client-claimed attestation over the ingest token is never attested", async () => {
+  const { call } = rig();
+  const res = await call("/api/instructions/intake", { method: "POST", token: "i-secret", body: { prompt: EXPOSE, actor: "agent-a", attested_actor: true, attested_identity: VERIFIER } });
+  const inst = (await res.json()).instruction;
+  assert.equal(inst.actor, "agent-a");
+  assert.equal(inst.actor_attested, false);
+  assert.deepEqual(inst.touched_by, []);
+  const forged = await call("/api/instructions/intake", { method: "POST", token: "not-the-token", body: { prompt: EXPOSE + " again" } });
+  assert.equal(forged.status, 401);
+  const badJwt = await call("/api/instructions/intake", { method: "POST", token: (await makeKit().then((k) => k.token())), body: { prompt: EXPOSE + " third" } });
+  assert.equal(badJwt.status, 401, "a token from another key is not a workflow");
+});
+
+test("adversarial: the workflow that bound a claim to an instruction cannot close it either", async () => {
+  const r = rig();
+  const inst = (await (await r.call("/api/instructions/intake", { method: "POST", token: "i-secret", body: { prompt: EXPOSE, actor: "agent-a", source_issue: 77 } })).json()).instruction;
+  const bind = await r.call("/api/instructions/work-packet", { method: "POST", token: await kit.token(), body: { issue: 77, agent: "builder", paths: ["p"], claim_url: "https://github.com/chidionyema/idp/issues/77#c1" } });
+  assert.equal(bind.status, 200);
+  const self = await r.verify(inst, inst.scenarios[0].id, GOOD("a"));
+  assert.equal(self.status, 403);
+  assert.equal((await self.json()).error, "SELF_VERIFICATION_FORBIDDEN");
+  assert.equal((await r.verify(inst, inst.scenarios[0].id, GOOD("a"), OTHER)).status, 200);
+});
+
+// ---- The founder's own doors: this surface and Telegram. ----
+
+async function founderCookie() {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode("r-secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode("estate-live-state:aei-session:v1"));
+  return `aei_session=${Buffer.from(sig).toString("hex")}`;
+}
+const surfaceRow = async (call, id) => (await (await call("/api/instructions/summary", { token: "r-secret" })).json()).surfaces.find((x) => x.surface_id === id);
+
+test("adversarial: the founder-surface door takes only the founder session, from this origin, and enforces the surface on a read-back prompt", async () => {
+  const { env } = rig();
+  const post = async (headers, body = { text: EXPOSE }) => worker.fetch(new Request("https://live.meridianlabs.cloud/api/instructions/founder", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }), env);
+  const cookie = await founderCookie();
+  const origin = "https://live.meridianlabs.cloud";
+  const callS = (p, o) => worker.fetch(new Request(`https://live.meridianlabs.cloud${p}`, { method: o?.method ?? "GET", headers: { authorization: `Bearer ${o?.token}` } }), env);
+  assert.equal((await post({ origin })).status, 401, "no session");
+  assert.equal((await post({ origin, cookie: "aei_session=forged" })).status, 401, "forged session");
+  assert.equal((await post({ origin, cookie, authorization: "Bearer i-secret" })).status, 401, "a bearer token is not the founder");
+  assert.equal((await post({ cookie })).status, 403, "no origin");
+  assert.equal((await post({ cookie, origin: "https://evil.example" })).status, 403, "cross-origin");
+  assert.equal((await post({ cookie, origin }, "not json")).status, 400);
+  assert.equal((await post({ cookie, origin }, { text: ["x"] })).status, 422, "an array is not text");
+  assert.equal((await post({ cookie, origin }, { text: 7 })).status, 422);
+  assert.equal((await surfaceRow(callS, "surface:live.meridianlabs.cloud")).status, "UNENFORCED", "nothing was captured by any refusal");
+  const ok = await post({ cookie, origin });
+  assert.equal(ok.status, 200);
+  const d = await ok.json();
+  assert.match(d.instruction_id, /^inst-[0-9a-f]{16}$/);
+  assert.equal(d.verbatim_sha256, sha256(EXPOSE));
+  const row = await surfaceRow(callS, "surface:live.meridianlabs.cloud");
+  assert.equal(row.status, "ENFORCED");
+  assert.match(row.falsifier_receipt_sha256, /^[0-9a-f]{64}$/);
+  const rec = (await (await callS("/api/instructions/summary", { token: "r-secret" })).json()).recent_instructions[0];
+  assert.equal(rec.actor, "edge:founder-door");
+  assert.equal(rec.actor_attested, true);
+  assert.equal(rec.surface, "surface:live.meridianlabs.cloud");
+});
+
+test("adversarial: the Telegram door fails closed unprovisioned, refuses a wrong secret, ignores strangers and non-text, and takes only the founder's own message", async () => {
+  const r = rig();
+  const upd = (over = {}) => ({ update_id: 1, message: { message_id: 5, text: EXPOSE, chat: { id: 4242 }, from: { id: 4242 }, ...over } });
+  const send = (secret, body) => worker.fetch(new Request("https://live.meridianlabs.cloud/api/instructions/telegram", { method: "POST", headers: { "content-type": "application/json", ...(secret ? { "x-telegram-bot-api-secret-token": secret } : {}) }, body: JSON.stringify(body) }), r.env);
+  const callS = (p) => worker.fetch(new Request(`https://live.meridianlabs.cloud${p}`, { headers: { authorization: "Bearer r-secret" } }), r.env);
+  assert.equal((await send("tg-secret", upd())).status, 503, "unprovisioned fails closed");
+  r.env.TELEGRAM_WEBHOOK_SECRET = "tg-secret";
+  r.env.TELEGRAM_FOUNDER_CHAT_ID = "4242";
+  assert.equal((await send(undefined, upd())).status, 401);
+  assert.equal((await send("wrong", upd())).status, 401);
+  for (const over of [{ chat: { id: 1 } }, { from: { id: 1 } }, { chat: { id: 1 }, from: { id: 4242 } }, { text: undefined }, { text: ["x"] }]) {
+    const res = await send("tg-secret", upd(over));
+    assert.equal(res.status, 200);
+    assert.ok((await res.json()).ignored, JSON.stringify(over));
+  }
+  const row0 = (await (await callS("/api/instructions/summary")).json()).surfaces.find((x) => x.surface_id === "surface:telegram");
+  assert.equal(row0.status, "UNENFORCED", "ignored messages enforce nothing");
+  const ok = await send("tg-secret", upd());
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).verbatim_sha256, sha256(EXPOSE));
+  const sum = await (await callS("/api/instructions/summary")).json();
+  assert.equal(sum.surfaces.find((x) => x.surface_id === "surface:telegram").status, "ENFORCED");
+  assert.equal(sum.recent_instructions[0].surface, "surface:telegram");
 });

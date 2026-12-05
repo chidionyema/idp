@@ -959,6 +959,57 @@ export default {
       );
       return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
+    // Founder doors: a prompt typed on this surface, or sent to the estate's Telegram bot, becomes an instruction here.
+    // Each names its raiser from a credential the edge checks, and each is ENFORCED only after the ledger read the prompt back.
+    if ((pathname === "/api/instructions/founder" || pathname === "/api/instructions/telegram") && request.method === "POST") {
+      const isTelegram = pathname.endsWith("/telegram");
+      let text = "";
+      let session = "";
+      if (isTelegram) {
+        // Telegram sends its secret in a header; only the founder's chat counts. Unprovisioned secrets fail closed.
+        if (!env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_FOUNDER_CHAT_ID) return json({ error: "telegram door not provisioned" }, 503);
+        const got = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
+        if (got.length === 0 || !(await sameSecret(got, env.TELEGRAM_WEBHOOK_SECRET))) return json({ error: "unauthorized" }, 401);
+        let upd;
+        try {
+          upd = await request.json();
+        } catch {
+          return json({ error: "body is not JSON" }, 400);
+        }
+        const msg = upd?.message;
+        if (!msg || typeof msg.text !== "string") return json({ ok: true, ignored: "not a text message" }, 200);
+        if (String(msg.chat?.id) !== String(env.TELEGRAM_FOUNDER_CHAT_ID) || String(msg.from?.id) !== String(env.TELEGRAM_FOUNDER_CHAT_ID)) return json({ ok: true, ignored: "not the founder" }, 200);
+        text = msg.text;
+        session = `telegram-${upd.update_id}-${msg.message_id}`;
+      } else {
+        // The founder's passkey session cookie only: no Authorization header, and the request must come from this origin.
+        if (request.headers.has("authorization")) return json({ error: "the founder door takes the founder session" }, 401);
+        const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+        if (!auth.ok) return json({ error: auth.error }, auth.status);
+        if (request.headers.get("origin") !== url.origin) return json({ error: "cross-origin capture refused" }, 403);
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return json({ error: "body is not JSON" }, 400);
+        }
+        if (typeof body?.text !== "string") return json({ error: "text required" }, 422);
+        text = body.text;
+        session = `founder-surface-${Date.now()}`;
+      }
+      const surface = isTelegram ? "surface:telegram" : "surface:live.meridianlabs.cloud";
+      const res = await stub.fetch(new Request("https://live-state/instructions/intake", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ verbatim_text: text, surface, provider: isTelegram ? "telegram" : "meridian-edge", issuer: "founder", actor: isTelegram ? "edge:telegram-door" : "edge:founder-door", attested_actor: true, session_id: session }) }));
+      const out = await res.json().catch(() => ({}));
+      if (res.status < 300 && out.instruction?.instruction_id) {
+        const receipt = await (async () => {
+          const d = new TextEncoder().encode(`${out.instruction.instruction_id}|${out.instruction.verbatim_sha256}|${surface}`);
+          return [...new Uint8Array(await crypto.subtle.digest("SHA-256", d))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        })();
+        await stub.fetch(new Request("https://live-state/instructions/coverage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ surface_id: surface, provider: isTelegram ? "telegram" : "meridian-edge", status: "ENFORCED", door: isTelegram ? "Telegram webhook (secret header, founder chat only) -> ledger intake" : "founder session cookie, same-origin POST -> ledger intake", falsifier_receipt_sha256: receipt, notes: `instruction ${out.instruction.instruction_id}` }) }));
+        return json({ ok: true, instruction_id: out.instruction.instruction_id, verbatim_sha256: out.instruction.verbatim_sha256, status: out.instruction.status, scenarios: (out.instruction.scenarios ?? []).length, deduplicated: out.deduplicated === true }, 200);
+      }
+      return json({ error: out.error ?? "ledger refused the instruction", detail: out.detail ?? null }, res.status >= 400 ? res.status : 422);
+    }
     if (pathname.startsWith("/api/instructions/")) {
       const subPath = pathname.slice("/api".length);
       if (request.method === "GET") {
@@ -991,14 +1042,28 @@ export default {
           }
           if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "body must be an object" }, 400);
           bodyText = JSON.stringify({ ...parsed, attested_identity: v.identity });
+        } else if ((subPath === "/instructions/intake" || subPath === "/instructions/work-packet") && header.startsWith("Bearer ") && header.slice(7).split(".").length === 3) {
+          // A workflow raising or claiming an instruction is named by its verified identity, so it can never be its own independent verifier.
+          const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
+          if (!v.ok) return json({ error: "UNAUTHORIZED_WORKFLOW", detail: v.error }, 401);
+          let parsed;
+          try {
+            parsed = JSON.parse(await request.text());
+          } catch {
+            return json({ error: "body is not JSON" }, 400);
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "body must be an object" }, 400);
+          delete parsed.attested_actor;
+          bodyText = JSON.stringify({ ...parsed, attested_identity: v.identity });
         } else {
           const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
           if (!auth.ok) return json({ error: auth.error }, auth.status);
           bodyText = await request.text();
           try {
             const parsed = JSON.parse(bodyText);
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "attested_identity" in parsed) {
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && ("attested_identity" in parsed || "attested_actor" in parsed)) {
               delete parsed.attested_identity;
+              delete parsed.attested_actor;
               bodyText = JSON.stringify(parsed);
             }
           } catch {

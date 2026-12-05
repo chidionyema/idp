@@ -4,10 +4,10 @@
 // that the write path refuses a criterion that cannot fail, a closure by a typed name and a closure with no production URL.
 // Prints optimus.instructions.conservation_falsifiers_missed=N. BLIND (exit 2) if the clean control is not clean.
 import { compilePromptToScenarios, intakeInstruction, verifyScenario } from "../src/instruction-custody.mjs";
-import { traceRequirements } from "../src/conservation-trace.mjs";
+import { traceRequirements, conservationSummary } from "../src/conservation-trace.mjs";
 
 const PROMPT = "Every founder prompt must be captured verbatim. The estate must prove the outcome operational in production.";
-const fresh = () => ({ instruction_id: "inst-o", actor: "agent-a", verbatim_text: PROMPT, scenarios: compilePromptToScenarios(PROMPT) });
+const fresh = () => ({ instruction_id: "inst-o", actor: "agent-a", actor_attested: true, verbatim_text: PROMPT, scenarios: compilePromptToScenarios(PROMPT) });
 const states = (rec) => traceRequirements(rec).map((r) => r.state);
 const verify = (rec, by, url) => rec.scenarios.forEach((s) => Object.assign(s, { status: "VERIFIED", verified_by: by, receipt_sha256: "a".repeat(64), production_evidence_url: url }));
 
@@ -21,7 +21,15 @@ const noEffect = fresh(); verify(noEffect, "independent-b", "");
 if (!states(noEffect).includes("SETTLED_WITHOUT_EFFECT")) missed += 1;        // deployment -> settlement
 const own = fresh(); verify(own, "agent-a", "https://live.meridianlabs.cloud/health");
 if (!states(own).includes("SELF_VERIFIED")) missed += 1;                       // independent verification
+const typed = fresh(); typed.actor_attested = false; verify(typed, "independent-b", "https://live.meridianlabs.cloud/health");
+if (!states(typed).includes("INDEPENDENCE_UNPROVEN")) missed += 1;            // a verifier cannot be proven independent of an unattested raiser
+const toucher = fresh(); toucher.touched_by = ["gha:chidionyema/idp/.github/workflows/b.yml"]; verify(toucher, "gha:chidionyema/idp/.github/workflows/b.yml", "https://live.meridianlabs.cloud/health");
+if (!states(toucher).includes("SELF_VERIFIED")) missed += 1;                   // the workflow that claimed it verifying it
 
+const ghost = fresh(); ghost.clarification_resolution = { precedent_instruction_id: "inst-nowhere" };
+if (conservationSummary([ghost]).decisions_without_memory !== 1) missed += 1;   // memory -> decision: a precedent that is not stored
+const idle = fresh(); idle.work_packets = [{ packet_id: "wp-1", issue: 1 }];
+if (conservationSummary([idle]).requirements_without_action < 1) missed += 1;   // work packet -> action: a claim nobody acted on
 const store = () => {
   const m = new Map();
   const st = { get: async (k) => structuredClone(m.get(k)), put: async (k, v) => void m.set(k, structuredClone(v)), delete: async (k) => m.delete(k), list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix))), transaction: async (fn) => fn(st) };
