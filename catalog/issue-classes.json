@@ -254,6 +254,19 @@
       ]
     },
     {
+      "class": "keyed-catalog-id-collides-across-branches",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "DBG-090 added by #9326 (Drive bundle) and #9360 (wrangler 10007) as different packs",
+        "DBG-059 in #9204 and DBG-087 in #9321 already on main as other packs"
+      ],
+      "gap": "every lane picks the next debug-pack number on its own branch and nothing compared it with main or the other open pull requests; the keyed merge then overwrote or conflicted",
+      "compensating_action": "bin/claim-gate keyed_id_problems: on every push and every PR, a key a branch adds to a catalog in bin/catalog-merge SCHEMAS is refused when main or a lower open PR uses it for another entry, naming the next free key",
+      "falsifier": "tests/test_claim_gate_keyed_ids.py",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "manual-export-friction",
       "first_seen": "2026-11-16",
       "instances": [
