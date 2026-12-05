@@ -87,8 +87,16 @@ if [ -n "$changed_py" ]; then
   done
   if [ -z "$pin" ]; then
     blind "ruff: greenlane/ferrari.py on origin/main names no TRUSTED_RUFF_VERSION"
-  elif [ -z "$ruff_bin" ]; then
+  elif [ -z "$ruff_bin" ] && { [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; }; then
     blind "ruff: Greenlane pins ruff $pin and none is installed here; install it: python3 -m pip install ruff==$pin"
+  elif [ -z "$ruff_bin" ]; then
+    # Off CI, a host with no package network cannot install the pin (idp#8304, #8719, #9137). This
+    # check was then BLIND, so pre-push refused every Python push from such a host -- even one the
+    # cloud would pass -- while the door it pushes to, submit-gate.yml, runs fast-gate's
+    # `ruff format --check` with ruff==$pin on that exact commit and promotes nothing red. A local
+    # refusal adds no safety the door lacks, so the format check is deferred to it and said so.
+    # Every other rule here still runs, and in CI a missing pin is still BLIND.
+    echo "DEFER lane-preflight ruff format and python-strict: ruff $pin is not installed here; submit-gate's fast-gate runs both with ruff==$pin on this exact commit"
   else
     main_file pyproject.toml >"$tmp/pyproject.toml" || git show "$head_sha:pyproject.toml" >"$tmp/pyproject.toml" 2>/dev/null
     unformatted=""
