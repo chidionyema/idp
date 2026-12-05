@@ -37,6 +37,7 @@ export const TIER = Object.freeze({ READ: 0, MUTATE: 1, HIGH: 2 });
 export const ENROLL_TTL_MS = 15 * 60 * 1000;
 export const ENROLL_MAX_PENDING = 20;
 export const ENROLL_MAX_AGENTS = 20;
+const GRANT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ORIGIN = "https://live.meridianlabs.cloud";
 
 const enc = new TextEncoder();
@@ -366,7 +367,12 @@ async function identifyCaller(request, env, identify, nowMs) {
   const header = request.headers.get("authorization") ?? "";
   if (header.startsWith(`Bearer ${GRANT_PREFIX}`)) {
     const g = await verifyGrant(env, header.slice(7), nowMs);
-    return g.ok ? { ok: true, kind: "grant", principal: g.principal, grant_id: g.grant_id, tools: g.tools, prefix: g.prefix, tier: g.tier } : { ok: false, error: g.error };
+    if (!g.ok) return { ok: false, error: g.error };
+    // A signature proves who minted the grant, not that it still stands: the journal's revocation
+    // set decides, and a journal that cannot answer denies (fail closed, #8302).
+    const revoked = await grantRevoked(env, g.grant_id);
+    if (revoked) return { ok: false, error: revoked };
+    return { ok: true, kind: "grant", principal: g.principal, grant_id: g.grant_id, tools: g.tools, prefix: g.prefix, tier: g.tier };
   }
   const v = await identify(request, env);
   return v.ok ? { ok: true, kind: v.identity === "founder:passkey" ? "founder" : "oidc", principal: v.identity } : { ok: false, error: v.error ?? "unauthorized" };
@@ -377,6 +383,19 @@ async function identifyCaller(request, env, identify, nowMs) {
 
 const rpcOk = (id, result) => ({ jsonrpc: "2.0", id, result });
 const rpcErr = (id, code, message, data) => ({ jsonrpc: "2.0", id, error: data === undefined ? { code, message } : { code, message, data } });
+
+/** null while the grant stands; otherwise the reason it may not act (revoked, or unknown). */
+async function grantRevoked(env, gid) {
+  if (!GRANT_ID_RE.test(String(gid ?? ""))) return "GRANT_INVALID: grant id is not a UUID";
+  try {
+    const r = await journalClient(env)("GET", `/revoked?gid=${gid}`);
+    if (r?.revoked === false) return null;
+    if (r?.revoked === true) return `GRANT_REVOKED at ${r.at}`;
+  } catch {
+    // fall through: no answer is not permission
+  }
+  return "GRANT_REVOCATION_UNKNOWN: the journal did not answer; a grant acts only when it can";
+}
 
 function journalClient(env) {
   const stub = env.TOOL_GATEWAY.get(env.TOOL_GATEWAY.idFromName("tool-gateway"));
@@ -427,7 +446,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   delete effective.idempotency_key;
   const argsSha = await sha256Hex(canonicalJson({ tool: name, args: effective }));
 
-  const begin = await journal("POST", "/begin", { principal: caller.principal, key, tool: name, target, tier: tool.tier, args_sha256: argsSha, at: nowMs });
+  const begin = await journal("POST", "/begin", { principal: caller.principal, grant_id: caller.grant_id ?? null, key, tool: name, target, tier: tool.tier, args_sha256: argsSha, at: nowMs });
   if (begin.state === "replay") return { result: toolResult(begin.receipt, true) };
   if (begin.state !== "acquired") return { error: [-32009, begin.error ?? "journal refused the call"] };
 
@@ -555,6 +574,7 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
       auth: ["github-oidc (audience https://live.meridianlabs.cloud, workflow on main)", "founder passkey session", `scoped grant (${GRANT_PREFIX}...)`],
       tools: TOOLS.map((t) => ({ name: t.name, tier: t.tier })),
       grant_key: (await grantKey(env)) ? "provisioned" : "BLIND",
+      revocation: "POST /v1/mcp/grants/revoke",
       github_app: env.FLEET_GH_APP_ID && env.FLEET_GH_APP_PEM ? "provisioned" : "BLIND",
       journal: stats,
       presence: await presenceStats(env),
@@ -579,6 +599,27 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
     const m = await mintGrant(env, { sub: String(body?.principal ?? ""), tools, prefix: body?.prefix ?? DEFAULT_PREFIX, tier: body?.tier ?? TIER.READ, ttlDays: body?.ttl_days ?? 7 }, nowMs);
     if (!m.ok) return json({ ok: false, error: m.error }, m.status);
     return json({ ok: true, grant: m.grant, claims: m.claims, endpoint: "/v1/mcp" }, 201);
+  }
+
+  // Revocation (#8302): the founder session or the ingest credential withdraws one grant by id.
+  // Effective on the next request and fenced at the journal's /begin, so a call admitted before
+  // the revocation but not yet begun makes no effect.
+  if (pathname === "/v1/mcp/grants/revoke" && request.method === "POST") {
+    const founder = await identify(request, env);
+    const allowed = (founder.ok && founder.identity === "founder:passkey") || (await authorizeIngest(request)).ok;
+    if (!allowed) return json({ ok: false, error: "revoking a grant needs the founder session or the estate ingest credential" }, 401);
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ ok: false, error: "body must be JSON" }, 400);
+    }
+    const gid = String(body?.grant_id ?? "");
+    if (!GRANT_ID_RE.test(gid)) return json({ ok: false, error: "grant_id must be the grant's UUID (claims.gid)" }, 422);
+    const reason = String(body?.reason ?? "").slice(0, 200);
+    const by = founder.ok ? founder.identity : "ingest";
+    const r = await journalClient(env)("POST", "/revoke", { gid, reason, by, at: nowMs });
+    return json({ ok: true, grant_id: gid, revoked_at: r.at, already: r.already === true }, 200);
   }
 
   if (pathname === "/v1/mcp/gaps" && request.method === "GET") {
@@ -630,7 +671,24 @@ export class ToolGatewayDO {
     const s = this.state.storage;
     const reply = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
+    if (url.pathname === "/revoked") {
+      const gid = url.searchParams.get("gid") ?? "";
+      const rv = await s.get(`rv:${gid}`);
+      return reply(rv ? { revoked: true, at: new Date(rv.at).toISOString() } : { revoked: false });
+    }
+
+    if (url.pathname === "/revoke") {
+      const k = `rv:${body.gid}`;
+      const ex = await s.get(k);
+      if (ex) return reply({ ok: true, already: true, at: new Date(ex.at).toISOString() });
+      await s.put(k, { gid: body.gid, at: body.at, by: body.by, reason: body.reason });
+      await this.bump({ revoked: 1 });
+      return reply({ ok: true, at: new Date(body.at).toISOString() });
+    }
+
     if (url.pathname === "/begin") {
+      // The fence: one writer, so a revocation stored before this point always wins.
+      if (body.grant_id && (await s.get(`rv:${body.grant_id}`))) return reply({ state: "revoked", error: `GRANT_REVOKED: grant ${body.grant_id} was revoked before this call began` });
       const xk = `x:${await sha256Hex(`${body.principal}\u0000${body.key}`)}`;
       const ex = await s.get(xk);
       if (ex) {
@@ -783,7 +841,7 @@ export class ToolGatewayDO {
       const st = (await s.get("stats")) ?? {};
       const head = (await s.get("head")) ?? { seq: 0, hash: GENESIS_HASH };
       const intake = (await s.get("intake:status")) ?? null;
-      return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, gaps: st.gaps ?? 0, instructions_taken: st.instructions_taken ?? 0, head_seq: head.seq, head_hash: head.hash, intake_last: intake ? { at: new Date(intake.at).toISOString(), ok: intake.ok, taken: intake.taken ?? 0, error: intake.error ?? null } : null });
+      return reply({ receipts: st.receipts ?? 0, verified: st.verified ?? 0, reconcile_required: st.reconcile_required ?? 0, aborted: st.aborted ?? 0, revoked: st.revoked ?? 0, gaps: st.gaps ?? 0, instructions_taken: st.instructions_taken ?? 0, head_seq: head.seq, head_hash: head.hash, intake_last: intake ? { at: new Date(intake.at).toISOString(), ok: intake.ok, taken: intake.taken ?? 0, error: intake.error ?? null } : null });
     }
 
     return reply({ error: "not found" }, 404);
