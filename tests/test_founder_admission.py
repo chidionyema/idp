@@ -63,6 +63,7 @@ class FounderAdmissionTests(unittest.TestCase):
             self.binding,
             expected_http_status=200,
             expected_body="verified-runtime",
+            message_sha256=digest(b"AUTOMATED status"),
             original_instruction_bytes=self.instruction,
             original_instruction_sha256=digest(self.instruction),
         )
@@ -149,10 +150,10 @@ class FounderAdmissionTests(unittest.TestCase):
             read_evidence=lambda uri: self.data[uri],
         )
 
-    def send(self):
+    def send(self, payload=b"AUTOMATED status"):
         return send_checked(
             self.sent.append,
-            b"AUTOMATED status",
+            payload,
             self.claim,
             self.discovery,
             self.proofs,
@@ -169,6 +170,26 @@ class FounderAdmissionTests(unittest.TestCase):
         self.send()
         self.assertEqual(self.sent, [b"AUTOMATED status"])
         self.assertEqual(self.denied, [])
+
+    def test_valid_certificate_cannot_authorise_different_wire_bytes(self):
+        with self.assertRaisesRegex(AdmissionDenied, "outbound-message-digest-mismatch"):
+            self.send(b"AUTOMATED status: all obligations settled")
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.denied[-1]["obligation_id"], self.binding["obligation_id"])
+
+    def test_missing_message_binding_refused_even_if_certifier_signs(self):
+        self.claim.pop("message_sha256")
+        self.refresh_certificate()
+        with self.assertRaisesRegex(AdmissionDenied, "missing-outbound-message-binding"):
+            self.send()
+        self.assertEqual(self.sent, [])
+
+    def test_agent_cannot_replace_wire_digest_after_certification(self):
+        payload = b"different status"
+        self.claim["message_sha256"] = digest(payload)
+        with self.assertRaisesRegex(AdmissionDenied, "certificate-evidence-mismatch"):
+            self.send(payload)
+        self.assertEqual(self.sent, [])
 
     def test_missing_observer_refuses_even_with_valid_signatures(self):
         with self.assertRaisesRegex(AdmissionDenied, "no-independent-evidence-reader"):

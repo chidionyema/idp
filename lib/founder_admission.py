@@ -335,6 +335,15 @@ def send_checked(
     if not callable(conserve_obligation):
         raise AdmissionDenied("no-durable-obligation-conservation")
     try:
+        # The certifier signs the complete claim, including the final wire bytes.
+        # Checking a valid claim alone cannot authorise a different message.
+        if not isinstance(claim, dict) or not isinstance(payload, bytes):
+            raise AdmissionDenied("invalid-outbound-payload")
+        expected = claim.get("message_sha256")
+        if not isinstance(expected, str) or not SHA256.fullmatch(expected):
+            raise AdmissionDenied("missing-outbound-message-binding")
+        if not hmac.compare_digest(digest(payload), expected):
+            raise AdmissionDenied("outbound-message-digest-mismatch")
         admit(
             claim,
             discovery,
