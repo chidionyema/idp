@@ -22,6 +22,10 @@ export const PROTECTED = [
   ".github/CODEOWNERS",
   "platform/estate-live-state/src/solomon.mjs",
   "platform/founder-passkey/freeze-check.mjs",
+  // Every path bin/verify_three_proofs.py GUARDED_PATHS names (idp#8925): the pre-push check no longer
+  // reads a typed seal line, so the Face ID check must cover each one (freeze-check.test.mjs).
+  "catalog/dof-registry.json",
+  "AGENTS.md",
 ];
 
 export function protectedTouched(changed) {

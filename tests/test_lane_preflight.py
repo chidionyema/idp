@@ -90,6 +90,12 @@ def _repo(tmp_path: Path, pin: str | None = None, guarded: bool = True) -> Path:
             ROOT / "bin" / "verify_three_proofs.py",
             work / "bin" / "verify_three_proofs.py",
         )
+        # ... and main's Face ID list, which must cover every guarded path (idp#8925).
+        (work / "platform" / "founder-passkey").mkdir(parents=True)
+        shutil.copy(
+            ROOT / "platform" / "founder-passkey" / "freeze-check.mjs",
+            work / "platform" / "founder-passkey" / "freeze-check.mjs",
+        )
     (work / "greenlane").mkdir()
     (work / "greenlane" / "ferrari.py").write_text(
         f'TRUSTED_RUFF_VERSION = "{pin or _ruff_version()}"\n'
@@ -371,19 +377,20 @@ def test_a_lane_with_no_claim_line_is_refused_with_the_line_to_add(tmp_path):
     assert "Claim: owner/repo#N" in _said(proc)
 
 
-def test_a_lane_touching_a_guarded_path_without_the_founder_seal_is_refused(tmp_path):
-    # Measured 2026-11-28 on PR #8811 head 7e6a28f85: CI control-primitive-freeze and
-    # guarded-paths failed with "FATAL: Protected control primitive (.github/workflows/)
-    # modified without Founder Passkey seal." The pusher must learn that here, in seconds.
+def test_a_guarded_lane_is_sent_to_the_face_id_seal_not_refused_for_a_typed_line(
+    tmp_path,
+):
+    # idp#8925 (2026-12-05): a typed `X-Founder-Passkey-Seal:` line proved nothing -- any agent can
+    # write it. The seal is the founder's Face ID on the exact head, judged in CI by freeze-check.
     work = _repo(tmp_path)
     _lane(work, {".github/workflows/guarded-paths.yml": "name: x\non: push\n"})
     proc = _run(work)
-    assert proc.returncode == 1, _said(proc)
-    assert ".github/workflows/guarded-paths.yml" in _said(proc)
-    assert "X-Founder-Passkey-Seal: " in _said(proc)
+    assert proc.returncode == 0, _said(proc)
+    assert "Face ID" in _said(proc)
+    assert "needs a line" not in _said(proc)
 
 
-def test_the_same_guarded_lane_with_the_seal_line_passes(tmp_path):
+def test_a_typed_seal_line_buys_nothing(tmp_path):
     work = _repo(tmp_path)
     _lane(
         work,
@@ -392,7 +399,20 @@ def test_the_same_guarded_lane_with_the_seal_line_passes(tmp_path):
     )
     proc = _run(work)
     assert proc.returncode == 0, _said(proc)
-    assert "guarded" in _said(proc)
+    assert "a typed seal line is not read" in _said(proc)
+
+
+def test_a_guarded_path_the_face_id_list_does_not_cover_is_refused(tmp_path):
+    # Fail closed: if main's freeze-check would not ask for the seal, nothing would.
+    work = _repo(tmp_path)
+    fc = work / "platform" / "founder-passkey" / "freeze-check.mjs"
+    fc.write_text(fc.read_text().replace('  "AGENTS.md",\n', ""))
+    _git(work, "commit", "-qam", "main without AGENTS.md protected")
+    _git(work, "push", "-q", "origin", "main")
+    _lane(work, {"AGENTS.md": "x\n"})
+    proc = _run(work)
+    assert proc.returncode == 1, _said(proc)
+    assert "not in main's freeze-check PROTECTED list" in _said(proc)
 
 
 def test_an_operational_workflow_needs_no_seal_under_founder_decision_d1(tmp_path):

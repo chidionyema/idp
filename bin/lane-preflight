@@ -211,7 +211,20 @@ guarded_rc=$?
 if [ "$guarded_rc" -ne 0 ]; then
   blind "guarded-paths: GUARDED_PATHS could not be read from origin/main's bin/verify_three_proofs.py ($(tail -1 "$tmp/extract_guarded.err" 2>/dev/null | tr -d '\n')); fix: fetch origin/main (git fetch origin main) and make sure bin/verify_three_proofs.py on origin/main defines GUARDED_PATHS -- without it this rule cannot be judged, so it is refused, not passed"
 else
-  seal_line="$(git log -1 --format=%B "$head_sha" 2>/dev/null | grep -m1 '^X-Founder-Passkey-Seal: ')"
+  # idp#8925 (founder go 2026-12-05 07:08): a typed `X-Founder-Passkey-Seal:` line proved nothing,
+  # since any agent can write it. The seal is the founder's Face ID on the exact pull request head,
+  # judged in CI by platform/founder-passkey/freeze-check.mjs. So a guarded path is no longer
+  # refused here for a missing line; it is refused only if main's freeze-check does NOT protect it,
+  # because then nothing would ask for the seal (fail closed).
+  protected_list="$(main_file platform/founder-passkey/freeze-check.mjs | python3 -c '
+import re, sys
+src = sys.stdin.read()
+m = re.search(r"export const PROTECTED = \[(.*?)\];", src, re.S)
+if not m:
+    sys.exit(3)
+for item in re.findall(r"\"([^\"]+)\"", m.group(1)):
+    print(item)
+' 2>/dev/null)"
   guarded_hits=""
   # Fail closed (founder audit 2026-12-04): a diff that cannot be computed (missing object in a
   # shallow clone, a bad ref) used to yield an empty list here, which printed "no guarded path
@@ -230,13 +243,27 @@ else
       esac
     done <<<"$changed_all"
   done <<<"$guarded_paths"
-  if [ -n "$guarded_hits" ] && [ -z "$seal_line" ]; then
+  if [ -n "$guarded_hits" ]; then
+    uncovered=""
     while IFS= read -r hit; do
       [ -n "$hit" ] || continue
-      fail "guarded-paths $hit needs a line 'X-Founder-Passkey-Seal: ' in the HEAD commit message (the control-primitive-freeze CI test)"
+      covered=""
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        case "$hit" in "$p"*) covered=1 ;; esac
+      done <<<"$protected_list"
+      [ -n "$covered" ] || uncovered="$uncovered$hit"$'\n'
     done <<<"$guarded_hits"
-  elif [ -n "$guarded_hits" ]; then
-    echo "ok    lane-preflight guarded paths ($(printf '%s' "$guarded_hits" | grep -c . ) guarded file(s) changed, Founder seal present on HEAD)"
+    if [ -z "$protected_list" ]; then
+      blind "guarded-paths: origin/main's platform/founder-passkey/freeze-check.mjs names no PROTECTED list, so no Face ID seal would be asked for these guarded paths; refused, not passed"
+    elif [ -n "$uncovered" ]; then
+      while IFS= read -r hit; do
+        [ -n "$hit" ] || continue
+        fail "guarded-paths $hit is guarded but not in main's freeze-check PROTECTED list, so no Face ID seal would be asked; add it to PROTECTED first"
+      done <<<"$uncovered"
+    else
+      echo "ok    lane-preflight guarded paths ($(printf '%s' "$guarded_hits" | grep -c . ) guarded file(s) changed): the founder's Face ID on this exact head is asked for in CI (control-primitive-freeze); a typed seal line is not read"
+    fi
   elif [ -z "${guarded_diff_blind:-}" ]; then
     echo "ok    lane-preflight guarded paths (no guarded path changed)"
   fi
