@@ -705,6 +705,17 @@
       "description": "Percent of agent tool results in the last 6 hours that were errors. BLIND under 20 results, never 0."
     },
     {
+      "name": "tool_gateway.web_binding_failing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-web-binding.mjs"
+      ],
+      "unit": "tests",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "Web-agent binding acceptance tests (AC-W1..AC-W5, idp#8302) red or missing: discovery, registration, founder-only approval, single-use PKCE-bound code exchange to a Solomon grant, deny and revocation. 5 on main bf13a5d, 0 with this lane."
+    },
+    {
       "name": "fleet_exchange.falsifiers_passing",
       "measure": [
         "node",

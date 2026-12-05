@@ -904,6 +904,18 @@
       "owner": "governance"
     },
     {
+      "class": "web-agent-cannot-bind",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "the tool gateway (live.meridianlabs.cloud/v1/mcp) admitted only GitHub OIDC, the founder session and grants minted for agents that can poll a device code, so a web agent (a chat product's remote-MCP connector) had no door: it could connect only with a pasted secret or not at all, outside Solomon (idp#8302)"
+      ],
+      "gap": "the MCP authorization flow (OAuth 2.1 with PKCE, RFC 9728 resource metadata, RFC 8414 server metadata, RFC 7591 registration) was not served, and 401 named no resource metadata",
+      "compensating_action": "src/mcp-oauth.mjs serves discovery, registration, the founder's Face ID approval page (read only or read and change) and the PKCE token exchange; the token is an ordinary Solomon-scoped, revocable mtg1_ grant under a vendor-neutral principal web-<client>",
+      "falsifier": "platform/estate-live-state/test/mcp-oauth.test.mjs AC-W1..AC-W5",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "founder-action-without-a-sender",
       "first_seen": "2026-12-03",
       "instances": [
