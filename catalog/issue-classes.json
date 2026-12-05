@@ -40,6 +40,19 @@
       "status": "open"
     },
     {
+      "class": "github-schedule-is-not-a-clock",
+      "first_seen": "2026-12-04",
+      "instances": [
+        "argon-guardian-relay is cron */10 yet fired at 2026-12-04 08:56Z and 17:41Z only, so public-sites-edge (woken by it) watched the public websites twice a day, not every 5 minutes (idp#9048)",
+        "fleet-exchange redelivery: GitHub's */15 schedule fired once a day on 2026-12-01..03 (platform/estate-live-state/wrangler.toml)"
+      ],
+      "gap": "a periodic duty was given to GitHub Actions' schedule, which GitHub delays and drops under load, and nothing measured whether the period was kept",
+      "compensating_action": "platform/estate-live-state/src/edge-clock.mjs: the Worker's own every-minute cron sends each EDGE_CLOCK entry as a repository_dispatch and writes DIRECT or BLIND (with the reason) to the live state every tick",
+      "falsifier": "platform/estate-live-state/test/edge-clock.test.mjs: due every 5th minute only; refused, throwing and unprovisioned dispatches are BLIND; every entry's workflow listens for it and a healthy probe never redeploys",
+      "owner": "delivery",
+      "status": "open"
+    },
+    {
       "class": "modal-image-requirements-float",
       "first_seen": "2026-12-04",
       "instances": [

@@ -1,5 +1,5 @@
 # button: Watch, alert & self-heal Meridian + Mumchimp public websites
-# founder: On push to main, every 10-minute guardian/canary tick, and manual dispatch, verifies Meridian and Mumchimp public websites return HTTP 200 with real content (refusing 525/530/offline holding pages), auto-heals Cloudflare Edge Worker + DNS routes on any failure, publishes site health to live state, and alerts Telegram immediately on outage or heal.
+# founder: On push to main, every 5 minutes from the edge clock (repository_dispatch public-sites-watch), after guardian/canary runs, and on manual dispatch, verifies Meridian and Mumchimp public websites return HTTP 200 with real content (refusing 525/530/offline holding pages), auto-heals Cloudflare Edge Worker + DNS routes on any failure, publishes site health to live state, and alerts Telegram immediately on outage or heal.
 name: public-sites-edge
 on:
   push:
@@ -10,6 +10,11 @@ on:
   workflow_run:
     workflows: [argon-guardian-relay, Merdian public release assurance, mumchimp-deploy]
     types: [completed]
+  # The 5-minute tick (idp#9048): GitHub fired argon-guardian-relay's */10 schedule twice on
+  # 2026-12-04, so the estate-live-state Worker's own cron sends this every 5 minutes
+  # (platform/estate-live-state/src/edge-clock.mjs) and records whether GitHub accepted it.
+  repository_dispatch:
+    types: [public-sites-watch]
   workflow_dispatch:
     inputs:
       force_reconcile:
@@ -143,6 +148,8 @@ jobs:
             && [ "$WR_CONCLUSION" = "success" ] && [ "$ORIGINS" = "yes" ]; then
             echo "need_heal=yes" >> "$GITHUB_OUTPUT"
           elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_run" ]; then
+            echo "need_heal=no" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "repository_dispatch" ]; then
             echo "need_heal=no" >> "$GITHUB_OUTPUT"
           elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_reconcile }}" != "true" ]; then
             echo "need_heal=no" >> "$GITHUB_OUTPUT"

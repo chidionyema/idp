@@ -1030,6 +1030,13 @@
       "critical": true,
       "capture": "gha-workflow",
       "ref": "workflow:kokoro-voice-release.yml (live endpoint not probed)"
+    },
+    {
+      "id": "workflow:drive-custody-operate.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/drive-custody-operate.yml"
     }
   ]
 }
