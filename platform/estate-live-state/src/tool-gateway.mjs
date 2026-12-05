@@ -25,6 +25,7 @@
 import { canonicalJson, sha256Hex } from "./instruction-custody.mjs";
 import { PRESENCE_TOOLS, presenceStats } from "./presence.mjs";
 import { solomonDecide, solomonScope, vendorToken } from "./solomon.mjs";
+import { DOOR_TOOLS } from "./git-door.mjs";
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
 
 export const GATEWAY_SCHEMA = "estate-tool-gateway.v1";
@@ -344,6 +345,8 @@ export const TOOLS = Object.freeze([
   },
   // Presence core (src/presence.mjs): memory and voice-turn state for every inhabitant.
   ...PRESENCE_TOOLS,
+  // The git door (src/git-door.mjs): pre-work admission and deterministic patch custody.
+  ...DOOR_TOOLS,
 ]);
 
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
