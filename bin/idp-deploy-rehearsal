@@ -19,7 +19,7 @@ For a change C = files(base..head), the surfaces to rehearse are those whose `pa
 file in C, plus every surface when the catalog or this tool changes (the judge cannot change its
 own rules unjudged). A rehearsal of surface s at head h:
   1. runs s.deploy, which deploys h's files under rehearsal names and prints `origin <label> <url>`
-  2. this tool, not the surface script, probes every (label, path) in s.probes until HTTP 200 or
+  2. this tool, not the surface script, probes every (label, path) in s.probes for status and response contract until
      s.deadline_s; a surface script that lies about success still has to serve the probes
   3. runs s.teardown (always)
   4. writes a receipt binding {surface, head, digest(sha256 over s.paths at h), probes} to the
@@ -136,6 +136,9 @@ def changed(base: str, head: str) -> list[str]:
 
 
 def plan(cat: dict, files: list[str]) -> list[str]:
+    blocked = sorted(set(cat["uncovered"]) & set(files))
+    if blocked:
+        raise ValueError("UNREHEARSED_DEPLOY_CHANGE: " + ", ".join(blocked))
     if any(f in (SELF, "catalog/deploy-rehearsals.json") for f in files):
         return [s["name"] for s in cat["surfaces"]]
     return [
@@ -155,7 +158,67 @@ def digest(globs: list[str], root: Path = ROOT) -> str:
     return h.hexdigest()
 
 
-def probe(url: str, deadline: float) -> tuple[int, str]:
+MAX_PROBE_BODY = 2 * 1024 * 1024
+
+
+def probe_contract(surface: dict, probe_spec: dict) -> dict:
+    """Derive minimum assertions from the existing deployment catalogue."""
+    spec = dict(probe_spec)
+    expected = dict(spec.get("expect_json", {}))
+    if spec["path"].endswith("/health"):
+        spec["expect_json_type"] = "object"
+        if "cloudflare" in surface.get("needs", []):
+            expected["commit_sha"] = "$HEAD"
+        else:
+            expected["ok"] = True
+    if spec["path"] == "/catalog":
+        spec["expect_json_type"] = "array"
+    if expected:
+        spec["expect_json"] = expected
+    return spec
+
+
+def response_problem(body: bytes, spec: dict, head: str) -> str:
+    """Check declared response semantics, not merely a successful status."""
+    if not body:
+        return "EMPTY_RESPONSE"
+    if len(body) > MAX_PROBE_BODY:
+        return "RESPONSE_TOO_LARGE"
+    expected = spec.get("expect_json")
+    shape = spec.get("expect_json_type")
+    if expected is not None or shape is not None:
+        try:
+            value = json.loads(body)
+        except (ValueError, UnicodeError):
+            return "INVALID_JSON"
+        if shape == "array" and not isinstance(value, list):
+            return "WRONG_JSON_SHAPE"
+        if shape == "object" and not isinstance(value, dict):
+            return "WRONG_JSON_SHAPE"
+        if isinstance(value, dict) and "ok" in value and value["ok"] is not True:
+            return "RESPONSE_CONTRACT_MISMATCH:ok"
+        if expected is not None:
+            if (
+                not isinstance(value, dict)
+                or not isinstance(expected, dict)
+                or not expected
+            ):
+                return "WRONG_JSON_CONTRACT"
+            for key, wanted in expected.items():
+                wanted = head if wanted == "$HEAD" else wanted
+                actual = value.get(key)
+                if (
+                    key not in value
+                    or type(actual) is not type(wanted)
+                    or actual != wanted
+                ):
+                    return f"RESPONSE_CONTRACT_MISMATCH:{key}"
+    return ""
+
+
+def probe(
+    url: str, deadline: float, spec: dict | None = None, head: str = ""
+) -> tuple[int, str]:
     if not url.startswith("https://"):
         return (0, "not an https origin")
     last = (0, "never answered")
@@ -163,13 +226,18 @@ def probe(url: str, deadline: float) -> tuple[int, str]:
         try:
             ua = {"User-Agent": "idp-deploy-rehearsal"}
             req = urllib.request.Request(url, headers=ua)  # noqa: S310 -- https only
-            with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 -- https only, checked above
+            with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 -- https only
                 last = (r.status, "")
                 if r.status == 200:
-                    return last
+                    if r.geturl() != url:
+                        return (200, "RESPONSE_REDIRECTED")
+                    return (
+                        200,
+                        response_problem(r.read(MAX_PROBE_BODY + 1), spec or {}, head),
+                    )
         except urllib.error.HTTPError as e:
             last = (e.code, e.reason or "")
-        except Exception as e:  # noqa: BLE001 -- a cold container refuses or resets; keep asking until the deadline
+        except Exception as e:  # noqa: BLE001 -- a cold container refuses or resets
             last = (0, type(e).__name__)
         time.sleep(10)
     return last
@@ -179,6 +247,9 @@ def run(cat: dict, name: str, head: str, receipt_path: str | None) -> int:
     s = next((x for x in cat["surfaces"] if x["name"] == name), None)
     if s is None:
         line("FAIL", f"no surface named {name} in {CATALOG.name}")
+        return 1
+    if not s.get("probes"):
+        line("FAIL", f"{name}: no rehearsal probes declared")
         return 1
     actual = subprocess.run(
         [GIT, "rev-parse", "HEAD"],
@@ -225,15 +296,25 @@ def run(cat: dict, name: str, head: str, receipt_path: str | None) -> int:
             deadline = time.monotonic() + int(s.get("deadline_s", 300))
             for p in s["probes"]:
                 url = origins[p["origin"]].rstrip("/") + p["path"]
-                status, why = probe(url, deadline)
-                receipt["probes"].append({"url": url, "status": status, "why": why})
+                spec = probe_contract(s, p)
+                status, why = probe(url, deadline, spec, head)
+                receipt["probes"].append(
+                    {
+                        "url": url,
+                        "status": status,
+                        "why": why,
+                        "ok": status == 200 and not why,
+                    }
+                )
                 line(
-                    "ok" if status == 200 else "FAIL",
+                    "ok" if status == 200 and not why else "FAIL",
                     f"{name}: {url} HTTP {status} {why}".rstrip(),
                 )
-            receipt["ok"] = all(p["status"] == 200 for p in receipt["probes"])
+            receipt["ok"] = bool(receipt["probes"]) and all(
+                p["ok"] for p in receipt["probes"]
+            )
             if not receipt["ok"]:
-                receipt["reason"] = "a probe did not answer 200 before the deadline"
+                receipt["reason"] = "a probe failed its status or response contract"
     finally:
         td = subprocess.run(
             [BASH, "-c", s["teardown"]],
@@ -353,7 +434,12 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "plan":
         a = dict(zip(rest[::2], rest[1::2], strict=False))
-        for name in plan(cat, changed(a["--base"], a["--head"])):
+        try:
+            surfaces = plan(cat, changed(a["--base"], a["--head"]))
+        except ValueError as exc:
+            print(f"FAIL    deploy-rehearsal  {exc}", file=sys.stderr)
+            return 1
+        for name in surfaces:
             print(name)
         return 0
     if cmd == "run":
