@@ -287,6 +287,17 @@
       "description": "Minutes of a three-hour lane hold in which the claim sat past bin/claim-gate's own MAX_AGE, read by driving the shipped Engine._heartbeat_lanes and GitHubBackend.heartbeat once per simulated minute (only the clock is faked). 117 measured on main dcb7b68df7 (45-50 min cadence under a comment claiming a 2h limit), 0 on the lane that mirrors the gate's lapse (idp#8742)."
     },
     {
+      "name": "tool_gateway.grant_revocation_failing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-revocation.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 when the gateway revocation falsifier (AC-G14, idp#8302) is absent or red: a revoked grant still acts, the journal does not fence /begin, or an unanswering journal admits; 0 when all hold. 1 on main bf13a5d, 0 with this lane."
+    },
+    {
       "name": "prepush.d1_migration_cases_failing",
       "measure": [
         "node",
@@ -692,6 +703,17 @@
       "better": "lower",
       "owner": "delivery",
       "description": "Percent of agent tool results in the last 6 hours that were errors. BLIND under 20 results, never 0."
+    },
+    {
+      "name": "tool_gateway.web_binding_failing",
+      "measure": [
+        "node",
+        "platform/estate-live-state/scripts/optimus-web-binding.mjs"
+      ],
+      "unit": "tests",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "Web-agent binding acceptance tests (AC-W1..AC-W5, idp#8302) red or missing: discovery, registration, founder-only approval, single-use PKCE-bound code exchange to a Solomon grant, deny and revocation. 5 on main bf13a5d, 0 with this lane."
     },
     {
       "name": "fleet_exchange.falsifiers_passing",
@@ -1146,6 +1168,17 @@
       "better": "lower",
       "owner": "governance",
       "description": "1 when estate-memory-enforce, copied alone into a bin/ without claim-open (the deployed layout), refuses a live claim's holder under ESTATE_AGENT=estate-agent. 1 on main 43af9f558; 0 with idp#8660."
+    },
+    {
+      "name": "browser_plane.live_browser_unready",
+      "measure": [
+        "node",
+        "platform/browser-plane/scripts/optimus-live.mjs"
+      ],
+      "unit": "bool",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 unless the deployed browser plane (https://browser-plane.meridianlabs.cloud/healthz) answers 200 with checks.browserOk true (idp#9315). 1 at 6d16b6d (browserError: RPC receiver does not implement openPage), 0 once this lane deploys."
     },
     {
       "name": "delivery.landable_livelock_scenarios",

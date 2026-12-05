@@ -213,6 +213,18 @@
       "recurrence_checks": []
     },
     {
+      "class": "grant-outlives-its-authority",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "a gateway grant (mtg1_) minted at /v1/mcp/grants or by enrolment stood until its expiry, up to 30 days: no route withdrew it, so a lost or leaked session token kept tier-1 authority (idp#8302)"
+      ],
+      "gap": "a signature proves who minted a grant, not that it still stands; nothing consulted a revocation set before an effect",
+      "compensating_action": "POST /v1/mcp/grants/revoke (founder session or ingest credential) stores the grant id in the tool-gateway journal; every grant request checks it (an unanswering journal denies), and the journal's /begin fences a call admitted before the revocation",
+      "falsifier": "platform/estate-live-state/test/tool-gateway.test.mjs AC-G14",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "gate-refuses-the-estates-own-file-types",
       "first_seen": "2026-11-05",
       "instances": [
@@ -892,6 +904,18 @@
       "owner": "governance"
     },
     {
+      "class": "web-agent-cannot-bind",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "the tool gateway (live.meridianlabs.cloud/v1/mcp) admitted only GitHub OIDC, the founder session and grants minted for agents that can poll a device code, so a web agent (a chat product's remote-MCP connector) had no door: it could connect only with a pasted secret or not at all, outside Solomon (idp#8302)"
+      ],
+      "gap": "the MCP authorization flow (OAuth 2.1 with PKCE, RFC 9728 resource metadata, RFC 8414 server metadata, RFC 7591 registration) was not served, and 401 named no resource metadata",
+      "compensating_action": "src/mcp-oauth.mjs serves discovery, registration, the founder's Face ID approval page (read only or read and change) and the PKCE token exchange; the token is an ordinary Solomon-scoped, revocable mtg1_ grant under a vendor-neutral principal web-<client>",
+      "falsifier": "platform/estate-live-state/test/mcp-oauth.test.mjs AC-W1..AC-W5",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "founder-action-without-a-sender",
       "first_seen": "2026-12-03",
       "instances": [
@@ -1378,6 +1402,18 @@
       "recurrence_checks": [
         "2026-11-20"
       ]
+    },
+    {
+      "class": "binding-duck-typed-as-provider",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "browser-plane browserOf() took any env.BROWSER with a callable openPage as a page provider; the production Browser Rendering binding is a Cloudflare RPC stub that answers every property with a callable, so the plane called openPage on the binding itself and /healthz stayed browserOk=false ('The RPC receiver does not implement the method openPage', release runs 47532767555 and 47538402535, idp#9315)"
+      ],
+      "gap": "a capability test by property presence (typeof x.m === 'function') cannot tell a test fake from a Workers RPC stub, and the fakes in every test were plain objects, so no test held the production shape",
+      "compensating_action": "isPageProvider() admits only a plain object that owns openPage; every other binding goes through the Browser Rendering adapter; a Proxy RPC-stub fake now sits in test/cloudflare-browser.test.ts",
+      "falsifier": "platform/browser-plane/test/cloudflare-browser.test.ts",
+      "owner": "continuity",
+      "status": "fixed"
     },
     {
       "class": "rust-image-builds-unlocked-below-floor",
