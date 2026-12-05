@@ -51,6 +51,9 @@ export const INSTRUCTIONS_PAGE = `<!doctype html>
     <div class="card"><div class="k">Scenarios Verified</div><div class="v" id="kScen">0 / 0</div></div>
     <div class="card"><div class="k">Missing Prod Checks</div><div class="v" id="kMiss">0</div></div>
     <div class="card"><div class="k">Surface Enforcement</div><div class="v" id="kSurf">0 / 10</div></div>
+    <div class="card"><div class="k">Unaccounted Requirements</div><div class="v" id="kUnacc">0</div></div>
+    <div class="card"><div class="k">Settled Without Effect / Self-Verified</div><div class="v" id="kBreach">0 / 0</div></div>
+    <div class="card"><div class="k">Work-Packet Binding Unresolved</div><div class="v" id="kW">0</div></div>
   </section>
   <section class="card">
     <div class="k">Cross-Surface &amp; Third-Party Provider Enforcement Coverage (Unenforced Surfaces Never Hidden)</div>
@@ -89,6 +92,10 @@ async function loadCustody() {
     $('kScen').textContent = (d.scenarios_verified || 0) + ' / ' + (d.scenarios_total || 0);
     $('kMiss').textContent = String(d.missing_production_checks || 0);
     $('kSurf').textContent = (d.surfaces_enforced || 0) + ' / ' + (d.surfaces_total || 0);
+    const c = d.conservation || {};
+    $('kUnacc').textContent = String(c.requirements_unaccounted || 0) + ' of ' + String(c.requirements_total || 0);
+    $('kBreach').textContent = (c.requirements_settled_without_effect || 0) + ' / ' + (c.requirements_self_verified || 0);
+    $('kW').textContent = String(c.work_packet_binding_unresolved || 0);
 
     $('surfBody').innerHTML = (d.surfaces || []).map((s) =>
       '<tr><td class="mono">' + esc(s.surface_id) + '</td><td>' + esc(s.provider) + '</td><td>' + esc(s.kind) + '</td>' +

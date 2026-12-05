@@ -32,7 +32,9 @@ import {
   verifyScenario,
   reportSurfaceCoverage,
   getInstructionCustodySummary,
+  INST_PREFIX,
 } from "./instruction-custody.mjs";
+import { conservationSummary } from "./conservation-trace.mjs";
 
 import { traceEventProblem, conscienceProblem, stampEvent, meaningOf, foldTrace, lineage, canonicalView } from "./trace-spine.mjs";
 import { githubReader, prEvents, replayStep, olderStep } from "./trace-github.mjs";
@@ -505,7 +507,10 @@ export class EstateLiveStateDO {
     };
 
     if (pathname === "/instructions/summary" && method === "GET") {
-      return json(await getInstructionCustodySummary(this.state.storage, Date.now()), 200);
+      const summary = await getInstructionCustodySummary(this.state.storage, Date.now());
+      // Conservation of intent (#9172): every requirement traced to a scenario and a criterion that can fail, read back from the same records.
+      const all = [...(await this.state.storage.list({ prefix: INST_PREFIX })).values()];
+      return json({ ...summary, conservation: conservationSummary(all) }, 200);
     }
     if (pathname === "/instructions/intake" && method === "POST") {
       const parsed = await readJson();
