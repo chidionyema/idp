@@ -702,6 +702,18 @@
       "owner": "governance"
     },
     {
+      "class": "requirement-unaccounted-in-instruction-record",
+      "first_seen": "2026-12-05",
+      "instances": [
+        "An accepted instruction's requirement could vanish or weaken between the verbatim prompt, its scenario and its acceptance criterion, or be settled by a receipt with no production URL or by the actor itself, and custody reported only scenario counts, so the loss was invisible on the founder surface (idp#9172, parent #8415)"
+      ],
+      "gap": "custody refused dilution at intake but never audited the stored record again, and no surface showed a requirement that was lost, weakened, settled without effect or self-verified",
+      "compensating_action": "traceRequirements audits every stored instruction per requirement (scenario, criterion, work packet, action and progress observed by the edge on GitHub, effect, independent verification) and summarises decisions without memory and breach states without a learning entry; /instructions shows each count. The write path refuses a criterion that cannot fail (DILUTION_ACCEPTANCE_WEAKENED), a closure by anything but a GitHub Actions OIDC identity on main (VERIFIER_NOT_ATTESTED), a closure without an https production URL, and a closure by the raiser or any workflow that claimed it; independence is proven only when the raiser is attested. Surfaces are ENFORCED only by a door that has just read a prompt back: the GitHub intake loop, the MCP gateway for its own agents, the founder-surface form and the Telegram webhook. Every instruction also compiles, deterministically from its own words, a fixed catalogue of edge-case and adversarial scenarios (universal probes plus probes triggered by what the words name) that a caller cannot supply, soften or omit; each closes only on two distinct receipts, the effect and the refused breach, and a missing or altered one is ADVERSARIAL_MISSING or ADVERSARIAL_TAMPERED",
+      "falsifier": "node platform/estate-live-state/scripts/optimus-conservation-trace.mjs prints optimus.instructions.conservation_falsifiers_missed=0, and node --test in platform/estate-live-state (conservation-trace, instruction-custody and tool-gateway tests) fails if an omitted requirement, a weakened criterion, a settlement without effect, a self-verification, a typed-name verifier, a forged or branch-copy token, a coerced URL or hash, an untrusted claim, a spoofed surface, a cross-origin capture or a stranger's Telegram message is accepted; instruction-fuzz.test.mjs replays seeded hostile requests at every instruction door (no 5xx, no unauthenticated write, a refusal changes nothing, ids and hash chains still recompute); node platform/estate-live-state/scripts/optimus-custody-mutants.mjs deletes each custody guard in a scratch copy and prints optimus.instructions.custody_mutants_surviving=0; node platform/estate-live-state/scripts/optimus-adversarial-coverage.mjs prints optimus.instructions.estate_failure_classes_without_probe=0",
+      "owner": "continuity",
+      "status": "fixed"
+    },
+    {
       "class": "gate-judges-the-wrong-commit",
       "first_seen": "2026-12-03",
       "instances": [
