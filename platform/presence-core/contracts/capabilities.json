@@ -1,0 +1,51 @@
+{
+  "browser.act": {
+    "gateway_service": "meridian-tool-gateway",
+    "id": "browser.act",
+    "owner_module": "platform/browser-plane",
+    "ring": "RING_1_SPINE",
+    "seal_policy": "FACEID_WEBAUTHN_ES256_ON_CONSEQUENTIAL"
+  },
+  "computer.act": {
+    "gateway_service": "meridian-tool-gateway",
+    "id": "computer.act",
+    "owner_module": "platform/computer-plane",
+    "ring": "RING_1_SPINE",
+    "seal_policy": "DARWIN_QUARANTINED_EPHEMERAL_300S"
+  },
+  "internet.act": {
+    "gateway_service": "meridian-tool-gateway",
+    "id": "internet.act",
+    "owner_module": "platform/internet-plane",
+    "ring": "RING_1_SPINE",
+    "seal_policy": "EGRESS_ALLOWLIST_AND_FACEID_ON_MUTATION"
+  },
+  "memory.consolidate": {
+    "gateway_service": "meridian-tool-gateway",
+    "id": "memory.consolidate",
+    "owner_module": "platform/presence-core",
+    "ring": "RING_1_SPINE",
+    "seal_policy": "KARMA_FOUNDER_OR_RECEIPT_PROOF"
+  },
+  "memory.read": {
+    "gateway_service": "meridian-tool-gateway",
+    "id": "memory.read",
+    "owner_module": "platform/presence-core",
+    "ring": "RING_1_SPINE",
+    "seal_policy": "RING_NAMESPACE_ISOLATED"
+  },
+  "phone.act": {
+    "gateway_service": "meridian-tool-gateway",
+    "id": "phone.act",
+    "owner_module": "platform/phone-plane",
+    "ring": "RING_1_SPINE",
+    "seal_policy": "SIGNED_SHORTCUT_ENVELOPE_AND_FACEID_ON_CONSEQUENTIAL"
+  },
+  "voice.converse": {
+    "gateway_service": "meridian-tool-gateway",
+    "id": "voice.converse",
+    "owner_module": "platform/presence-core",
+    "ring": "RING_1_SPINE",
+    "seal_policy": "DUPLEX_TURN_FENCED"
+  }
+}
