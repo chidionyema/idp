@@ -1,0 +1,119 @@
+# button: Integrate every AI Studio app into argon now
+# founder: every AI Studio app's latest captured version is integrated into argon (private) every 30
+#   minutes and after each app sync, with no agent and no step from you, and verified byte for byte
+#   against custody before it merges. /aistudio shows it live: RUNNING the moment a run starts, then
+#   INTEGRATED or FAILED with the run link, and every app's stage, pushed to the page with no polling.
+#
+# idp#9317. bin/aistudio-argon-intake.mjs does the work. AI Studio source moves only between private
+# repositories (chidionyema/gemini-sync -> chidionyema/argon): nothing is written to this public
+# repository, uploaded as an artifact, or printed -- the job logs ids, counts and hashes only.
+# A run is idempotent: an app whose custody head is already integrated is left alone, so an
+# interrupted run is finished by the next one with nothing lost or duplicated.
+name: aistudio-argon-intake
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_run:
+    workflows: [aistudio-apps-sync]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aistudio-argon-intake
+  cancel-in-progress: false
+jobs:
+  intake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Decode the App key
+        id: pem
+        env:
+          PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$PEM_B64" ] || { echo "BLIND   github-app  SEED_GITHUB_APP_PEM_B64 is not set"; exit 2; }
+          pem=$(printf %s "$PEM_B64" | base64 -d)
+          while IFS= read -r line; do [ -n "$line" ] && echo "::add-mask::$line"; done <<< "$pem"
+          { echo "key<<PEM_EOF"; printf '%s\n' "$pem"; echo "PEM_EOF"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          private-key: ${{ steps.pem.outputs.key }}
+          owner: ${{ github.repository_owner }}
+          repositories: gemini-sync,argon
+          permission-contents: write
+          permission-pull-requests: write
+          permission-metadata: read
+      - name: Derive the live-state ingest token from the one root
+        id: tokens
+        env:
+          ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The surface going blind must never stop the intake itself: say so and carry on.
+          [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN: this run is not shown live"; exit 0; }
+          ingest_t=$(printf '%s' "estate-live-state:ingest:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$ingest_t"
+          echo "ingest=$ingest_t" >> "$GITHUB_OUTPUT"
+      - name: Show the run as in progress on the founder surface
+        env:
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+        run: |
+          node -e '
+            const body = [{ entity_id: "sync:aistudio-argon-intake", tempo_kind: "beat", verdict: "RUNNING", exit_code: 0, source: "aistudio-argon-intake", device_ts: Date.now(), interval_s: 1800,
+              metrics: { conclusion: "running", started_at: new Date().toISOString(), run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` } }];
+            fetch("https://live.meridianlabs.cloud/api/heartbeats", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${process.env.LIVE_STATE_INGEST_TOKEN}` }, body: JSON.stringify(body) })
+              .then((r) => console.log(`beat  sync:aistudio-argon-intake  RUNNING  HTTP ${r.status}`), (e) => console.log(`BLIND   beat not sent: ${e.message}`));'
+      - name: Integrate, verify, merge into argon
+        id: intake
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          T="$RUNNER_TEMP/aistudio"; mkdir -p "$T"
+          # Transient credential: never written to a checkout, .git/config, artifact or log.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git clone --quiet --no-checkout --filter=blob:none https://github.com/chidionyema/gemini-sync.git "$T/custody"
+          git -C "$T/custody" fetch --quiet origin '+refs/heads/aistudio/*:refs/remotes/origin/aistudio/*'
+          git clone --quiet --depth 1 https://github.com/chidionyema/argon.git "$T/argon"
+          node bin/aistudio-argon-intake.mjs --custody "$T/custody" --argon "$T/argon" --write | tee "$T/out.txt"
+          node bin/aistudio-argon-intake.mjs --custody "$T/custody" --argon "$T/argon" --verify > "$T/verify.txt" || { cat "$T/verify.txt"; echo "FAIL    aistudio-argon-intake  argon would not match custody; nothing merged"; exit 1; }
+          n=$(sed -n 's/.* integrated=\([0-9]*\).*/\1/p' "$T/out.txt")
+          echo "integrated=$n" >> "$GITHUB_OUTPUT"
+          cd "$T/argon"
+          if [ -z "$(git status --porcelain -- src/aistudio)" ]; then echo "ok      aistudio-argon-intake  argon already holds every captured app"; exit 0; fi
+          branch="aistudio-intake/${GITHUB_RUN_ID}"
+          git checkout --quiet -b "$branch"
+          git add -A src/aistudio
+          git -c user.name="estate-agents[bot]" -c user.email="estate-agents[bot]@users.noreply.github.com" commit --quiet -m "feat(aistudio): integrate $n AI Studio app update(s) from private custody" -m "Verified byte for byte against chidionyema/gemini-sync aistudio/* heads by bin/aistudio-argon-intake.mjs --verify (idp#9317)."
+          git push --quiet origin "$branch"
+          pr=$(gh api repos/chidionyema/argon/pulls -f title="AI Studio: integrate $n app update(s) from custody" -f head="$branch" -f base=main -f body="Machine intake from private custody, verified byte for byte (idp#9317)." --jq .number)
+          gh api -X PUT "repos/chidionyema/argon/pulls/$pr/merge" -f merge_method=squash --jq '"merged=\(.merged) \(.sha[0:9])"'
+          gh api -X DELETE "repos/chidionyema/argon/git/refs/heads/$branch" >/dev/null || true
+          echo "ok      aistudio-argon-intake  argon#$pr merged with $n app update(s)"
+      - name: Beat the verdict on the founder surface
+        if: always()
+        env:
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+          OUTCOME: ${{ steps.intake.outcome }}
+          INTEGRATED: ${{ steps.intake.outputs.integrated }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const ok = process.env.OUTCOME === "success";
+            const body = [{ entity_id: "sync:aistudio-argon-intake", tempo_kind: ok ? "beat" : "anomaly", verdict: ok ? "INTEGRATED" : "FAILED", exit_code: ok ? 0 : 1,
+              source: "aistudio-argon-intake", device_ts: Date.now(), interval_s: 1800,
+              metrics: { integrated: Number(process.env.INTEGRATED || 0), conclusion: process.env.OUTCOME, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` } }];
+            fetch("https://live.meridianlabs.cloud/api/heartbeats", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${process.env.LIVE_STATE_INGEST_TOKEN}` }, body: JSON.stringify(body) })
+              .then((r) => { console.log(`beat  sync:aistudio-argon-intake  ${body[0].verdict}  HTTP ${r.status}`); process.exit(r.ok ? 0 : 1); });'
