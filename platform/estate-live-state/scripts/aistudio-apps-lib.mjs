@@ -11,7 +11,8 @@ export const CUSTODY_REF_PREFIX = "aistudio/";
 export const MIRROR_CAP = 25;
 const API = "https://api.github.com";
 
-export const appId = (name) => /^ais-([0-9a-f]{8})-/.exec(String(name))?.[1] ?? null;
+// AI Studio names an app ais-<8 hex>-<slug>, and an app with no title yet ais-<8 hex> alone: both are apps.
+export const appId = (name) => /^ais-([0-9a-f]{8})(?:-|$)/.exec(String(name))?.[1] ?? null;
 
 async function gh(fetchFn, token, path) {
   let res;
@@ -35,6 +36,7 @@ async function gh(fetchFn, token, path) {
 /** Every AI Studio app repo the App can see. An empty list is a finding, not a pass. */
 export async function listAppRepos({ fetchFn, token }) {
   const repos = [];
+  const unparsed = [];
   for (let page = 1; page <= 10; page += 1) {
     const r = await gh(fetchFn, token, `/installation/repositories?per_page=100&page=${page}`);
     if (!r.ok) return { ok: false, reason: r.reason };
@@ -44,11 +46,13 @@ export async function listAppRepos({ fetchFn, token }) {
       const id = appId(x?.name);
       if (id && x.name.startsWith(APP_PREFIX)) {
         repos.push({ id, name: x.name, full_name: x.full_name, private: x.private === true, default_branch: x.default_branch || "main", pushed_at: x.pushed_at ?? null });
+      } else if (typeof x?.name === "string" && x.name.startsWith(APP_PREFIX)) {
+        unparsed.push(x.name); // an ais- repo this module cannot name an id for is a finding, never a silent skip
       }
     }
     if (batch.length < 100) break;
   }
-  return { ok: true, repos };
+  return { ok: true, repos, unparsed };
 }
 
 export async function readHead({ fetchFn, token, app }) {
