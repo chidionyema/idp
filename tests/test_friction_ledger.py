@@ -23,6 +23,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -40,6 +41,11 @@ def _door():
     # declare a volume with room and the floor is out of the way; the floor has its own suite in
     # tests/test_door_refuses_a_full_volume.py.
     module._free_mb = lambda path="/": 500_000
+    # The plan gate (idp#7518) reads the running session's plan from the durable ledger, so inside an
+    # agent session it refused these commands as "plan_not_declared" before the rule under test was
+    # read. It has its own suite; here it is declared absent and the real plan ledger is untouched.
+    module._plan_gate = lambda command, session_id="": None
+    module._plan_ledger_write = lambda command, session_id="": None
     return module
 
 
@@ -88,6 +94,12 @@ def test_a_paced_wait_is_accepted_and_still_recorded(ledger):
     door were invisible. A reward signal cannot rank a delay nobody recorded.
     """
     door = _door()
+    # Admission is what this test grades, not the daemon behind it: a runner with no executor
+    # daemon (CI) would answer `no_daemon` and the accepted pace would never be reached. The
+    # registry here is this test's own fresh copy, so replacing its submit touches nothing else.
+    door._REGISTRY.submit = lambda command, **kw: types.SimpleNamespace(
+        job_id="exec-test"
+    )
     answer = door.execute_command(
         "nohup true > /tmp/x.log 2>&1 & sleep 30; tail -n 3 /tmp/x.log"
     )

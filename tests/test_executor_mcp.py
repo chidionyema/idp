@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import pathlib
+import re
 import socket
 import sys
 import tempfile
@@ -47,6 +48,21 @@ ex = _load()
 # steering and its job records, so it declares a volume with room. The floor has its own suite:
 # tests/test_door_refuses_a_full_volume.py.
 ex._free_mb = lambda path="/": 500_000
+
+
+@pytest.fixture(autouse=True)
+def _no_session_plan(monkeypatch):
+    """Grade the door's ceilings and steering with no session plan in play.
+
+    The plan gate (idp#7518) resolves a session identity from the environment or the runtime's
+    pointer file and reads that session's plan from the durable ledger. Run inside an agent
+    session, that made these ceiling tests depend on whether the runner had declared a plan:
+    "timeout 101 git push" was refused for "plan_not_declared" before the ceiling was read, so
+    the grade failed on `"100" in out["error"]`. The plan gate has its own suite; here it is
+    declared absent, and nothing is written to the real plan ledger.
+    """
+    monkeypatch.setattr(ex, "_plan_gate", lambda command, session_id="": None)
+    monkeypatch.setattr(ex, "_plan_ledger_write", lambda command, session_id="": None)
 
 
 @pytest.fixture()
@@ -319,24 +335,31 @@ def test_report_failure_sends_a_real_xadd_over_the_wire_on_a_real_failure():
                 if not chunk:
                     break
                 buf += chunk
-                if b"XADD" in chunk:
-                    conn.sendall(b"$15\r\n1700000000-0\r\n")
+                # A client may pipeline several commands in one packet (redis-py 7 sends HELLO and
+                # its CLIENT setup together): answer each one, in order, or it waits for replies
+                # that never come and never reaches the command this test cares about.
+                hello = (
+                    # A real (if minimal) RESP3 HELLO reply, so the handshake succeeds.
+                    b"%7\r\n"
+                    b"$6\r\nserver\r\n$5\r\nredis\r\n"
+                    b"$7\r\nversion\r\n$5\r\n7.4.0\r\n"
+                    b"$5\r\nproto\r\n:3\r\n"
+                    b"$2\r\nid\r\n:1\r\n"
+                    b"$4\r\nmode\r\n$10\r\nstandalone\r\n"
+                    b"$4\r\nrole\r\n$6\r\nmaster\r\n"
+                    b"$7\r\nmodules\r\n*0\r\n"
+                )
+                done = False
+                for name in re.findall(rb"\*\d+\r\n\$\d+\r\n(\w+)\r\n", chunk):
+                    if name.upper() == b"XADD":
+                        conn.sendall(b"$15\r\n1700000000-0\r\n")
+                        done = True
+                    elif name.upper() == b"HELLO":
+                        conn.sendall(hello)
+                    else:
+                        conn.sendall(b"+OK\r\n")
+                if done:
                     break
-                if b"HELLO" in chunk:
-                    # A real (if minimal) RESP3 HELLO reply, so redis-py's handshake succeeds and
-                    # it goes on to send the command this test actually cares about.
-                    conn.sendall(
-                        b"%7\r\n"
-                        b"$6\r\nserver\r\n$5\r\nredis\r\n"
-                        b"$7\r\nversion\r\n$5\r\n7.4.0\r\n"
-                        b"$5\r\nproto\r\n:3\r\n"
-                        b"$2\r\nid\r\n:1\r\n"
-                        b"$4\r\nmode\r\n$10\r\nstandalone\r\n"
-                        b"$4\r\nrole\r\n$6\r\nmaster\r\n"
-                        b"$7\r\nmodules\r\n*0\r\n"
-                    )
-                else:
-                    conn.sendall(b"+OK\r\n")
             captured["raw"] = buf
         except OSError:
             pass
