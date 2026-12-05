@@ -1003,6 +1003,17 @@
       "description": "Percent of agent sessions started in the last 24 hours whose first tool call was refused by a hook or a permission gate (measured 2026-11-28 over 1,924 sessions: 69.3% hit the plan gate). BLIND under 10 sessions, never 0."
     },
     {
+      "name": "web_agent.task_door_not_serving",
+      "measure": [
+        "node",
+        "platform/lifeboat/scripts/optimus-web-task.mjs"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "continuity",
+      "description": "1 when the lifeboat's web-task door fails to refuse a wrong key, compile a MERIDIAN-TASK-V1 packet, or leave a validated proposal PROPOSED_UNTRUSTED (idp#8430). In-process; the live probe is sync:web-task-door on /syncs."
+    },
+    {
       "name": "incidents.failures_without_a_class",
       "measure": [
         "python3",
