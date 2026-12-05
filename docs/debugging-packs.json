@@ -635,6 +635,16 @@
       "law": "AGENTS.md law 2 (proof, not assertion); idp#8415, idp#9312"
     },
     {
+      "id": "DBG-110",
+      "title": "The browser plane is degraded: browserOk false, 'RPC receiver does not implement the method openPage'",
+      "symptom": "https://browser-plane.meridianlabs.cloud/healthz answers 503 status=degraded with checks.browserOk false and browserError naming an RPC receiver; browser-plane-release fails its proof step.",
+      "cause": "A Workers binding is an RPC stub that answers every property with a callable, so a duck-typed check (typeof env.BROWSER.openPage === 'function') takes the Browser Rendering binding for a page provider and calls a method it does not have.",
+      "falsifier": "platform/browser-plane/test/cloudflare-browser.test.ts",
+      "remedy": "Only a plain object owning openPage is a provider (isPageProvider); the binding goes through src/cloudflare-browser.ts. Read browserError on /healthz: a different message (puppeteer launch, quota) is a different cause.",
+      "status": "fixed",
+      "law": "idp#9315; founder 2026-12-05 15:45 (not live is not an option)"
+    },
+    {
       "id": "DBG-086",
       "title": "AI Studio apps hold the work but the estate never took custody of it",
       "symptom": "the founder says AI Studio has work that must be ingested; the app repos sit untouched since the last manual sweep and no surface shows which are ingested.",
