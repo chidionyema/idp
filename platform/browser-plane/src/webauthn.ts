@@ -73,7 +73,7 @@ export async function verifyWebAuthnPasskeyAssertion(params: {
   assertion: WebAuthnAssertionPayload;
   publicKeyJwkJson: string;
   expectedRpId: string;
-  expectedOrigin: string;
+  expectedOrigin: string | string[];
   expectedChallengeB64Url: string;
   storedSignCount: number;
 }): Promise<{ verified: true; newSignCount: number }> {
@@ -99,7 +99,8 @@ export async function verifyWebAuthnPasskeyAssertion(params: {
     origin?: string;
   };
   if (clientData.type !== "webauthn.get") throw new Error("CLIENT_DATA_TYPE_INVALID");
-  if (clientData.origin !== params.expectedOrigin) throw new Error("ORIGIN_MISMATCH");
+  const origins = Array.isArray(params.expectedOrigin) ? params.expectedOrigin : [params.expectedOrigin];
+  if (!origins.includes(clientData.origin)) throw new Error("ORIGIN_MISMATCH");
   if (clientData.challenge !== params.expectedChallengeB64Url) throw new Error("CHALLENGE_MISMATCH");
 
   const publicKey = await crypto.subtle.importKey(
