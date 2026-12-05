@@ -294,6 +294,16 @@
       "law": "AGENTS.md section 9 R7 (duplicated contracts drift) and R2 (a gate with no falsifier lets the defect through -- the local rung passed, the remote rung refused)"
     },
     {
+      "id": "DBG-099",
+      "title": "A landed TypeScript suite is reached by nothing CI runs, and main goes red on the runner ratchet",
+      "symptom": "tests/test_every_test_file_has_a_runner.py fails on main naming platform/*/test/*.test.ts files (2026-12-05: five presence-plane suites from #9326 and platform/concierge-edge/test/mum.test.ts).",
+      "cause": "A bundle or lane added *.test.ts files with a package.json `test` script but no workflow, bin/idp-ci rung or tests/ wrapper names them, so CI never executes them and the ratchet refuses them.",
+      "falsifier": "tests/test_every_test_file_has_a_runner.py",
+      "remedy": "Name each suite in a bin/idp-ci rung that runs node --experimental-strip-types --test on it and requires `# pass [1-9]` (the 1d.0 ts-suite rung is the pattern); never add it to KNOWN_UNBOUND.",
+      "status": "fixed",
+      "law": "founder 2026-12-05 07:25 (all needs doing); idp#9130"
+    },
+    {
       "id": "DBG-023",
       "title": "The gate that failed open: a guard whose own failure mode is to allow",
       "symptom": "A guard answers with its permissive path when it could not judge: 'spawnSync python3 ETIMEDOUT -> proceeding', or protocol_gate logging budget_error_failopen and calling _allow_out. The agent is then left to decide what 'the gate could not run' means, and the estate records a pass nobody measured.",
