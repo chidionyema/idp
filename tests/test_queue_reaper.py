@@ -159,7 +159,7 @@ def test_queue_census_reacquires_shifted_pages_without_cancelling(monkeypatch):
         page(101, [99]),
     ):
         replies = iter([page(101, range(100)), unstable, page(1, [200])])
-        monkeypatch.setattr(reaper, "_gh", lambda *_: json.dumps(next(replies)))
+        monkeypatch.setattr(reaper, "_gh", lambda *_, replies=replies: json.dumps(next(replies)))
         assert [r["id"] for r in reaper.queued_runs("fixture/repo")] == [200]
 
 
@@ -177,7 +177,7 @@ def test_queue_census_refuses_incomplete_or_duplicate_pages_after_bound(monkeypa
         ] * 3,
     ):
         replies = iter(rows)
-        monkeypatch.setattr(reaper, "_gh", lambda *_: json.dumps(next(replies)))
+        monkeypatch.setattr(reaper, "_gh", lambda *_, replies=replies: json.dumps(next(replies)))
         with pytest.raises(ValueError, match="after 3 attempts"):
             reaper.queued_runs("fixture/repo")
         assert next(replies, None) is None
@@ -192,7 +192,7 @@ def test_queue_census_accepts_complete_or_empty_observation(monkeypatch):
         {"total_count": 101, "workflow_runs": rows[100:]},
         {"total_count": 0, "workflow_runs": []},
     ])
-    monkeypatch.setattr(reaper, "_gh", lambda *_: json.dumps(next(replies)))
+    monkeypatch.setattr(reaper, "_gh", lambda *_, replies=replies: json.dumps(next(replies)))
     assert reaper.queued_runs("fixture/repo") == rows
     assert reaper.queued_runs("fixture/repo") == []
 
