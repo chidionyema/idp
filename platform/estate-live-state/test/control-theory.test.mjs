@@ -149,7 +149,7 @@ test("OLS system identification recovers exact burn slope and MPC certifies safe
   assert.equal(safeRollout.max_queue_rho, 0.625);
 });
 
-test("Edge HTTP /control/state fails closed unauthenticated, reports BLIND when empty, and SAFE when telemetry ingested", async () => {
+test("Edge HTTP /control/state fails closed unauthenticated, reports BLIND until continuity and survival telemetry is also ingested", async () => {
   const { call } = rig();
   assert.equal((await call("/control/state")).status, 401);
   assert.equal((await call("/control/evaluate", { method: "POST", body: {} })).status, 401);
@@ -190,12 +190,22 @@ test("Edge HTTP /control/state fails closed unauthenticated, reports BLIND when 
   const liveRes = await call("/control/state", { token: "r-secret" });
   assert.equal(liveRes.status, 200);
   const liveBody = await liveRes.json();
-  assert.equal(liveBody.decision.overall_status, "SAFE");
+  assert.equal(liveBody.decision.overall_status, "BLIND");
   assert.equal(liveBody.decision.invariants.obligations_conserved, true);
   assert.equal(liveBody.decision.invariants.cbf_safe, true);
   assert.equal(liveBody.decision.invariants.lyapunov_convergent, true);
   assert.equal(liveBody.decision.invariants.queue_stable, true);
   assert.equal(liveBody.decision.directives.length, 7);
+  const capacity={schema:"meridian.continuity.capacity.v2",dimensions:["cpu"],
+    groups:[{id:"quota",capacity:{cpu:3},reserved:{cpu:0},domains:[],observed_at_ms:now}],
+    pools:["a","b"].map(id=>({id,groups:["quota"],capacity:{cpu:1},reserved:{cpu:0},domains:[id],ready:true,observed_at_ms:now})),
+    services:[{id:"control",minimum:1,desired:1,per_unit:{cpu:1},eligible_pools:["a","b"]}]};
+  const survival={observed_at_ms:now,failure_lower_ms:1800000,detect_upper_ms:60000,decide_upper_ms:60000,recover_upper_ms:720000};
+  const extra=await call("/append",{method:"POST",token:"i-secret",body:[ev("continuity",capacity),ev("survival",survival)]});
+  assert.equal(extra.status,200);
+  const qualified=await (await call("/control/state",{token:"r-secret"})).json();
+  assert.equal(qualified.decision.overall_status,"SAFE");
+  assert.equal(qualified.decision.continuity.operational_certified,false);
 
   // POST /control/evaluate MPC counterfactual endpoint
   const evalRes = await call("/control/evaluate", {

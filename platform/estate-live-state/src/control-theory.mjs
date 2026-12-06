@@ -515,6 +515,30 @@ export function superviseEstate(state, cfg = DEFAULT_CBF_CONFIG) {
     });
   }
 
+  // Continuity and survival are model evidence, never production certificates.
+  // Preserve every hard breach and make absent or adverse evidence visible in
+  // the existing Infrastructure domain instead of allowing a false SAFE.
+  const continuity = s.continuity?.schema === "meridian.continuity.capacity.v2"
+    ? evaluateContinuityV2(s.continuity, s.continuity_at_ms)
+    : evaluateContinuity(s.continuity, s.continuity_at_ms);
+  const survival = survivalClock(s.survival, s.continuity_at_ms);
+  const infra = directives.find(d => d.domain === "Infrastructure");
+  const shortfall = ["NOMINAL_SHORTFALL", "N_MINUS_ONE_SHORTFALL", "FAULT_SHORTFALL"].includes(continuity.state);
+  const blind = continuity.state.startsWith("UNKNOWN") || survival.state === "UNKNOWN";
+  const insufficient = survival.state === "INTERVENTION_WINDOW_INSUFFICIENT";
+  const essentialOnly = continuity.state === "MODEL_ESSENTIAL_ONLY_FEASIBLE";
+  if (infra.status === "SAFE") {
+    if (shortfall || insufficient || essentialOnly) {
+      infra.status = "INTERVENE";
+      infra.action = "QUALIFY_RECOVERY_CAPACITY_AND_RECONCILE_SURVIVAL_WINDOW";
+    } else if (blind) {
+      infra.status = "BLIND";
+      infra.action = "OBTAIN_FRESH_CONTINUITY_AND_SURVIVAL_EVIDENCE";
+    }
+  }
+  infra.detail += `; continuity=${continuity.state}; survival=${survival.state}`;
+  infra.continuity_model = {state: continuity.state, authority: continuity.authority, operational_certified: false};
+  infra.survival_model = {state: survival.state, margin_ms: survival.margin_ms, authority: survival.authority};
   const overall_status = directives.some((d) => d.status === "BREACH")
     ? "BREACH"
     : directives.some((d) => d.status === "BLIND")
@@ -534,8 +558,8 @@ export function superviseEstate(state, cfg = DEFAULT_CBF_CONFIG) {
       queue_rho: q.rho,
     },
     cbf_verdict: cbf,
-    continuity: s.continuity?.schema === "meridian.continuity.capacity.v2" ? evaluateContinuityV2(s.continuity,s.continuity_at_ms) : evaluateContinuity(s.continuity, s.continuity_at_ms),
-    survival: survivalClock(s.survival, s.continuity_at_ms),
+    continuity,
+    survival,
     directives,
   };
 }
@@ -777,8 +801,46 @@ export function evaluateContinuityV2(input, now) {
     full?"MODEL_FULL_DEMAND_FEASIBLE":essential?"MODEL_ESSENTIAL_ONLY_FEASIBLE":"UNKNOWN",
     essential_feasible:essential,full_feasible:full,scenario_count:scenarios.length,dimensions,
     failed_essential_scenarios:failures,scenarios,search_budget_remaining:Math.max(0,budget),
+    risk: continuityRisk(scenarios,input.risk,now),
     authority:"simulation_only",operational_certified:false,
     limitations:"conditional on declared capacity, demand, fault domains and eligibility; does not establish real readiness, data integrity, quorum, fencing or recovery time"};
+}
+
+// Exact bounds over an explicitly disjoint joint scenario distribution.
+// Common-cause and compound probabilities are supplied jointly, never computed
+// by multiplying marginal failure rates. Unmodelled/unknown mass is charged to
+// the upper bound. This is scenario risk, not a calibrated production forecast.
+export function continuityRisk(scenarios, risk, now) {
+  const unknown=reason=>({state:"UNKNOWN",reason,essential_failure_lower:null,essential_failure_upper:null,authority:"simulation_only"});
+  if(!risk||risk.schema!=="meridian.continuity.joint-risk.v1"||
+     !Number.isFinite(now)||!Number.isFinite(risk.observed_at_ms)||risk.observed_at_ms<=0||
+     risk.observed_at_ms>now||now-risk.observed_at_ms>300000||
+     !Number.isSafeInteger(risk.horizon_ms)||risk.horizon_ms<=0||
+     !Array.isArray(risk.masses)||!risk.masses.length||risk.masses.length>64||
+     !Array.isArray(scenarios)||!scenarios.length)return unknown("missing or invalid joint scenario assumptions");
+  const key=(kind,id)=>JSON.stringify([kind,id]);
+  const byKey=new Map(scenarios.map(s=>[key(s.failure.kind,s.failure.id),s]));
+  if(byKey.size!==scenarios.length)return unknown("duplicate scenario identity");
+  const seen=new Set();
+  // Integer parts per billion avoid floating point probability over-allocation.
+  const scale=1000000000;
+  let total=0,failed=0,uncertain=0;
+  for(const m of risk.masses){
+    if(!m||!Number.isSafeInteger(m.mass_ppb)||m.mass_ppb<0||m.mass_ppb>scale)
+      return unknown("invalid scenario probability mass");
+    const k=key(m.kind,m.id),s=byKey.get(k);
+    if(!s||seen.has(k))return unknown("unresolved or duplicate probability scenario");
+    seen.add(k);total+=m.mass_ppb;
+    if(total>scale)return unknown("joint probability mass exceeds one");
+    if(s.essential.state==="INFEASIBLE")failed+=m.mass_ppb;
+    else if(s.essential.state!=="FEASIBLE")uncertain+=m.mass_ppb;
+  }
+  const residual=scale-total;
+  return {state:"CONDITIONAL_RISK_BOUNDS",horizon_ms:risk.horizon_ms,
+    essential_failure_lower:failed/scale,essential_failure_upper:(failed+uncertain+residual)/scale,
+    modelled_mass:total/scale,unmodelled_mass:residual/scale,unresolved_mass:uncertain/scale,
+    assumptions:"caller-supplied mutually exclusive joint scenario masses; not independently validated",
+    authority:"simulation_only",operational_certified:false};
 }
 
 // Conservative survival clock: use a LOWER time-to-boundary estimate and

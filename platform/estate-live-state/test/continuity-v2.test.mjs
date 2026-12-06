@@ -67,3 +67,50 @@ test("existing state projection exposes capacity and survival without overriding
  assert.equal(r.continuity.state,"MODEL_FULL_DEMAND_FEASIBLE");assert.equal(r.survival.margin_ms,960000);
  assert.equal(r.overall_status,"BLIND");assert.equal(r.continuity.operational_certified,false);
 });
+
+function healthyState(){
+ return {intent:{u_prev:3,n_accepted:2,s_settled:1,c_cancelled:1,u_actual:3},
+ knowledge:{freshness_ratio:1,blind_fraction:0,contradiction_count:0},
+ workforce:{fit_lanes:3},resources:{disk_free_mb:5000,disk_delta_mb_per_min:0,swap_used_mb:200,swap_delta_mb_per_min:0,load_1m:2,active_heavy_sessions:1},
+ cloud_provider_count:2,delivery:{prev_defect_potential:10,curr_defect_potential:7,min_lyapunov_drop:1,arrival_rate_per_hr:4,certifier_service_rate_per_hr:8},
+ economics:{budget_remaining_minor:5000,billing_class_collisions:0},attention:{pending_founder_interrupts:0,max_founder_interrupts:3},
+ continuity:fixture(),survival:bounds,continuity_at_ms:now};
+}
+test("seven-domain supervisor cannot be SAFE with absent or stale survival evidence",()=>{
+ const x=healthyState();
+ assert.equal(superviseEstate(x).overall_status,"SAFE");
+ assert.equal(superviseEstate({...x,survival:null}).overall_status,"BLIND");
+ assert.equal(superviseEstate({...x,continuity:null}).overall_status,"BLIND");
+ assert.equal(superviseEstate({...x,continuity_at_ms:now+300001}).overall_status,"BLIND");
+});
+test("modelled continuity and survival shortfall are surfaced without authorising actuation",()=>{
+ const x=healthyState();x.continuity.pools[0].ready=false;x.continuity.pools[1].ready=false;
+ const r=superviseEstate(x);
+ assert.equal(r.overall_status,"INTERVENE");
+ assert.equal(r.directives.length,7);
+ assert.equal(r.directives.find(d=>d.domain==="Infrastructure").continuity_model.operational_certified,false);
+ assert.equal(superviseEstate({...healthyState(),survival:{...bounds,recover_upper_ms:1800000}}).overall_status,"INTERVENE");
+});
+test("favourable continuity cannot override deterministic host breach",()=>{
+ const x=healthyState();x.resources.disk_free_mb=100;
+ assert.equal(superviseEstate(x).overall_status,"BREACH");
+});
+const riskBase={schema:"meridian.continuity.joint-risk.v1",observed_at_ms:now,horizon_ms:3600000};
+function jointRiskFixture(){
+ const x=fixture();x.compound_faults=[{id:"double-loss",pools:["a","b"],domains:[]}];x.pools[2].reserved=v(1,1);
+ x.risk={...riskBase,masses:[{kind:"nominal",id:"nominal",mass_ppb:999000000},{kind:"compound",id:"double-loss",mass_ppb:1000}]};return x;
+}
+test("rare joint fault risk retains unmodelled probability as worst-case uncertainty",()=>{
+ const r=evaluateContinuityV2(jointRiskFixture(),now).risk;
+ assert.equal(r.state,"CONDITIONAL_RISK_BOUNDS");assert.equal(r.essential_failure_lower,0.000001);
+ assert.equal(r.essential_failure_upper,0.001);assert.equal(r.unmodelled_mass,0.000999);
+ assert.equal(r.operational_certified,false);
+});
+test("invalid, stale, duplicate or unmodelled probability inputs cannot create a risk estimate",()=>{
+ const x=jointRiskFixture();
+ for(const masses of [[...x.risk.masses,x.risk.masses[0]],[{kind:"pool",id:"absent",mass_ppb:1}],[{kind:"nominal",id:"nominal",mass_ppb:1000000001}]]){
+  assert.equal(evaluateContinuityV2({...x,risk:{...x.risk,masses}},now).risk.state,"UNKNOWN");
+ }
+ assert.equal(evaluateContinuityV2({...x,risk:{...x.risk,observed_at_ms:now-300001}},now).risk.state,"UNKNOWN");
+ assert.equal(evaluateContinuityV2(fixture(),now).risk.essential_failure_upper,null);
+});
