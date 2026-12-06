@@ -10,6 +10,7 @@ const ORIGINS = process.env.MERIDIAN_CANARY_ORIGINS
   : ['https://meridianlabs.cloud','https://www.meridianlabs.cloud'];
 if (!ORIGINS.length) throw Error('No canary origins');
 const PRIMARY = ORIGINS[0];
+const CANONICAL = new URL(process.env.MERIDIAN_SITE_URL || 'https://meridianlabs.cloud').origin;
 const EXPECTED_SHA = process.env.MERIDIAN_EXPECTED_SHA;
 const failures = [];
 const audit = [];
@@ -130,7 +131,16 @@ for (const origin of ORIGINS) {
       const { html, status } = await read(origin + path);
       assert(!html.includes('localhost'), origin + path + ': localhost leaked into indexable metadata');
       assert(!html.includes('meridian.ai'), origin + path + ': unowned domain leaked into indexable metadata');
-      assert(!html.includes('https://merdian-intelligence.vercel.app'), origin + path + ': obsolete canonical URL is indexed');
+      assert(!/https?:\/\/[^\s<"]+\.vercel\.app(?:[\/\s<"]|$)/i.test(html), origin + path + ': obsolete canonical URL is indexed');
+      assert(!html.includes('example.invalid'), origin + path + ': placeholder canonical URL is indexed');
+      if (path === '/robots.txt') {
+        assert(html.split(/\r?\n/).some(line => line.trim() === 'Sitemap: ' + CANONICAL + '/sitemap.xml'), origin + path + ': canonical sitemap missing');
+      } else {
+        const locations = [...html.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
+        assert(locations.length > 0 && locations.every(location => {
+          try { return new URL(location).origin === CANONICAL; } catch { return false; }
+        }), origin + path + ': missing or noncanonical sitemap locations');
+      }
       audit.push({ origin: origin + path, status });
     } catch (error) {
       failures.push(origin + path + ': ' + (error instanceof Error ? error.message : String(error)));
