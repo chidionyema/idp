@@ -3,7 +3,7 @@
 // asserts a cause, and a durable corrective obligation; an unchanged retry is named.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { tickFailures, tickSilence, lifecycle, failedStep, trailers, CLASS_G2 } from "../src/failure-lifecycle.mjs";
+import { tickFailures, tickSilence, lifecycle, failedStep, trailers, CLASS_G2, historicalFailureBacklog } from "../src/failure-lifecycle.mjs";
 import { OBL_PREFIX } from "../src/delivery-artery.mjs";
 import { traceEventProblem, stampEvent, foldTrace } from "../src/trace-spine.mjs";
 
@@ -155,4 +155,37 @@ test("timeout and startup job conclusions can locate a causal trace without inve
     assert.equal(failedStep([job]).job_id,42);
     assert.equal(lifecycle(RUN,[job],COMMIT,null,NOW).investigation.cause,null);
   }
+});
+
+
+test("a captured old attempt survives a newer successful run and search-window expiry",async()=>{
+  const storage=memoryStorage();
+  const failure=lifecycle(RUN,null,null,null,NOW).failure;
+  const backlog=historicalFailureBacklog([failure]);
+  assert.equal(backlog.length,1);
+  const reader=gh({runs:[]});
+  const queried=[];
+  reader.runAttempt=async(id,attempt)=>{queried.push([id,attempt]);return {ok:true,data:RUN}};
+  const written=[];
+  const result=await tickFailures({storage,gh:reader,nowMs:NOW,sinceMs:NOW-60_000,
+    backlog,capture:async()=>({}),commitLifecycle:async rows=>written.push(...rows)});
+  assert.deepEqual(queried,[[RUN.id,RUN.run_attempt]]);
+  assert.equal(result.report.historical_selected,1);
+  assert.equal(result.report.failures,1);
+  assert.ok(written.some(e=>e.kind==="failure.investigation"&&e.links.some(l=>l.to===failure.id)));
+  assert.equal(historicalFailureBacklog([failure,...written]).length,0);
+});
+
+test("historical recovery rejects mismatched GitHub attempts and bounds lookup work",async()=>{
+  const storage=memoryStorage();
+  const backlog=historicalFailureBacklog(Array.from({length:10},(_,i)=>lifecycle({...RUN,id:RUN.id+i},null,null,null,NOW).failure));
+  const reader=gh({runs:[]});
+  let queries=0;
+  reader.runAttempt=async(id,attempt)=>{queries++;return {ok:true,data:{...RUN,id,run_attempt:attempt+1}}};
+  const result=await tickFailures({storage,gh:reader,nowMs:NOW,sinceMs:NOW-60_000,
+    backlog,capture:async()=>({}),commitLifecycle:async()=>{throw Error("unexpected write")}});
+  assert.equal(queries,2);
+  assert.equal(result.report.historical_selected,0);
+  assert.equal(result.report.refusals.filter(r=>r.by==="historical-evidence").length,2);
+  assert.equal((await storage.list({prefix:"g2:seen:"})).size,0);
 });

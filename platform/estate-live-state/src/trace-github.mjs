@@ -125,6 +125,7 @@ export function githubReader({ repo, appId, privateKeyPem, fetchImpl = (u, i) =>
     workflowRuns: (file, sinceIso) => rest("GET", `/repos/${repo}/actions/workflows/${file}/runs?created=%3E%3D${encodeURIComponent(sinceIso)}&per_page=30`),
     repoInfo: () => rest("GET", `/repos/${repo}`),
     failedRuns: (sinceIso) => readFailedRuns(rest, repo, sinceIso, now()),
+    runAttempt: (id, attempt) => rest("GET", `/repos/${repo}/actions/runs/${id}/attempts/${attempt}`),
     runJobs: (id, attempt) => rest("GET", `/repos/${repo}/actions/runs/${id}${Number.isSafeInteger(attempt) && attempt > 0 ? `/attempts/${attempt}` : ""}/jobs?per_page=100`),
     commit: (sha) => rest("GET", `/repos/${repo}/commits/${sha}`),
     tokenPermissions: async () => {

@@ -97,7 +97,26 @@ export function lifecycle(run, jobs, commit, priorSignature, nowMs, surfaces = n
  * The tick for G2: read completed failed runs of the gates since the cursor, and carry each one
  * through D, C, R and O. `gh` needs failedRuns(file, sinceIso), runJobs(id) and commit(sha).
  */
-export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = null, capture = null, commitLifecycle = null, readInvestigation = null }) {
+export function historicalFailureBacklog(events) {
+  const byId = new Map(events.map(e => [e.id, e]));
+  return events.filter(e => {
+    const v = e.value;
+    if (e.kind !== "workflow.failed" || !/^run:[1-9][0-9]*$/.test(e.entity ?? "") ||
+        !Number.isSafeInteger(v?.attempt) || v.attempt < 1 ||
+        !/^[0-9a-f]{40}$/.test(v?.head_sha ?? "") ||
+        e.id !== `gh:${e.entity}:${v.attempt}:failed`) return false;
+    const id = `g2:${e.entity.slice(4)}:${v.attempt}:investigation`;
+    return ![byId.get(id), byId.get(id + ":causal-repair")].some(i => {
+      const inv = i?.value?.investigation;
+      return i?.source === "generaliser" && i.kind === "failure.investigation" &&
+        inv?.dependency?.commit === v.head_sha && inv?.dependency?.branch === v.branch &&
+        Number.isSafeInteger(inv?.located_at?.job_id) && inv.located_at.job_id > 0 &&
+        i.links?.some(l => l.rel === "evaluates" && l.to === e.id);
+    });
+  }).sort((a,b) => (a.t?.occurred ?? 0) - (b.t?.occurred ?? 0) || a.id.localeCompare(b.id));
+}
+
+export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = null, capture = null, commitLifecycle = null, readInvestigation = null, backlog = [] }) {
   const events = [];
   const report = { class: CLASS_G2, failures: 0, obligations: 0, unchanged_retries: 0, orphans: 0, unmapped: 0, refusals: [] };
   if (!gh) return { events, report };
@@ -124,8 +143,41 @@ export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = nul
     report.refusals.push({ by: "artery", reason: `${revoked.map((r) => `${r.provider_id} ${r.status}`).join(", ")}; revocation stands` });
     return { events, report };
   }
+  // The latest-run search cannot return every earlier failed attempt: a later successful
+  // rerun can replace it, or it can age out of the search window. The existing immutable
+  // spine is the discovery source, but GitHub's exact-attempt endpoint is the evidence.
+  const candidates = [...runs];
+  const current = new Set(runs.map(run => `${run.id}:${run.run_attempt ?? 1}`));
+  const historical = [];
+  report.historical_backlog = backlog.length;
+  if (gh.runAttempt) {
+    let lookups = 0;
+    for (const event of backlog) {
+      if (lookups >= 2) break;
+      const id = Number(event.entity.slice(4)), attempt = event.value.attempt;
+      const key = `${id}:${attempt}`;
+      if (current.has(key) || !Number.isSafeInteger(id) || id < 1) continue;
+      if ((await storage.get(`g2:evidence-retry:${key}`) ?? 0) > nowMs) continue;
+      if (await storage.get(`g2:causal-repair:${key}`)) continue;
+      lookups++;
+      const exact = await gh.runAttempt(id, attempt);
+      const run = exact?.data;
+      if (!exact?.ok || run?.id !== id || run.run_attempt !== attempt ||
+          run.head_sha !== event.value.head_sha || run.head_branch !== event.value.branch ||
+          run.path !== event.value.workflow || run.status !== "completed" ||
+          !["failure", "timed_out", "startup_failure"].includes(run.conclusion) ||
+          !Number.isFinite(Date.parse(run.updated_at)) || Date.parse(run.updated_at) > nowMs) {
+        report.refusals.push({by:"historical-evidence",reason:`run ${key}: exact attempt unreadable or mismatched`});
+        await storage.put(`g2:evidence-retry:${key}`,nowMs+15*60_000);
+        continue;
+      }
+      historical.push(run);
+      current.add(key);
+    }
+  }
+  report.historical_selected = historical.length;
   let handled = 0;
-  for (const run of r.data?.workflow_runs ?? []) {
+  for (const run of [...historical, ...candidates]) {
     if (handled >= MAX_PER_TICK) break;
     const seenKey = `${SEEN}${run.id}:${run.run_attempt ?? 1}`;
     const seen = await storage.get(seenKey);
