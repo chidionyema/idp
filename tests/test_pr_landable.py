@@ -538,3 +538,44 @@ def test_live_pressure_counts(landable, monkeypatch, counts, expected):
         lambda *args, **kwargs: SimpleNamespace(stdout=str(next(values))),
     )
     assert landable.refresh_capacity_available("o/r") is expected
+
+
+@pytest.mark.parametrize("state,behind", [("CLEAN", 0), ("BEHIND", 2), ("CLEAN", 2)])
+@pytest.mark.parametrize("conclusion", ["SKIPPED", "NEUTRAL", "CANCELLED", "FAILURE", "RUNNING"])
+def test_required_non_success_never_lands_or_refreshes(landable, state, behind, conclusion):
+    p = pr(
+        state, [("ci", conclusion), ("bdd", "SUCCESS")],
+        behind_by=behind, shared_with_main=[],
+    )
+    assert landable.verdict(p, REQUIRED)[0] == "SKIP"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("started", ["2026-12-06T00:02:00Z", None])
+def test_pending_rerun_cannot_be_hidden_by_completed_pass(landable, reverse, started):
+    old = {
+        "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS",
+        "startedAt": "2026-12-06T00:00:00Z", "completedAt": "2026-12-06T00:01:00Z",
+    }
+    pending = {"name": "ci", "status": "QUEUED", "conclusion": None, "startedAt": started}
+    p = pr("CLEAN", GREEN)
+    p["statusCheckRollup"] = [
+        p["statusCheckRollup"][1], *([pending, old] if reverse else [old, pending]),
+    ]
+    assert landable.verdict(p, REQUIRED)[0] == "SKIP"
+
+
+def test_new_success_supersedes_old_failure(landable):
+    p = pr("CLEAN", GREEN)
+    p["statusCheckRollup"][0]["startedAt"] = "2026-12-06T00:02:00Z"
+    p["statusCheckRollup"].append({
+        "name": "ci", "status": "COMPLETED", "conclusion": "FAILURE",
+        "startedAt": "2026-12-06T00:00:00Z",
+    })
+    assert landable.verdict(p, REQUIRED)[0] == "MERGE"
+
+
+def test_required_missing_status_is_not_success(landable):
+    p = pr("CLEAN", GREEN)
+    del p["statusCheckRollup"][0]["status"]
+    assert landable.verdict(p, REQUIRED)[0] == "SKIP"

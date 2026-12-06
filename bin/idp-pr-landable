@@ -163,17 +163,27 @@ def latest_per_name(checks):
     #1011: `open` carried a FAILURE from the broken robot and a SUCCESS from the re-run that fixed
     it, and the unfiltered read called the pull request failing while GitHub called it mergeable.
 
-    The later run wins, ordered by when it finished and then by when it started, so a re-run that
-    is still going beats the completed run it supersedes rather than the other way round -- which
-    lands as "still running", the honest answer, instead of a stale pass.
+    Order by start time, not completion: an in-flight rerun supersedes a prior pass.
+    If the relative order is unknowable, prefer non-green evidence to a stale pass.
     """
+    def green(c):
+        return c.get("status") == "COMPLETED" and c.get("conclusion") == "SUCCESS"
+
     latest = {}
     for c in checks:
         name = c.get("name") or c.get("context") or "?"
-        key = (c.get("completedAt") or "", c.get("startedAt") or "")
-        if name not in latest or key >= latest[name][0]:
-            latest[name] = (key, c)
-    return [c for _, c in latest.values()]
+        previous = latest.get(name)
+        if previous is None:
+            latest[name] = c
+            continue
+        a = c.get("startedAt") or c.get("completedAt")
+        b = previous.get("startedAt") or previous.get("completedAt")
+        if a and b and a != b:
+            if a > b:
+                latest[name] = c
+        elif not green(c) and green(previous):
+            latest[name] = c
+    return list(latest.values())
 
 
 def refresh_capacity_available(repo):
@@ -219,6 +229,13 @@ def verdict(pr, required):
         )
     ]
     missing = sorted(required - names)
+    # Required checks need affirmative, completed SUCCESS; optional skips remain optional.
+    invalid_required = sorted(
+        (c.get("name") or c.get("context"))
+        for c in checks
+        if (c.get("name") or c.get("context")) in required
+        and (c.get("status") != "COMPLETED" or c.get("conclusion") != "SUCCESS")
+    )
     state = pr.get("mergeStateStatus")
 
     # Greenlane v1 was retired in #8986 / #9012 (automatic execution transferred to LightSpeed),
@@ -232,6 +249,12 @@ def verdict(pr, required):
         return "SKIP", "labelled " + ",".join(sorted(labels & HOLD))
     if state == "DIRTY":
         return "SKIP", "a real conflict; a person has to choose"
+    if invalid_required:
+        return (
+            "SKIP",
+            "required check(s) not explicitly successful (failed or still running): "
+            + ",".join(invalid_required),
+        )
     # A stale base is not a causal explanation for a failing check. Do not
     # spend another full CI cycle until the current evidence is green.
     behind_by = pr.get("behind_by", 0) or 0
