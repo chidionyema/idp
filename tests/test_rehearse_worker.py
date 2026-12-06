@@ -307,3 +307,28 @@ def test_the_10007_race_continues_to_the_bounded_subdomain_settle(
         c[0] == "POST" and c[1].endswith("/estate-live-state-rehearsal/subdomain")
         for c in calls
     ), "workers.dev is still set by enable_subdomain, which waits 10007 out"
+
+
+def test_native_dependency_binding_is_isolated():
+    mod = load()
+    original = (ROOT / "platform/public-sites-edge/wrangler.toml").read_text()
+    isolated = mod.bind_native_rehearsal(
+        mod.rehearsal_config(original, "public-sites-edge-rehearsal")
+    )
+    assert 'service = "meridian-public-web-rehearsal"' in isolated
+    assert 'service = "meridian-public-web"' not in isolated
+    with pytest.raises(ValueError):
+        mod.bind_native_rehearsal('service = "another-worker"')
+    with pytest.raises(ValueError):
+        mod.bind_native_rehearsal(original + '\nservice = "meridian-public-web"\n')
+
+
+def test_native_self_reference_is_also_isolated():
+    mod = load()
+    original = (ROOT / "web/wrangler.toml").read_text()
+    isolated = mod.bind_native_rehearsal(
+        mod.rehearsal_config(original, mod.MERIDIAN_REHEARSAL)
+    )
+    assert 'name = "meridian-public-web-rehearsal"' in isolated
+    assert 'service = "meridian-public-web-rehearsal"' in isolated
+    assert 'service = "meridian-public-web"' not in isolated
