@@ -16,8 +16,8 @@ const PROMOTER = process.env.PROMOTER_URL || "https://lightspeed.meridianlabs.cl
 const VERIFIER_ID = "gha-lightspeed-verifier";
 const PROMOTER_ID = "lightspeed-edge";
 const HOLD = new Set(["hold", "do-not-merge", "wip"]);
-const MAX_REFRESH = 6; // accepted refreshes start full CI runs
-const MAX_REFRESH_REQUESTS = 12; // bound rejected requests separately
+const MAX_REFRESH = 1; // only one new candidate per invocation; avoid invalidating its neighbours
+const MAX_REFRESH_REQUESTS = 1; // no speculative fan-out
 
 export function requiredContexts(path = new URL("../../github/ruleset.idp.required-checks.json", import.meta.url)) {
   const rules = JSON.parse(readFileSync(path, "utf8")).rules ?? [];
@@ -39,19 +39,14 @@ export function judge(pr, checks, compare, required) {
     const prev = latest.get(c.name);
     if (!prev || Date.parse(c.started_at ?? 0) >= Date.parse(prev.started_at ?? 0)) latest.set(c.name, c);
   }
-  const running = [...required].filter((n) => latest.has(n) && latest.get(n).status !== "completed");
-  const behind = !(compare.status === "ahead" || compare.status === "identical") || (compare.behind_by ?? 0) !== 0;
-  if (behind) {
-    // A refresh cancels running checks, so it waits for them; a finished head that is behind --
-    // green or red only because main moved on -- is refreshed onto main and re-tested.
-    if (running.length) return ["WAIT", `behind main by ${compare.behind_by}; required check(s) running: ${running.join(",")}`];
-    return ["REFRESH", `behind main by ${compare.behind_by}: merge main in, so the tree it lands is the tree it tests`];
-  }
   const missing = [...required].filter((n) => !latest.has(n));
   if (missing.length) return ["WAIT", `required check(s) not reported: ${missing.join(",")}`];
+  const running = [...required].filter((n) => latest.get(n).status !== "completed");
   if (running.length) return ["WAIT", `required check(s) running: ${running.join(",")}`];
   const red = [...required].filter((n) => latest.get(n).conclusion !== "success");
-  if (red.length) return ["SKIP", `required check(s) not green: ${red.join(",")}`];
+  if (red.length) return ["SKIP", `required check(s) not green: ${red.join(",")}; changed source or independent causal recovery required`];
+  const behind = !(compare.status === "ahead" || compare.status === "identical") || (compare.behind_by ?? 0) !== 0;
+  if (behind) return ["REFRESH", `behind main by ${compare.behind_by}: merge main in, so the tree it lands is the tree it tests`];
   return ["READY", "every required check green on a head that contains main"];
 }
 
@@ -83,6 +78,16 @@ export async function guardedRefresh({head, main, read, update}) {
   return {verdict: "REFUSED", why: "refresh HTTP " + response.status, attempted: true, accepted: false};
 }
 
+/** Conservative interim admission while the single-owner queue is canary-only.
+ * The cap is a high-water mark, not a claim of runner capacity. Never block a
+ * verified landing here: this only limits NEW refresh-generated work.
+ */
+export function refreshBudget(queued, pending, running) {
+  const counts = [queued, pending, running];
+  if (counts.some(n => !Number.isSafeInteger(n) || n < 0)) return 0;
+  return queued + pending + running >= 24 ? 0 : 1;
+}
+
 export function deliveryExitCode(conflicts, blind) {
   return blind > 0 ? 2 : conflicts > 0 ? 1 : 0;
 }
@@ -109,6 +114,7 @@ export async function main() {
   let refreshed = 0;
   let refreshRequests = 0;
   let conflicts = 0;
+  let budget;
   for (const pr of prs) {
     const head = pr.head.sha;
     try {
@@ -121,7 +127,18 @@ export async function main() {
       const compare = await gh(`/compare/${main}...${head}`);
       const [verdict, why] = judge(pr, checks, compare, required);
       if (verdict === "REFRESH") {
-        if (refreshed >= MAX_REFRESH || refreshRequests >= MAX_REFRESH_REQUESTS) {
+        if (budget === undefined) {
+          try {
+            const counts = await Promise.all(["queued", "pending", "in_progress"].map(async status =>
+              (await gh(`/actions/runs?status=${status}&per_page=1`)).total_count
+            ));
+            budget = refreshBudget(...counts);
+          } catch {
+            budget = 0;
+            blind += 1;
+          }
+        }
+        if (refreshed >= Math.min(budget, MAX_REFRESH) || refreshRequests >= MAX_REFRESH_REQUESTS) {
           console.log(`WAIT    #${pr.number} bounded refresh capacity exhausted`);
           continue;
         }
