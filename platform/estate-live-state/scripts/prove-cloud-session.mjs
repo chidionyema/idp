@@ -269,7 +269,7 @@ export async function proveSessionProjection({
     const revoked=await rpc(3);
     must(revoked.status===401,"revoked credential refused");
     await health();
-    const summary={schema:"meridian.session.projection.witness.v1",commit_sha:expectedSha,session_id:sessionId,runner_id:runnerId,checks,
+    const summary={schema:"meridian.session.projection.witness.v1",commit_sha:expectedSha,session_id:sessionId,credential_session_id:sid,runner_id:runnerId,checks,
       scope:"production lifecycle, central projection, read-only grant execution and sealed-receipt accounting",identity_verified:false,operational_certified:false};
     return {ok:true,summary,receipt_sha256:createHash("sha256").update(JSON.stringify(summary)).digest("hex")};
   }catch(e){

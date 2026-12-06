@@ -232,6 +232,17 @@ jobs:
           set -euo pipefail
           node scripts/prove-cloud-session.mjs --projection | tee "$RUNNER_TEMP/session-projection-proof.json"
           cat "$RUNNER_TEMP/session-projection-proof.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Founder Surface - real browser session accountability
+        if: github.event_name != 'schedule'
+        timeout-minutes: 8
+        working-directory: platform/estate-live-state
+        env:
+          LIVE_STATE_URL: https://live.meridianlabs.cloud
+          LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
+        run: |
+          set -euo pipefail
+          node scripts/prove-founder-browser.mjs --sessions "$RUNNER_TEMP/session-projection-proof.json" | tee "$RUNNER_TEMP/founder-session-browser.json"
+          cat "$RUNNER_TEMP/founder-session-browser.json" >> "$GITHUB_STEP_SUMMARY"
   # Long-running verification keeps its own queue and can never hold the deployment lock.
   assurance:
     needs: release

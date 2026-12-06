@@ -5,12 +5,20 @@ import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {existsSync} from "node:fs";
+import {createHash} from "node:crypto";
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,ms=20000){const deadline=Date.now()+ms;let last;while(Date.now()<deadline){try{const v=await fn();if(v)return v;}catch(e){last=e;}await sleep(200);}throw Error("browser condition timeout"+(last?": "+last.message:""));}
-export async function proveFounderBrowser({base,token}){
+export async function proveFounderBrowser({base,token,sessionWitness=null}){
  const dir=await mkdtemp(join(tmpdir(),"founder-browser-"));let child,ws;const results=[];
  const fail=error=>({ok:false,error,results});
  try{
+  const checkRevision=async()=>{
+   if(!sessionWitness)return;
+   const r=await fetch(base+"/health",{signal:AbortSignal.timeout(15000)});
+   if(!r.ok||(await r.json()).commit_sha!==sessionWitness.commit_sha)throw Error("deployed revision differs from session witness");
+  };
+  if(sessionWitness&&(!/^[a-f0-9]{40}$/.test(sessionWitness.commit_sha??"")||!/^grant-[a-f0-9-]{36}$/.test(sessionWitness.credential_session_id??"")))return fail("invalid session witness");
+  await checkRevision();
   const executable=[process.env.CHROME_BIN,"/usr/bin/google-chrome","/usr/bin/chromium","/usr/bin/chromium-browser"].find(x=>x&&existsSync(x));
   if(!executable)return fail("BLIND: Chrome not installed on production verifier");
   const auth=await fetch(base+"/auth/session",{method:"POST",headers:{authorization:"Bearer "+token},signal:AbortSignal.timeout(15000)});
@@ -32,6 +40,21 @@ export async function proveFounderBrowser({base,token}){
   for(const [w,h] of dims)for(const theme of ["dark","light"]){
    await cdp("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:false});
    await cdp("Page.navigate",{url:base+"/"});
+   if(sessionWitness){
+    await until(()=>ev('document.readyState==="complete"&&!!document.getElementById("homeSessionsOpen")&&!document.getElementById("appWorkspace").classList.contains("hidden")&&!document.getElementById("homeView").classList.contains("hidden")&&/^[0-9]+$/.test(document.getElementById("homeSessionBound").textContent)'));
+    await ev('document.documentElement.dataset.theme="'+theme+'";localStorage.setItem("aei_edge_theme","'+theme+'")');
+    await ev('document.getElementById("homeSessionsOpen").click()');
+    const sid=sessionWitness.credential_session_id;
+    const select='(()=>{const row=[...document.querySelectorAll("#sessListBody tr")].find(r=>r.cells[0]?.textContent==='+JSON.stringify(sid)+');if(!row||!row.textContent.includes("CREDENTIAL BOUND"))return false;row.click();return true})()';
+    await until(()=>ev(select));
+    await until(()=>ev('(()=>{try{const a=JSON.parse(document.getElementById("sessAccountRaw").textContent);return a.session_id==='+JSON.stringify(sid)+'&&a.sealed_receipts===2&&a.verified_receipts===2}catch{return false}})()'));
+    const account=await ev('(()=>{const a=JSON.parse(document.getElementById("sessAccountRaw").textContent);const root=document.documentElement;return {receipt:a.last_receipt_hash,unknown:document.getElementById("sessAccountMetrics").textContent.match(/UNKNOWN/g)?.length||0,cost:a.cost_micro,tokens:a.token_count,overflow:root.scrollWidth>innerWidth+1,certification:document.getElementById("sessAssurance").textContent,theme:root.dataset.theme}})()');
+    if(account.overflow||account.unknown!==2||account.cost!==null||account.tokens!==null||!account.certification.startsWith("UNCERTIFIED")||account.theme!==theme||!account.receipt)throw Error("session account rendering failed "+JSON.stringify({w,h,theme,account}));
+    await ev('document.getElementById("sessLineageRead").click()');
+    await until(()=>ev('(()=>{try{const x=JSON.parse(document.getElementById("sessLineageRaw").textContent);return !!x.receipt_sha256&&Array.isArray(x.evidence?.links)&&x.evidence.operational_certified===false}catch{return false}})()'),45000);
+    results.push({width:w,height:h,theme,session:"PASS",account:"PASS",lineage:"PASS",last_receipt_hash:account.receipt});
+    continue;
+   }
    await until(()=>ev('document.readyState==="complete"&&!!document.getElementById("homeIssueStatus")&&!document.getElementById("appWorkspace").classList.contains("hidden")&&!document.getElementById("homeView").classList.contains("hidden")&&/^Observed/.test(document.getElementById("homeIssueStatus").textContent)'));
    await ev('document.documentElement.dataset.theme="'+theme+'";localStorage.setItem("aei_edge_theme","'+theme+'")');
    await sleep(300);
@@ -44,7 +67,17 @@ export async function proveFounderBrowser({base,token}){
    results.push({width:w,height:h,theme,home:"PASS",issue:"PASS",classes:Number(issue.classes)});
   }
   if(runtimeErrors.length)throw Error("uncaught browser exceptions: "+runtimeErrors.length);
-  return {ok:true,results};
+  await checkRevision();
+  return {ok:true,results,...(sessionWitness?{commit_sha:sessionWitness.commit_sha,session_id:sessionWitness.credential_session_id}: {})};
  }catch(e){return fail(String(e?.message??e));}
  finally{try{ws?.close();}catch{}if(child){child.kill("SIGTERM");await Promise.race([new Promise(r=>child.once("exit",r)),sleep(1000)]);}await rm(dir,{recursive:true,force:true}).catch(()=>{});}
+}
+
+if(import.meta.url===`file://${process.argv[1]}`&&process.argv.includes("--sessions")){
+ const input=JSON.parse(await readFile(process.argv.at(-1),"utf8"));
+ if(input.ok!==true)throw Error("successful session witness required");
+ const proof=await proveFounderBrowser({base:process.env.LIVE_STATE_URL??"https://live.meridianlabs.cloud",token:process.env.LIVE_STATE_READ_TOKEN??"",sessionWitness:input.summary});
+ const result={...proof,source_receipt_sha256:input.receipt_sha256};
+ console.log(JSON.stringify({...result,receipt_sha256:createHash("sha256").update(JSON.stringify(result)).digest("hex")}));
+ process.exit(proof.ok?0:1);
 }
