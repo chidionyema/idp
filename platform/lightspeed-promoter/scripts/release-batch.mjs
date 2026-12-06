@@ -2,6 +2,7 @@
 // The latest main revision subsumes queued compatible push obligations. Never select an
 // unrelated revision, or execute a newer workflow definition using an older runner plan.
 import { pathToFileURL } from "node:url";
+import { releaseForecast } from "../src/queue-learning.mjs";
 
 const valid = x => typeof x === "string" && /^[0-9a-f]{40}$/.test(x);
 export async function selectRelease({trigger, main, deployed, compare, workflowUnchanged}) {
@@ -49,6 +50,17 @@ async function cli() {
     const [x,y] = await Promise.all([get("/contents/"+workflow+"?ref="+a),get("/contents/"+workflow+"?ref="+b)]);
     return valid(x.sha) && x.sha===y.sha;
   }});
+  // Read-only forecast, bounded to one API page. An unavailable Actions scope is unknown.
+  // stderr preserves the stdout exact-SHA contract of the existing release workflows.
+  try {
+    const name=workflow.split("/").at(-1);
+    const history=await get("/actions/workflows/"+encodeURIComponent(name)+"/runs?branch=main&per_page=100");
+    const forecast=releaseForecast(history.workflow_runs,{workflow,now:Date.now(),
+      currentRunId:Number(process.env.GITHUB_RUN_ID),event:process.env.GITHUB_EVENT_NAME});
+    console.error("ferrari release "+JSON.stringify(forecast));
+  } catch {
+    console.error("ferrari release "+JSON.stringify({state:"unknown",reason:"workflow history unavailable"}));
+  }
   console.log(sha);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

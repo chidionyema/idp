@@ -90,3 +90,106 @@ export function chooseBatch(history,waiting,ceiling) {
   return {version:LEARNING_VERSION,mode:"adaptive",size:best.size,reason:"validated occupancy model",
     ...stats,validation,candidates};
 }
+
+// Ferrari cross-stage intelligence: bounded descriptive forecasts, never authorisation.
+export function wilson(successes,n) {
+  if(!Number.isInteger(n)||n<1||!Number.isInteger(successes)||successes<0||successes>n)return null;
+  const p=successes/n,z=1.959963984540054,d=1+z*z/n;
+  const mid=(p+z*z/(2*n))/d,half=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;
+  return {lower:Math.max(0,mid-half),upper:Math.min(1,mid+half)};
+}
+export function empiricalQuantile(values,p) {
+  if(!Array.isArray(values)||!values.length||!Number.isFinite(p)||p<0||p>1||
+     values.some(v=>!Number.isFinite(v)||v<0))return null;
+  const xs=[...values].sort((a,b)=>a-b);
+  return xs[Math.max(0,Math.ceil(xs.length*p)-1)];
+}
+// Aalen-Johansen cumulative incidence: observed verdict vs abandoned/invalidated attempt.
+// Open observations are right-censored. Censoring assumptions must not be mistaken for causal proof.
+export function competingRisk(rows) {
+  if(!Array.isArray(rows)||!rows.length||rows.some(r=>!r||!Number.isFinite(r.minutes)||r.minutes<0||
+     !["verdict","competing","open"].includes(r.event)))return null;
+  const ordered=[...rows].sort((a,b)=>a.minutes-b.minutes);
+  let atRisk=ordered.length,survival=1,verdict=0,competing=0;
+  const curve=[];
+  for(let i=0;i<ordered.length;) {
+    const t=ordered[i].minutes;
+    let v=0,c=0,o=0;
+    while(i<ordered.length&&ordered[i].minutes===t) {
+      const event=ordered[i++].event;
+      if(event==="verdict")v++;else if(event==="competing")c++;else o++;
+    }
+    verdict+=survival*v/atRisk;
+    competing+=survival*c/atRisk;
+    survival*=1-(v+c)/atRisk;
+    curve.push({minutes:t,verdict,competing,survival});
+    atRisk-=v+c+o;
+  }
+  const quantile=p=>curve.find(x=>x.verdict+1e-12>=p)?.minutes??null;
+  return {n:rows.length,verdictP50:quantile(.5),verdictP90:quantile(.9),
+    final:curve.at(-1),curve};
+}
+function recentShift(rows) {
+  if(rows.length<24)return {state:"unknown"};
+  const n=Math.min(12,Math.floor(rows.length/2));
+  const prior=rows.slice(-2*n,-n),recent=rows.slice(-n);
+  const a=mean(prior.map(x=>Number(x.success))),b=mean(recent.map(x=>Number(x.success)));
+  const am=empiricalQuantile(prior.map(x=>x.minutes),.5),bm=empiricalQuantile(recent.map(x=>x.minutes),.5);
+  return {state:Math.abs(b-a)>=.25||(am>0&&bm/am>=2)||(bm>0&&am/bm>=2)?"shift_signal":"no_large_shift",
+    window:n,priorSuccessRate:a,recentSuccessRate:b,priorMedianMinutes:am,recentMedianMinutes:bm};
+}
+function summary(rows,activeMinutes=null) {
+  if(rows.length<12)return {state:"unknown",n:rows.length,reason:"insufficient independent observations"};
+  const successes=rows.filter(r=>r.success).length;
+  const p50=empiricalQuantile(rows.map(r=>r.minutes),.5);
+  const p90=empiricalQuantile(rows.map(r=>r.minutes),.9);
+  const mad=empiricalQuantile(rows.map(r=>Math.abs(r.minutes-p50)),.5);
+  const anomaly=Number.isFinite(activeMinutes)&&activeMinutes>=0
+    ? {elapsedMinutes:activeMinutes,aboveP90:activeMinutes>p90,
+       robustZ:mad>0?(activeMinutes-p50)/(1.4826*mad):null} : null;
+  return {state:"descriptive",n:rows.length,successProbability:(successes+1)/(rows.length+2),
+    successInterval95:wilson(successes,rows.length),p50Minutes:p50,p90Minutes:p90,
+    drift:recentShift(rows),anomaly};
+}
+export function queueForecast(history,now,active=null) {
+  if(!Number.isFinite(now))return {state:"unknown",reason:"invalid observation clock"};
+  const rows=[],seen=new Set();
+  for(const entry of (Array.isArray(history)?history.slice(-200):[])) {
+    const x=entry?.observation;
+    if(!valid(x)||x.ended>now||seen.has(x.tip))continue;
+    seen.add(x.tip);rows.push(x);
+  }
+  rows.sort((a,b)=>a.ended-b.ended||a.tip.localeCompare(b.tip));
+  const comparable=active?rows.filter(x=>x.size===active.members?.length):rows;
+  const known=comparable.filter(x=>x.label!=="censored");
+  const age=active&&Number.isFinite(active.started)&&active.started<=now?now-active.started:null;
+  const eventRows=comparable.map(x=>({minutes:elapsed(x),event:x.label==="censored"?"competing":"verdict"}));
+  // An open attempt is an observation, not a successful or failed label.
+  const risk=eventRows.length>=12?competingRisk(age===null?eventRows:[...eventRows,{minutes:age,event:"open"}]):null;
+  const result=summary(known.map(x=>({minutes:elapsed(x),success:x.label==="landed"})),age);
+  return {...result,scope:active?"active_batch_size":"queue",censored:comparable.length-known.length,
+    risk:risk?{n:risk.n,verdictP50:risk.verdictP50,verdictP90:risk.verdictP90,final:risk.final}:null};
+}
+// GitHub workflow conclusions are not independent production-health attestations.
+// Restrict to first-attempt exact main workflow history; exclude current/future/open and ambiguous rows.
+export function releaseForecast(raw,{workflow,now,currentRunId=null,event=null}={}) {
+  if(typeof workflow!=="string"||!/^\.github\/workflows\/[\w.-]+\.yml$/.test(workflow)||!Number.isFinite(now))
+    return {state:"unknown",reason:"invalid release cohort"};
+  const accepted=[],seen=new Set(),heads=new Set();
+  let excluded=0;
+  const input=Array.isArray(raw)?raw.slice(0,100):[];
+  for(const row of [...input].sort((a,b)=>Date.parse(a?.created_at)-Date.parse(b?.created_at))) {
+    const start=Date.parse(row?.run_started_at),end=Date.parse(row?.updated_at),created=Date.parse(row?.created_at);
+    if(!row||!Number.isSafeInteger(row.id)||row.id===currentRunId||row.path!==workflow||
+       row.head_branch!=="main"||row.run_attempt!==1||row.status!=="completed"||
+       !["push","workflow_dispatch"].includes(row.event)||(event&&row.event!==event)||
+       !["success","failure"].includes(row.conclusion)||typeof row.head_sha!=="string"||!SHA.test(row.head_sha)||
+       !Number.isFinite(created)||!Number.isFinite(start)||!Number.isFinite(end)||created>start||end<=start||end>now||
+       seen.has(row.id)||heads.has(row.head_sha)) {excluded++;continue;}
+    seen.add(row.id);heads.add(row.head_sha);
+    accepted.push({minutes:(end-start)/60000,queueMinutes:(start-created)/60000,success:row.conclusion==="success",end});
+  }
+  accepted.sort((a,b)=>a.end-b.end);
+  return {...summary(accepted),scope:"workflow_outcome_not_deployment_health",excluded,
+    queueP90Minutes:accepted.length>=12?empiricalQuantile(accepted.map(x=>x.queueMinutes),.9):null};
+}

@@ -21,7 +21,7 @@
 // Not ported here (they stay in engine.py until their own falsifiers are ported): adaptive batch
 // sizing, the cross-main breaker, learned holds, Ferrari preflight, post-landing verification.
 
-import { chooseBatch, observation } from "./queue-learning.mjs";
+import { chooseBatch, observation, queueForecast } from "./queue-learning.mjs";
 
 export const PENDING = "pending";
 export const TESTING = "testing";
@@ -288,6 +288,9 @@ export class Engine {
     let [verdict, reason] = await this.verdict(b.tip);
     let outcome = "red";
     if (verdict === "pending") {
+      const forecast = queueForecast(this.s.history, this.b.now(), b);
+      if (forecast.anomaly?.aboveP90) this.log.push("ferrari tail-latency " + JSON.stringify(forecast));
+      // A statistical tail signal never changes timeout, retries, checks or authority.
       if (this.b.now() - b.started <= this.timeout) return;
       verdict = "red";
       reason = `no verdict after ${this.timeout} min`;
@@ -389,6 +392,7 @@ export class Engine {
       // Oldest-first ordering, exact checks, retries and already admitted splits are unchanged.
       const decision = chooseBatch(this.s.history, pend.length, this.batchSize);
       this.log.push("ferrari " + JSON.stringify(decision));
+      this.log.push("ferrari forecast " + JSON.stringify(queueForecast(this.s.history, this.b.now())));
       for (const l of pend) {
         if (names.length === decision.size) break;
         if (l.attempts && names.length) continue; // a suspect runs alone
