@@ -315,3 +315,31 @@ test("signed policy pin requires distinct authority signatures, CAS epoch, expir
  assert.equal((await send(await seal({...p,epoch:2,previous_sha:a.policySha}))).status,201);
  now+=60000;assert.equal((await send(sealed)).status,422);
 });
+
+test("causal evidence is dual signed, exact-batch bound and append-only, never an execution grant",async()=>{
+ const {receiptPriv}=await keys();
+ const make=async()=>crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]) as Promise<CryptoKeyPair>;
+ const c=await make(),g=await make(),now=1800000000000,target="chidionyema/idp:main",base="a".repeat(40),tip="b".repeat(40),baseTree="d".repeat(40),tipTree="e".repeat(40);
+ const trust={conscience:{id:"conscience",publicJwk:await crypto.subtle.exportKey("jwk",c.publicKey)},genesis:{id:"genesis",publicJwk:await crypto.subtle.exportKey("jwk",g.publicKey)}};
+ const {env,states}=rig({QUEUE_TARGETS:target,LIGHTSPEED_POLICY_TRUST_JSON:JSON.stringify(trust),LIGHTSPEED_RECEIPT_ES256_PRIV_JWK:receiptPriv,__gh:{getCommit:async(sha:string)=>({tree:sha===base?baseTree:tipTree,parents:[]})} as any},()=>now);
+ await call(env,"/v1/queue/state",{headers:{authorization:"Bearer "+BUS}});
+ const db=states.get(target)!.db;
+ const batch={id:"b1",base,tip,members:[["A","1".repeat(40),tip],["B","2".repeat(40),tip]],started:1};
+ db.prepare("INSERT INTO queue_state(target,state_json,updated_ms) VALUES(?,?,?)").run(target,JSON.stringify({lanes:{},history:[],batch:null,queued:[],isolation:{b1:{batch,reason:"red",state:"DEPENDENCY_EVIDENCE_REQUIRED",observedAt:2}}}),now);
+ const {causalEvidencePayload}=await import("../src/causal-evidence.mjs");
+ const sign=async(k:CryptoKey,p:any)=>Buffer.from(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},k,new TextEncoder().encode(causalEvidencePayload(p)))).toString("base64");
+ const obs=(mask:number,verdict:string,n:number)=>({base,tip,mask,tree:mask===0?baseTree:tipTree,context_sha:"c".repeat(64),receipt_sha:n.toString(16).padStart(64,"0"),run_id:"run-"+n,verdict});
+ const p:any={schema:"LIGHTSPEED-CAUSAL-EVIDENCE-V1",target,batch_id:"b1",epoch:1,previous_sha:null,instruction_id:"I-8986",issued_at_ms:now,expires_at_ms:now+60000,conscience_id:"conscience",genesis_id:"genesis",graph:{schema:"meridian.patch.dependencies.v1",base,tip,nodes:batch.members.map(m=>({id:m[0],head:m[1],depends_on:[]}))},observations:[obs(0,"PASS",1),obs(3,"FAIL",2)]};
+ const seal=async(v:any)=>({...v,conscience_signature:await sign(c.privateKey,v),genesis_signature:await sign(g.privateKey,v)});
+ const send=(v:any,token=BUS)=>call(env,"/v1/queue/causal-evidence?target="+encodeURIComponent(target),{method:"POST",headers:{authorization:"Bearer "+token},body:JSON.stringify({evidence:v})});
+ const sealed=await seal(p);
+ assert.equal((await send(sealed,"bad")).status,401);
+ assert.equal((await send({...sealed,observations:[]})).status,422);
+ const first=await send(sealed);assert.equal(first.status,201);const a=await first.json() as any;assert.equal(a.operationalYield,0);assert.deepEqual(a.result.next,[]);
+ assert.equal((await send(sealed)).status,200);
+ assert.equal((await send(await seal({...p,epoch:2,previous_sha:a.evidenceSha,observations:[obs(3,"PASS",3)]}))).status,409);
+ const second=await send(await seal({...p,epoch:2,previous_sha:a.evidenceSha,observations:[...p.observations,obs(3,"PASS",3)]}));
+ assert.equal(second.status,201);const b=await second.json() as any;assert.equal(b.result.state,"P0_GATE_NONDETERMINISM");assert.deepEqual(b.result.strikes,[]);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM queue_causal_evidence").get()!.n,1);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM receipt_outbox").get()!.n,2);
+});

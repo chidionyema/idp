@@ -29,6 +29,7 @@
 import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 import { Engine as QueueEngine, emptyState, type State as QueueState } from "./queue-engine.ts";
 import { policyPayload, validPolicy, verifyPolicy, nextPolicyEpoch } from "./signed-policy.mjs";
+import { admitCausalEvidence, appendOnlyEvidence, evidenceMatches } from "./causal-evidence.mjs";
 import { D1_GUARDED_PREFIXES, detectD1GuardedPaths } from "./path-fence.mjs";
 import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, readRequiredChecks, type QueueTarget } from "./queue-github.ts";
 import { githubAppClient, githubClient, type Gh } from "./github.ts";
@@ -372,6 +373,16 @@ export async function handleSovereign(request: Request, env: SovereignEnv): Prom
     return coordinator(env).fetch(new Request("https://do.internal/reap-zombie-claims", { method: "POST", body: await request.text() }));
   }
 
+  if (request.method==="POST"&&url.pathname==="/v1/queue/causal-evidence") {
+    if(!constantTimeBearerMatch(request.headers.get("Authorization"),env.LIGHTSPEED_GENESIS_BUS_TOKEN))return json(401,{ok:false,error:"UNAUTHORIZED_GENESIS_BUS"});
+    const target=url.searchParams.get("target")??"";
+    if(!parseQueueTargets(env.QUEUE_TARGETS,env.QUEUE_REQUIRED_CHECKS).some(t=>t.repo+":"+t.branch===target))return json(422,{ok:false,error:"QUEUE_TARGET_NOT_CONFIGURED"});
+    const raw=await request.text();
+    if(raw.length>510000)return json(413,{ok:false,error:"CAUSAL_EVIDENCE_TOO_LARGE"});
+    let body:any;try{body=JSON.parse(raw)}catch{return json(400,{ok:false,error:"BODY_MUST_BE_JSON"});}
+    if(body?.evidence?.target!==target)return json(422,{ok:false,error:"CAUSAL_TARGET_MISMATCH"});
+    return coordinator(env,target).fetch(new Request("https://do.internal/queue/causal-evidence",{method:"POST",body:raw}));
+  }
   if (request.method === "POST" && url.pathname === "/v1/queue/policy") {
     if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) return json(401,{ok:false,error:"UNAUTHORIZED_GENESIS_BUS"});
     const target=url.searchParams.get("target")??"";
@@ -466,6 +477,7 @@ export class LightspeedBranchDO {
          surface TEXT NOT NULL, prompt_verbatim TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
          next_checkpoint_ms INTEGER NOT NULL, status TEXT NOT NULL)`,
       "CREATE TABLE IF NOT EXISTS queue_policy_pin (target TEXT PRIMARY KEY, epoch INTEGER NOT NULL, policy_sha TEXT NOT NULL, policy_json TEXT NOT NULL, trust_json TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS queue_causal_evidence (target TEXT NOT NULL, batch_id TEXT NOT NULL, epoch INTEGER NOT NULL, evidence_sha TEXT NOT NULL, evidence_json TEXT NOT NULL, result_json TEXT NOT NULL, PRIMARY KEY(target,batch_id))",
       `CREATE TABLE IF NOT EXISTS queue_state (target TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_ms INTEGER NOT NULL,
          last_log TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '')`,
     ]) {
@@ -590,6 +602,45 @@ export class LightspeedBranchDO {
     });
   }
 
+  private async admitIsolation(raw:unknown):Promise<Response>{
+    if(!raw||typeof raw!=="object"||Array.isArray(raw))return json(422,{ok:false,error:"CAUSAL_EVIDENCE_REQUIRED"});
+    const p=raw as any,key=p.target;
+    const target=parseQueueTargets(this.env.QUEUE_TARGETS,this.env.QUEUE_REQUIRED_CHECKS).find(t=>t.repo+":"+t.branch===key);
+    if(!target)return json(422,{ok:false,error:"QUEUE_TARGET_NOT_CONFIGURED"});
+    const readBatch=()=>{
+      const row=this.one("SELECT state_json FROM queue_state WHERE target = ?",key);
+      const state=row?JSON.parse(String(row.state_json)) as QueueState:null;
+      return typeof p.batch_id==="string"&&Object.hasOwn(state?.isolation??{},p.batch_id)?state!.isolation![p.batch_id].batch:null;
+    };
+    const batch=readBatch();
+    if(!batch||!evidenceMatches(p,key,batch,this.now()))return json(422,{ok:false,error:"CAUSAL_BATCH_IDENTITY_UNVERIFIED"});
+    const trustJson=this.env.LIGHTSPEED_POLICY_TRUST_JSON;
+    let trust:any,own:any;
+    try{trust=JSON.parse(trustJson??"");own=JSON.parse(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK??"");}catch{return json(503,{ok:false,error:"CAUSAL_TRUST_UNPROVISIONED"});}
+    const gh=this.queueGh(target.repo);
+    if(!gh)return json(503,{ok:false,error:"CAUSAL_TREE_READBACK_UNAVAILABLE"});
+    let trees:{base:string;tip:string};
+    try{const [a,b]=await Promise.all([gh.getCommit(batch.base),gh.getCommit(batch.tip)]);trees={base:a.tree,tip:b.tree};}
+    catch{return json(503,{ok:false,error:"CAUSAL_TREE_READBACK_UNAVAILABLE"});}
+    const admitted=await admitCausalEvidence(p,key,batch,this.now(),trust,own,trees);
+    if(!admitted)return json(422,{ok:false,error:"CAUSAL_EVIDENCE_UNVERIFIED"});
+    const digest=await sha256Hex(admitted.canonical);
+    const canonical=JSON.stringify({schema:"meridian.lightspeed.causal-evidence.v1",target:key,batchId:p.batch_id,epoch:p.epoch,evidenceSha:digest,result:admitted.result,operationalYield:0,authority:"EVIDENCE_ONLY"});
+    const sig=await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK,canonical);
+    const atomic=this.ctx.storage.transactionSync?.bind(this.ctx.storage);
+    if(!sig||!atomic)return json(503,{ok:false,error:"CAUSAL_ATOMIC_RECEIPT_UNAVAILABLE"});
+    return atomic(()=>{
+      const current=readBatch();
+      if(!current||JSON.stringify(current)!==JSON.stringify(batch)||!evidenceMatches(p,key,current,this.now())||trustJson!==this.env.LIGHTSPEED_POLICY_TRUST_JSON)return json(409,{ok:false,error:"CAUSAL_CUSTODY_CHANGED"});
+      const prior=this.one("SELECT * FROM queue_causal_evidence WHERE target = ? AND batch_id = ?",key,p.batch_id);
+      if(prior?.evidence_sha===digest)return json(200,{ok:true,evidenceSha:digest,replayed:true,result:admitted.result,operationalYield:0});
+      if(!appendOnlyEvidence(prior?{epoch:Number(prior.epoch),sha:prior.evidence_sha,evidence:JSON.parse(String(prior.evidence_json))}:null,p))return json(409,{ok:false,error:"CAUSAL_EVIDENCE_CHAIN_REFUSED"});
+      this.sql.exec("INSERT INTO queue_causal_evidence (target,batch_id,epoch,evidence_sha,evidence_json,result_json) VALUES (?,?,?,?,?,?) ON CONFLICT(target,batch_id) DO UPDATE SET epoch=excluded.epoch,evidence_sha=excluded.evidence_sha,evidence_json=excluded.evidence_json,result_json=excluded.result_json",key,p.batch_id,p.epoch,digest,JSON.stringify(p),JSON.stringify(admitted.result));
+      this.sql.exec("INSERT INTO receipt_outbox (candidate_id,instruction_id,outcome,es256_sig,payload_json) VALUES (?,?,?,?,?)","isolation-"+digest,p.instruction_id,admitted.result.state,sig,canonical);
+      return json(201,{ok:true,evidenceSha:digest,result:admitted.result,operationalYield:0});
+    });
+  }
+
   private queueSummary(s: QueueState,key:string) {
     const by: Record<string, number> = {};
     for (const l of Object.values(s.lanes)) by[l.status] = (by[l.status] ?? 0) + 1;
@@ -610,6 +661,7 @@ export class LightspeedBranchDO {
       lastError: row.last_error || null,
       ...this.queueSummary(s,key),
       causal_isolation_obligations:Object.values(s.isolation??{}),
+      causal_evidence:this.sql.exec("SELECT batch_id,epoch,evidence_sha,result_json FROM queue_causal_evidence WHERE target = ?",key).toArray().map(row=>({batchId:row.batch_id,epoch:row.epoch,evidenceSha:row.evidence_sha,result:JSON.parse(String(row.result_json))})),
       learning_observations: {schema:"meridian.lightspeed.queue-observations.v1",target:key,clock_minutes:this.now()/60000,history:s.history.slice(-200),pressure:s.pressureHistory?.slice(-60)??[],active:s.batch},
       lanes_detail: Object.values(s.lanes).map((l) => ({ name: l.name, head: l.head, status: l.status, reason: l.reason })),
     };
@@ -630,6 +682,7 @@ export class LightspeedBranchDO {
     if (url.pathname === "/certifications" && request.method === "POST") return this.admitIndependentProof(body.certificate);
     if (url.pathname === "/reap-zombie-claims") return this.reap(body);
     if (url.pathname === "/queue/policy" && request.method==="POST") return this.admitQueuePolicy(body.policy);
+    if (url.pathname === "/queue/causal-evidence" && request.method==="POST") return this.admitIsolation(body.evidence);
     if (url.pathname === "/queue/tick") return json(200, await this.queueTick(String(body.target ?? "")));
     if (url.pathname === "/queue/state") return json(200, this.queueState(String(body.target ?? "")));
     return json(404, { ok: false, error: "UNKNOWN_DO_ROUTE" });

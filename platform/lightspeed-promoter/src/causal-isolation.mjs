@@ -22,23 +22,24 @@ export function causalIsolation({base,tip,graph,observations=[],availableSlots=0
  const ancestors=nodes.map((n,i)=>n.depends_on.reduce((m,d)=>m|(1<<ids.get(d)),0));
  const close=m=>{for(let i=nodes.length-1;i>=0;i--)if(m&(1<<i))m|=ancestors[i];return m;};
  const closed=[];for(let m=0;m<=full;m++)if(close(m)===m)closed.push(m);
- const closedSet=new Set(closed),byMask=new Map(),runs=new Set();
+ const closedSet=new Set(closed),byMask=new Map(),byTree=new Map(),runs=new Set(),receipts=new Set();
  if(!Array.isArray(observations)||observations.length>1024)return unknown("OBSERVATION_BUDGET_INVALID");
  let context=null;
  for(const o of observations){
   if(!o||o.base!==base||o.tip!==tip||!closedSet.has(o.mask)||!SHA.test(o.tree??"")||!DIGEST.test(o.context_sha??"")||
    !DIGEST.test(o.receipt_sha??"")||typeof o.run_id!=="string"||!o.run_id||o.run_id.length>128||
-   !["PASS","FAIL","UNRESOLVED"].includes(o.verdict)||runs.has(o.run_id))return unknown("OBSERVATION_IDENTITY_INVALID");
+   !["PASS","FAIL","UNRESOLVED"].includes(o.verdict)||runs.has(o.run_id)||receipts.has(o.receipt_sha))return unknown("OBSERVATION_IDENTITY_INVALID");
   if(context!==null&&context!==o.context_sha)return unknown("GATE_CONTEXT_CHANGED");
-  context=o.context_sha;runs.add(o.run_id);
+  context=o.context_sha;runs.add(o.run_id);receipts.add(o.receipt_sha);
+  const treeEvidence=byTree.get(o.tree)??[];treeEvidence.push(o);byTree.set(o.tree,treeEvidence);
   const a=byMask.get(o.mask)??[];
   if(a.some(x=>x.tree!==o.tree))return unknown("SUBSET_TREE_MISMATCH");
   if(a.some(x=>x.receipt_sha===o.receipt_sha))return unknown("DUPLICATE_RECEIPT");
   a.push(o);byMask.set(o.mask,a);
  }
- for(const [mask,a] of byMask){
+ for(const [tree,a] of byTree){
   if(a.some(x=>x.verdict==="PASS")&&a.some(x=>x.verdict==="FAIL"))
-   return {state:"P0_GATE_NONDETERMINISM",mask,tree:a[0].tree,receipts:a.map(x=>x.receipt_sha),strikes:[],next:[]};
+   return {state:"P0_GATE_NONDETERMINISM",mask:a[0].mask,tree,receipts:a.map(x=>x.receipt_sha),strikes:[],next:[]};
  }
  const verdict=m=>{
   const a=byMask.get(m)??[];

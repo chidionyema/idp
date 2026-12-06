@@ -17,12 +17,16 @@ export function validPolicy(p,target,now){
 function publicKey(k){return k&&k.kty==="EC"&&k.crv==="P-256"&&typeof k.x==="string"&&typeof k.y==="string"&&k.d===undefined;}
 function same(a,b){return a?.x===b?.x&&a?.y===b?.y;}
 export async function verifyPolicy(p,target,now,trust,own){
- if(!validPolicy(p,target,now)||!own?.x||!own?.y)return false;
+ if(!validPolicy(p,target,now))return false;
+ return verifyDualAuthority(p,policyPayload(p),trust,own);
+}
+export async function verifyDualAuthority(p,payload,trust,own){
+ if(!p||typeof payload!=="string"||!own?.x||!own?.y)return false;
  const c=trust?.conscience,g=trust?.genesis;
  if(c?.id!==p.conscience_id||g?.id!==p.genesis_id||!publicKey(c?.publicJwk)||!publicKey(g?.publicJwk)||
   same(c.publicJwk,g.publicJwk)||same(c.publicJwk,own)||same(g.publicJwk,own))return false;
  try{
-  const data=new TextEncoder().encode(policyPayload(p));
+  const data=new TextEncoder().encode(payload);
   const verify=async(k,s)=>{
    if(typeof s!=="string"||!(/^[A-Za-z0-9+/]{86}==$/.test(s)))return false;
    const sig=Uint8Array.from(atob(s),x=>x.charCodeAt(0));

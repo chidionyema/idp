@@ -407,7 +407,9 @@ test("production legacy red composition is held without strikes or unsupported b
  assert.equal(e.s.batch?.members.length,2);
  const id=e.s.batch!.id;
  Object.assign(w,{candidateFence:()=>({ok:true,reason:"",paths:[]})});
- for(let i=0;i<10;i++){w.clock+=3;await e.tick();}
+ // Settle the exact failing verdict independently of the simulator delay.
+ e.verdict=async()=>["red","test failed"];
+ w.clock+=1;await e.judgeBatch();
  assert.equal(e.s.isolation?.[id]?.state,"DEPENDENCY_EVIDENCE_REQUIRED");
  for(const n of ["a","b"]){assert.equal(e.s.lanes[n].attempts,0);assert.equal(e.s.lanes[n].status,"isolation_held");}
  assert.equal(e.s.queued.length,0);assert.equal(w.candidatesRun,1);
