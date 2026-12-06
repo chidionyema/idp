@@ -330,3 +330,12 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
   assert.ok(html.includes('id="view-heartbeats"'));
   assert.ok(html.includes("/api/heartbeats"));
 });
+
+
+test("AI Studio intake heartbeat kind is accepted without widening Tempo kinds", () => {
+  for (const [tempo_kind, verdict] of [["heartbeat", "RUNNING"], ["heartbeat", "INTEGRATED"], ["anomaly", "FAILED"]]) {
+    const input = { entity_id: "sync:aistudio-argon-intake", tempo_kind, verdict, interval_s: 1800, device_ts: Date.now() };
+    assert.equal(normalizeHeartbeatInput(input).ok, true);
+  }
+  assert.equal(normalizeHeartbeatInput({ entity_id: "sync:aistudio-argon-intake", tempo_kind: "beat" }).ok, false);
+});

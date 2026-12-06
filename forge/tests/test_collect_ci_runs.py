@@ -1,39 +1,83 @@
 # ruff: noqa: S101
 """The outcome label, the log slice and the redaction of forge/collect_ci_runs.py, offline."""
 
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import collect_ci_runs as c  # noqa: E402
 
-RUN = {"name": "ci", "head_sha": "abc", "created_at": "2026-09-06T10:00:00Z"}
+RUN = {
+    "id": 1,
+    "workflow_id": 42,
+    "path": ".github/workflows/ci.yml",
+    "event": "push",
+    "head_sha": "abc",
+    "created_at": "2026-12-05T10:00:00Z",
+    "html_url": "u1",
+    "run_attempt": 1,
+}
+GREEN = {
+    **RUN,
+    "id": 2,
+    "conclusion": "success",
+    "created_at": "2026-12-05T11:00:00Z",
+    "html_url": "u2",
+}
 
 
-def test_label_is_flake_only_for_a_later_green_run_of_the_same_workflow(monkeypatch):
-    seen = {}
+@pytest.mark.parametrize(
+    "batch,expected",
+    [
+        ([], "no_matching_success_observed"),
+        ([GREEN], "later_matching_success_unproven_environment"),
+        ([{**GREEN, "workflow_id": 43}], "no_matching_success_observed"),
+        ([{**GREEN, "path": "other"}], "no_matching_success_observed"),
+        ([{**GREEN, "event": "pull_request"}], "no_matching_success_observed"),
+        ([{**GREEN, "head_sha": "other"}], "no_matching_success_observed"),
+        ([{**GREEN, "conclusion": "failure"}], "no_matching_success_observed"),
+        ([{**GREEN, "created_at": "2026-12-05T09:00:00Z"}], "no_matching_success_observed"),
+        ([{**GREEN, "id": 1}], "no_matching_success_observed"),
+        ([None], "query_failed"),
+    ],
+)
+def test_label_never_infers_cause_from_outcome(batch, expected, monkeypatch):
+    monkeypatch.setattr(c, "gh", lambda p: json.dumps({"workflow_runs": batch}))
+    assert c.outcome_evidence("o/r", RUN)["disposition"] == expected
+    assert c.label("o/r", RUN) == "unknown"
 
-    def fake_gh(path):
-        seen["path"] = path
-        return (
-            '{"workflow_runs": ['
-            '{"name": "ci", "created_at": "2026-09-06T09:00:00Z"},'
-            '{"name": "other", "created_at": "2026-09-06T11:00:00Z"}]}'
-        )
 
-    monkeypatch.setattr(c, "gh", fake_gh)
-    assert (
-        c.label("o/r", RUN) == "0"
-    )  # earlier green, and a different workflow: not a flake
-    assert "head_sha=abc" in seen["path"] and "status=success" in seen["path"]
+@pytest.mark.parametrize("body", ["", "{}", "null", '{"workflow_runs":{}}'])
+def test_bad_query_is_unknown(body, monkeypatch):
+    monkeypatch.setattr(c, "gh", lambda p: body)
+    assert c.outcome_evidence("o/r", RUN)["disposition"] == "query_failed"
+
+
+def test_failed_query_is_unknown(monkeypatch):
+    def fail(_):
+        raise RuntimeError("not available")
+
+    monkeypatch.setattr(c, "gh", fail)
+    assert c.outcome_evidence("o/r", RUN)["disposition"] == "query_failed"
+
+
+def test_pagination_and_censoring(monkeypatch):
     monkeypatch.setattr(
-        c,
-        "gh",
-        lambda p: (
-            '{"workflow_runs": [{"name": "ci", "created_at": "2026-09-06T10:30:00Z"}]}'
-        ),
+        c, "gh",
+        lambda p: json.dumps({"workflow_runs": [{}] * 100 if p.endswith("page=1") else [GREEN]}),
     )
-    assert c.label("o/r", RUN) == "1"
+    assert c.outcome_evidence("o/r", RUN)["witness"]["run_id"] == 2
+    monkeypatch.setattr(c, "gh", lambda p: json.dumps({"workflow_runs": [{}] * 100}))
+    assert c.outcome_evidence("o/r", RUN)["disposition"] == "query_censored"
+
+
+def test_prelabel_is_not_authority(monkeypatch):
+    monkeypatch.setattr(c, "gh", lambda p: '{"workflow_runs":[]}')
+    row = c.row_for("o/r", {**RUN, "_label": "1"})
+    assert row["output"] == "unknown" and row["run_id"] == 1 and "input" not in row
 
 
 def test_step_log_slices_the_step_and_stops_at_its_error_line(monkeypatch):
@@ -82,27 +126,52 @@ def test_stratify_caps_each_workflow_then_the_total():
     assert [r["name"] for r in kept] == ["noisy", "noisy", "ci"]
 
 
-def test_list_flakes_walks_green_runs_and_keeps_only_earlier_same_workflow_failures(
-    monkeypatch,
-):
+def test_top_up_does_not_admit_legacy_rows(tmp_path):
+    import types
+
+    out = tmp_path / "old.jsonl"
+    out.write_text('{"output":"1"}\n', encoding="utf-8")
+    assert c.top_up(types.SimpleNamespace(output=out)) == 2
+    assert out.read_text(encoding="utf-8") == '{"output":"1"}\n'
+
+
+def test_failed_listing_preserves_prior_page(monkeypatch):
     import datetime as dt
-    import json
 
-    green = {"head_sha": "abc", "name": "ci", "created_at": "2026-09-06T10:00:00Z"}
-    failures = [
-        {"html_url": "u1", "name": "ci", "created_at": "2026-09-06T09:00:00Z"},
-        {"html_url": "u2", "name": "other", "created_at": "2026-09-06T09:00:00Z"},
-        {"html_url": "u3", "name": "ci", "created_at": "2026-09-06T11:00:00Z"},
-        {"html_url": "u4", "name": "ci", "created_at": "2026-09-06T08:00:00Z"},
-    ]
+    def fake(path):
+        if "page=1&" in path:
+            return json.dumps({"workflow_runs": [{**RUN, "id": n} for n in range(1, 101)]})
+        raise RuntimeError("second page unavailable")
 
-    def fake_gh(path):
-        if "status=success" in path:
-            return json.dumps({"workflow_runs": [green] if "page=1" in path else []})
-        return json.dumps({"workflow_runs": failures})
+    monkeypatch.setattr(c, "gh", fake)
+    coverage = []
+    day = dt.date(2026, 12, 5)
+    assert len(c.list_failed("o/r", day, day, coverage)) == 100
+    assert coverage == [{"day": str(day), "page": 2, "status": "query_failed"}]
 
-    monkeypatch.setattr(c, "gh", fake_gh)
-    day = dt.date(2026, 9, 6)
-    found = c.list_flakes("o/r", day, day, {"u4"}, want=5)
-    assert [r["html_url"] for r in found] == ["u1"]
-    assert found[0]["_label"] == "1"
+
+
+def test_missing_workflow_name_does_not_discard_observation():
+    assert c.stratify([{"id": 1}], 2, 1) == [{"id": 1}]
+
+
+def test_receipt_and_observations_conserved_on_refusal(monkeypatch, tmp_path):
+    import hashlib
+
+    target = tmp_path / "legacy.jsonl"
+    target.write_text('{"output":"0"}\n', encoding="utf-8")
+    monkeypatch.setattr(c, "list_failed", lambda *args: [RUN, {**RUN, "id": 3}])
+    monkeypatch.setattr(c, "rate_remaining", lambda: 0)
+    monkeypatch.setattr(sys, "argv", [
+        "collect", "--repo", "o/r", "--since", "2026-12-05",
+        "--until", "2026-12-05", "--output", str(target),
+    ])
+    assert c.main() == 2
+    sidecar = tmp_path / "legacy.jsonl.observations.jsonl"
+    receipt = json.loads(sidecar.with_suffix(".receipt.json").read_text())
+    rows = [json.loads(line) for line in sidecar.read_text().splitlines()]
+    assert receipt["observed"] == receipt["retained"] == len(rows) == 2
+    assert receipt["training_eligible"] == 0
+    assert receipt["sha256"] == hashlib.sha256(sidecar.read_bytes()).hexdigest()
+    assert {r["output"] for r in rows} == {"unknown"}
+    assert target.read_text(encoding="utf-8") == '{"output":"0"}\n'
