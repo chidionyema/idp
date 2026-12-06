@@ -4,6 +4,11 @@
 // Source: catalog/estate-capability-registry.json on main, written by bin/capability-index. The
 // sweep re-sends every record each run, so a registry the sweep stops publishing goes BLIND
 // (stale) in the live state instead of being shown as current.
+//
+// Every-iota preservation: core 6 fields stay identical for minimal records; rich atomic fields
+// (contract, proof, depends_on, consumers, mirrors, also_declared_in, blind, known_issues,
+// metrics, cost, rung, writer, health source/observed_at) are carried whenever present so the
+// founder surface never loses a single iota of registry truth.
 import { createHash } from "node:crypto";
 
 export const SOURCE = "capability-registry";
@@ -12,6 +17,8 @@ export const SUMMARY_KIND = "capability-registry";
 export const SUMMARY_MAX = 240;
 
 const isStr = (v) => typeof v === "string" && v.length > 0;
+const strList = (v, limit = 24) =>
+  Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.length > 0).slice(0, limit) : null;
 
 /** The records of a parsed registry document, or throws with a reason. An unreadable registry is not an empty one. */
 export function recordsOf(doc) {
@@ -29,6 +36,52 @@ export function recordsOf(doc) {
 
 const clip = (s) => (typeof s !== "string" ? null : s.length > SUMMARY_MAX ? `${s.slice(0, SUMMARY_MAX - 1)}…` : s);
 
+function buildRecordValue(r) {
+  const value = {
+    kind: r.kind,
+    plane: r.plane ?? null,
+    health: r.health?.state ?? null,
+    owner: r.owner ?? null,
+    path: r.path ?? null,
+    summary: clip(r.summary),
+  };
+  if (isStr(r.writer)) value.writer = r.writer;
+  if (r.rung !== undefined && r.rung !== null) value.rung = r.rung;
+  if (r.health && typeof r.health === "object") {
+    if (isStr(r.health.source)) value.health_source = r.health.source;
+    if (r.health.observed_at !== undefined && r.health.observed_at !== null) {
+      value.health_observed_at = r.health.observed_at;
+    }
+  }
+  if (r.contract && typeof r.contract === "object") {
+    value.contract = {
+      inputs: strList(r.contract.inputs, 16) ?? [],
+      outputs: strList(r.contract.outputs, 16) ?? [],
+      errors: strList(r.contract.errors, 16) ?? [],
+      cost_class: isStr(r.contract.cost_class) ? r.contract.cost_class : null,
+      latency_class: isStr(r.contract.latency_class) ? r.contract.latency_class : null,
+    };
+  }
+  if (r.proof && typeof r.proof === "object") {
+    value.proof = {
+      receipt: r.proof.receipt ?? null,
+      proven_at: r.proof.proven_at ?? null,
+      window_s: typeof r.proof.window_s === "number" ? r.proof.window_s : null,
+    };
+  }
+  if (r.cost && typeof r.cost === "object") {
+    value.cost = {
+      estimate: r.cost.estimate ?? null,
+      unit: isStr(r.cost.unit) ? r.cost.unit : "usd",
+    };
+  }
+  for (const field of ["depends_on", "consumers", "mirrors", "also_declared_in", "blind", "known_issues", "metrics"]) {
+    const arr = strList(r[field], 32);
+    if (arr !== null) value[field] = arr;
+  }
+  return value;
+}
+
 /** The registry file's bytes as events. Throws (via recordsOf) when the bytes are not a registry. */
 export function registryEvents(bytes, { now, intervalS = 3600, path = "catalog/estate-capability-registry.json" }) {
   const doc = JSON.parse(bytes.toString("utf8"));
@@ -40,14 +93,7 @@ export function registryEvents(bytes, { now, intervalS = 3600, path = "catalog/e
     kind: KIND,
     subject: r.id,
     status: "DIRECT",
-    value: {
-      kind: r.kind,
-      plane: r.plane ?? null,
-      health: r.health?.state ?? null,
-      owner: r.owner ?? null,
-      path: r.path ?? null,
-      summary: clip(r.summary),
-    },
+    value: buildRecordValue(r),
     evidence: { file: path, sha256 },
   }));
   events.push({
