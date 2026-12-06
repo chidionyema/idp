@@ -375,7 +375,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
   #refreshBtn{display:none}
 }
 /* Shared kit-backed founder command home; no canvas or glass behind operational evidence. */
-#homeView{background:var(--ui-canvas);border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;gap:var(--ui-space-6);padding:var(--ui-space-6) max(var(--ui-space-4),calc((100% - 1400px)/2));overscroll-behavior:contain}
+#homeView{top:var(--home-top,136px);bottom:var(--home-bottom,104px);background:var(--ui-canvas);border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;gap:var(--ui-space-6);padding:var(--ui-space-6) max(var(--ui-space-4),calc((100% - 1400px)/2));overscroll-behavior:contain}
 #homeView .home-top{align-items:center;border-bottom:1px solid var(--ui-border);padding-bottom:var(--ui-space-6)}
 #homeView .home-hello{font:700 var(--ui-type-xl)/1.2 var(--ui-font-display);letter-spacing:-.015em}
 #homeView .home-card{border-radius:var(--ui-radius-md);padding:var(--ui-space-4);border:1px solid var(--ui-border)}
@@ -468,7 +468,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
   <section class="home glass hidden" id="homeView" aria-label="Founder home" aria-live="polite">
     <div class="home-top">
       <div><div class="command-kicker">Meridian Intelligence / Founder command</div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
-      <div><button class="home-ask" id="homeAsk" type="button">Ask the fleet a question</button><div class="home-ask-note" id="homeAskNote">An agent answers, a second agent checks it.</div></div>
+      <div><button class="home-ask" id="homeAsk" type="button">Verify fleet delivery</button><div class="home-ask-note" id="homeAskNote">A worker reads the current CI workflow; an independent agent verifies it.</div></div>
     </div>
     <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Command pathways</div><h2>Evidence before settlement</h2><a class="command-link" href="/trace">Instruction to operational effect <span aria-hidden="true">&#x2197;</span></a><a class="command-link" href="/issue-audit#history">Closure evidence <span aria-hidden="true">&#x2197;</span></a><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div><div class="home-grid">
       <article class="home-card"><h2>Needs you <span class="home-count" id="homeNeedsN">&#x2014;</span></h2><ul id="homeNeeds"></ul></article>
@@ -1248,7 +1248,7 @@ $('homeAsk').addEventListener('click', async () => {
     note.textContent = j.state === 'DELIVERED' ? 'Question recorded and sent. You can put the phone down.' : 'Question recorded. No agent reachable yet; the edge retries every minute.';
     await loadExchanges();
   } catch (e) { note.textContent = 'Not asked: ' + (e && e.message ? e.message : e) + '. Nothing was recorded.'; }
-  b.disabled = false; b.textContent = 'Ask the fleet a question';
+  b.disabled = false; b.textContent = 'Verify fleet delivery';
 });
 (function homeTick() { if (S.lens === 'home') renderHome(); if (S.lens === 'research') renderResearch(); setTimeout(homeTick, 1000); })();
 
@@ -1857,6 +1857,8 @@ window.addEventListener('keydown', (e) => {
 });
 
 setLens('home');
+function fitFounderHome(){const h=document.querySelector('.hud-top'),d=document.querySelector('.voice-stage');if(!h||!d)return;const top=Math.ceil(h.getBoundingClientRect().bottom+8),bottom=Math.ceil(innerHeight-d.getBoundingClientRect().top+8);document.documentElement.style.setProperty('--home-top',top+'px');document.documentElement.style.setProperty('--home-bottom',bottom+'px');}
+const founderResize=new ResizeObserver(fitFounderHome);founderResize.observe(document.querySelector('.hud-top'));founderResize.observe(document.querySelector('.voice-stage'));addEventListener('resize',fitFounderHome);fitFounderHome();
 fetchSnapshot().then((ok) => { if (ok) connectWS(); });
 requestAnimationFrame(renderUniverse);
 </script>

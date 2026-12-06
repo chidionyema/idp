@@ -17,6 +17,7 @@ import { probeSyncs } from "./sync-probe-lib.mjs";
 import { SYNC_ENTITIES } from "../src/sync-entities.mjs";
 import { runDeliveryCertification } from "./certify-delivery-artery.mjs";
 import { proveIssueIntelligence } from "./prove-issue-intelligence.mjs";
+import { proveFounderBrowser } from "./prove-founder-browser.mjs";
 
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
@@ -32,6 +33,11 @@ if (!dry && isCloudLiveStateOrigin(base)) {
   const witness=await proveIssueIntelligence({base,readToken:process.env.LIVE_STATE_READ_TOKEN,ingestToken:process.env.LIVE_STATE_INGEST_TOKEN,expectedClasses,expectedSha:process.env.GITHUB_EVENT_NAME==="push"?process.env.GITHUB_SHA:undefined});
   if(!witness.ok){console.error("FAIL issue-intelligence "+witness.error);process.exit(1);}
   console.log("ok issue-intelligence "+JSON.stringify(witness));
+  if(process.env.GITHUB_EVENT_NAME==="push"||process.env.GITHUB_EVENT_NAME==="workflow_dispatch"){
+    const ui=await proveFounderBrowser({base,token:process.env.LIVE_STATE_READ_TOKEN});
+    if(!ui.ok){console.error("FAIL founder-browser "+ui.error);process.exit(1);}
+    console.log("ok founder-browser "+JSON.stringify(ui.results));
+  }
 }
 let metrics;
 try {
