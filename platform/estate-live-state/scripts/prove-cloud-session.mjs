@@ -190,6 +190,70 @@ export async function proveCloudSession({
   }
 }
 
+// Live lifecycle witness: real production DO and central state readback.
+// A supervised shared-token session is deliberately NOT a verified QUAD
+// session. This checks lifecycle convergence, not independent effect authority.
+export async function proveSessionProjection({
+  base=process.env.LIVE_STATE_URL??"https://live.meridianlabs.cloud",
+  token=process.env.LIVE_STATE_INGEST_TOKEN??"",
+  readToken=process.env.LIVE_STATE_READ_TOKEN??"",
+  expectedSha=process.env.RELEASE_SHA??"",
+  runnerId=process.env.GITHUB_RUN_ID? `gha-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT??"1"}`:`cloud-${Date.now()}`,
+  fetchImpl=globalThis.fetch,
+}={}){
+  if(!token||!readToken||! /^[a-f0-9]{40}$/.test(expectedSha))return {ok:false,error:"BLIND: proof needs read/ingest credentials and exact release SHA"};
+  const root=base.replace(/\/$/,""),sessionId=`session-proof-${runnerId}`.replace(/[^a-zA-Z0-9._-]/g,"-").slice(0,64);
+  const path="/sessions/"+sessionId,checks=[];
+  const call=async(route,method="GET",body,credential=readToken)=>{
+    const r=await fetchImpl(root+route,{method,headers:{authorization:`Bearer ${credential}`,"content-type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
+    return {status:r.status,data:await r.json().catch(()=>null)};
+  };
+  const must=(condition,name)=>{if(!condition)throw Error(name);checks.push(name);};
+  const health=async()=>{const h=await call("/health");must(h.status===200&&h.data?.commit_sha===expectedSha,"exact deployed revision");};
+  const read=async(status,seq)=>{
+    const a=await call(path),b=await call("/snapshot"),row=b.data?.subjects?.["agent-session:"+sessionId],v=row?.value;
+    must(a.status===200&&a.data?.seq===seq&&a.data?.meta?.status===status,"session readback "+status+" "+seq);
+    must(b.status===200&&row?.status==="DIRECT"&&row.source==="agent-session-do"&&v?.session_id===sessionId&&
+      v.schema==="meridian.agent-session.lifecycle.v1"&&v.event_seq===seq&&v.status===status&&
+      v.identity_verified===false&&v.operational_certified===false,"central projection "+status+" "+seq);
+    return row;
+  };
+  let admitted=false;
+  try{
+    await health();
+    const a=await call("/sessions","POST",{session_id:sessionId,agent:"gha-session-proof",authority:"supervised",mission:"Release lifecycle canary (not business work)"},token);
+    must(a.status===201,"admission");admitted=true;
+    const initial=await read("RUNNING",1);
+    must((await call(path+"/event","POST",{kind:"tool.result",payload:{canary:true}},token)).status===200,"worker event");
+    await read("RUNNING",2);
+    must((await call(path+"/interrupt","POST",{},token)).status===200,"interrupt");
+    await read("INTERRUPTED",3);
+    must((await call(path+"/event","POST",{kind:"tool.call"},token)).status===409,"interrupted worker refused");
+    must((await call(path+"/resume","POST",{},readToken)).status===401,"read credential cannot resume");
+    must((await call(path+"/resume","POST",{},token)).status===200,"resume");
+    await read("RUNNING",4);
+    must((await call(path+"/event","POST",{kind:"session.completed"},token)).status===200,"complete");admitted=false;
+    await read("COMPLETED",5);
+    const forged={...initial,kind:"agent-session",subject:sessionId};
+    must((await call("/append","POST",forged,token)).status===403,"canonical overwrite refused");
+    must((await call("/append","POST",{...forged,value:{status:"RUNNING"}},token)).status===409,"legacy overwrite refused");
+    must((await call(path+"/event","POST",{kind:"tool.call"},token)).status===409,"terminal worker refused");
+    await read("COMPLETED",5);
+    await health();
+    const summary={schema:"meridian.session.projection.witness.v1",commit_sha:expectedSha,session_id:sessionId,runner_id:runnerId,checks,
+      scope:"production lifecycle and central projection only",identity_verified:false,operational_certified:false};
+    return {ok:true,summary,receipt_sha256:createHash("sha256").update(JSON.stringify(summary)).digest("hex")};
+  }catch(e){
+    if(admitted){try{await call(path+"/resume","POST",{},token);await call(path+"/event","POST",{kind:"session.failed",payload:{canary:true}},token);}catch{}}
+    return {ok:false,error:String(e.message??e),session_id:sessionId,checks};
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes("--projection")) {
+  const result=await proveSessionProjection();
+  console.log(JSON.stringify(result));
+  process.exit(result.ok?0:1);
+}
 if (import.meta.url === `file://${process.argv[1]}`) {
   const res = await proveCloudSession();
   if (!res.ok) {

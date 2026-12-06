@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { proveCloudSession, wsUrlFor } from "../scripts/prove-cloud-session.mjs";
+import { proveCloudSession, proveSessionProjection, wsUrlFor } from "../scripts/prove-cloud-session.mjs";
 
 test("wsUrlFor builds authenticated wss:// and ws:// session URLs", () => {
   assert.equal(wsUrlFor("https://live.meridianlabs.cloud/", "sess-1"), "wss://live.meridianlabs.cloud/sessions/sess-1/ws");
@@ -82,4 +82,11 @@ test("proveCloudSession proves full admission, tool.call, mid-flight steer, inte
   assert.equal(res.summary.ws_frames_received, 5);
   assert.equal(res.summary.receipt_sha256.length, 64);
   assert.equal(closed, true);
+});
+
+test("production projection proof refuses missing credentials and revision mismatch",async()=>{
+ const x=await proveSessionProjection({token:"",readToken:"r",expectedSha:"a".repeat(40)});
+ assert.equal(x.ok,false);
+ const y=await proveSessionProjection({token:"i",readToken:"r",expectedSha:"a".repeat(40),fetchImpl:async()=>new Response(JSON.stringify({commit_sha:"b".repeat(40)}))});
+ assert.equal(y.ok,false);assert.match(y.error,/exact deployed revision/);
 });

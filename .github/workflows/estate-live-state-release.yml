@@ -221,6 +221,17 @@ jobs:
           printf '%s\n' "$out"
           { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           node scripts/watch.mjs | tail -1
+      - name: Prove exact deployed session lifecycle and central projection
+        working-directory: platform/estate-live-state
+        env:
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+          LIVE_STATE_URL: https://live.meridianlabs.cloud
+          LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+        run: |
+          set -euo pipefail
+          node scripts/prove-cloud-session.mjs --projection | tee "$RUNNER_TEMP/session-projection-proof.json"
+          cat "$RUNNER_TEMP/session-projection-proof.json" >> "$GITHUB_STEP_SUMMARY"
   # Long-running verification keeps its own queue and can never hold the deployment lock.
   assurance:
     needs: release
