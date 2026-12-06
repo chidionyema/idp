@@ -407,30 +407,44 @@ async function gha() {
   });
   console.log(hb.line.slice(0, 200));
 
-  // 4. A second physical copy of the record, and proof it rebuilds the identical view.
+  // 4. Reconstruct a pinned ledger revision, not a later moving live view.
   const records = [];
+  const ids = new Set();
   let batches = {};
   let after = "";
+  const at = Date.now();
+  let snapshot = null;
+  let complete = false;
   for (let i = 0; i < 200; i++) {
-    const page = await edge(`/api/trace/export?after=${encodeURIComponent(after)}&limit=2000`, { token: read });
-    if (!page.ok) {
-      fails.push(`export HTTP ${page.status}`);
-      break;
+    const bound = snapshot ? `&snapshot_head=${snapshot.head}` : "";
+    const page = await edge(`/api/trace/export?after=${encodeURIComponent(after)}&limit=2000&snapshot_at=${at}${bound}`, { token: read });
+    if (!page.ok || !Array.isArray(page.data?.records)) { fails.push(`export HTTP ${page.status}`); break; }
+    if (!snapshot) {
+      snapshot = page.data.snapshot;
+      if (!snapshot || snapshot.at !== at || !Number.isSafeInteger(snapshot.head) || snapshot.head < 0 ||
+          !Number.isSafeInteger(snapshot.record_count) || snapshot.record_count < 0 ||
+          !/^[0-9a-f]{64}$/.test(snapshot.view_sha256) || !page.data.batches) {
+        fails.push("snapshot receipt missing or invalid"); break;
+      }
+      batches = page.data.batches;
     }
-    records.push(...page.data.records);
-    if (page.data.batches) batches = page.data.batches;
-    if (!page.data.next) break;
+    if (page.data.head !== snapshot.head || page.data.records.some(r => !Number.isSafeInteger(r.batch) || r.batch > snapshot.head || ids.has(r.id))) {
+      fails.push("snapshot boundary or record identity changed"); break;
+    }
+    for (const r of page.data.records) { if (ids.has(r.id)) { fails.push("duplicate snapshot record"); break; } ids.add(r.id); records.push(r); }
+    if (page.data.next === null) { complete = true; break; }
+    if (!page.data.next || page.data.next <= after || page.data.next !== page.data.records.at(-1)?.id) {
+      fails.push("invalid snapshot pagination"); break;
+    }
     after = page.data.next;
   }
-  const at = Date.now();
   const projections = Object.fromEntries(Object.entries(batches).filter(([, b]) => typeof b?.projected === "number").map(([k, b]) => [Number(k), b.projected]));
   const local = sha(canonicalView(foldTrace(records, at, { projections })));
-  const remote = await edge(`/api/trace?at=${at}`, { token: read });
-  const same = remote.data?.view_sha256 === local;
+  const same = complete && snapshot !== null && records.length === snapshot.record_count && local === snapshot.view_sha256;
   const file = process.env.TRACE_EXPORT_FILE ?? "trace-export.json";
-  writeFileSync(file, JSON.stringify({ exported_at_ms: at, records, batches, view_sha256: local }));
-  console.log(`copy    ${records.length} records -> ${file}; rebuilt view ${same ? "IDENTICAL" : "DIFFERS"} (${local.slice(0, 16)})`);
-  if (!same) fails.push("the copy does not rebuild the live view");
+  writeFileSync(file, JSON.stringify({ exported_at_ms: at, snapshot, records, batches, view_sha256: local, verified: same }));
+  console.log(`copy    ${records.length} records -> ${file}; rebuilt pinned view ${same ? "IDENTICAL" : "DIFFERS"} (${local.slice(0, 16)})`);
+  if (!same) fails.push("the copy does not rebuild the pinned live view");
 
   for (const f of fails) console.log(`FAIL    second-home  ${f}`);
   return fails.length === 0 ? 0 : 1;
