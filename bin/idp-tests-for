@@ -60,28 +60,20 @@ if [ "${SKIP_TESTS_ON_TRIVIAL:-1}" = 1 ]; then
   if [ -z "$changed" ]; then echo "ok    tests-for: $dropped changed file(s), all docs or comment-only (SKIP_TESTS_ON_TRIVIAL), nothing to run"; exit 0; fi
   [ "$dropped" -gt 0 ] && echo "tests-for: $dropped docs/comment-only file(s) skipped (SKIP_TESTS_ON_TRIVIAL)"
 fi
-# The basename test below runs once per changed file, so the tracked-file list is read once here
-# rather than 13 times in the loop.
+# Build one fixed-string pattern set, then scan the test tree once. Previously each
+# changed path recursively read the entire test tree again (O(changes * test bytes)).
+# Keep the same literal paths, unique basenames, direct test selection and sweepers.
 tracked=$(mktemp)
-trap 'rm -f "$tracked"' EXIT
+patterns=$(mktemp)
+trap 'rm -f "$tracked" "$patterns"' EXIT
 git -C "$IDP" ls-files > "$tracked"
+printf '%s\n' "$changed" | awk -F/ 'NR==FNR {count[$NF]++; next} NF {print $0; if(count[$NF]==1) print $NF}' "$tracked" - | sort -u > "$patterns"
 sel=$(
   for f in $changed; do
-    case "$f" in tests/test_*.py|sovereign/tests/*/*.py) [ -f "$IDP/$f" ] && echo "$f" ;; esac   # a deleted test file made pytest collect nothing: "no tests ran" and the push refused (2026-08-29)
-    # A basename is evidence only when it identifies ONE file. Measured 2026-08-31 on the 13-file
-    # diff of idp#1030: `kustomization.yaml` names 58 tracked files and `postgres.yaml` names 7, so
-    # grepping every test for those literals selected 112 test files for a change to three of them,
-    # and the blanket below took that to 397 -- 1,628 tests, 33m34s, and 14 failures that were every
-    # one of them `subprocess.TimeoutExpired after 60 seconds` under the load the selection itself
-    # created. Zero real reds. The full path is always matched; the basename is matched only when
-    # exactly one tracked file carries it, which is a property of the repository and not a list
-    # anybody has to maintain.
-    b=$(basename "$f")
-    pats=(-e "$f")
-    if [ "$(awk -F/ -v b="$b" '$NF == b' "$tracked" | wc -l | tr -d ' ')" = 1 ]; then pats+=(-e "$b"); fi
-    # tests/browser needs playwright; .github/workflows/vendor-browser.yml runs it, never this selector.
-    grep -rlF --include='*.py' "${pats[@]}" "$IDP/tests" "$IDP/sovereign/tests" 2>/dev/null | sed "s#^$IDP/##" | grep -vE '/fixtures/|^tests/browser/' || true   # a fixture under tests/fixtures is proof material, not a test (test_unbound.py fails by design)
-  done | sort -u
+    case "$f" in tests/test_*.py|sovereign/tests/*/*.py) [ -f "$IDP/$f" ] && echo "$f" ;; esac
+  done
+  # grep -F -f is the union of the former per-file literal searches.
+  grep -rlF --include='*.py' -f "$patterns" "$IDP/tests" "$IDP/sovereign/tests" 2>/dev/null | sed "s#^$IDP/##" | grep -vE '/fixtures/|^tests/browser/' || true
   # A class fence names a DIRECTORY, never a file: tests/test_incident_a_script_under_bin_pipes_into_grep_q.py
   # rglobs bin/ and refuses `| grep -q` in any script there. Selecting on the changed path or its
   # basename can never reach it, so on 2026-08-29 bin/idp-kyverno-dirs was written with that exact

@@ -108,3 +108,28 @@ def test_lightspeed_release_reclaims_both_ephemeral_credentials():
     assert 'revoke "$PROBE_ID"' in cleanup
     assert 'revoke "$TOKEN_ID"' in cleanup
     assert '.success == true' in cleanup
+
+
+def test_landing_controllers_bind_actuation_to_observed_head():
+    root = Path(__file__).resolve().parents[1]
+    for filename in ("deploy-when-green.yml", "merge-when-green.yml"):
+        source = (root / ".github/workflows" / filename).read_text()
+        assert "headRefOid" in source
+        assert "--match-head-commit" in source
+        assert 'expected_head_sha="$head"' in source
+        assert 'refreshed=$((refreshed + 1))' in source
+
+
+def test_unrelated_main_completions_do_not_allocate_landing_or_seal_jobs():
+    root = Path(__file__).resolve().parents[1]
+    for filename in ("deploy-when-green.yml", "founder-seal-request.yml"):
+        source = (root / ".github/workflows" / filename).read_text()
+        assert "branches-ignore: [main, 'queue/**', 'ls-scratch/**']" in source
+
+
+def test_test_selection_scans_literal_patterns_as_one_union():
+    source = (Path(__file__).resolve().parents[1] / "bin/idp-tests-for").read_text()
+    assert source.count("grep -rlF --include='*.py'") == 1
+    assert '-f "$patterns"' in source
+    assert "count[$NF]==1" in source
+    assert "TESTS_FOR_ALL" in source

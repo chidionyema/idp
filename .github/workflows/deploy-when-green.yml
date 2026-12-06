@@ -38,6 +38,8 @@ on:
   workflow_run:
     workflows: [ci, image-update-pr]
     types: [completed]
+    # Main and queue candidate checks cannot complete an image or mutation PR.
+    branches-ignore: [main, 'queue/**', 'ls-scratch/**']
   # A backstop, not the mechanism. GitHub drops scheduled runs under load -- measured in this
   # estate, a */5 cron fired 10 times in 60 hours -- so nothing here depends on this firing; it
   # only catches a pull request that went green before this workflow existed, or one that became
@@ -60,6 +62,7 @@ concurrency:
 
 jobs:
   land:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.name == 'image-update-pr'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -91,9 +94,11 @@ jobs:
           #
           # try_land <pr> no-refresh: the same, but an UPDATE verdict leaves the branch alone.
           # Row 1 passes it: greenlane rebases flux/image-updates itself (2026-10-14).
+          refreshed=0
           try_land() {
-            local pr="$1" refresh="${2:-}" why
-            gh pr view "$pr" --json isDraft,mergeStateStatus,labels,statusCheckRollup > pr.json
+            local pr="$1" refresh="${2:-}" why head
+            gh pr view "$pr" --json headRefOid,isDraft,mergeStateStatus,labels,statusCheckRollup > pr.json
+            head=$(jq -er '.headRefOid | select(test("^[a-f0-9]{40}$"))' pr.json)
             verdict=$(bin/idp-pr-landable pr.json)
             echo "$verdict"
             case "$verdict" in
@@ -102,11 +107,17 @@ jobs:
                   echo "ok      deploy-when-green  #$pr is behind main; greenlane rebases it, nothing here rewrites it"
                   return
                 fi
-                gh api --method PUT "repos/$GH_REPO/pulls/$pr/update-branch" --input /dev/null \
+                if [ "$refreshed" -ge 1 ]; then
+                  echo "WAIT    deploy-when-green  refresh budget consumed"
+                  return 0
+                fi
+                # Consume the budget before the request; an ambiguous refusal is not a retry.
+                refreshed=$((refreshed + 1))
+                gh api --method PUT "repos/$GH_REPO/pulls/$pr/update-branch" -f expected_head_sha="$head" \
                   && echo "ok      deploy-when-green  refreshed #$pr onto main; it lands next tick"
                 ;;
               MERGE*)
-                if gh pr merge "$pr" --squash; then
+                if gh pr merge "$pr" --squash --match-head-commit "$head"; then
                   echo "ok      deploy-when-green  landed #$pr; flux applies it"
                 else
                   echo "ok      deploy-when-green  #$pr went stale before the merge; next tick takes it"

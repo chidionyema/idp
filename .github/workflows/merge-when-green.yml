@@ -126,7 +126,7 @@ jobs:
           # failure is still red and names the cause.
           for attempt in 1 2 3 4; do
             if gh pr list --base main --state open --limit 50 \
-                --json number,headRefName,isDraft,mergeStateStatus,labels,statusCheckRollup,baseRefName > open.json; then
+                --json number,headRefName,headRefOid,isDraft,mergeStateStatus,labels,statusCheckRollup,baseRefName,body > open.json; then
               break
             fi
             [ "$attempt" -lt 4 ] || { echo "FAIL    merge-when-green  GitHub refused the open-PR read 4 times"; exit 1; }
@@ -183,9 +183,9 @@ jobs:
           deploy = os.environ["DEPLOY_BRANCH"]
           for pr in json.load(open("open.json")):
               if pr["headRefName"] == deploy:
-                  print(pr["number"], "DEPLOY", "deploy-when-green owns this branch")
+                  print(pr["number"], pr["headRefOid"], "DEPLOY", "deploy-when-green owns this branch")
                   continue
-              print(pr["number"], *landable.verdict(pr, required))
+              print(pr["number"], pr["headRefOid"], *landable.verdict(pr, required))
           PY
           cat todo.txt
 
@@ -202,7 +202,7 @@ jobs:
             fi
             # It can go stale between the read and this line. gh refuses on its own then, and
             # the refusal is reported rather than failing the run: the next tick takes it.
-            if gh pr merge "$1" --squash --delete-branch; then
+            if gh pr merge "$1" --squash --delete-branch --match-head-commit "$2"; then
               echo "ok      merge-when-green  landed #$1"
               echo "$1" >> "$RUNNER_TEMP/landed.txt"
               landed=$((landed + 1))
@@ -210,13 +210,14 @@ jobs:
               echo "ok      merge-when-green  #$1 went stale before the merge; next tick takes it"
             fi
           }
-          while read -r number verdict why; do
+          while read -r number head verdict why; do
             [ -n "$number" ] || continue
+            [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "REFUSED invalid exact head for #$number"; continue; }
             case "$verdict" in
               READY)
                 if gh pr ready "$number"; then
                   echo "ok      merge-when-green  #$number was a green draft; marked ready, landing it now"
-                  land "$number"
+                  land "$number" "$head"
                 else
                   echo "ok      merge-when-green  could not mark #$number ready"
                 fi
@@ -230,12 +231,12 @@ jobs:
                   continue
                 fi
                 refreshed=$((refreshed + 1))
-                gh api --method PUT "repos/$GH_REPO/pulls/$number/update-branch" --input /dev/null >/dev/null \
+                gh api --method PUT "repos/$GH_REPO/pulls/$number/update-branch" -f expected_head_sha="$head" >/dev/null \
                   && echo "ok      merge-when-green  refreshed #$number onto main; it lands next tick" \
                   || echo "ok      merge-when-green  could not refresh #$number"
                 ;;
               MERGE)
-                land "$number"
+                land "$number" "$head"
                 ;;
               *) echo "ok      merge-when-green  #$number is not landable yet: $why" ;;
             esac
