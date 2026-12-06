@@ -124,6 +124,7 @@ export class EstateLiveStateDO {
     if (pathname === "/passkey/consume" && request.method === "POST") return this.passkeyConsume(request);
     if (pathname === "/passkey/credentials" && request.method === "GET") return this.passkeyList();
     if (pathname === "/passkey/credentials" && request.method === "POST") return this.passkeyEnroll(request);
+    if (pathname === "/passkey/register-atomic" && request.method === "POST") return this.passkeyRegisterAtomic(request);
     if (pathname === "/passkey/sign-count" && request.method === "POST") return this.passkeySignCount(request);
     if (pathname === "/passkey/invite" && request.method === "POST") return this.passkeyInviteCreate(request);
     if (pathname === "/passkey/invite/check" && request.method === "POST") return this.passkeyInviteCheck(request);
@@ -872,6 +873,44 @@ export class EstateLiveStateDO {
       list.push(next);
       await txn.put(PASSKEYS_KEY, list);
       outcome = { status: 201, body: { ok: true, credentialId, count: list.length } };
+    });
+    return json(outcome.body, outcome.status);
+  }
+
+  // Registration is one transaction: a rejected registration spends neither nonce.
+  async passkeyRegisterAtomic(request) {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "body is not JSON" }, 400); }
+    const { credentialId, publicKeySpki, rpId, label, challenge, invite, requireInvite } = body ?? {};
+    if (typeof credentialId !== "string" || !credentialId || typeof publicKeySpki !== "string" || !publicKeySpki || typeof rpId !== "string" || !rpId || typeof challenge !== "string" || !challenge || typeof requireInvite !== "boolean") {
+      return json({ error: "invalid registration fields" }, 400);
+    }
+    if (requireInvite && (typeof invite !== "string" || !invite)) return json({ error: "invite required" }, 401);
+    const ck = CHALLENGE_PREFIX + challenge;
+    const ik = requireInvite ? INVITE_PREFIX + invite : null;
+    const outcome = await this.state.storage.transaction(async (txn) => {
+      const now = Date.now();
+      const ch = await txn.get(ck);
+      if (!ch || ch.consumed || ch.kind !== "register" || !Number.isFinite(ch.expires_at) || ch.expires_at <= now) {
+        return { status: 401, body: { error: "registration challenge invalid or expired" } };
+      }
+      const inv = ik ? await txn.get(ik) : null;
+      if (ik && (!inv || inv.consumed || !Number.isFinite(inv.expires_at) || inv.expires_at <= now)) {
+        return { status: 401, body: { error: "invite invalid or expired" } };
+      }
+      const list = (await txn.get(PASSKEYS_KEY)) ?? [];
+      if (list.some((c) => c.credentialId === credentialId)) return { status: 409, body: { error: "credential already enrolled" } };
+      if (list.length >= MAX_PASSKEYS) return { status: 429, body: { error: "max " + MAX_PASSKEYS + " founder passkeys enrolled" } };
+      const next = { credentialId, publicKeySpki, rpId, label: String(label ?? "Founder Passkey").slice(0, 80), signCount: 0, created_at: new Date(now).toISOString(), last_used_at: null };
+      await txn.put(PASSKEYS_KEY, [...list, next]);
+      if (typeof txn.delete === "function") {
+        await txn.delete(ck);
+        if (ik) await txn.delete(ik);
+      } else {
+        await txn.put(ck, { ...ch, consumed: true });
+        if (ik) await txn.put(ik, { ...inv, consumed: true });
+      }
+      return { status: 201, body: { ok: true, credentialId, count: list.length + 1 } };
     });
     return json(outcome.body, outcome.status);
   }

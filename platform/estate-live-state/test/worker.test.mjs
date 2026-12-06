@@ -128,3 +128,32 @@ test("isolated staging admits only its dedicated probe and keeps production door
  assert.equal((await worker.fetch(new Request("https://staging.example/health"),{...env,LIVE_STATE_INGEST_TOKEN:"unexpected"})).status,503);
  let work=0;await worker.scheduled({},env,{waitUntil:()=>work++});assert.equal(work,0);
 });
+
+test("founder registration preserves invitation on expired challenge; commits once and rejects replay", async () => {
+  const { call, obj } = rig();
+  const internal = (path, body) => obj.fetch(new Request("https://live-state" + path, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+  }));
+  const { invite } = await (await internal("/passkey/invite", {})).json();
+  const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const spki = new Uint8Array(await crypto.subtle.exportKey("spki", key.publicKey));
+  const publicKeySpki = btoa(String.fromCharCode(...spki)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const expired = await (await call("/auth/passkey/register/options", { method: "POST", body: { invite } })).json();
+  assert.ok(expired.challenge);
+  const rec = await obj.state.storage.get("pk_ch:" + expired.challenge);
+  await obj.state.storage.put("pk_ch:" + expired.challenge, { ...rec, expires_at: Date.now() - 1000 });
+  const registration = { invite, credentialId: "test-credential", publicKeySpki, challenge: expired.challenge };
+  assert.equal((await call("/auth/passkey/register/verify", { method: "POST", body: registration })).status, 401);
+  assert.equal((await internal("/passkey/invite/check", { invite })).status, 200);
+  assert.equal((await call("/passkey/register-atomic", { method: "POST", body: registration })).status, 404);
+  const fresh = await (await call("/auth/passkey/register/options", { method: "POST", body: { invite } })).json();
+  assert.ok(fresh.challenge);
+  const valid = { ...registration, challenge: fresh.challenge };
+  const enrolled = await call("/auth/passkey/register/verify", { method: "POST", body: valid });
+  assert.equal(enrolled.status, 201);
+  assert.ok(enrolled.headers.get("set-cookie"));
+  assert.equal((await internal("/passkey/invite/check", { invite })).status, 401);
+  assert.equal((await call("/auth/passkey/register/verify", { method: "POST", body: valid })).status, 401);
+  const credentials = await (await obj.fetch(new Request("https://live-state/passkey/credentials"))).json();
+  assert.equal(credentials.credentials.length, 1);
+});

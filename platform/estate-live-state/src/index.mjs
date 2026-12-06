@@ -463,26 +463,8 @@ export default {
       } catch (e) {
         return json({ error: `invalid P-256 SPKI public key: ${e.message}` }, 400);
       }
-      if (!readAuth.ok) {
-        const invConsume = await stub.fetch(
-          new Request("https://live-state/passkey/invite/consume", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ invite }),
-          }),
-        );
-        if (!invConsume.ok) return json({ error: "invite invalid or expired" }, 401);
-      }
-      const consumeRes = await stub.fetch(
-        new Request("https://live-state/passkey/consume", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ challenge: body?.challenge, kind: "register" }),
-        }),
-      );
-      if (!consumeRes.ok) return json({ error: "registration challenge invalid or expired" }, 401);
       const enrolled = await stub.fetch(
-        new Request("https://live-state/passkey/credentials", {
+        new Request("https://live-state/passkey/register-atomic", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -490,6 +472,9 @@ export default {
             publicKeySpki: body?.publicKeySpki,
             rpId: sharedRpId,
             label: body?.label ?? "Founder Passkey",
+            challenge: body?.challenge,
+            invite,
+            requireInvite: !readAuth.ok,
           }),
         }),
       );
