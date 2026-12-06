@@ -75,7 +75,8 @@ jobs:
   # by tests/test_the_one_gated_check_judges_every_job.py and is the one job
   # optimus.ci.merge_verdict_unrun_jobs still counts.
   offline-gate:
-    needs: [fast-gate, verifier]
+    needs: [fast-gate, verifier, security-scan]
+    if: ${{ !cancelled() && needs.fast-gate.result == 'success' && needs.verifier.result == 'success' && (needs.security-scan.result == 'success' || (github.event_name == 'pull_request' && needs.security-scan.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     # Provisioning now has a finite budget; no gate may hang unbounded or skip.
     timeout-minutes: 30
@@ -197,7 +198,8 @@ jobs:
       - uses: ./.github/actions/security-scan   # the steps every active estate repo runs
 
   bdd-suites:
-    needs: [fast-gate, verifier]
+    needs: [fast-gate, verifier, security-scan]
+    if: ${{ !cancelled() && needs.fast-gate.result == 'success' && needs.verifier.result == 'success' && (needs.security-scan.result == 'success' || (github.event_name == 'pull_request' && needs.security-scan.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     # crew#584, 2026-08-28: run 33203670180 measured this job at 2m13s, of which the acceptance
     # suite was 54 s and the root pytest suite 57 s -- back to back on one runner. GitHub's own
@@ -408,7 +410,8 @@ jobs:
   # runner-second; the matrix underneath can change shape -- a third suite, a rename -- without
   # anyone touching the repository ruleset, which is the coupling that caused the stall.
   messaging-demo:
-    needs: [fast-gate, verifier]
+    needs: [fast-gate, verifier, security-scan]
+    if: ${{ !cancelled() && needs.fast-gate.result == 'success' && needs.verifier.result == 'success' && (needs.security-scan.result == 'success' || (github.event_name == 'pull_request' && needs.security-scan.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # crew#639 CP9, founder 2026-08-30: the messaging demos run on every push, both of them, against
@@ -440,7 +443,8 @@ jobs:
   # carries is a scoped one-hour token rather than the root. Only on changes under
   # bin/idp/migrate-domain/, because nothing else in the repository can move them.
   migrate-domain:
-    needs: [fast-gate, verifier]
+    needs: [fast-gate, verifier, security-scan]
+    if: ${{ !cancelled() && needs.fast-gate.result == 'success' && needs.verifier.result == 'success' && (needs.security-scan.result == 'success' || (github.event_name == 'pull_request' && needs.security-scan.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -730,7 +734,8 @@ jobs:
     # merged (PR #4467). Required, through `portal-app` below (ruleset.idp.required-checks.json,
     # chidionyema/idp#5600): #5587 landed with this red. Only installs when backstage/ changed, so
     # other lanes get an instant green job.
-    needs: [fast-gate, verifier]
+    needs: [fast-gate, verifier, security-scan]
+    if: ${{ !cancelled() && needs.fast-gate.result == 'success' && needs.verifier.result == 'success' && (needs.security-scan.result == 'success' || (github.event_name == 'pull_request' && needs.security-scan.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -816,7 +821,8 @@ jobs:
   # playwright.mobile.config.ts), so it waits on nothing but its own install. Side by side, the
   # long pole is the phone leg (~200s), not the sum.
   portal-phone:
-    needs: [fast-gate, verifier]
+    needs: [fast-gate, verifier, security-scan]
+    if: ${{ !cancelled() && needs.fast-gate.result == 'success' && needs.verifier.result == 'success' && (needs.security-scan.result == 'success' || (github.event_name == 'pull_request' && needs.security-scan.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -1027,12 +1033,19 @@ jobs:
       - name: every required job in this workflow is success or skipped
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          CI_EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           echo "$NEEDS_JSON" | jq .
           fail=0
           for job in $(echo "$NEEDS_JSON" | jq -r 'keys[]'); do
             result=$(echo "$NEEDS_JSON" | jq -r --arg j "$job" '.[$j].result')
+            # A scan may be skipped only on pull requests; elsewhere it is mandatory.
+            if [[ "$job" == security-scan && "$CI_EVENT_NAME" != pull_request && "$result" != success ]]; then
+              echo "$job: FAIL ($result)"
+              fail=1
+              continue
+            fi
             # Preserve the existing live-phone advisory contract: the test still runs
             # and publishes its own result; production failures cannot deadlock a source fix.
             if [[ "$job" == portal-phone ]]; then

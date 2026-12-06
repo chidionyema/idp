@@ -47,7 +47,7 @@ def test_the_loop_judges_needs_not_a_second_list():
 def test_portal_uses_same_ci_gate_without_duplicate_push_workflow():
     all_jobs = jobs()
     for name in ("portal-build", "portal-phone"):
-        assert set(all_jobs[name]["needs"]) == {"fast-gate", "verifier"}
+        assert set(all_jobs[name]["needs"]) == {"fast-gate", "verifier", "security-scan"}
     assert set(all_jobs["portal-app"]["needs"]) == {"portal-build", "portal-phone"}
     assert {"portal-build", "portal-phone", "portal-app"} <= set(all_jobs["ci-success"]["needs"])
     assert not CI.with_name("portal-app.yml").exists()
@@ -86,3 +86,23 @@ def test_explicit_ci_parallelism_is_not_silently_discarded():
     assert 'workers=(-n "$requested")' in script
     assert "explicitly requested parallelism unavailable" in script
     assert 'required cheap-suite inventory missing' in script
+
+
+def test_expensive_jobs_wait_for_security_without_breaking_pull_requests():
+    all_jobs = jobs()
+    expected = (
+        "${{ !cancelled() && needs.fast-gate.result == 'success' && "
+        "needs.verifier.result == 'success' && (needs.security-scan.result == 'success' || "
+        "(github.event_name == 'pull_request' && needs.security-scan.result == 'skipped')) }}"
+    )
+    for name in ("offline-gate", "bdd-suites", "messaging-demo", "migrate-domain",
+                 "portal-build", "portal-phone"):
+        assert set(all_jobs[name]["needs"]) == {"fast-gate", "verifier", "security-scan"}, name
+        assert all_jobs[name]["if"] == expected, name
+    # Security is independent and cannot depend on any of the heavy jobs.
+    assert not all_jobs["security-scan"].get("needs")
+    assert all_jobs["security-scan"]["if"] == "github.event_name != 'pull_request'"
+    summary = all_jobs["ci-success"]["steps"][0]
+    assert summary["env"]["CI_EVENT_NAME"] == "${{ github.event_name }}"
+    assert '"$job" == security-scan && "$CI_EVENT_NAME" != pull_request && "$result" != success' in summary["run"]
+    assert "security-scan" in all_jobs["ci-success"]["needs"]
