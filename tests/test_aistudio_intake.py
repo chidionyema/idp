@@ -58,3 +58,45 @@ def test_an_altered_archive_is_caught(tmp_path):
     out = _verify(tmp_path)
     assert out.returncode == 1
     assert "optimus.aistudio.intake_mismatched=1" in out.stdout
+
+
+def test_intake_conserves_revisions_and_does_not_guess_from_directory_names(tmp_path):
+    custody = tmp_path / "custody"
+    custody.mkdir()
+    repo = tmp_path / "target"
+    (repo / "intake" / "example").mkdir(parents=True)
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(custody), *args], check=True, capture_output=True)
+
+    def run_intake():
+        out = subprocess.run(
+            ["node", str(TOOL), "--custody", str(custody), "--repo", str(repo), "--write"],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        assert out.returncode == 0, out.stdout + out.stderr
+        return json.loads((repo / "intake/aistudio/MANIFEST.json").read_text())["pieces"]
+
+    git("init", "-b", "main")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "user.name", "Fixture")
+    bundle = custody / "drive-custody/example.zip"
+    bundle.parent.mkdir()
+    bundle.write_bytes(b"first opaque archive")
+    (custody / "app.js").write_text("export const value = 1;")
+    git("add", ".")
+    git("commit", "-m", "first")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    first = run_intake()
+    assert len(first) == 1 and first[0]["status"] == "landed"
+    first_path = repo / first[0]["path"]
+    bundle.write_bytes(b"second opaque archive")
+    git("add", ".")
+    git("commit", "-m", "second")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    second = run_intake()
+    assert len(second) == 2
+    assert first_path.read_bytes() == b"first opaque archive"
+    assert len({p["path"] for p in second}) == 2
+    assert run_intake() == second
+    assert _verify(repo).returncode == 0

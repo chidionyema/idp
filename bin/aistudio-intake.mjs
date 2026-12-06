@@ -14,12 +14,12 @@
 //   - every AI Studio app branch aistudio/<id>, as `git archive` of its head tree.
 // What is skipped, and said so in the manifest:
 //   - a byte-identical copy of a piece already landed (duplicate_of);
-//   - a bundle already unpacked under intake/<slug>/ on main (already_on_main);
+//   - historical name-only already_on_main rows are not evidence; exact bytes must be recovered.
 //   - an app branch with no source (empty).
 // Nothing here runs a piece's code or touches any path outside intake/aistudio/.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
 
 const args = process.argv.slice(2);
@@ -29,15 +29,15 @@ const repo = opt("--repo", process.cwd());
 const write = args.includes("--write");
 const sha256 = (b) => createHash("sha256").update(b).digest("hex");
 if (args.includes("--verify")) {
-  const { readFileSync } = await import("node:fs");
   const m = JSON.parse(readFileSync(join(repo, "intake/aistudio/MANIFEST.json"), "utf8"));
   let bad = 0;
   for (const p of m.pieces.filter((x) => x.status === "landed")) {
-    const ok = existsSync(join(repo, p.path)) && sha256(readFileSync(join(repo, p.path))) === p.sha256;
+    const ok = typeof p.path === "string" && p.path.startsWith("intake/aistudio/") && !p.path.split("/").includes("..") && existsSync(join(repo, p.path)) && sha256(readFileSync(join(repo, p.path))) === p.sha256;
     if (!ok) { bad++; console.log(`FAIL    ${p.path}  missing or sha256 differs`); }
   }
   console.log(`ok      ${m.pieces.filter((x) => x.status === "landed").length - bad} landed archive(s) match the manifest`);
   console.log(`optimus.aistudio.intake_mismatched=${bad}`);
+  console.log(`unproven historical name-only matches=${m.pieces.filter((x) => x.status === "already_on_main").length}`);
   process.exit(bad ? 1 : 0);
 }
 if (!custody || !existsSync(custody)) { console.log("BLIND   aistudio-intake  no --custody checkout"); process.exit(2); }
@@ -49,16 +49,11 @@ export function slugOf(name) {
   return name.replace(/\.(zip|tar\.gz)$/i, "").replace(/\s*\(\d+\)$/, "").replace(/^MERIDIAN[_-]/i, "")
     .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
-const tokens = (s) => s.split("-").filter((t) => t && t !== "and");
-const versionOf = (ts) => ts.find((t) => /^v\d+$/.test(t)) || "";
-// A bundle is already on main when an intake/<dir> exists whose words are all in the bundle's name
-// and whose version matches (so geometry...-v2 never hides geometry...-v1).
-export function alreadyOnMain(slug, intakeDirs) {
-  const s = tokens(slug);
-  return intakeDirs.find((d) => { const t = tokens(d); return versionOf(t) === versionOf(s) && t.every((x) => s.includes(x)); }) || null;
-}
-
-const intakeDirs = existsSync(join(repo, "intake")) ? readdirSync(join(repo, "intake"), { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "aistudio").map((e) => e.name) : [];
+// A matching directory name is not content equivalence. Only exact archive hashes
+// are deduplicated. Existing archives retain their original paths across revisions.
+const manifestPath = join(repo, "intake/aistudio/MANIFEST.json");
+const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")).pieces : [];
+if (!Array.isArray(previous)) throw new Error("invalid prior intake manifest");
 const pieces = [];
 
 for (const path of git("ls-tree", "-r", "--name-only", "origin/main", "drive-custody").toString().split("\n")) {
@@ -72,24 +67,28 @@ for (const ref of git("for-each-ref", "--format=%(refname:short)", "refs/remotes
   let title = id;
   try { title = JSON.parse(git("show", `${ref}:metadata.json`).toString()).name || id; } catch { /* no metadata */ }
   const head = git("rev-parse", ref).toString().trim();
-  const bytes = files.length > 1 ? git("archive", "--format=tar.gz", ref) : Buffer.alloc(0);
+  const hasSource = files.some(f => !/^(README(?:\.[^/]+)?|metadata\.json)$/i.test(f));
+  const bytes = hasSource ? git("archive", "--format=tar.gz", head) : Buffer.alloc(0);
   pieces.push({ kind: "aistudio-app", source: `gemini-sync:aistudio/${id}@${head}`, name: "app.tar.gz", slug: `app-${id}-${slugOf(title)}`.slice(0, 80), title, files: files.length, bytes });
 }
 
 const seen = new Map();
-const manifest = [];
+const manifest = previous.filter(p => p.status === "landed").map(p => {
+  if (typeof p.path !== "string" || !p.path.startsWith("intake/aistudio/") || p.path.split("/").includes("..") || !existsSync(join(repo, p.path)) || sha256(readFileSync(join(repo, p.path))) !== p.sha256) throw new Error("prior archive custody mismatch");
+  seen.set(p.sha256, p.path);
+  return p;
+});
 for (const p of pieces.sort((a, b) => a.slug.localeCompare(b.slug) || a.source.localeCompare(b.source))) {
   const h = p.bytes.length ? sha256(p.bytes) : "";
   const row = { slug: p.slug, kind: p.kind, source: p.source, sha256: h, bytes: p.bytes.length, ...(p.title ? { title: p.title, files: p.files } : {}) };
-  const onMain = p.kind === "drive-bundle" ? alreadyOnMain(p.slug, intakeDirs) : null;
+  if (manifest.some(m => m.source === row.source && m.sha256 === h)) continue;
   if (!p.bytes.length) row.status = "empty";
   else if (seen.has(h)) { row.status = "duplicate"; row.duplicate_of = seen.get(h); }
-  else if (onMain) { row.status = "already_on_main"; row.path = `intake/${onMain}/`; seen.set(h, row.path); }
   else {
     let slug = p.slug; let n = 2;
-    while (manifest.some((m) => m.status === "landed" && m.slug === slug)) slug = `${p.slug}-${n++}`;
+    while (manifest.some((m) => m.status === "landed" && m.slug === slug) || existsSync(join(repo, "intake/aistudio", slug, p.name))) slug = `${p.slug}-${h.slice(0, 12)}-${n++}`;
     row.slug = slug; row.status = "landed"; row.path = `intake/aistudio/${slug}/${p.name}`; seen.set(h, row.path);
-    if (write) { mkdirSync(join(repo, "intake/aistudio", slug), { recursive: true }); writeFileSync(join(repo, row.path), p.bytes); }
+    if (write) { mkdirSync(join(repo, "intake/aistudio", slug), { recursive: true }); writeFileSync(join(repo, row.path), p.bytes, { flag: "wx" }); }
   }
   manifest.push(row);
 }
@@ -99,5 +98,5 @@ console.log(`summary  pieces=${manifest.length} landed=${count("landed")} alread
 console.log(`optimus.aistudio.intake_unlanded=${manifest.length - count("landed") - count("already_on_main") - count("duplicate") - count("empty")}`);
 if (write) {
   mkdirSync(join(repo, "intake/aistudio"), { recursive: true });
-  writeFileSync(join(repo, "intake/aistudio/MANIFEST.json"), JSON.stringify({ schema: "idp.aistudio-intake.v1", pieces: manifest }, null, 2) + "\n");
+  writeFileSync(manifestPath, JSON.stringify({ schema: "idp.aistudio-intake.v1", pieces: manifest }, null, 2) + "\n");
 }
