@@ -227,8 +227,8 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
   );
   assert.equal(badRes.status, 422);
 
-  // A settled, independently certified ledger record for the two entities' work (idp#9177 P7):
-  // the Lightbulb resolves each heartbeat's receipt against THIS, never against its hash shape.
+  // A single-principal diagnostic record is NOT independently certified.
+  // The Lightbulb must not grant illumination even when all seven flags pass.
   const certRes = await worker.fetch(
     new Request("https://live.meridianlabs.cloud/api/delivery/certifications", {
       method: "POST",
@@ -251,7 +251,10 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
     env,
   );
   assert.equal(certRes.status, 201);
-  const settledReceipt = (await certRes.json()).certification.receipt_sha256;
+  const diagnostic = (await certRes.json()).certification;
+  assert.equal(diagnostic.synthetic_passed,true);
+  assert.equal(diagnostic.certified,false);
+  const settledReceipt = diagnostic.receipt_sha256;
 
   // Authenticated POST of two chained heartbeats
   const r1 = await worker.fetch(
@@ -284,9 +287,9 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
   assert.equal(r1.status, 200);
   const posted = await r1.json();
   assert.equal(posted.accepted, 2);
-  assert.equal(posted.receipts[0].illumination, "ILLUMINATED");
+  assert.equal(posted.receipts[0].illumination, "PROVISIONAL");
 
-  // GET /api/heartbeats shows 2 ILLUMINATED and rest BLIND (never fake green)
+  // GET /api/heartbeats shows 2 PROVISIONAL and rest BLIND (never fake green)
   const listRes = await worker.fetch(
     new Request("https://live.meridianlabs.cloud/api/heartbeats", {
       headers: { authorization: `Bearer ${env.LIVE_STATE_READ_TOKEN}` },
@@ -296,7 +299,8 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
   assert.equal(listRes.status, 200);
   const listed = await listRes.json();
   assert.equal(listed.chains_valid, true);
-  assert.equal(listed.illumination.ILLUMINATED, 2);
+  assert.equal(listed.illumination.ILLUMINATED, 0);
+  assert.equal(listed.illumination.PROVISIONAL, 2);
   assert.equal(listed.illumination.BLIND, ESTATE_HEARTBEAT_ENTITIES.length - 2);
 
   // GET /api/heartbeats/:id/atoms returns full molecular 7-axis atom + verified chain
@@ -322,7 +326,7 @@ test("Worker /api/heartbeats enforces fail-closed auth, chains atoms in DO, and 
   assert.equal(snapRes.status, 200);
   const snap = await snapRes.json();
   assert.ok(snap.subjects["heartbeat:edge:live.meridianlabs.cloud"]);
-  assert.equal(snap.subjects["heartbeat:edge:live.meridianlabs.cloud"].value.illumination, "ILLUMINATED");
+  assert.equal(snap.subjects["heartbeat:edge:live.meridianlabs.cloud"].value.illumination, "PROVISIONAL");
 
   // Founder Surface HTML carries the Heartbeats lens & atomic inspector
   const html = await (await worker.fetch(new Request("https://live.meridianlabs.cloud/"), env)).text();

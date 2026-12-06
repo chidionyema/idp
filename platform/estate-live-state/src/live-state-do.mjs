@@ -1089,7 +1089,10 @@ export class EstateLiveStateDO {
   /** The certification ledger, indexed by receipt: what the Lightbulb resolves receipts against. */
   async settledReceipts() {
     const certs = await this.state.storage.list({ prefix: CERT_PREFIX });
-    return buildSettledReceiptIndex([...certs.values()]);
+    // The delivery ledger accepts single-principal diagnostic submissions. Its
+    // historical green flags are not independent receipts either. Until the
+    // authenticated certification adapter exists, none may illuminate work.
+    return buildSettledReceiptIndex([...certs.values()].map(record=>({...record,certified:false,verdict:"UNCERTIFIED"})));
   }
 
   async getHeartbeatAtoms(entityId, now = Date.now()) {

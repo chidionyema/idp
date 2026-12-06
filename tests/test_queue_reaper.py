@@ -275,3 +275,33 @@ def test_no_runner_for_unrelated_landing_wakes_and_bounded_factory():
     condition = merge["jobs"]["land"]["if"]
     assert "github.event.workflow_run.name != 'deterministic-zero-agent-cicd'" in condition
     assert "github.event.workflow_run.event == 'pull_request'" in condition
+
+
+def test_failed_aggregation_reclaims_only_conclusively_red_old_main():
+    from copy import deepcopy
+
+    head, main = "a" * 40, "b" * 40
+    run = dict(name="ci", path=".github/workflows/ci.yml", event="push",
+               head_branch="main", status="queued", head_sha=head)
+    ancestry = dict(status="ahead", base_commit={"sha": head}, merge_base_commit={"sha": head})
+    jobs = dict(total_count=3, jobs=[
+        dict(name="security-scan", status="completed", conclusion="failure", head_sha=head),
+        dict(name="estate-graph-sync", status="completed", conclusion="success", head_sha=head),
+        dict(name="ci-success", status="queued", head_sha=head, runner_id=0, steps=[],
+             conclusion=None, completed_at=None),
+    ])
+    decide = reaper.failed_aggregation_only
+    assert decide(run, jobs, ancestry, main)
+    assert not decide(run, jobs, ancestry, head)
+    assert not decide(run, jobs, dict(ancestry, status="diverged"), main)
+    assert not decide(dict(run, event="pull_request"), jobs, ancestry, main)
+    assert not decide(run, dict(jobs, total_count=4), ancestry, main)
+    for idx, key, value in [
+        (0, "conclusion", "success"), (0, "status", "queued"),
+        (1, "status", "queued"), (2, "runner_id", 10),
+        (2, "steps", [{"status": "completed"}]), (2, "name", "offline-gate"),
+        (2, "head_sha", main), (2, "status", "in_progress"),
+    ]:
+        mutated = deepcopy(jobs)
+        mutated["jobs"][idx][key] = value
+        assert not decide(run, mutated, ancestry, main)
