@@ -74,10 +74,13 @@ jobs:
           npx --no-install wrangler dev --local --port 8792 --var "COMMIT_SHA:$MERIDIAN_EXPECTED_SHA" --var CONTACT_WEBHOOK_URL:https://example.invalid > "$RUNNER_TEMP/meridian-worker-preview.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; tail -80 "$RUNNER_TEMP/meridian-worker-preview.log"' EXIT
+          ready=no
           for i in $(seq 1 40); do
-            if curl -fsS --max-time 2 http://127.0.0.1:8792/ -o /dev/null; then break; fi
+            kill -0 "$pid" 2>/dev/null || { echo 'Native preview exited before readiness'; exit 1; }
+            if curl -fsS --max-time 2 http://127.0.0.1:8792/ -o /dev/null; then ready=yes; break; fi
             sleep 2
           done
+          [[ "$ready" == yes ]] || { echo 'Native preview never reached readiness'; exit 1; }
           MERIDIAN_CANARY_ORIGINS=http://127.0.0.1:8792 node scripts/merdian-public-canary.mjs
           printf '%s\n' "$GITHUB_SHA" > .open-next/meridian-source-sha
           tar -czf "$RUNNER_TEMP/meridian-native.tgz" .open-next package.json package-lock.json

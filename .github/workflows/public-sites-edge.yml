@@ -278,8 +278,33 @@ jobs:
           JS
           npx --no-install wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA" --secrets-file "$secret_file"
 
-      - name: Deploy public-sites-edge Worker and reconcile DNS + Worker Routes
+      - name: Admit shared edge reconciliation only after verified native cutover
+        id: edge_admission
         if: steps.probe1.outputs.need_heal == 'yes'
+        env:
+          RELEASE_MERIDIAN: ${{ inputs.release_meridian }}
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_MERIDIAN" == true ]]; then
+            echo 'allowed=yes' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The ordinary watchdog must not be the first publisher of a native binding.
+          # Inspect the actual deployed edge configuration, not source or a staged artifact.
+          settings=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/public-sites-edge/settings")
+          jq -e '.success == true and (.result.bindings | type == "array")' <<<"$settings" >/dev/null
+          if jq -e '.result.bindings | any(.type == "service" and .name == "MERIDIAN_WEB" and .service == "meridian-public-web")' <<<"$settings" >/dev/null; then
+            echo 'allowed=yes' >> "$GITHUB_OUTPUT"
+          else
+            echo 'allowed=no' >> "$GITHUB_OUTPUT"
+            echo 'CUTOVER_PENDING: ordinary watchdog cannot install the first native binding; preserving the currently deployed router.'
+          fi
+
+      - name: Deploy public-sites-edge Worker and reconcile DNS + Worker Routes
+        if: steps.edge_admission.outputs.allowed == 'yes'
         env:
           CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
