@@ -135,13 +135,21 @@ async function authenticateCaller(request: Request, env: Env, nowMs: number): Pr
  * when live-state says it stands, its tier allows changes (1) and its tools name browser.act or *.
  * No answer from live-state is no authority.
  */
+/**
+ * Browser resource semantics (idp#9315): browser.act is decided by Solomon like every other tool, with the
+ * estate itself as its audience. A grant whose prefix does not cover this repository, a vendor-named
+ * principal and a revoked grant are all refused by Solomon's answer, never by a rule kept here; the
+ * plane's own origin policy still decides which pages may be opened.
+ */
+export const BROWSER_AUDIENCE = "chidionyema/idp";
+
 export async function gatewayGrantAuthority(grant: string, env: Env): Promise<CallerAuthority> {
   if (!env.LIVE_STATE_HTTP) return { ok: false, status: 401, error: "FC_BROWSER_GRANT_AUTHORITY_UNREACHABLE" };
-  let g: { active?: boolean; principal?: string; tools?: string[]; tier?: number } = {};
+  let g: { active?: boolean; principal?: string; tools?: string[]; tier?: number; solomon?: { allow?: boolean; reason?: string } } = {};
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const read = async () => {
-      const r = await env.LIVE_STATE_HTTP!.fetch(new Request("https://live.meridianlabs.cloud/v1/mcp/grants/introspect", { method: "POST", headers: { authorization: `Bearer ${grant}` } }));
+      const r = await env.LIVE_STATE_HTTP!.fetch(new Request(`https://live.meridianlabs.cloud/v1/mcp/grants/introspect?tool=browser.act&tier=1&target=${encodeURIComponent(BROWSER_AUDIENCE)}`, { method: "POST", headers: { authorization: `Bearer ${grant}` } }));
       if (!r.ok) throw new Error("authority refused introspection");
       return (await r.json()) as typeof g;
     };
@@ -152,6 +160,8 @@ export async function gatewayGrantAuthority(grant: string, env: Env): Promise<Ca
   if (!g || g.active !== true || typeof g.principal !== "string" || !g.principal.trim()) return { ok: false, status: 401, error: "FC_BROWSER_CALLER_UNAUTHENTICATED" };
   const tools = Array.isArray(g.tools) ? g.tools : [];
   if (g.tier !== 1 || !(tools.includes("*") || tools.includes("browser.act"))) return { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" };
+  // Default deny: only an explicit Solomon allow for browser.act on this audience admits the grant.
+  if (g.solomon?.allow !== true) return { ok: false, status: 403, error: "FC_BROWSER_GRANT_NOT_AUTHORISED" };
   return { ok: true, principal: g.principal };
 }
 
