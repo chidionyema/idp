@@ -71,7 +71,7 @@ jobs:
           node --test tests/cloudflare-ingress.test.mjs
           printf '%s\n' 'import { defineCloudflareConfig } from "@opennextjs/cloudflare";' 'export default defineCloudflareConfig();' > open-next.config.ts
           npx --no-install opennextjs-cloudflare build
-          npx --no-install wrangler dev --local --port 8792 --var "COMMIT_SHA:$MERIDIAN_EXPECTED_SHA" --var CONTACT_WEBHOOK_URL:https://example.invalid > "$RUNNER_TEMP/meridian-worker-preview.log" 2>&1 &
+          npx --no-install wrangler dev --local --port 8792 --var "COMMIT_SHA:$MERIDIAN_EXPECTED_SHA" --var "MERIDIAN_SITE_URL:$MERIDIAN_SITE_URL" --var CONTACT_WEBHOOK_URL:https://example.invalid > "$RUNNER_TEMP/meridian-worker-preview.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; tail -80 "$RUNNER_TEMP/meridian-worker-preview.log"' EXIT
           ready=no

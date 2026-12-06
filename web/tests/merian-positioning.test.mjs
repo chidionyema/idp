@@ -98,3 +98,12 @@ test("Public homepage has the autonomous learning headline and truthful develope
   for (const marker of ["MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS","Meridian IDE","Meridian One Brain","Meridian Assurance","BYOK developer preview","Request Developer Access",'href="/research#playground"']) assert.ok(page.includes(marker),marker);
   assert.ok(!headline.includes("MADE REAL"));
 });
+
+
+test("canonical metadata configuration crosses the build/runtime boundary in preview and deployment",()=>{
+  const release=readFileSync(new URL("../../.github/workflows/merdian-public-release.yml",import.meta.url),"utf8");
+  const edge=readFileSync(new URL("../../.github/workflows/public-sites-edge.yml",import.meta.url),"utf8");
+  assert.match(release,/wrangler dev[^\n]+--var "MERIDIAN_SITE_URL:\$MERIDIAN_SITE_URL"/);
+  assert.match(edge,/wrangler deploy[^\n]+--var "MERIDIAN_SITE_URL:https:\/\/\$zone"/);
+  assert.match(release,/MERIDIAN_CANARY_ORIGINS=http:\/\/127\.0\.0\.1:8792 node scripts\/merdian-public-canary\.mjs/);
+});

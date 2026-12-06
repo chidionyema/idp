@@ -276,7 +276,10 @@ jobs:
           if(keys[0]==="CONTACT_WEBHOOK_URL" && new URL(env.CONTACT_WEBHOOK_URL).protocol!=="https:") throw Error("Commercial webhook must use HTTPS");
           writeFileSync(process.argv[2],JSON.stringify(Object.fromEntries(keys.map(k=>[k,env[k]]))),{mode:0o600});
           JS
-          npx --no-install wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA" --secrets-file "$secret_file"
+          # Next metadata routes run in the Worker realm; build-time export is not a binding.
+          zone="${{ steps.cfg.outputs.estate_zone }}"
+          [[ "$zone" =~ ^[a-z0-9.-]+$ ]] || { echo "Invalid canonical zone"; exit 1; }
+          npx --no-install wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA" --var "MERIDIAN_SITE_URL:https://$zone" --secrets-file "$secret_file"
 
       - name: Admit shared edge reconciliation only after verified native cutover
         id: edge_admission
