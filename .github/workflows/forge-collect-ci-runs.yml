@@ -1,14 +1,4 @@
-# button: Collect the CI flake-triage dataset
-# founder: Reads this repo's failed and green workflow runs on GitHub's machines and commits the
-#          labelled dataset to the branch you name. Nothing runs on the workstation.
-# crew#885: forge/collect_ci_runs.py needs ~2,500 GitHub API calls and half an hour with eight
-# workers. On 2026-09-06 that pass ran on the founder's laptop and took the load average to 460
-# (founder: nothing heavy runs on the workstation; Oracle and GitHub carry it). This job is the
-# only place the collector runs. It writes forge/datasets/ci-flake-triage.jsonl, commits it to
-# the `branch` input on top of the dispatching ref, opens or refreshes a pull request to main, and
-# pushes with the flux-writer deploy key so ci.yml grades the commit (a GITHUB_TOKEN push fires
-# nothing, crew#439). main's rulesets have no bypass actors, so the dataset always arrives as a
-# pull request. The App token carries the API budget GITHUB_TOKEN's 1,000/hour cannot.
+# button: Collect CI observations into private custody (no inferred training labels)
 name: forge-collect-ci-runs
 on:
   workflow_dispatch:
@@ -21,14 +11,6 @@ on:
         description: last day (YYYY-MM-DD, default today)
         required: false
         default: ""
-      top_up:
-        description: keep the committed rows and add flakes until real:flake is 9:1 or better
-        type: boolean
-        default: true
-      branch:
-        description: branch the dataset commit is pushed to; a pull request to main is opened or refreshed
-        required: false
-        default: forge/dataset-ci-flake-triage
 permissions:
   contents: read
   actions: read
@@ -41,10 +23,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      OUTPUT: forge/datasets/ci-flake-triage.jsonl
+      OUTPUT: ${{ runner.temp }}/forge-ci-observations/ci-flake-triage.jsonl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 1, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -58,47 +40,79 @@ jobs:
           oci_tenancy: ${{ secrets.OCI_TENANCY_OCID }}
           oci_region: ${{ vars.OCI_REGION }}
           oci_compartment: ${{ vars.OCI_COMPARTMENT_OCID }}
-      - name: collect
+      - name: Collect metadata only; preserve unknown and censored observations
+        id: collect
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SINCE: ${{ inputs.since }}
           UNTIL: ${{ inputs.until }}
-          TOP_UP: ${{ inputs.top_up }}
         run: |
           set -euo pipefail
           until_arg=(); [ -n "$UNTIL" ] && until_arg=(--until "$UNTIL")
-          if [ "$TOP_UP" = "true" ] && [ -s "$OUTPUT" ]; then
-            python forge/collect_ci_runs.py --repo "$GITHUB_REPOSITORY" --since "$SINCE" "${until_arg[@]}" \
-              --output "$OUTPUT" --workers 8 --top-up
-          else
-            python forge/collect_ci_runs.py --repo "$GITHUB_REPOSITORY" --since "$SINCE" "${until_arg[@]}" \
-              --output "$OUTPUT" --workers 8
-            python forge/collect_ci_runs.py --repo "$GITHUB_REPOSITORY" --since "$SINCE" "${until_arg[@]}" \
-              --output "$OUTPUT" --workers 8 --top-up
-          fi
-          rows=$(wc -l < "$OUTPUT"); flakes=$(grep -c '"output": "1"' "$OUTPUT" || true)
-          echo "rows=$rows flakes=$flakes real=$((rows-flakes))" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: ci-flake-triage, path: forge/datasets/ci-flake-triage.jsonl }
-      - name: commit the dataset and open the pull request (LAW 24)
+          rc=0
+          python forge/collect_ci_runs.py --repo "$GITHUB_REPOSITORY" --since "$SINCE" "${until_arg[@]}" --output "$OUTPUT" --workers 8 || rc=$?
+          test "$rc" = 2
+          test -f "$OUTPUT.observations.jsonl"
+          test -s "$OUTPUT.observations.receipt.json"
+          test ! -e "$OUTPUT"
+      - name: Decode existing custody App key
+        id: custody-pem
+        if: steps.collect.outcome == 'success'
         env:
-          WRITER_KEY_B64: ${{ secrets.SEED_FLUX_WRITER_IDENTITY_B64 }}
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          BRANCH: ${{ inputs.branch }}
+          PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
         run: |
           set -euo pipefail
-          git add "$OUTPUT"
-          git diff --cached --quiet && { echo "dataset unchanged, nothing to commit"; exit 0; }
-          test -n "$WRITER_KEY_B64" || { echo "FAIL    forge-collect-ci-runs  SEED_FLUX_WRITER_IDENTITY_B64 is not set (capabilities register: flux-writer)"; exit 1; }
-          umask 077; mkdir -p ~/.ssh; printf '%s' "$WRITER_KEY_B64" | base64 -d > ~/.ssh/flux-writer
-          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
-          export GIT_SSH_COMMAND="ssh -i ~/.ssh/flux-writer -o IdentitiesOnly=yes"
-          git config user.name chidionyema; git config user.email "377396+chidionyema@users.noreply.github.com"  # idp#363: an unknown author leaves every check at action_required
-          git commit -qm "forge: ci-flake-triage dataset collected on GitHub Actions, run ${GITHUB_RUN_ID} (crew#885)"
-          git push --force-with-lease "git@github.com:${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${BRANCH}"
-          if [ -z "$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[].number')" ]; then
-            body="$RUNNER_TEMP/pr-body.md"
-            printf '%s\n' "Dataset written by the forge-collect-ci-runs workflow, run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}." \
-              "" "No-Issue: crew#885" "Optimised: one job, two collector passes, one push; no laptop time." > "$body"
-            gh pr create --base main --head "$BRANCH" --title "forge: ci-flake-triage dataset from GitHub Actions (crew#885)" --body-file "$body"
-          fi
+          [ -n "$PEM_B64" ]
+          pem=$(printf %s "$PEM_B64" | base64 -d)
+          while IFS= read -r line; do [ -n "$line" ] && echo "::add-mask::$line"; done <<< "$pem"
+          { echo "key<<PEM_EOF"; printf '%s\n' "$pem"; echo "PEM_EOF"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: custody-app
+        if: steps.collect.outcome == 'success'
+        with:
+          app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
+          private-key: ${{ steps.custody-pem.outputs.key }}
+          owner: ${{ github.repository_owner }}
+          repositories: gemini-sync
+          permission-contents: write
+          permission-metadata: read
+      - name: Commit observations and coverage receipt to existing private custody
+        if: steps.collect.outcome == 'success'
+        env:
+          APP_TOKEN: ${{ steps.custody-app.outputs.token }}
+          GH_TOKEN: ${{ steps.custody-app.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/chidionyema/gemini-sync --jq '.private' | grep -qx true
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth"
+          url=https://github.com/chidionyema/gemini-sync
+          branch=forge/ci-observations
+          c="$RUNNER_TEMP/forge-custody"
+          git init -q "$c"
+          cd "$c"
+          git config user.name estate-agents
+          git config user.email estate-agents@users.noreply.github.com
+          rc=0
+          git ls-remote --exit-code --heads "$url" "refs/heads/$branch" >/dev/null || rc=$?
+          case "$rc" in
+            0) git fetch -q --depth=1 "$url" "$branch"; git checkout -q -B custody FETCH_HEAD ;;
+            2) git checkout -q --orphan custody ;;
+            *) echo "BLIND private custody lookup"; exit 2 ;;
+          esac
+          dest="forge/ci-observations/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$dest"
+          mkdir -p "$dest"
+          cp "$OUTPUT.observations.jsonl" "$dest/observations.jsonl"
+          cp "$OUTPUT.observations.receipt.json" "$dest/receipt.json"
+          expected=$(jq -er '.sha256' "$dest/receipt.json")
+          actual=$(sha256sum "$dest/observations.jsonl" | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          git add -- "$dest"
+          git commit -qm "custody: CI observations $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+          git push -q "$url" "HEAD:refs/heads/$branch"
+          actual_head=$(git ls-remote "$url" "refs/heads/$branch" | cut -f1)
+          test "$actual_head" = "$(git rev-parse HEAD)"
+          echo "ok      private observation custody $actual_head"
+          jq '{observed,retained,enriched,unknown,training_eligible,verdict}' "$dest/receipt.json" >> "$GITHUB_STEP_SUMMARY"
