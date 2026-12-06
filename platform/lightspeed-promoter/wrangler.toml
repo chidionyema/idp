@@ -15,6 +15,9 @@ EMERGENCY_RESERVED_SLOTS = "1"
 HYSTERESIS_Q_HIGH = "6"
 HYSTERESIS_Q_LOW = "2"
 MODE = "production"
+# idp#8302: dual_audit admits the static ingress token and logs each use; grant_only refuses it. The flip
+# is one reviewed commit after SOLOMON-WEB-ROUNDTRIP-PROOF-V1 is green and the estate's own callers hold grants.
+STATIC_INGRESS_FENCE_MODE = "dual_audit"
 TARGET_BRANCH = "main"
 REPO = "chidionyema/idp"
 # The queue (#9277): the canary first. main joins only in the one sealed cutover commit.

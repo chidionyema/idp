@@ -30,6 +30,7 @@ import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 import { Engine as QueueEngine, emptyState, type State as QueueState } from "./queue-engine.ts";
 import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, type QueueTarget } from "./queue-github.ts";
 import { githubAppClient, githubClient, type Gh } from "./github.ts";
+import { evaluateStaticTokenFallback, staticFenceMode } from "./static-token-fence.ts";
 
 export interface SovereignEnv {
   LIGHTSPEED_BRANCH_DO: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } };
@@ -39,6 +40,8 @@ export interface SovereignEnv {
   PROMPT_CHECKPOINT_INTERVAL_MS?: string;
   HYSTERESIS_Q_HIGH?: string;
   LIGHTSPEED_SUBMIT_INGRESS_TOKEN?: string;
+  /** "grant_only" refuses the static ingress token; anything else is dual_audit (it is admitted and logged). */
+  STATIC_INGRESS_FENCE_MODE?: string;
   /** Service binding to estate-live-state: where a Solomon gateway grant is asked whether it stands. */
   LIVE_STATE_HTTP?: { fetch(r: Request): Promise<Response> };
   LIGHTSPEED_GENESIS_BUS_TOKEN?: string;
@@ -250,6 +253,22 @@ export async function solomonGrantDecision(
   return { ok: true, principal: g.principal };
 }
 
+/** The static ingress token path of a mutating door: admitted and logged in dual_audit, refused in grant_only. */
+function staticIngress(request: Request, env: SovereignEnv, door: string): { ok: true } | { ok: false; status: number; error: string } {
+  const bearer = (request.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const v = evaluateStaticTokenFallback({
+    bearerToken: bearer,
+    fenceMode: staticFenceMode(env),
+    staticTokenMatches: constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN),
+  });
+  if (v.kind === "STATIC_ALLOWED_AUDIT") {
+    console.warn(JSON.stringify({ event: "static_ingress_token_used", door, reason: v.reason }));
+    return { ok: true };
+  }
+  if (v.reason === "ERR_STATIC_INGRESS_TOKEN_FENCED_USE_MTG1_GRANT") return { ok: false, status: 401, error: v.reason };
+  return { ok: false, status: 401, error: door === "custody" ? "UNAUTHORIZED_CUSTODY_INGRESS" : "UNAUTHORIZED_SUBMIT_INGRESS" };
+}
+
 const isGrant = (a: string | null) => /^Bearer\s+mtg1_/i.test(a ?? "");
 
 /** The /v1 doors. Returns null for any other path so the existing promoter keeps its routes. */
@@ -271,16 +290,18 @@ export async function handleSovereign(request: Request, env: SovereignEnv): Prom
       try { repo = String((JSON.parse(body) as { repo?: unknown }).repo ?? ""); } catch { /* the target stays empty and Solomon denies it */ }
       const d = await solomonGrantDecision(request.headers.get("Authorization"), env, "lightspeed.custody", repo);
       if (!d.ok) return json(d.status, { ok: false, error: d.error });
-    } else if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN)) {
-      return json(401, { ok: false, error: "UNAUTHORIZED_CUSTODY_INGRESS" });
+    } else {
+      const s = staticIngress(request, env, "custody");
+      if (!s.ok) return json(s.status, { ok: false, error: s.error });
     }
     return coordinator(env).fetch(new Request("https://do.internal/custody", { method: "POST", body }));
   }
 
   if (request.method === "POST" && url.pathname === "/v1/submissions") {
     const viaGrant = isGrant(request.headers.get("Authorization"));
-    if (!viaGrant && !constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_SUBMIT_INGRESS_TOKEN)) {
-      return json(401, { ok: false, error: "UNAUTHORIZED_SUBMIT_INGRESS" });
+    if (!viaGrant) {
+      const s = staticIngress(request, env, "submissions");
+      if (!s.ok) return json(s.status, { ok: false, error: s.error });
     }
     let payload: Record<string, unknown>;
     try {

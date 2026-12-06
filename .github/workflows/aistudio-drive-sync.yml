@@ -102,6 +102,23 @@ jobs:
             git push -q "$url" HEAD:refs/heads/aistudio/drive
             echo "ok      aistudio-drive  custody committed $(git rev-parse --short HEAD)"; echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           fi
+      - name: Google identity for the direct inbox (keyless, write scope for receipts)
+        id: gauth_inbox
+        if: ${{ steps.gauth.outcome == 'success' }}
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT_EMAIL }}
+          access_token_scopes: https://www.googleapis.com/auth/drive
+          create_credentials_file: false
+      - name: Drain Meridian-Direct-Inbox and take AI Studio prompts into custody (idp#9260)
+        if: ${{ steps.gauth_inbox.outcome == 'success' }}
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.gauth_inbox.outputs.access_token }}
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+          DRIVE_OWNER_EMAIL: ${{ vars.DRIVE_OWNER_EMAIL || 'chidionyema@gmail.com' }}
+        run: node platform/estate-live-state/scripts/drive-direct-inbox.mjs
       - name: Post the verdict to /syncs
         if: ${{ always() }}
         env:

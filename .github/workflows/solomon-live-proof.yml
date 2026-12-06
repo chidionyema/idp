@@ -4,7 +4,8 @@
 #   vendor-named principal and a revoked grant. A FAIL line means a door is open; nothing needs you.
 #
 # idp#8302, #8925: the negative-denial proof had no runner with egress to the live Workers. This is
-# that runner. The ingest credential is derived from the one root exactly as the release derives it
+# that runner. It also drives one web-agent round trip (lease, rejected submit, single-use, revoke,
+# replay) and prints SOLOMON-WEB-ROUNDTRIP-PROOF-V1; the static-token fence flips only on that line. The ingest credential is derived from the one root exactly as the release derives it
 # (never printed, masked), and the drill's probes are chosen so a failed refusal still changes nothing.
 name: solomon-live-proof
 on:
@@ -44,3 +45,7 @@ jobs:
         env:
           LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
         run: node platform/estate-live-state/scripts/prove-solomon-denial.mjs
+      - name: The live web-agent round trip (enroll, lease, submit, revoke, replay)
+        env:
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+        run: node platform/estate-live-state/scripts/prove-solomon-roundtrip.mjs

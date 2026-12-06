@@ -66,3 +66,31 @@ test("the estate's static ingress token still works and never asks live-state", 
   assert.equal(asked.length, 0);
   assert.equal((await post(env({ body: allow }), "/v1/submissions", "wrong-token", submit)).status, 401);
 });
+
+// idp#8302: the static ingress token is fenced by mode, never by accident.
+test("dual_audit admits the static token and logs it; grant_only refuses it on both doors; a grant is unaffected", async () => {
+  const warn = console.warn;
+  const logged: string[] = [];
+  console.warn = (m: unknown) => void logged.push(String(m));
+  try {
+    const open = env({ body: allow });
+    assert.equal((await post(open, "/v1/submissions", "static-token", submit)).status, 200);
+    assert.ok(logged.some((l) => l.includes("static_ingress_token_used")), "every static use is audited");
+
+    const fenced = { ...env({ body: allow }), STATIC_INGRESS_FENCE_MODE: "grant_only" } as SovereignEnv;
+    for (const path of ["/v1/submissions", "/v1/custody/prompt"]) {
+      const r = await post(fenced, path, "static-token", submit);
+      assert.equal(r.status, 401, path);
+      assert.equal(((await r.json()) as { error: string }).error, "ERR_STATIC_INGRESS_TOKEN_FENCED_USE_MTG1_GRANT");
+    }
+    assert.equal((await post(fenced, "/v1/submissions", "mtg1_abc", submit)).status, 200);
+    // A typo in the mode must not close the door callers still use.
+    const typo = { ...env({ body: allow }), STATIC_INGRESS_FENCE_MODE: "grant-only" } as SovereignEnv;
+    assert.equal((await post(typo, "/v1/submissions", "static-token", submit)).status, 200);
+    // A wrong static token is refused in either mode, with the door's own error.
+    const wrong = await post(open, "/v1/submissions", "nope", submit);
+    assert.equal(wrong.status, 401);
+  } finally {
+    console.warn = warn;
+  }
+});
