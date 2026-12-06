@@ -129,7 +129,7 @@ export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = nul
     const seenKey = `${SEEN}${run.id}:${run.run_attempt ?? 1}`;
     if (await storage.get(seenKey)) continue;
     handled += 1;
-    const jobs = await gh.runJobs(run.id);
+    const jobs = await gh.runJobs(run.id, run.run_attempt ?? 1);
     const commit = await gh.commit(run.head_sha);
     const sigKey = `${SIG}${run.head_sha}|${run.path}`;
     const lc = lifecycle(run, jobs.ok ? jobs.data?.jobs : null, commit.ok ? commit.data : null, (await storage.get(sigKey)) ?? null, nowMs, surfaces);

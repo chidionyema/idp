@@ -27,7 +27,33 @@ export function certify({ events, surfaces, coverage, invariant, secondHomeLastM
   const evaluatedBy = new Map();
   for (const e of events) for (const l of e.links ?? []) if (l.rel === "evaluates") evaluatedBy.set(l.to, e);
   const noD = failures.filter((f) => !(f.links ?? []).some((l) => l.rel === "derived_from" || l.rel === "part_of"));
-  const noC = failures.filter((f) => !(f.value?.failed || f.value?.last_heard_ms !== undefined));
+  // Capture and causal enrichment are separate immutable records. Count only a
+  // trusted, exact-attempt investigation that binds back to the original head.
+  const causal = new Set();
+  const byId = new Map(failures.map(f => [f.id, f]));
+  for (const e of events) {
+    if (e.kind !== "failure.investigation" || e.source !== "generaliser" || e.value?.class !== "workflow-run-failed") continue;
+    const inv = e.value.investigation;
+    const step = inv?.located_at;
+    if (!step || typeof step.job !== "string" || !step.job.trim() ||
+        !Number.isSafeInteger(step.job_id) || step.job_id < 1) continue;
+    for (const l of e.links ?? []) {
+      if (l.rel !== "evaluates") continue;
+      const f = byId.get(l.to);
+      if (f?.kind !== "workflow.failed" || f.source !== "github-live" ||
+          !/^[0-9a-f]{40}$/.test(f.value?.head_sha ?? "") ||
+          inv.dependency?.commit !== f.value.head_sha ||
+          inv.dependency?.branch !== f.value.branch ||
+          !Number.isSafeInteger(f.value.attempt) || f.value.attempt < 1 ||
+          e.id !== `g2:${f.entity.slice(4)}:${f.value.attempt}:investigation` ||
+          !f.entity.startsWith("run:") ||
+          f.id !== `gh:${f.entity}:${f.value.attempt}:failed` ||
+          !Number.isFinite(e.t?.committed) || !Number.isFinite(f.t?.committed) ||
+          e.t.committed < f.t.committed) continue;
+      causal.add(f.id);
+    }
+  }
+  const noC = failures.filter((f) => !(f.value?.failed || f.value?.last_heard_ms !== undefined || causal.has(f.id)));
   const noR = failures.filter((f) => evaluatedBy.get(f.id)?.kind !== "failure.investigation");
   const noO = failures.filter((f) => !String(evaluatedBy.get(f.id)?.entity ?? "").startsWith("obl:"));
   const unsupported = events.filter((e) => {
