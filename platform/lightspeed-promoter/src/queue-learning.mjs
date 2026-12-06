@@ -3,7 +3,8 @@
 // Outcome classifier: regularised Bernoulli estimate by observed batch size.
 // Duration regression: regularised conditional mean of batch occupancy (not billed CI).
 // Temporal holdout, base/head disjointness, explicit censoring, bounded policy action.
-export const LEARNING_VERSION = "ferrari-batch-v1";
+import { LEARNING_VERSION, appendPressure } from "./queue-observation.mjs";
+export { LEARNING_VERSION, appendPressure, observation } from "./queue-observation.mjs";
 const SHA = /^[0-9a-f]{40}$/;
 const mean = xs => xs.reduce((a,b)=>a+b,0)/xs.length;
 const valid = x => x && x.version === LEARNING_VERSION &&
@@ -15,12 +16,6 @@ const valid = x => x && x.version === LEARNING_VERSION &&
 const elapsed = r => r.ended-r.started;
 const y = r => Number(r.label==="landed");
 
-export function observation(batch, ended, outcome, reason="") {
-  const label = outcome==="landed" ? "landed" :
-    outcome==="red" && /^[^=\r\n]+\=failure$/.test(reason) ? "check_failure" : "censored";
-  return {version:LEARNING_VERSION,base:batch.base,tip:batch.tip,
-    heads:batch.members.map(m=>m[1]),size:batch.members.length,started:batch.started,ended,label};
-}
 function fit(rows) {
   const pooled = {p:(rows.reduce((s,r)=>s+y(r),0)+1)/(rows.length+2), minutes:mean(rows.map(elapsed))};
   const bySize = new Map();
@@ -194,12 +189,6 @@ export function releaseForecast(raw,{workflow,now,currentRunId=null,event=null}=
     queueP90Minutes:accepted.length>=12?empiricalQuantile(accepted.map(x=>x.queueMinutes),.9):null};
 }
 
-export function appendPressure(history,sample){
-  const rows=Array.isArray(history)?history.slice(-59):[];
-  if(!sample||!Number.isFinite(sample.at)||!Array.isArray(sample.counts)||sample.counts.length!==3||
-    sample.counts.some(x=>!Number.isSafeInteger(x)||x<0)|| (rows.length&&sample.at<=rows.at(-1).at))return rows;
-  return [...rows,{at:sample.at,counts:[...sample.counts]}];
-}
 const total=r=>r.counts.reduce((a,b)=>a+b,0);
 function trend(rows){
   const slopes=rows.slice(1).map((r,i)=>(total(r)-total(rows[i]))/(r.at-rows[i].at)).sort((a,b)=>a-b);

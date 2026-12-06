@@ -373,7 +373,7 @@ test("capacity hold conserves admitted lanes and bisection work, then resumes", 
 });
 
 
-test("Ferrari is in actual queue assembly, below the capacity gate, with no verification bypass", async () => {
+test("Ring 1 assembly ignores historical models and retains capacity and verification gates", async () => {
   const w = new World(3, 0);
   for (let i=0;i<8;i++) w.sim.set("l"+i,{name:"l"+i,good:true,slot:"s"+i,head:"h"+i});
   const state = emptyState();
@@ -385,16 +385,16 @@ test("Ferrari is in actual queue assembly, below the capacity gate, with no veri
       heads:Array.from({length:size},(_,j)=>sha(10000+i*10+j)),size,started,
       ended:started+(size===2?3:40),label:size===2||i%8===1?"landed":"check_failure"}};
   });
-  const e=new Engine(w,state);
+  const e=new Engine(w,state,{batchSize:1});
   w.candidateCapacity=()=>false;
   await e.tick();
   assert.equal(w.candidatesRun,0);
   w.candidateCapacity=()=>true;
   await e.tick();
-  assert.equal(e.s.batch?.members.length,2);
+  assert.equal(e.s.batch?.members.length,1);
   assert.equal(w.landedNames.size,0);
   assert.equal(w.candidatesRun,1);
   for(let i=0;i<25;i++){w.clock+=3;await e.tick();}
   assert.deepEqual(w.violations,[]);
-  assert.ok(w.landedNames.size>=2);
+  assert.ok(w.landedNames.size>=1);
 });

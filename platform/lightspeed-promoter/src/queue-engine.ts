@@ -21,7 +21,7 @@
 // Not ported here (they stay in engine.py until their own falsifiers are ported): adaptive batch
 // sizing, the cross-main breaker, learned holds, Ferrari preflight, post-landing verification.
 
-import { chooseBatch, observation, queueForecast, appendPressure, pressureForecast, checkIntelligence } from "./queue-learning.mjs";
+import { deterministicBatch, observation, appendPressure } from "./queue-observation.mjs";
 
 export const PENDING = "pending";
 export const TESTING = "testing";
@@ -294,9 +294,7 @@ export class Engine {
     let [verdict, reason] = await this.verdict(b.tip);
     let outcome = "red";
     if (verdict === "pending") {
-      const forecast = queueForecast(this.s.history, this.b.now(), b);
-      if (forecast.anomaly?.aboveP90) this.log.push("ferrari tail-latency " + JSON.stringify(forecast));
-      // A statistical tail signal never changes timeout, retries, checks or authority.
+      // Tail-latency forecasts are computed outside Ring 1.
       if (this.b.now() - b.started <= this.timeout) return;
       verdict = "red";
       reason = `no verdict after ${this.timeout} min`;
@@ -384,7 +382,7 @@ export class Engine {
       const sample = this.b.capacitySample?.();
       if (sample) {
         this.s.pressureHistory = appendPressure(this.s.pressureHistory, sample);
-        this.log.push("ferrari pressure " + JSON.stringify(pressureForecast(this.s.pressureHistory, this.b.now())));
+        // Preserve raw pressure observations for offline analysis.
       }
       if (!allowed) {
         this.log.push("candidate admission held: saturated or unobserved Actions capacity");
@@ -399,14 +397,11 @@ export class Engine {
       const pend = Object.values(this.s.lanes)
         .filter((l) => l.status === PENDING)
         .sort((x, y) => x.seq - y.seq);
-      // Learned policy only controls batch size after deterministic capacity admission.
-      // Oldest-first ordering, exact checks, retries and already admitted splits are unchanged.
-      const decision = chooseBatch(this.s.history, pend.length, this.batchSize);
-      this.log.push("ferrari " + JSON.stringify(decision));
-      this.log.push("ferrari forecast " + JSON.stringify(queueForecast(this.s.history, this.b.now())));
-      this.log.push("ferrari checks " + JSON.stringify(checkIntelligence(this.s.history, this.b.now())));
+      // Admission is algebraic; history never changes the authorised ceiling.
+      const size = deterministicBatch(pend.length, this.batchSize);
+      this.log.push("ring1 deterministic batch size " + size);
       for (const l of pend) {
-        if (names.length === decision.size) break;
+        if (names.length >= size) break;
         if (l.attempts && names.length) continue; // a suspect runs alone
         if (!(await this.held(l, base))) {
           names.push(l.name);

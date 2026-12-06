@@ -28,7 +28,6 @@
 // The one JavaScript door to the Telegram Bot API (idp#9228); this file never names the API itself.
 import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 import { Engine as QueueEngine, emptyState, type State as QueueState } from "./queue-engine.ts";
-import { queueForecast, pressureForecast, checkIntelligence, policyTournament } from "./queue-learning.mjs";
 import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, readRequiredChecks, type QueueTarget } from "./queue-github.ts";
 import { githubAppClient, githubClient, type Gh } from "./github.ts";
 import { evaluateStaticTokenFallback, staticFenceMode } from "./static-token-fence.ts";
@@ -540,7 +539,8 @@ export class LightspeedBranchDO {
     const row = this.one("SELECT state_json FROM queue_state WHERE target = ?", key);
     const state: QueueState = row ? JSON.parse(String(row.state_json)) : emptyState();
     const backend = new GithubQueueBackend(gh, target, this.now);
-    const engine = new QueueEngine(backend, state);
+    // No verified active policy snapshot yet: SERIAL fallback for new batches.
+    const engine = new QueueEngine(backend, state, { batchSize: 1 });
     try {
       await engine.tick();
     } catch (e) {
@@ -566,9 +566,8 @@ export class LightspeedBranchDO {
   private queueSummary(s: QueueState) {
     const by: Record<string, number> = {};
     for (const l of Object.values(s.lanes)) by[l.status] = (by[l.status] ?? 0) + 1;
-    const now = this.now() / 60000;
     return { lanes: by, batch: s.batch ? { id: s.batch.id, size: s.batch.members.length, tip: s.batch.tip } : null, landed: s.landed, candidates: s.candidates,
-      learning: { forecast: queueForecast(s.history,now,s.batch), pressure:pressureForecast(s.pressureHistory,now), checks:checkIntelligence(s.history,now), policyResearch:policyTournament(s.history,now,by.pending??0), authority:"advisory_only" } };
+      learning: { state:"OFFLINE_ANALYSIS_REQUIRED", observations:s.history.length, pressureObservations:s.pressureHistory?.length??0, activePolicySha:null, newBatchCeiling:1, authority:"observation_only" } };
   }
 
   private queueState(key: string): Record<string, unknown> {
@@ -582,6 +581,7 @@ export class LightspeedBranchDO {
       updatedMs: row.updated_ms,
       lastError: row.last_error || null,
       ...this.queueSummary(s),
+      learning_observations: {schema:"meridian.lightspeed.queue-observations.v1",target:key,clock_minutes:this.now()/60000,history:s.history.slice(-200),pressure:s.pressureHistory?.slice(-60)??[],active:s.batch},
       lanes_detail: Object.values(s.lanes).map((l) => ({ name: l.name, head: l.head, status: l.status, reason: l.reason })),
     };
   }
