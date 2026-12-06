@@ -1044,6 +1044,13 @@
       "critical": false,
       "capture": "gha-workflow",
       "ref": ".github/workflows/aistudio-argon-intake.yml"
+    },
+    {
+      "id": "workflow:solomon-live-proof.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/solomon-live-proof.yml"
     }
   ]
 }
