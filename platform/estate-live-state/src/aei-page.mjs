@@ -7,6 +7,33 @@ import { FOUNDER_TOKENS, homeIntelligence, projectLearningPortfolio } from "./fo
 // - Tokens match packages/estate-ui-kit/tokens.json verbatim; pure 7-bit ASCII; zero setInterval
 //   polling; zero localhost/loopback; zero inline onclick or rgba(); fail-closed HttpOnly cookie auth.
 
+// AEI-2300: seven independent evidence axes. Observability is not certification.
+export function projectFounder2300(snap,verified,connected,now){
+ const labels=["Time","Identity","Capability","State","Causality","Authority","Cost"];
+ const unknown=()=>labels.map(name=>({name,status:"UNKNOWN",detail:"No authenticated current evidence"}));
+ if(!verified||!connected||!snap?.subjects||!Number.isFinite(now))return {connected:false,certified:false,axes:unknown()};
+ const entries=Object.entries(snap.subjects),fresh=r=>{
+  const ts=r?.last_seen_ts??r?.ts;
+  const ttl=Number.isFinite(r?.interval_s)&&r.interval_s>0?Math.min(7200000,r.interval_s*2000):300000;
+  return r?.status==="DIRECT"&&Number.isFinite(ts)&&ts<=now&&now-ts<=ttl;
+ };
+ const sessions=projectFounderSessions(snap,verified,connected,now).counts;
+ const axis=(name,known,detail)=>({name,status:known?"OBSERVED":"UNKNOWN",detail});
+ const caps=entries.filter(([k])=>k.startsWith("capability:"));
+ const timed=entries.filter(([,r])=>fresh(r)).length;
+ const econ=snap.subjects["control:economics"],e=econ?.value;
+ const costKnown=fresh(econ)&&Number.isInteger(e?.budget_remaining_minor)&&typeof e.currency==="string"&&/^[A-Z]{3}$/.test(e.currency);
+ const lineage=entries.filter(([k,r])=>(k.startsWith("control:")||k.startsWith("learning:")||k.startsWith("heartbeat:"))&&fresh(r)&&typeof r.value?.session_ref?.session_id==="string").length;
+ return {connected:true,certified:false,axes:[
+ axis("Time",timed>0,timed+" / "+entries.length+" subjects with fresh direct observations"),
+ axis("Identity",sessions.registered>0,sessions.quad_verified+" QUAD records / "+sessions.credential_bound+" credential-bound records"),
+ axis("Capability",caps.length>0,caps.length+" registered capability subjects; operation requires proof"),
+ axis("State",Number.isSafeInteger(snap.seq),"Snapshot #"+(snap.seq??"UNKNOWN")+" / "+entries.length+" observed subjects; hash checked"),
+ axis("Causality",lineage>0,lineage+" current session references; historical verification separate"),
+ axis("Authority",sessions.credential_bound>0,sessions.credential_bound+" credential-bound records; no inference of universal enforcement"),
+ axis("Cost",costKnown,costKnown?e.currency+" "+e.budget_remaining_minor+" minor units remaining; provider reconciliation separate":"Provider spend, token consumption or currency unverified")
+ ]};
+}
 export function projectFounderSessions(snap,verified,connected,now){
  const trusted=Boolean(verified&&connected&&snap?.subjects&&Number.isFinite(now));
  const counts={registered:0,running:0,interrupted:0,terminal:0,unknown:0,credential_bound:0,quad_verified:0},rows=[];
@@ -402,6 +429,17 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 #homeView .home-grid{gap:var(--ui-space-4);align-items:start}
 #homeView .home-card li{overflow-wrap:anywhere}
 .command-kicker{font:700 var(--ui-type-xs) var(--ui-font-mono);letter-spacing:.11em;text-transform:uppercase;color:var(--ui-text-muted);margin-bottom:var(--ui-space-2)}
+.command-2300{display:grid;gap:var(--ui-space-4);padding:var(--ui-space-6);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);background:var(--ui-surface-1);min-width:0}
+.command-2300 h1{font:700 clamp(1.6rem,4vw,2.6rem)/1.12 var(--ui-font-display);letter-spacing:-.04em;margin:0;overflow-wrap:anywhere}
+.command-2300 p{margin:0;color:var(--ui-text-2);font-size:var(--ui-type-sm)}
+.command-axes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-space-2)}
+.command-axis{display:grid;gap:6px;text-align:left;min-width:0;min-height:84px;padding:var(--ui-space-3);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);background:var(--ui-surface-2);color:var(--ui-text);cursor:pointer}
+.command-axis strong{font-size:var(--ui-type-sm)}.command-axis small{font-size:var(--ui-type-xs);color:var(--ui-text-2);overflow-wrap:anywhere}
+.command-axis b{font:600 var(--ui-type-xs) var(--ui-font-mono);color:var(--ui-text-muted)}
+.command-axis:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.command-actions{display:flex;flex-wrap:wrap;gap:var(--ui-space-2)}
+.command-actions button,.command-actions a{flex:1 1 140px;min-width:0;text-align:center}
+@media(max-width:760px){.command-2300{padding:var(--ui-space-4)}.command-axes{grid-template-columns:repeat(2,minmax(0,1fr))}.command-axis{min-height:96px}}
 .command-hero{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--ui-space-4)}
 .command-focus{padding:var(--ui-space-6);background:var(--ui-surface-1);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);min-width:0}
 .command-focus h2{font-size:var(--ui-type-lg);margin:0 0 var(--ui-space-2)}
@@ -490,6 +528,13 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <div><div class="command-kicker">Meridian Intelligence / Founder command</div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
       <div><button class="home-ask" id="homeAsk" type="button">Verify fleet delivery</button><div class="home-ask-note" id="homeAskNote">A worker reads the current CI workflow; an independent agent verifies it.</div></div>
     </div>
+    <section class="command-2300" aria-label="AEI-2300 command intelligence">
+      <div class="command-kicker">AEI-2300 / Sovereign operating environment</div>
+      <h1>One estate. One command.</h1>
+      <p id="home2300Status">UNKNOWN / awaiting authenticated evidence. Certification not established.</p>
+      <div class="command-actions"><button class="home-ask" id="home2300Voice" type="button">Speak to Otto</button><button class="home-ask" id="home2300Brief" type="button">Brief me</button><a class="command-link" href="/trace">Trace obligations</a><button class="home-ask" id="home2300Recovery" type="button">Survival &amp; recovery</button></div>
+      <div class="command-axes" id="home2300Axes" aria-label="Seven independent evidence axes"></div>
+    </section>
     <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Command pathways</div><h2>Evidence before settlement</h2><a class="command-link" href="/trace">Instruction to operational effect <span aria-hidden="true">&#x2197;</span></a><a class="command-link" href="/issue-audit#history">Closure evidence <span aria-hidden="true">&#x2197;</span></a><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div><article class="command-focus"><div class="command-kicker">Estate-wide machine learning</div><h2>Learning portfolio (all 13 disciplines)</h2><div class="command-status" id="homeMlStatus">Awaiting authenticated live evidence</div><details><summary>Discipline and component coverage</summary><ul id="homeMlRows"></ul></details><button class="home-ask" id="homeMlEvaluate" type="button">Evaluate historical CI evidence</button><pre class="raw" id="homeMlResult" aria-live="polite">No evaluation requested.</pre></article><article class="command-focus"><div class="command-kicker">Production survivability</div><h2>Continuity and recovery margin</h2><div class="command-status" id="homeSurvivalStatus">UNKNOWN / no control evidence read</div><button class="home-ask" id="homeSurvivalRead" type="button">Read current control evidence</button><details><summary>Fault domains, placement and survival bounds</summary><pre class="raw" id="homeSurvivalResult">No evaluation requested.</pre></details></article><article class="command-focus"><div class="command-kicker">Session accountability</div><h2>Agent execution and assurance</h2><div class="command-status" id="homeSessionStatus">UNKNOWN / awaiting verified snapshot</div><div class="command-metrics"><div class="command-metric"><strong id="homeSessionRunning">&#x2014;</strong><span>Recently observed running</span></div><div class="command-metric"><strong id="homeSessionBound">&#x2014;</strong><span>Credential-bound records</span></div><div class="command-metric"><strong id="homeSessionQuad">&#x2014;</strong><span>QUAD-verified records</span></div><div class="command-metric"><strong id="homeSessionUnknown">&#x2014;</strong><span>Unknown / stale</span></div></div><button class="home-ask" id="homeSessionsOpen" type="button">Open session accountability</button></article><div class="home-grid">
       <article class="home-card"><h2>Needs you <span class="home-count" id="homeNeedsN">&#x2014;</span></h2><ul id="homeNeeds"></ul></article>
       <article class="home-card"><h2>Verified fleet answers (24h) <span class="home-count" id="homeLandedN">&#x2014;</span></h2><ul id="homeLanded"></ul></article>
@@ -1131,6 +1176,7 @@ function setLens(lens) {
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
 
 ${projectFounderSessions.toString()}
+${projectFounder2300.toString()}
 ${projectResearchDreams.toString()}
 ${homeIntelligence.toString()}
 ${projectLearningPortfolio.toString()}
@@ -1165,6 +1211,21 @@ function renderResearch() {
 }
 $('homeResearch').addEventListener('click', () => setLens('research'));
 $('homeSessionsOpen').addEventListener('click',()=>setLens('sessions'));
+$('home2300Voice').addEventListener('click',()=>startVoice());
+$('home2300Brief').addEventListener('click',()=>speak(briefText()));
+$('home2300Recovery').addEventListener('click',()=>{$('homeSurvivalRead').scrollIntoView({block:'center'});$('homeSurvivalRead').click();});
+function renderFounder2300(now){
+ const p=projectFounder2300(S.snap,S.verified,S.wsAlive,now);
+ $('home2300Status').textContent=(p.connected?'Authenticated snapshot and live transport':'UNKNOWN / evidence disconnected')+' / AEI-2300 certification not established';
+ const root=$('home2300Axes');root.replaceChildren();
+ const lenses={Time:'heartbeats',Identity:'sessions',Capability:'capabilities',State:'subjects',Causality:'sessions',Authority:'delivery',Cost:'commerce'};
+ for(const a of p.axes){
+  const btn=document.createElement('button');btn.type='button';btn.className='command-axis';btn.dataset.axis=a.name;
+  const title=document.createElement('strong'),state=document.createElement('b'),detail=document.createElement('small');
+  title.textContent=a.name;state.textContent=a.status;detail.textContent=a.detail;
+  btn.append(title,state,detail);btn.addEventListener('click',()=>setLens(lenses[a.name]));root.append(btn);
+ }
+}
 $('homeSurvivalRead').addEventListener('click',async()=>{
  const btn=$('homeSurvivalRead'),out=$('homeSurvivalResult'),status=$('homeSurvivalStatus');
  btn.disabled=true;status.textContent='Reading control evidence';out.textContent='';
@@ -1233,6 +1294,7 @@ function homeList(id, nId, rows, empty) { $(id).innerHTML = rows.length ? rows.j
 function renderHome() {
   if (S.lens !== 'home') return;
   const now = Date.now();
+  renderFounder2300(now);
   const c=projectFounderSessions(S.snap,S.verified,S.wsAlive,now).counts;
   $('homeSessionStatus').textContent=c?c.registered+' observed records / '+c.terminal+' recorded terminal / not estate certified':'UNKNOWN / disconnected or unverified';
   for(const [id,v] of [['homeSessionRunning',c?.running],['homeSessionBound',c?.credential_bound],['homeSessionQuad',c?.quad_verified],['homeSessionUnknown',c?.unknown]])$(id).textContent=v==null?'UNKNOWN':String(v);
@@ -1667,13 +1729,14 @@ function warmVoice() {
   }).catch(() => voiceStatus('off', 'Kokoro offline \\u00B7 text only'));
 }
 function briefText() {
-  if (!S.snap || !S.f5d) return 'No verified snapshot loaded.';
+  if (!S.snap || !S.f5d || !S.verified || !S.wsAlive) return 'No current authenticated live snapshot. Estate state unknown.';
   const f = S.f5d, total = Object.keys(S.snap.subjects || {}).length, blind = (S.snap.blind || []).length;
   return 'Meridian cloud edge sequence ' + S.snap.seq + ', ' + (S.verified ? 'hash verified' : 'hash mismatch') + '. ' + total + ' subjects, ' + blind + ' blind. ' + f.committed.length + ' committed obligations, ' + f.knowledge.length + ' zero-authority knowledge items, ' + f.opY + ' of ' + f.capItems.length + ' capabilities operational or yielding, concierge ' + f.commerceLive + ' of 3 live.';
 }
 async function execCmd(raw) {
   const t = String(raw || '').toLowerCase().trim(); if (!t) return;
   const turn = presenceTurn(String(raw).trim());
+  if (t === 'home' || t === 'open home' || t === 'founder home') { setLens('home'); speak('Opening AEI 2300 Founder home.'); return; }
   if (t.includes('brief') || t.includes('status')) { speak(briefText()); return; }
   if (t.includes('5d flow') || t.includes('flow')) { setLens('flow5d'); speak('Showing 5D spatial flow.'); return; }
   if (t.includes('work') || t.includes('attention')) { setLens('work5d'); speak('Opening 5D work and cross-surface attention.'); return; }

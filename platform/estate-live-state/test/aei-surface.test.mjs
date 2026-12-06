@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import worker from "../src/index.mjs";
-import { AEI_PAGE, projectResearchDreams, projectFounderSessions } from "../src/aei-page.mjs";
+import { AEI_PAGE, projectResearchDreams, projectFounderSessions, projectFounder2300 } from "../src/aei-page.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 
 test("Research and Dreams projection fails closed and separates simulated evidence", () => {
@@ -163,4 +163,21 @@ test("Founder session observatory distinguishes credential, QUAD, stale and term
  assert.equal(projectFounderSessions(snap,true,false,now).rows.length,0);
  for(const id of ["homeSessionsOpen","sessAccountMetrics","sessLineageRead","sessAssurance"])assert.ok(AEI_PAGE.includes('id="'+id+'"'));
  assert.ok(AEI_PAGE.includes("/api/session-account?id="));
+});
+
+test("AEI-2300 home has seven non-compensatory axes and never certifies from telemetry",()=>{
+ const now=1800000000000;
+ const snap={seq:12,subjects:{"control:economics":{status:"DIRECT",ts:now,value:{budget_remaining_minor:100}},"capability:test":{status:"DIRECT",ts:now,value:{}}}};
+ const p=projectFounder2300(snap,true,true,now);
+ assert.deepEqual(p.axes.map(a=>a.name),["Time","Identity","Capability","State","Causality","Authority","Cost"]);
+ assert.equal(p.certified,false);
+ assert.equal(p.axes[6].status,"UNKNOWN");
+ assert.equal(p.axes[2].status,"OBSERVED");
+ assert.ok(projectFounder2300(snap,false,true,now).axes.every(a=>a.status==="UNKNOWN"));
+ assert.ok(projectFounder2300(snap,true,false,now).axes.every(a=>a.status==="UNKNOWN"));
+ snap.subjects["control:economics"].value.currency="GBP";
+ assert.equal(projectFounder2300(snap,true,true,now).axes[6].status,"OBSERVED");
+ snap.subjects["control:economics"].ts=now-400000;
+ assert.equal(projectFounder2300(snap,true,true,now).axes[6].status,"UNKNOWN");
+ for(const id of ["home2300Axes","home2300Voice","home2300Brief","home2300Recovery"])assert.ok(AEI_PAGE.includes('id="'+id+'"'));
 });
