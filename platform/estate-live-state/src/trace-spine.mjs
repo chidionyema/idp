@@ -381,6 +381,84 @@ export function completeness(g) {
  * The whole view: graph, open work with ETA and exceptions, invariant, latency, completeness,
  * calibration. `projections` maps batch -> projected ms.
  */
+
+// KARMA / Conscience: masked-link prediction from observed failure cohorts.
+// A shared commit is an association, not a causal intervention. No learned edge
+// is added to the authoritative graph. No negative labels are fabricated.
+export function learnFailureGraph(events, now) {
+  const empty=(reason,extra={})=>({state:"unknown",reason,authority:"research_only",...extra});
+  if(!Array.isArray(events)||!Number.isFinite(now))return empty("invalid evidence or clock");
+  const byId=new Map();
+  for(const e of events)if(e&&typeof e.id==="string"&&e.t?.committed<=now&&
+    Number.isFinite(e.t.committed)&&e.t.committed>0&&e.t.occurred<=now)byId.set(e.id,e);
+  const failures=[...byId.values()].filter(e=>e.kind==="failure.investigation"&&
+    e.source==="generaliser"&&e.value?.class==="workflow-run-failed").sort((a,b)=>b.t.committed-a.t.committed||a.id.localeCompare(b.id)).slice(0,512);
+  const groups=new Map(),seen=new Set(),entities=new Map();
+  for(const e of failures){
+    const links=(e.links??[]).filter(l=>l.rel==="evaluates");
+    if(links.length!==1)continue;
+    const f=byId.get(links[0].to),v=f?.value,step=e.value?.investigation?.located_at;
+    if(f?.source!=="github-live"||f.kind!=="workflow.failed"||f.t.committed>e.t.committed||
+      typeof v?.head_sha!=="string"||!/^[0-9a-f]{40}$/.test(v.head_sha)||
+      typeof v.workflow!=="string"||!/^\.github\/workflows\/[\w.-]+\.yml$/.test(v.workflow)||
+      !step||typeof step.job!=="string"||typeof step.step!=="string"||
+      !step.job.length||!step.step.length||step.job.length>160||step.step.length>160||
+      e.value.investigation.dependency?.commit!==v.head_sha)continue;
+    const node=JSON.stringify([v.workflow,step.job,step.step]);
+    const key=v.head_sha+"|"+node;
+    if(seen.has(key))continue;seen.add(key);
+    const g=groups.get(v.head_sha)??{head:v.head_sha,first:e.t.committed,last:e.t.committed,nodes:new Set()};
+    g.first=Math.min(g.first,e.t.committed);g.last=Math.max(g.last,e.t.committed);g.nodes.add(node);
+    groups.set(v.head_sha,g);
+    if(!entities.has(node))entities.set(node,[]);
+    entities.get(node).push({entity:f.entity,investigation:e.id,observedAt:e.t.committed});
+  }
+  const rows=[...groups.values()].filter(g=>g.nodes.size>=2&&g.nodes.size<=32).sort((a,b)=>a.first-b.first||a.head.localeCompare(b.head));
+  const stats={observations:seen.size,commitCohorts:groups.size,pairedCohorts:rows.length};
+  if(rows.length<24)return empty("insufficient multi-failure commit cohorts",stats);
+  const cut=rows[Math.floor(rows.length*.75)].first;
+  const hold=rows.filter(g=>g.first>=cut),train=rows.filter(g=>g.last<cut);
+  if(train.length<16||hold.length<6)return empty("insufficient disjoint temporal cohorts",{...stats,train:train.length,holdout:hold.length});
+  const counts=new Map(),edges=new Map();
+  for(const g of train){
+    for(const n of g.nodes){
+      counts.set(n,(counts.get(n)??0)+1);
+      if(!edges.has(n))edges.set(n,new Map());
+      for(const m of g.nodes)if(m!==n)edges.get(n).set(m,(edges.get(n).get(m)??0)+1);
+    }
+  }
+  const nodes=[...counts].filter(([,n])=>n>=3).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,64).map(([n])=>n);
+  const pool=new Set(nodes);
+  const rank=(context,learned)=>{
+    const set=new Set(context);
+    return nodes.filter(n=>!set.has(n)).map(n=>{
+      const prior=counts.get(n)/train.length;
+      const score=learned?context.reduce((s,m)=>s+((edges.get(m)?.get(n)??0)+2*prior)/((counts.get(m)??0)+2),0)/context.length:prior;
+      return {node:n,score};
+    }).sort((a,b)=>b.score-a.score||a.node.localeCompare(b.node));
+  };
+  let n=0,mrr=0,baseline=0;
+  // Hide one observed edge; predict it from remaining observed context. This is
+  // self-supervised ranking, not a trained outage classifier or proof of causation.
+  for(const g of hold)for(const target of g.nodes){
+    if(!pool.has(target))continue;
+    const context=[...g.nodes].filter(x=>x!==target&&pool.has(x));
+    if(!context.length)continue;
+    const a=rank(context,true).findIndex(x=>x.node===target);
+    const b=rank(context,false).findIndex(x=>x.node===target);
+    if(a<0||b<0)continue;n++;mrr+=1/(a+1);baseline+=1/(b+1);
+  }
+  const validation={maskedEdges:n,mrr:n?mrr/n:null,baselineMrr:n?baseline/n:null,train:train.length,holdout:hold.length};
+  if(n<12||mrr<=baseline+1e-9)return {...stats,state:"baseline_retained",validation,authority:"research_only",suggestions:[]};
+  const suggestions=nodes.map(node=>({failure:JSON.parse(node),related:rank([node],true).filter(x=>(edges.get(node)?.get(x.node)??0)>=2).slice(0,3).map(x=>({
+    failure:JSON.parse(x.node),associationScore:x.score,sharedTrainingCommits:edges.get(node).get(x.node),
+    priorInvestigations:(entities.get(x.node)??[]).filter(e=>e.observedAt<cut).slice(0,3).map(e=>e.investigation),
+  }))})).filter(x=>x.related.length).slice(0,32);
+  return {...stats,state:"validated_masked_link_ranking",validation,suggestions,
+    interpretation:"related observed failure locations, not root causes or new factual edges",
+    authority:"research_only"};
+}
+
 export function foldTrace(events, now, { asOfTx, asOfValid, projections = {}, target = "merged", limit = 60 } = {}) {
   const g = buildGraph(events, { asOfTx, asOfValid });
   const roots = rootsOf(g);
@@ -433,6 +511,7 @@ export function foldTrace(events, now, { asOfTx, asOfValid, projections = {}, ta
     latency: latency(g, projections),
     completeness: completeness(g),
     calibration: calibration(model),
+    failure_learning: learnFailureGraph(g.events, now),
     model: Object.fromEntries(Object.entries(model.toTarget).map(([s, xs]) => [s, summarise(xs)])),
   };
 }
