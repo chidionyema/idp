@@ -55,25 +55,27 @@ const manifestPath = join(repo, "intake/aistudio/MANIFEST.json");
 const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")).pieces : [];
 if (!Array.isArray(previous)) throw new Error("invalid prior intake manifest");
 const pieces = [];
+const custodyHead = git("rev-parse", "origin/main").toString().trim();
 
-for (const path of git("ls-tree", "-r", "--name-only", "origin/main", "drive-custody").toString().split("\n")) {
+for (const path of git("ls-tree", "-r", "--name-only", custodyHead, "drive-custody").toString().split("\n")) {
   if (!/\.zip$/i.test(path) || SKIP_TOPS.some((t) => path.startsWith(`drive-custody/${t}/`))) continue;
-  const bytes = git("show", `origin/main:${path}`);
+  const bytes = git("show", `${custodyHead}:${path}`);
   pieces.push({ kind: "drive-bundle", source: `gemini-sync:main:${path}`, name: basename(path), slug: slugOf(basename(path)), bytes });
 }
 for (const ref of git("for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/aistudio").toString().split("\n").filter(Boolean).sort()) {
   const id = ref.replace("origin/aistudio/", "");
-  const files = git("ls-tree", "-r", "--name-only", ref).toString().split("\n").filter(Boolean);
-  let title = id;
-  try { title = JSON.parse(git("show", `${ref}:metadata.json`).toString()).name || id; } catch { /* no metadata */ }
   const head = git("rev-parse", ref).toString().trim();
+  const files = git("ls-tree", "-r", "--name-only", head).toString().split("\n").filter(Boolean);
+  let title = id;
+  try { title = JSON.parse(git("show", `${head}:metadata.json`).toString()).name || id; } catch { /* no metadata */ }
   const hasSource = files.some(f => !/^(README(?:\.[^/]+)?|metadata\.json)$/i.test(f));
   const bytes = hasSource ? git("archive", "--format=tar.gz", head) : Buffer.alloc(0);
   pieces.push({ kind: "aistudio-app", source: `gemini-sync:aistudio/${id}@${head}`, name: "app.tar.gz", slug: `app-${id}-${slugOf(title)}`.slice(0, 80), title, files: files.length, bytes });
 }
 
 const seen = new Map();
-const manifest = previous.filter(p => p.status === "landed").map(p => {
+const manifest = previous.map(p => {
+  if (p.status !== "landed") return p;
   if (typeof p.path !== "string" || !p.path.startsWith("intake/aistudio/") || p.path.split("/").includes("..") || !existsSync(join(repo, p.path)) || sha256(readFileSync(join(repo, p.path))) !== p.sha256) throw new Error("prior archive custody mismatch");
   seen.set(p.sha256, p.path);
   return p;
@@ -81,7 +83,13 @@ const manifest = previous.filter(p => p.status === "landed").map(p => {
 for (const p of pieces.sort((a, b) => a.slug.localeCompare(b.slug) || a.source.localeCompare(b.source))) {
   const h = p.bytes.length ? sha256(p.bytes) : "";
   const row = { slug: p.slug, kind: p.kind, source: p.source, sha256: h, bytes: p.bytes.length, ...(p.title ? { title: p.title, files: p.files } : {}) };
-  if (manifest.some(m => m.source === row.source && m.sha256 === h)) continue;
+  const prior = manifest.findIndex(m => m.source === row.source && m.sha256 === h);
+  if (prior >= 0) {
+    const old = manifest[prior];
+    if (old.status === "landed" || (old.status === "empty" && !h) || (old.status === "duplicate" && seen.get(h) === old.duplicate_of)) continue;
+    // Reconcile the historical unproved alias only when its exact bytes arrive.
+    manifest.splice(prior, 1);
+  }
   if (!p.bytes.length) row.status = "empty";
   else if (seen.has(h)) { row.status = "duplicate"; row.duplicate_of = seen.get(h); }
   else {
@@ -95,7 +103,8 @@ for (const p of pieces.sort((a, b) => a.slug.localeCompare(b.slug) || a.source.l
 const count = (s) => manifest.filter((m) => m.status === s).length;
 for (const m of manifest) console.log(`${m.status.padEnd(16)} ${m.kind.padEnd(13)} ${m.slug}${m.duplicate_of ? "  = " + m.duplicate_of : m.path ? "  -> " + m.path : ""}`);
 console.log(`summary  pieces=${manifest.length} landed=${count("landed")} already_on_main=${count("already_on_main")} duplicate=${count("duplicate")} empty=${count("empty")}`);
-console.log(`optimus.aistudio.intake_unlanded=${manifest.length - count("landed") - count("already_on_main") - count("duplicate") - count("empty")}`);
+const unresolved = manifest.filter(m => m.status === "already_on_main" || (m.status === "duplicate" && seen.get(m.sha256) !== m.duplicate_of));
+console.log(`optimus.aistudio.intake_unlanded=${unresolved.length}`);
 if (write) {
   mkdirSync(join(repo, "intake/aistudio"), { recursive: true });
   writeFileSync(manifestPath, JSON.stringify({ schema: "idp.aistudio-intake.v1", pieces: manifest }, null, 2) + "\n");

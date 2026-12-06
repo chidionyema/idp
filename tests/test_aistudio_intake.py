@@ -100,3 +100,32 @@ def test_intake_conserves_revisions_and_does_not_guess_from_directory_names(tmp_
     assert len({p["path"] for p in second}) == 2
     assert run_intake() == second
     assert _verify(repo).returncode == 0
+
+
+def test_historical_unrecovered_sources_are_not_dropped(tmp_path):
+    custody = tmp_path / "custody"
+    custody.mkdir()
+    repo = tmp_path / "target"
+    manifest = repo / "intake/aistudio/MANIFEST.json"
+    manifest.parent.mkdir(parents=True)
+    old = {"source": "gemini-sync:main:drive-custody/old.zip", "kind": "drive-bundle",
+           "slug": "old", "status": "already_on_main", "sha256": "a" * 64,
+           "path": "intake/old/", "bytes": 12}
+    manifest.write_text(json.dumps({"schema": "idp.aistudio-intake.v1", "pieces": [old]}))
+    def git(*args):
+        subprocess.run(["git", "-C", str(custody), *args], check=True, capture_output=True)
+    git("init", "-b", "main")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "user.name", "Fixture")
+    (custody / "app.js").write_text("export const value = 1;")
+    git("add", ".")
+    git("commit", "-m", "single source file")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("update-ref", "refs/remotes/origin/aistudio/12345678", "HEAD")
+    out = subprocess.run(["node", str(TOOL), "--custody", str(custody), "--repo", str(repo), "--write"],
+                         capture_output=True, text=True, timeout=60, check=False)
+    assert out.returncode == 0, out.stdout + out.stderr
+    pieces = json.loads(manifest.read_text())["pieces"]
+    assert old in pieces
+    assert any(p["kind"] == "aistudio-app" and p["status"] == "landed" and p["files"] == 1 for p in pieces)
+    assert "optimus.aistudio.intake_unlanded=1" in out.stdout
