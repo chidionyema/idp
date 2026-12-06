@@ -156,7 +156,8 @@ def queued_runs(repo: str) -> list[dict]:  # pragma: no cover - network
 # explicitly read-only, security and other independent checks have completed,
 # and a failed required check makes the old main revision impossible to certify.
 # It is a failed/unfinished obligation, never a successful replacement.
-READ_ONLY_CI = {"bdd-suites (tests, all)", "bdd-suites (acceptance, render)",
+READ_ONLY_CI = {"bdd-suites (tests, 1/3)", "bdd-suites (tests, 2/3)", "bdd-suites (tests, 3/3)",
+                "bdd-suites (acceptance, render)",
                 "bdd-suites (acceptance, 1/2)", "bdd-suites (acceptance, 2/2)",
                 "offline-gate", "bdd", "ci-success"}
 BUDGET_SECONDS = 30 * 60

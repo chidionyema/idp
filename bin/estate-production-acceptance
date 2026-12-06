@@ -16,7 +16,9 @@ PROFILES = {
         {
             "production-readiness": [],
             "offline-gate": [],
-            "bdd-suites (tests, all)": [],
+            "bdd-suites (tests, 1/3)": [],
+            "bdd-suites (tests, 2/3)": [],
+            "bdd-suites (tests, 3/3)": [],
             "bdd-suites (acceptance, render)": [],
             "bdd-suites (acceptance, 1/2)": [],
             "bdd-suites (acceptance, 2/2)": [],

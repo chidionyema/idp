@@ -120,7 +120,14 @@ def test_landing_controllers_bind_actuation_to_observed_head():
         source = (root / ".github/workflows" / filename).read_text()
         assert "headRefOid" in source
         assert "--match-head-commit" in source
-        assert 'expected_head_sha="$head"' in source
+        if filename == "deploy-when-green.yml":
+            assert 'expected_head_sha="$head"' in source
+        else:
+            # merge-when-green stopped calling update-branch on 2026-10-14: the refresh is a merge
+            # pushed to the submission branch, bound to the observed head by a lease, so the
+            # exact-head precondition is the lease and the `current != head` refusal, not a field.
+            assert '--force-with-lease="refs/heads/$submit:$head"' in source
+            assert '[ "$current" != "$head" ]' in source
         assert 'refreshed=$((refreshed + 1))' in source
 
 
@@ -236,7 +243,7 @@ def test_exhausted_ci_reclaims_only_failed_ancestral_read_only_work():
     ancestry = dict(status="ahead", base_commit={"sha": head}, merge_base_commit={"sha": head})
     jobs = dict(total_count=2, jobs=[
         dict(name="security-scan", status="completed", conclusion="failure", head_sha=head),
-        dict(name="bdd-suites (tests, all)", status="in_progress",
+        dict(name="bdd-suites (tests, 1/3)", status="in_progress",
              started_at="2026-12-06T00:00:00Z", head_sha=head),
     ])
     now = reaper.datetime.fromisoformat("2026-12-06T00:31:00+00:00").timestamp()
