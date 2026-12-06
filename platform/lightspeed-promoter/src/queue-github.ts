@@ -52,7 +52,62 @@ export function parseQueueTargets(spec: string | undefined, required: string | u
 }
 
 const SHA = /^[0-9a-f]{40}$/;
-const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
+interface CheckRun {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+interface CheckPage {
+  total_count: number;
+  check_runs: CheckRun[];
+}
+
+export async function readRequiredChecks(
+  read: (page: number) => Promise<CheckPage>,
+  required: string[],
+): Promise<[Verdict, string]> {
+  const latest = new Map<string, CheckRun>();
+  const seen = new Set<number>();
+  let total: number | null = null;
+  if (!required.length) return ["pending", "no required checks configured"];
+  for (let page = 1; page <= 20; page++) {
+    let j: CheckPage;
+    try {
+      j = await read(page);
+    } catch {
+      return ["pending", "check census unavailable"];
+    }
+    if (!j || !Array.isArray(j.check_runs) || !Number.isSafeInteger(j.total_count) ||
+        j.total_count < 0 || j.check_runs.length > 100) {
+      return ["pending", "invalid check census"];
+    }
+    if (total !== null && total !== j.total_count) return ["pending", "unstable check count"];
+    total = j.total_count;
+    for (const c of j.check_runs) {
+      if (!c || !Number.isSafeInteger(c.id) || c.id <= 0 || typeof c.name !== "string" ||
+          typeof c.status !== "string" || seen.has(c.id)) {
+        return ["pending", "invalid or unstable check census"];
+      }
+      seen.add(c.id);
+      const prev = latest.get(c.name);
+      if (!prev || c.id > prev.id) latest.set(c.name, c);
+    }
+    if (seen.size > j.total_count) return ["pending", "unstable check census"];
+    if (j.check_runs.length < 100 || seen.size === j.total_count) {
+      if (seen.size !== j.total_count) return ["pending", "incomplete check census"];
+      for (const name of required) {
+        const c = latest.get(name);
+        if (c && c.status === "completed" && c.conclusion !== "success") {
+          return ["red", `${name}=${c.conclusion}`];
+        }
+      }
+      const missing = required.filter(n => latest.get(n)?.status !== "completed");
+      return missing.length ? ["pending", `waiting on ${missing.join(",")}`] : ["green", ""];
+    }
+  }
+  return ["pending", "check census page budget exhausted"];
+}
 const STATE: Record<Status, string> = {
   pending: "pending",
   testing: "pending",
@@ -142,23 +197,11 @@ export class GithubQueueBackend implements Backend {
   }
 
   async checks(tip: string): Promise<[Verdict, string]> {
-    const j = await this.json<{ check_runs: { name: string; status: string; conclusion: string | null; completed_at: string | null }[] }>(
-      `/commits/${tip}/check-runs?per_page=100`,
+    if (!SHA.test(tip)) return ["pending", "invalid candidate sha"];
+    return readRequiredChecks(
+      page => this.json<CheckPage>(`/commits/${tip}/check-runs?filter=all&per_page=100&page=${page}`),
+      this.t.required,
     );
-    const latest = new Map<string, (typeof j.check_runs)[number]>();
-    for (const c of j.check_runs) {
-      const prev = latest.get(c.name);
-      if (!prev || (c.completed_at ?? "~") > (prev.completed_at ?? "~")) latest.set(c.name, c);
-    }
-    for (const name of this.t.required) {
-      const c = latest.get(name);
-      if (c && c.status === "completed" && !OK_CONCLUSIONS.has(String(c.conclusion))) return ["red", `${name}=${c.conclusion}`];
-    }
-    const missing = this.t.required.filter((n) => {
-      const c = latest.get(n);
-      return !c || c.status !== "completed";
-    });
-    return missing.length ? ["pending", `waiting on ${missing.join(",")}`] : ["green", ""];
   }
 
   async land(_members: Member[], tip: string, base: string): Promise<void> {
