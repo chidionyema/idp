@@ -55,6 +55,7 @@ permissions:
   contents: write
   pull-requests: write
   checks: read
+  actions: read
   id-token: write   # traded for the OCI session that reads the App key
 
 concurrency:
@@ -82,6 +83,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       # idp#769: a merge made with GITHUB_TOKEN starts no workflow on main, so main's own ci never
       # runs on the merge commit and the estate's "main is green" signal goes quiet.
       - id: app
@@ -99,6 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
+          CERT_READ_TOKEN: ${{ github.token }}
           # The deploy branch has its own workflow and its own extra gate
           # (bin/idp-image-only-diff), so this one never touches it.
           DEPLOY_BRANCH: flux/image-updates
@@ -202,7 +207,7 @@ jobs:
             fi
             # It can go stale between the read and this line. gh refuses on its own then, and
             # the refusal is reported rather than failing the run: the next tick takes it.
-            if ! node bin/pre-pr-certification.mjs --verify-pr "$GH_REPO" "$1" "$2"; then
+            if ! GH_TOKEN="$CERT_READ_TOKEN" node bin/pre-pr-certification.mjs --verify-pr "$GH_REPO" "$1" "$2"; then
               echo "REFUSED merge-when-green #$1 missing exact-head certification receipt"
               return 0
             fi
@@ -235,9 +240,40 @@ jobs:
                   continue
                 fi
                 refreshed=$((refreshed + 1))
-                gh api --method PUT "repos/$GH_REPO/pulls/$number/update-branch" -f expected_head_sha="$head" >/dev/null \
-                  && echo "ok      merge-when-green  refreshed #$number onto main; it lands next tick" \
-                  || echo "ok      merge-when-green  could not refresh #$number"
+                # Refresh through the original submission branch, not the PR.
+                # The App push wakes submit-gate, which must re-prove before moving lane/*.
+                branch=$(gh api "repos/$GH_REPO/pulls/$number" --jq .head.ref)
+                if [[ "$branch" != lane/* ]]; then
+                  echo "REFUSED merge-when-green #$number has no governed submit branch"
+                  continue
+                fi
+                submit="submit/${branch#lane/}"
+                current=$(gh api "repos/$GH_REPO/git/ref/heads/$submit" --jq .object.sha 2>/dev/null || true)
+                if [ "$current" != "$head" ]; then
+                  echo "REFUSED merge-when-green #$number submit branch absent or advanced; preserve its work"
+                  continue
+                fi
+                # GitHub's merge endpoint has no expected-head precondition. Do not
+                # mutate the branch via that endpoint: synthesize a merge locally,
+                # then use the existing exact-head leased push to preserve concurrency.
+                auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+                echo "::add-mask::$auth"
+                git fetch -q origin main "$head" || continue
+                scratch=$(mktemp -d)
+                if git worktree add --detach "$scratch" "$head" >/dev/null 2>&1; then
+                  if git -C "$scratch" -c user.name=estate-agents -c user.email=estate-agents@users.noreply.github.com merge --no-edit origin/main >/dev/null 2>&1; then
+                    next=$(git -C "$scratch" rev-parse HEAD)
+                    if [ "$next" != "$head" ]; then
+                      git -c "http.extraHeader=Authorization: Basic $auth" push --force-with-lease="refs/heads/$submit:$head" origin "$next:refs/heads/$submit" \
+                        && echo "ok merge-when-green #$number refreshed through submit gate" \
+                        || echo "REFUSED merge-when-green #$number submission moved"
+                    fi
+                  else
+                    echo "REFUSED merge-when-green #$number refresh has a real conflict"
+                  fi
+                  git worktree remove --force "$scratch"
+                fi
+                rm -rf "$scratch"
                 ;;
               MERGE)
                 land "$number" "$head"

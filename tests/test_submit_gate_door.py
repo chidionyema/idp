@@ -232,3 +232,10 @@ def test_certification_is_checked_from_main_before_credentials_and_published():
 def test_auto_merge_rechecks_certification_before_effect():
     workflow = (ROOT / ".github/workflows/merge-when-green.yml").read_text()
     assert workflow.index("node bin/pre-pr-certification.mjs --verify-pr") < workflow.index('gh pr merge "$1"')
+
+
+def test_refresh_returns_to_submit_gate_before_pr_mutation():
+    workflow = (ROOT / ".github/workflows/merge-when-green.yml").read_text()
+    assert "pulls/$number/update-branch" not in workflow
+    assert 'refs/heads/$submit:$head' in workflow
+    assert 'CERT_READ_TOKEN: ${{ github.token }}' in workflow

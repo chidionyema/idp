@@ -33,7 +33,7 @@ export function validateCertification(commits,command,exists){
 }
 
 // Verify the submission run using GitHub's own workflow and job records, not PR prose.
-export async function verifySubmissionReceipt({repo,head,body,read}){
+export async function verifySubmissionReceipt({repo,head,body,read,branch}){
  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^[a-f0-9]{40}$/.test(head))return false;
  const blocks=[...String(body??"").matchAll(/^BDD-PROOF\r?\n([\s\S]*?)^END-BDD-PROOF\s*$/gm)];
  if(blocks.length!==1)return false;
@@ -46,6 +46,12 @@ export async function verifySubmissionReceipt({repo,head,body,read}){
  if(!/^[1-9]\d{0,19}$/.test(id))return false;
  const run=await read("/actions/runs/"+id);
  if(String(run?.id)!==id||run.head_sha!==head||run.event!=="push"||run.status!=="completed"||run.conclusion!=="success"||run.path!==".github/workflows/submit-gate.yml"||!String(run.head_branch??"").startsWith("submit/")||run.head_repository?.full_name!==repo)return false;
+ // The successful run must have executed the trusted policy, not a lookalike
+ // candidate workflow with the same step names. The caller may not select its own lane.
+ if(branch!==undefined&&(!branch.startsWith("lane/")||run.head_branch!=="submit/"+branch.slice(5)))return false;
+ const workflow="/contents/.github/workflows/submit-gate.yml?ref=";
+ const [candidatePolicy,trustedPolicy]=await Promise.all([read(workflow+head),read(workflow+"main")]);
+ if(!/^[a-f0-9]{40}$/.test(trustedPolicy?.sha??"")||candidatePolicy?.sha!==trustedPolicy.sha)return false;
  const jobs=await read("/actions/runs/"+id+"/jobs?filter=latest&per_page=100");
  if(!Array.isArray(jobs?.jobs)||jobs.total_count!==jobs.jobs.length)return false;
  const matches=jobs.jobs.filter(j=>j.name==="promote"&&String(j.run_id)===id&&j.head_sha===head&&j.conclusion==="success");
@@ -59,7 +65,7 @@ async function verifyLive(repo,number,head){
  if(pr.head?.sha!==head||pr.base?.ref!=="main"||pr.state!=="open")throw Error("CERTIFICATION_PR_IDENTITY_MOVED");
  // GitHub-authenticated dependency bot is not an engineering session.
  if(pr.user?.login==="dependabot[bot]")return true;
- return verifySubmissionReceipt({repo,head,body:pr.body,read});
+ return verifySubmissionReceipt({repo,head,body:pr.body,read,branch:pr.head?.ref??""});
 }
 
 function cli(){
