@@ -24,13 +24,12 @@ permissions:
   actions: read
   pull-requests: read
   issues: write   # the second home keeps failover captures on the custody issue while the edge is gone
-concurrency:
-  group: estate-live-state-release
-  # Preserve admitted release obligations instead of replacing the pending run.
-  queue: max
-  cancel-in-progress: false
 jobs:
   release:
+    concurrency:
+      group: estate-live-state-release
+      queue: max
+      cancel-in-progress: false
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25   # idp#7481: + up to 8 min for the verified-exchange proof
@@ -56,6 +55,11 @@ jobs:
           echo "::add-mask::$read_t"; echo "::add-mask::$ingest_t"
           echo "read=$read_t" >> "$GITHUB_OUTPUT"; echo "ingest=$ingest_t" >> "$GITHUB_OUTPUT"
           echo "ok      tokens  derived read and ingest tokens (values not printed)"
+      - name: Reject stale or unrelated deployment before minting
+        if: github.event_name != 'schedule'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node platform/estate-live-state/scripts/release-order.mjs
       - name: Mint the ephemeral Workers token (R52 - one root, code mints the rest)
         id: mint
         if: github.event_name != 'schedule'
@@ -170,18 +174,6 @@ jobs:
           LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
           LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
         run: node platform/estate-live-state/scripts/sweep.mjs
-      - name: Proof - one verified fleet exchange (asker -> worker -> observer, three identities)
-        if: github.event_name != 'schedule'
-        env:
-          EDGE: https://live.meridianlabs.cloud
-          LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
-        run: |
-          set -uo pipefail
-          rc=0
-          node platform/estate-live-state/scripts/fleet-exchange-agent.mjs ask .github/workflows/ci.yml > "$RUNNER_TEMP/fx.txt" || rc=$?
-          cat "$RUNNER_TEMP/fx.txt"
-          { echo '```'; cat "$RUNNER_TEMP/fx.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
       - name: Proof - read the snapshot back from the deployed worker
         working-directory: platform/estate-live-state
         env:
@@ -193,6 +185,47 @@ jobs:
           printf '%s\n' "$out"
           { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           node scripts/watch.mjs | tail -1
+  # Long-running verification keeps its own queue and can never hold the deployment lock.
+  assurance:
+    needs: release
+    if: always() && github.ref == 'refs/heads/main'
+    concurrency:
+      group: estate-live-state-assurance
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Derive the two tokens from the one root
+        id: tokens
+        run: |
+          set -euo pipefail
+          [ -n "$ROOT" ] || { echo "BLIND   cloudflare  no SEED_CLOUDFLARE_ROOT_TOKEN repository secret"; exit 2; }
+          derive() { printf '%s' "estate-live-state:$1:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1; }
+          read_t=$(derive read); ingest_t=$(derive ingest)
+          echo "::add-mask::$read_t"; echo "::add-mask::$ingest_t"
+          echo "read=$read_t" >> "$GITHUB_OUTPUT"; echo "ingest=$ingest_t" >> "$GITHUB_OUTPUT"
+          echo "ok      tokens  derived read and ingest tokens (values not printed)"
+      - name: Proof - one verified fleet exchange (asker -> worker -> observer, three identities)
+        if: needs.release.result == 'success' && github.event_name != 'schedule'
+        env:
+          EDGE: https://live.meridianlabs.cloud
+          LIVE_STATE_READ_TOKEN: ${{ steps.tokens.outputs.read }}
+        run: |
+          set -uo pipefail
+          rc=0
+          node platform/estate-live-state/scripts/fleet-exchange-agent.mjs ask .github/workflows/ci.yml > "$RUNNER_TEMP/fx.txt" || rc=$?
+          cat "$RUNNER_TEMP/fx.txt"
+          { echo '```'; cat "$RUNNER_TEMP/fx.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
       # The Generaliser's second home (#8415, founder 2026-12-05 07:54): a different home and a
       # different OIDC identity from the edge. It attests the authoritative DoF lease, verifies owed
       # yield from GitHub with this run's own token, measures propagation on this runner's clock,

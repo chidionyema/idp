@@ -163,6 +163,15 @@ export class EstateLiveStateDO {
     }
     if (pathname === "/trace/entity" && request.method === "GET") {
       const id = url.searchParams.get("id") ?? "";
+      // Exact attempt lookup is independent of the last-200 lineage display and its graph size.
+      if(url.searchParams.has("failure_attempt")){
+        const attempt=url.searchParams.get("failure_attempt");
+        if(!/^run:[1-9][0-9]*$/.test(id)||!/^([1-9][0-9]*)$/.test(attempt))return json({error:"invalid failure identity"},400);
+        const e=await this.state.storage.get(TRACE_EV+"gh:"+id+":"+attempt+":failed");
+        if(!e)return json({error:"failure observation not found"},404);
+        if(e.kind!=="workflow.failed"||e.entity!==id||e.id!=="gh:"+id+":"+attempt+":failed")return json({error:"failure observation identity mismatch"},409);
+        return json({entity:id,steps:[e]});
+      }
       const { events } = await this.traceEvents();
       const l = lineage(events, id, Date.now());
       return l ? json(l) : json({ error: `no entity '${id.slice(0, 80)}' in the spine` }, 404);
@@ -378,6 +387,29 @@ export class EstateLiveStateDO {
   }
 
   /** The edge clock's minute: GitHub's live state, one replay page, one Generaliser tick. */
+  async persistFailureObservations(events) {
+    let accepted=0,existing=0;
+    // Multi-get is bounded below the Durable Object storage key limit. Previously
+    // captured rich legacy records are immutable and remain valid observations.
+    for(let i=0;i<events.length;i+=64){
+      const batch=events.slice(i,i+64);
+      const prior=await this.state.storage.get(batch.map(e=>TRACE_EV+e.id));
+      const fresh=[];
+      for(const e of batch){
+        const p=prior.get(TRACE_EV+e.id);
+        if(!p)fresh.push(e);
+        else if(p.id===e.id&&p.entity===e.entity&&p.kind===e.kind&&p.source===e.source)existing++;
+        else throw Error("observation identity collision: "+e.id);
+      }
+      if(fresh.length){
+        const out=await this.appendTrace(fresh);
+        if(out.refused.length||out.conflicts.length||out.accepted+out.duplicates!==fresh.length)throw Error("observation append incomplete");
+        accepted+=out.accepted;existing+=out.duplicates;
+      }
+    }
+    return {accepted,existing,total:events.length};
+  }
+
   async traceTick() {
     const started = Date.now();
     const gh = githubReader({
@@ -421,7 +453,14 @@ export class EstateLiveStateDO {
     report.loop = g.report;
     // G2, the mandatory failure lifecycle: every failed gate run gets D, C, R and O.
     const since = (await this.state.storage.get("g2:since")) ?? Date.now() - 2 * 86_400_000;
-    const f = await tickFailures({ storage: this.state.storage, gh, nowMs: Date.now(), sinceMs: since, surfaces: SURFACES.surfaces });
+    const f = await tickFailures({ storage: this.state.storage, gh, nowMs: Date.now(), sinceMs: since, surfaces: SURFACES.surfaces,
+      capture: (rows)=>this.persistFailureObservations(rows),
+      commitLifecycle: async(rows)=>{
+        // A replay after a crash must not mark a conflicting record as a success.
+        const out=await this.appendTrace(rows);
+        if(out.refused.length||out.conflicts.length||out.accepted+out.duplicates!==rows.length)throw Error("lifecycle append incomplete");
+      }
+    });
     events.push(...f.events);
     report.failures = f.report;
     // G3: producers silent past their own interval (or already BLIND) are failures too.

@@ -93,6 +93,7 @@ export async function failoverEvents(runs, readJobs, readCommit, nowMs, surfaces
 // A bounded census, not a sample. An unreadable, truncated or changing enumeration is BLIND.
 export async function censusFailures(readGithub, readEntity, repo, nowMs, maxPages = 10) {
   const since = new Date(nowMs - 2 * 3600_000).toISOString();
+  const range=encodeURIComponent(since+".."+new Date(nowMs).toISOString());
   const due = new Map();
   const missing = [];
   const blind = (reason) => ({ complete: false, reason, window_start_ms: nowMs - 2 * 3600_000, window_end_ms: nowMs, github_failed: [...due.keys()], missing });
@@ -100,7 +101,7 @@ export async function censusFailures(readGithub, readEntity, repo, nowMs, maxPag
     let expected = null;
     const seen = new Set();
     for (let page = 1; page <= maxPages; page++) {
-      const result = await readGithub(`/repos/${repo}/actions/runs?status=${conclusion}&created=%3E%3D${encodeURIComponent(since)}&per_page=100&page=${page}`);
+      const result = await readGithub(`/repos/${repo}/actions/runs?status=${conclusion}&created=${range}&per_page=100&page=${page}`);
       const rows = result?.data?.workflow_runs;
       const total = result?.data?.total_count;
       if (!result?.ok || !Array.isArray(rows) || !Number.isSafeInteger(total) || total < 0 || (expected !== null && total !== expected)) return blind("enumeration unreadable or changed: " + conclusion);
@@ -118,8 +119,9 @@ export async function censusFailures(readGithub, readEntity, repo, nowMs, maxPag
     }
   }
   for (const [id, attempt] of due) {
-    const result = await readEntity(id);
-    if (!result?.ok || !Array.isArray(result?.data?.steps)) return blind("unreadable spine entity: " + id);
+    const result = await readEntity(id,attempt);
+    if(result?.status===404&&result?.data?.error==="failure observation not found"){missing.push(id);continue;}
+    if (!result?.ok || !Array.isArray(result?.data?.steps)) return blind("unreadable spine entity: " + id+" HTTP "+(result?.status??"unknown"));
     if (!result.data.steps.some((s) => s.kind === "workflow.failed" && s.entity === `run:${id}` && s.id === `gh:run:${id}:${attempt}:failed`)) missing.push(id);
   }
   return { complete: true, window_start_ms: nowMs - 2 * 3600_000, window_end_ms: nowMs, github_failed: [...due.keys()], missing };
@@ -311,7 +313,7 @@ async function gha() {
   const coverageAt = Date.now();
   let census;
   try {
-    census = await censusFailures(github, (id) => edge(`/api/trace/entity?id=${encodeURIComponent(`run:${id}`)}`, { token: read }), REPO, coverageAt);
+    census = await censusFailures(github, (id,attempt) => edge(`/api/trace/entity?id=${encodeURIComponent(`run:${id}`)}&failure_attempt=${attempt}`, { token: read }), REPO, coverageAt);
   } catch (e) {
     census = { complete: false, reason: String(e?.message ?? e).slice(0, 160), window_start_ms: coverageAt - 2 * 3600_000, window_end_ms: coverageAt, github_failed: [], missing: [] };
   }

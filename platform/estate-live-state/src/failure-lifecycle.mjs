@@ -96,18 +96,26 @@ export function lifecycle(run, jobs, commit, priorSignature, nowMs, surfaces = n
  * The tick for G2: read completed failed runs of the gates since the cursor, and carry each one
  * through D, C, R and O. `gh` needs failedRuns(file, sinceIso), runJobs(id) and commit(sha).
  */
-export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = null }) {
+export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = null, capture = null, commitLifecycle = null }) {
   const events = [];
   const report = { class: CLASS_G2, failures: 0, obligations: 0, unchanged_retries: 0, orphans: 0, unmapped: 0, refusals: [] };
   if (!gh) return { events, report };
-  const revoked = await ensureProviders(storage, nowMs);
-  if (revoked.length > 0) {
-    report.refusals.push({ by: "artery", reason: `${revoked.map((r) => `${r.provider_id} ${r.status}`).join(", ")}; revocation stands` });
-    return { events, report };
-  }
   const r = await gh.failedRuns(new Date(sinceMs).toISOString());
   if (!r.ok) {
     report.refusals.push({ by: "observer", reason: `failed runs: ${r.error}` });
+    return { events, report };
+  }
+  const runs=r.data?.workflow_runs??[];
+  report.observed_candidates=runs.length;
+  if(capture){
+    // Capture every completed failure before the bounded causal work. Existing immutable
+    // records are reused, and lack of provider authority cannot suppress observations.
+    try{report.observations=await capture(runs.map(run=>lifecycle(run,null,null,null,nowMs,surfaces).failure));}
+    catch(e){report.refusals.push({by:"observation-custody",reason:String(e?.message??e)});return {events,report};}
+  }
+  const revoked = await ensureProviders(storage, nowMs);
+  if (revoked.length > 0) {
+    report.refusals.push({ by: "artery", reason: `${revoked.map((r) => `${r.provider_id} ${r.status}`).join(", ")}; revocation stands` });
     return { events, report };
   }
   let handled = 0;
@@ -121,28 +129,34 @@ export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = nul
     const sigKey = `${SIG}${run.head_sha}|${run.path}`;
     const lc = lifecycle(run, jobs.ok ? jobs.data?.jobs : null, commit.ok ? commit.data : null, (await storage.get(sigKey)) ?? null, nowMs, surfaces);
     report.failures += 1;
-    events.push(lc.failure);
+    const localEvents=capture?[]:[lc.failure];
     if (surfaces && lc.surface === null) {
       report.unmapped += 1;
-      events.push(ev(`g2:${run.id}:unmapped`, "surface.unmapped", `workflow:${String(run.path).split("/").pop()}`, nowMs, { consequential: true, evidence: `${run.path} failed and has no entry in catalog/failure-surfaces.json` }));
+      localEvents.push(ev(`g2:${run.id}:unmapped`, "surface.unmapped", `workflow:${String(run.path).split("/").pop()}`, nowMs, { consequential: true, evidence: `${run.path} failed and has no entry in catalog/failure-surfaces.json` }));
     }
     const done = await corrective(storage, lc.key, lc.payload, nowMs);
     if (!done) {
       report.orphans += 1;
+      if(!capture)events.push(...localEvents);
       report.refusals.push({ by: "artery", reason: `run ${run.id}: no corrective obligation could be recorded` });
       continue;
     }
     if (done.created) report.obligations += 1;
-    events.push(investigationEvent(`g2:${run.id}:${run.run_attempt ?? 1}:investigation`, done.obl, lc.failure.id, [{ rel: "derived_from", to: `run:${run.id}` }, ...(lc.claim ? [{ rel: "part_of", to: `issue:${lc.claim}` }] : [])], { class: CLASS_G2, owner: lc.owner ?? "unowned: the commit names no agent", investigation: lc.investigation }, nowMs));
+    localEvents.push(investigationEvent(`g2:${run.id}:${run.run_attempt ?? 1}:investigation`, done.obl, lc.failure.id, [{ rel: "derived_from", to: `run:${run.id}` }, ...(lc.claim ? [{ rel: "part_of", to: `issue:${lc.claim}` }] : [])], { class: CLASS_G2, owner: lc.owner ?? "unowned: the commit names no agent", investigation: lc.investigation }, nowMs));
     if (lc.unchangedRetry) {
       report.unchanged_retries += 1;
-      events.push(
+      localEvents.push(
         ev(`g2:${run.id}:${run.run_attempt ?? 1}:unchanged-retry`, "failure.unchanged_retry", `obl:${done.obl.obligation_id}`, nowMs, {
           consequential: true,
           evidence: `the same head ${String(run.head_sha).slice(0, 12)} failed again at the same step (${lc.investigation.located_at?.step}); a known deterministic failure was retried unchanged`,
         }),
       );
     }
+    // Seen is an acknowledgement of custody, not merely of attempted work.
+    if(commitLifecycle){
+      try{await commitLifecycle(localEvents);}
+      catch(e){report.refusals.push({by:"lifecycle-custody",reason:`run ${run.id}: ${String(e?.message??e)}`});continue;}
+    }else events.push(...localEvents);
     if (lc.signature) await storage.put(sigKey, lc.signature);
     await storage.put(seenKey, nowMs);
   }

@@ -143,3 +143,5 @@ test("sampled or malformed coverage cannot produce a green coverage predicate", 
   assert.equal(pred({ ...valid, at_ms: NOW + 1 }), "BLIND");
   assert.equal(pred({ ...valid, missing: [1] }), "BLIND");
 });
+
+test("exact missing observation is measured without confusing it with a transport refusal",async()=>{const run={id:101,run_attempt:2,updated_at:new Date(NOW-660000).toISOString()};const read=async p=>({ok:true,data:{total_count:p.includes("status=failure")?1:0,workflow_runs:p.includes("status=failure")?[run]:[]}});const v=await censusFailures(read,async(id,attempt)=>{assert.equal(id,101);assert.equal(attempt,2);return {ok:false,status:404,data:{error:"failure observation not found"}}},"fixture/repo",NOW);assert.equal(v.complete,true);assert.deepEqual(v.missing,[101]);const blind=await censusFailures(read,async()=>({ok:false,status:503}),"fixture/repo",NOW);assert.equal(blind.complete,false);});
