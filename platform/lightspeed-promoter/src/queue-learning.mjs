@@ -341,3 +341,120 @@ export function historicalLearningReport(raw,now){
  return {...diagnostics,state:models.length?"evaluated_research":"unknown",reason:models.length?null:"no supported held-out workflow cohorts",
   train:train.length,holdout:hold.length,unscoredHoldout:hold.length-models.reduce((a,r)=>a+r.holdout,0),models};
 }
+
+// Ferrari research tournament: finite backlog MDP trained only from supported
+// historical batch actions. A stochastic simulator is NOT the live GitHub world.
+// Never use these results as promotion authority or causal policy effectiveness.
+export function policyTournament(history,now,waiting,ceiling=8){
+  const unknown=(reason,extra={})=>({state:"unknown",reason,authority:"simulation_only",...extra});
+  if(!Number.isFinite(now)||!Number.isSafeInteger(waiting)||waiting<1||
+     !Number.isSafeInteger(ceiling)||ceiling<1||ceiling>8||!Array.isArray(history))
+    return unknown("invalid inputs");
+  const seen=new Set(),rows=[];
+  for(const e of history.slice(-200)){
+    const x=e?.observation;
+    if(!valid(x)||x.ended>now||seen.has(x.tip))continue;
+    seen.add(x.tip);rows.push(x);
+  }
+  rows.sort((a,b)=>a.started-b.started||a.tip.localeCompare(b.tip));
+  if(rows.length<48||rows.filter(x=>x.label==="censored").length/rows.length>.15)
+    return unknown("insufficient or censored observations",{observations:rows.length});
+  const cut=rows[Math.floor(rows.length*.75)].started;
+  const hold=rows.filter(x=>x.started>=cut&&x.label!=="censored");
+  const bases=new Set(hold.map(x=>x.base)),heads=new Set(hold.flatMap(x=>x.heads));
+  const train=rows.filter(x=>x.ended<cut&&x.label!=="censored"&&!bases.has(x.base)&&!x.heads.some(z=>heads.has(z)));
+  const cohort={train:train.length,holdout:hold.length};
+  if(train.length<32||hold.length<12)return unknown("insufficient disjoint temporal evidence",cohort);
+  const cap=Math.min(ceiling,waiting),backlog=Math.min(24,waiting),horizon=12;
+  const arms=[];
+  for(let a=1;a<=cap;a++){
+    const tr=train.filter(x=>x.size===a),te=hold.filter(x=>x.size===a);
+    if(tr.length<8||te.length<4||new Set(tr.map(x=>x.base)).size<6||
+       new Set(te.map(x=>x.base)).size<4)continue;
+    arms.push({size:a,train:tr,hold:te});
+  }
+  if(arms.length<2)return unknown("insufficient supported alternative actions",cohort);
+  const supported=arms.map(x=>x.size);
+  const legal=n=>supported.filter(x=>x<=n);
+  const fixed=n=>legal(n).at(-1)??0;
+  const cost=mean(train.map(elapsed));
+  if(!Number.isFinite(cost)||cost<=0)return unknown("invalid occupancy evidence",cohort);
+  // Reward is dimensionless: landed members less normalised occupancy. The
+  // coefficient is explicit; no claimed billing or real-world savings.
+  const penalty=.25/cost,discount=.95;
+  const draw=(seed)=>{
+    let n=seed>>>0;
+    return ()=>{n=(Math.imul(1664525,n)+1013904223)>>>0;return n/4294967296;};
+  };
+  const lookup=(a,which)=>arms.find(x=>x.size===a)[which];
+  const reward=(r,a)=>y(r)*a-penalty*elapsed(r);
+  const average=(a,which)=>{
+    const rs=lookup(a,which);
+    return {p:mean(rs.map(y)),reward:mean(rs.map(r=>reward(r,a))),occupancy:mean(rs.map(elapsed))};
+  };
+  // Exact finite-horizon evaluator on an empirical transition model. Actions
+  // can fail and consume time; only a landed verdict reduces backlog.
+  const assess=(policy,which)=>{
+    const stats=new Map(supported.map(a=>[a,average(a,which)]));
+    let prior=Array.from({length:backlog+1},(_,n)=>({utility:0,landed:0,minutes:0}));
+    for(let step=1;step<=horizon;step++){
+      const next=[{utility:0,landed:0,minutes:0}];
+      for(let n=1;n<=backlog;n++){
+        const a=policy(n),q=stats.get(a);
+        if(!q||a>n){next.push({utility:0,landed:0,minutes:0});continue;}
+        const good=prior[n-a],bad=prior[n];
+        next.push({utility:q.reward+discount*(q.p*good.utility+(1-q.p)*bad.utility),
+          landed:q.p*a+q.p*good.landed+(1-q.p)*bad.landed,
+          minutes:q.occupancy+q.p*good.minutes+(1-q.p)*bad.minutes});
+      }
+      prior=next;
+    }
+    return prior[backlog];
+  };
+  // Q-learning on sampled TRAIN transitions; fixed seed and bounded episodes.
+  // Never explore in production. Unsupported state/action pairs remain absent.
+  const random=draw(7940);
+  const q=Array.from({length:backlog+1},()=>new Map());
+  const best=n=>legal(n).sort((a,b)=>(q[n].get(b)??0)-(q[n].get(a)??0)||b-a)[0]??0;
+  for(let episode=0;episode<384;episode++){
+    let n=1+Math.floor(random()*backlog);
+    for(let step=0;step<horizon&&n>0;step++){
+      const actions=legal(n);
+      if(!actions.length)break;
+      const a=random()<.2?actions[Math.floor(random()*actions.length)]:best(n);
+      const rs=lookup(a,"train"),r=rs[Math.floor(random()*rs.length)];
+      const next=n-y(r)*a,follow=best(next);
+      const old=q[n].get(a)??0;
+      q[n].set(a,old+.15*(reward(r,a)+discount*(q[next].get(follow)??0)-old));
+      n=next;
+    }
+  }
+  const qPolicy=Array.from({length:backlog+1},(_,n)=>best(n));
+  // Evolutionary search on the same training transition model: retain the
+  // champion, mutate one legal state, never test/select on holdout.
+  let genome=Array.from({length:backlog+1},(_,n)=>fixed(n));
+  let champion=assess(n=>genome[n],"train").utility;
+  for(let i=0;i<96;i++){
+    const n=1+Math.floor(random()*backlog),actions=legal(n);
+    if(actions.length<2)continue;
+    const candidate=[...genome];
+    candidate[n]=actions[Math.floor(random()*actions.length)];
+    const value=assess(k=>candidate[k],"train").utility;
+    if(value>champion+1e-9){genome=candidate;champion=value;}
+  }
+  const policies=[
+    {id:"fixed",fn:fixed},
+    {id:"q_learning_simulated",fn:n=>qPolicy[n]},
+    {id:"evolutionary_simulated",fn:n=>genome[n]},
+  ];
+  const results=policies.map(x=>({id:x.id,firstAction:x.fn(backlog),train:assess(x.fn,"train"),holdout:assess(x.fn,"hold")}));
+  const selected=[...results].sort((a,b)=>b.train.utility-a.train.utility||a.id.localeCompare(b.id))[0];
+  const baseline=results[0];
+  // One held-out check of the train-selected challenger, not holdout policy search.
+  const improved=selected.id!=="fixed"&&selected.holdout.utility>baseline.holdout.utility+1e-9;
+  return {state:"simulated_tournament",...cohort,observations:rows.length,supported,backlog,horizon,
+    results,trainSelected:selected.id,heldOutModelAdvantage:improved,
+    reward:"landed_members_minus_normalised_occupancy",discount,
+    limitations:"observational transition estimates; no logged propensities, causal effect or production exploration; simulated holdout only",
+    authority:"simulation_only",productionPolicyChanged:false};
+}
