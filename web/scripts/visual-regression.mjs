@@ -122,8 +122,17 @@ async function inspect(page, route, width) {
           failures.push("orbital geometry intersects a hero action on mobile/tablet");
         }
       }
+      const expectedHeroActions=["/contact","/research#playground","/consulting"];
+      if (buttons.length!==expectedHeroActions.length ||
+          buttons.some((button,i)=>button.getAttribute("href")!==expectedHeroActions[i])) {
+        failures.push("hero actions missing, duplicated, or misdirected");
+      }
       if (width<=620) {
-        if (buttons.length!==2 || buttons[1].getBoundingClientRect().top < buttons[0].getBoundingClientRect().bottom-2) {
+        const group=document.querySelector(".mi-hero-actions")?.getBoundingClientRect();
+        const rects=buttons.map(button=>button.getBoundingClientRect());
+        if (!group || rects.some((r,i)=>r.width<=0 ||
+            Math.abs(r.left-group.left)>2 || Math.abs(r.right-group.right)>2 ||
+            (i>0 && r.top<rects[i-1].bottom-2))) {
           failures.push("mobile hero actions are not full-width stacked");
         }
       }
