@@ -203,6 +203,7 @@ export default {
         schema: SCHEMA,
         zone: env.DEPLOYMENT_ZONE ?? null,
         commit_sha: env.COMMIT_SHA ?? null,
+        ...(/^[a-f0-9]{64}$/.test(env.RELEASE_ARTIFACT_SHA256??"")?{artifact_sha256:env.RELEASE_ARTIFACT_SHA256}:{}),
       });
     }
 

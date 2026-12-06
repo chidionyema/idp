@@ -42,7 +42,13 @@ export function projectLearningPortfolio(snap,verified,connected,now){
     v?.schema==="meridian.learning.observation.v1"&&v.discipline===id&&v.surface===surface.toLowerCase()&&
     Number.isSafeInteger(v.observations)&&v.observations>=0&&typeof v.model_sha==="string"&&/^[a-f0-9]{40,64}$/.test(v.model_sha);
    return {surface,key,status:observed?"OBSERVED_NOT_CERTIFIED":"UNOBSERVED",observations:observed?v.observations:null,
-    modelSha:observed?v.model_sha:null,observedAt:observed?ts:null,operationalCertified:false};
+    modelSha:observed?v.model_sha:null,observedAt:observed?ts:null,operationalCertified:false,
+    datasetRev:observed&&typeof v.dataset_rev==="string"&&/^[a-f0-9]{40,64}$/.test(v.dataset_rev)?v.dataset_rev:null,
+    heldOutScore:observed&&Number.isFinite(v.held_out_score)&&v.held_out_score>=0&&v.held_out_score<=1?v.held_out_score:null,
+    abstentionRate:observed&&Number.isFinite(v.abstention_rate)&&v.abstention_rate>=0&&v.abstention_rate<=1?v.abstention_rate:null,
+    shadowDrift:observed&&Number.isFinite(v.shadow_drift)&&v.shadow_drift>=0?v.shadow_drift:null,
+    spendUsd:observed&&Number.isFinite(v.spend_usd)&&v.spend_usd>=0?v.spend_usd:null,
+    reportedPolicySha:observed&&typeof v.active_policy_sha==="string"&&/^[a-f0-9]{64}$/.test(v.active_policy_sha)?v.active_policy_sha:null};
   });
   return {id,label,methods,source,implementation,targets,observedTargets:targets.filter(t=>t.status==="OBSERVED_NOT_CERTIFIED").length};
  });
@@ -51,4 +57,16 @@ export function projectLearningPortfolio(snap,verified,connected,now){
   targetCount:targets.length,observedTargets:targets.filter(t=>t.status==="OBSERVED_NOT_CERTIFIED").length,
   certifiedTargets:0,certification:"NOT_ESTABLISHED_BY_THIS_PROJECTION",
   existingProgrammes:[7940,9212,9277,8184,8185,8818,8844],authority:"OBSERVATION_ONLY"};
+}
+
+export function projectReleasePointers(snap,verified,connected,now){
+ const names=["TRUNK_HEAD","VERIFIED_BASELINE","STAGING","CERTIFIED","PRODUCTION","RECOVERY"];
+ const trusted=verified===true&&connected===true&&Number.isFinite(now);
+ return names.map(pointer=>{
+  const r=trusted?snap?.subjects?.["release-pointer:estate-live-state:"+pointer]:null,v=r?.value,ts=r?.last_seen_ts??r?.ts;
+  // This producer can observe integration and deployment only. It cannot certify a release
+  // or appoint a verified hydration/recovery baseline. Missing authority remains UNKNOWN.
+  const observed=["TRUNK_HEAD","STAGING","PRODUCTION"].includes(pointer)&&r?.status==="DIRECT"&&r.source==="estate-live-state-release"&&Number.isFinite(ts)&&ts<=now&&now-ts<=172800000&&v?.schema==="meridian.release.pointer.v1"&&v.pointer===pointer&&/^[a-f0-9]{40}$/.test(v.source_sha??"")&&typeof v.run_id==="string"&&/^\d+$/.test(v.run_id)&&v.operational_certified===false&&(pointer==="TRUNK_HEAD"||/^[a-f0-9]{64}$/.test(v.artifact_sha256??""));
+  return {pointer,status:observed?"OBSERVED_NOT_CERTIFIED":"UNKNOWN",sourceSha:observed?v.source_sha:null,artifactSha:observed?v.artifact_sha256??null:null,observedAt:observed?ts:null,runId:observed?v.run_id:null};
+ });
 }

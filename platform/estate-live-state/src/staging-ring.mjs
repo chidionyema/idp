@@ -9,7 +9,7 @@ export async function handleStaging(request,env,authorize){
  if(!stagingIsolated(env))return json({ok:false,error:"STAGING_BINDING_ISOLATION_UNVERIFIED"},503);
  const url=new URL(request.url),sha=env.COMMIT_SHA;
  if(!SHA.test(sha??""))return json({ok:false,error:"STAGING_REVISION_UNVERIFIED"},503);
- if(url.pathname==="/health"&&request.method==="GET")return json({ok:true,ring:"staging",commit_sha:sha,production_doors:"disabled",operational_certified:false});
+ if(url.pathname==="/health"&&request.method==="GET")return json({ok:true,ring:"staging",commit_sha:sha,...(/^[a-f0-9]{64}$/.test(env.RELEASE_ARTIFACT_SHA256??"")?{artifact_sha256:env.RELEASE_ARTIFACT_SHA256}:{}),production_doors:"disabled",operational_certified:false});
  if(url.pathname!=="/api/staging/probe"||!["GET","POST"].includes(request.method))return json({ok:false,error:"STAGING_DOOR_DISABLED"},403);
  const auth=await authorize(request,env.STAGING_PROBE_TOKEN);
  if(!auth.ok)return json({ok:false,error:auth.error},auth.status);

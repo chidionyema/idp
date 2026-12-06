@@ -143,6 +143,7 @@ jobs:
           echo "ok      cloudflare  Workers token minted (Scripts@account + ZoneRead/Routes@$ZONE_NAME), expires $expires"
 
       - name: Isolate and prove the staging ring before production changes
+        id: staging
         if: github.event_name != 'schedule'
         working-directory: platform/estate-live-state
         env:
@@ -154,15 +155,31 @@ jobs:
           set -euo pipefail
           npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
           ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
+          bundle="$RUNNER_TEMP/estate-release-bundle"
+          mkdir -p "$bundle"
+          ./node_modules/.bin/wrangler deploy --dry-run --outdir "$bundle" --config wrangler.toml --var "COMMIT_SHA:$RELEASE_SHA"
+          # This Worker is single-module. An additional executable module requires an explicit
+          # multi-module manifest, never an incomplete upload.
+          mapfile -t files < <(find "$bundle" -type f ! -name '*.map' ! -name 'README.md' | sort)
+          test "${#files[@]}" = 1
+          entry="${files[0]}"
+          [[ "$entry" =~ \.(mjs|js)$ ]]
+          node --input-type=module --check < "$entry"
+          digest=$(sha256sum "$entry" | cut -d' ' -f1)
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          echo "entry=$entry" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          jq -nc --arg source "$RELEASE_SHA" --arg digest "$digest" --arg file "$(basename "$entry")" --arg run "$GITHUB_RUN_ID" '{schema:"meridian.release.manifest.v1",source_sha:$source,artifact_sha256:$digest,entry:$file,run_id:$run,scope:"estate-live-state",operational_certified:false}' > "$RUNNER_TEMP/estate-release-manifest.json"
           stage=$(printf '%s' "estate-live-state:staging-probe:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
           echo "::add-mask::$stage"
           test -n "$stage"
           test "$stage" != "$PROD_READ_T"
           sub=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -er '.result.subdomain | select(test("^[a-z0-9-]+$"))')
           url="https://estate-live-state-staging.$sub.workers.dev"
-          ./node_modules/.bin/wrangler deploy --config wrangler.staging.toml --var "COMMIT_SHA:$RELEASE_SHA"
+          test "$(sha256sum "$entry" | cut -d' ' -f1)" = "$digest"
+          ./node_modules/.bin/wrangler deploy "$entry" --no-bundle --config wrangler.staging.toml --var "COMMIT_SHA:$RELEASE_SHA" --var "RELEASE_ARTIFACT_SHA256:$digest"
           printf '%s' "$stage" | ./node_modules/.bin/wrangler secret put STAGING_PROBE_TOKEN --config wrangler.staging.toml
-          curl -fsS --max-time 20 "$url/health" | jq -e --arg sha "$RELEASE_SHA" '.ring=="staging" and .commit_sha==$sha and .production_doors=="disabled" and .operational_certified==false'
+          curl -fsS --max-time 20 "$url/health" | jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" '.ring=="staging" and .commit_sha==$sha and .artifact_sha256==$digest and .production_doors=="disabled" and .operational_certified==false'
           for path in /v1/mcp /append /api/instructions/telegram /auth/session /snapshot; do
             code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $stage" "$url$path")
             test "$code" = 403
@@ -172,7 +189,18 @@ jobs:
           curl -fsS --max-time 20 -X POST -H "Authorization: Bearer $stage" "$url/api/staging/probe" | jq -e --arg sha "$RELEASE_SHA" '.ring=="staging" and .observed_value==$sha and .operational_certified==false'
           curl -fsS --max-time 20 -H "Authorization: Bearer $stage" "$url/api/staging/probe" | jq -e --arg sha "$RELEASE_SHA" '.observed_value==$sha'
           curl -fsS --max-time 20 -H "Authorization: Bearer $PROD_READ_T" "https://live.meridianlabs.cloud/snapshot" | jq -e --arg key "optimus:staging-probe-$RELEASE_SHA" '(.subjects | type)=="object" and (.subjects | has($key) | not)'
-          echo "staging isolated state write/readback verified: $RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "staging isolated state write/readback verified: $RELEASE_SHA / $digest" >> "$GITHUB_STEP_SUMMARY"
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+      - name: Preserve immutable release artifact and manifest
+        if: github.event_name != 'schedule'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: estate-release-${{ steps.batch.outputs.sha }}
+          path: |
+            ${{ steps.staging.outputs.entry }}
+            ${{ runner.temp }}/estate-release-manifest.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Deploy the exact main commit (only when the worker's own files changed)
         if: github.event_name != 'schedule'
@@ -187,10 +215,17 @@ jobs:
           FLEET_GH_APP_PEM_B64: ${{ secrets.SEED_GITHUB_APP_PEM_B64 }}
           TG_BOT: ${{ secrets.NOTIFY_TELEGRAM_BOT_TOKEN }}
           TG_CHAT: ${{ secrets.NOTIFY_TELEGRAM_CHAT_ID }}
+          BUNDLE_ENTRY: ${{ steps.staging.outputs.entry }}
+          BUNDLE_DIGEST: ${{ steps.staging.outputs.digest }}
+          STAGING_VERIFIED: ${{ steps.staging.outputs.verified }}
         run: |
           set -euo pipefail
           ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
-          ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$RELEASE_SHA"
+          test "$STAGING_VERIFIED" = true
+          test -f "$BUNDLE_ENTRY"
+          test "$(sha256sum "$BUNDLE_ENTRY" | cut -d' ' -f1)" = "$BUNDLE_DIGEST"
+          jq -e --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" '.source_sha==$sha and .artifact_sha256==$digest' "$RUNNER_TEMP/estate-release-manifest.json"
+          ./node_modules/.bin/wrangler deploy "$BUNDLE_ENTRY" --no-bundle --var "COMMIT_SHA:$RELEASE_SHA" --var "RELEASE_ARTIFACT_SHA256:$BUNDLE_DIGEST"
           printf '%s' "$READ_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_READ_TOKEN
           printf '%s' "$INGEST_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_INGEST_TOKEN
           # idp#7481: the edge wakes fleet-exchange-worker/observer with the SEED App (repository_dispatch).
@@ -224,6 +259,22 @@ jobs:
               echo "ok      telegram  founder door webhook set and read back (secret derived; values not printed)"
             fi
           fi
+      - name: Read back exact production release identity
+        if: github.event_name != 'schedule'
+        env:
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+          BUNDLE_DIGEST: ${{ steps.staging.outputs.digest }}
+          INGEST_T: ${{ steps.tokens.outputs.ingest }}
+          READ_T: ${{ steps.tokens.outputs.read }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 20 https://live.meridianlabs.cloud/health | jq -e --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" '.commit_sha==$sha and .artifact_sha256==$digest'
+          # Observations, not Conscience certification. No claim about unobserved baseline/recovery.
+          live=$(curl -fsS --max-time 20 -H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/git/ref/heads/main" | jq -er '.object.sha')
+          jq -nc --arg trunk "$live" --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" --arg run "$GITHUB_RUN_ID" '[["TRUNK_HEAD",$trunk,null],["STAGING",$sha,$digest],["PRODUCTION",$sha,$digest]] | map({source:"estate-live-state-release",kind:"release-pointer",subject:("estate-live-state:"+.[0]),status:"DIRECT",interval_s:86400,value:{schema:"meridian.release.pointer.v1",pointer:.[0],source_sha:.[1],artifact_sha256:.[2],run_id:$run,operational_certified:false}})' > "$RUNNER_TEMP/estate-release-pointers.json"
+          curl -fsS --max-time 20 -X POST -H "Authorization: Bearer $INGEST_T" -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/estate-release-pointers.json" https://live.meridianlabs.cloud/append | jq -e '.accepted==3'
+          curl -fsS --max-time 20 -H "Authorization: Bearer $READ_T" https://live.meridianlabs.cloud/snapshot | jq -e --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" '.subjects["release-pointer:estate-live-state:PRODUCTION"].value | .source_sha==$sha and .artifact_sha256==$digest'
       - name: Delete ephemeral Workers token (R5 - zero token leak)
         if: always() && steps.mint.outputs.id != ''
         env:

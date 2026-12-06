@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {projectLearningPortfolio} from "../src/founder-ui.mjs";
+import {projectLearningPortfolio,projectReleasePointers} from "../src/founder-ui.mjs";
 import {historicalLearningReport} from "../../lightspeed-promoter/src/queue-learning.mjs";
 const now=1700000000000;
 test("all thirteen disciplines and every declared surface remain visible even with no telemetry",()=>{
@@ -48,4 +48,17 @@ test("cancelled, stale, non-main and same-head rows cannot fabricate learning ev
 test("conflicting duplicated run identity is excluded, not treated as another example",()=>{
  const rows=data();const r=historicalLearningReport([...rows,{...rows[0],conclusion:"failure"}],now);
  assert.equal(r.conflictingIds,1);assert.equal(r.observed,159);assert.equal(r.duplicates,1);
+});
+
+test("six release pointers never infer a certificate or recovery baseline",()=>{
+ const row={source:"estate-live-state-release",status:"DIRECT",ts:now-1000,value:{schema:"meridian.release.pointer.v1",pointer:"PRODUCTION",source_sha:"a".repeat(40),artifact_sha256:"b".repeat(64),run_id:"123",operational_certified:false}};
+ const snap={subjects:{"release-pointer:estate-live-state:PRODUCTION":row,"release-pointer:estate-live-state:CERTIFIED":{...row,value:{...row.value,pointer:"CERTIFIED",operational_certified:true}}}};
+ const p=projectReleasePointers(snap,true,true,now);
+ assert.equal(p.length,6);assert.equal(p.find(x=>x.pointer==="PRODUCTION").sourceSha,"a".repeat(40));
+ assert.equal(p.find(x=>x.pointer==="CERTIFIED").status,"UNKNOWN");
+ assert.equal(projectReleasePointers(snap,true,false,now).filter(x=>x.sourceSha).length,0);
+});
+test("learning details remain null rather than invented and retain exact coverage",()=>{
+ const p=projectLearningPortfolio(null,false,false,now);
+ assert.equal(p.targetCount,64);assert.ok(p.disciplines.flatMap(x=>x.targets).every(t=>t.spendUsd===null&&t.reportedPolicySha===null&&t.heldOutScore===null));
 });
