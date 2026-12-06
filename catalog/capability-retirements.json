@@ -228,6 +228,17 @@
       "removed_in": "2026-12-04|chore(oke): withdraw the webhook-diagnose workflows and their portal templates, dead diagnostics of the retired OKE cluster (#9256)",
       "recorded": "2026-12-04",
       "instruction": "idp#9256"
+    },
+    {
+      "id": "cap:workflow/gha-portal-app",
+      "kind": "workflow",
+      "status": "consolidated",
+      "successor": "cap:workflow/gha-ci",
+      "reason": "Standalone portal workflow removed by #9277; portal-build, portal-phone, and required portal-app aggregator now execute in ci.yml with shared fast-gate and verifier. Preserve the required portal-app check; this record establishes source conservation, not live portal fitness.",
+      "removed_by": "5fcb59cc84b3e92f381894a36ea25dfe585ead0f",
+      "removed_in": "2026-12-06|fix(delivery): consolidate portal and primary CI into one shared gate execution (#9277)",
+      "recorded": "2026-12-06",
+      "instruction": "idp#9140"
     }
   ]
 }
