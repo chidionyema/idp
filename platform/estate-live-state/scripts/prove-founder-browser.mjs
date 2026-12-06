@@ -7,12 +7,21 @@ import {join} from "node:path";
 import {existsSync} from "node:fs";
 import {createHash} from "node:crypto";
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function until(fn,ms=20000){const deadline=Date.now()+ms;let last;while(Date.now()<deadline){try{const v=await fn();if(v)return v;}catch(e){last=e;}await sleep(200);}throw Error("browser condition timeout"+(last?": "+last.message:""));}
+async function until(fn,ms=20000,check=()=>{}){const deadline=Date.now()+ms;let last;while(Date.now()<deadline){check();try{const v=await fn();if(v){check();return v;}}catch(e){last=e;}await sleep(200);}check();throw Error("browser condition timeout"+(last?": "+last.message:""));}
+export function browserException(details){
+ const type=details?.exception?.className;
+ const name=typeof type==="string"&&/^[A-Za-z]{1,40}Error$/.test(type)?type:"RuntimeError";
+ const helper=/\b__name is not defined\b/.test(details?.exception?.description??"")?": __name is not defined":"";
+ const line=Number.isSafeInteger(details?.lineNumber)? " at line "+(details.lineNumber+1):"";
+ return name+helper+line;
+}
 export async function proveFounderBrowser({base,token,sessionWitness=null}){
  const dir=await mkdtemp(join(tmpdir(),"founder-browser-"));let child,ws;const results=[];
  let phase="setup";
  const fail=error=>({ok:false,error:phase+": "+error,results});
- const wait=async(name,fn,ms)=>{phase=name;return until(fn,ms);};
+ const runtimeErrors=[];
+ const checkRuntime=()=>{if(runtimeErrors.length)throw Error("browser runtime exception: "+runtimeErrors[0]);};
+ const wait=async(name,fn,ms)=>{phase=name;return until(fn,ms,checkRuntime);};
  try{
   const checkRevision=async()=>{
    if(!sessionWitness)return;
@@ -33,8 +42,8 @@ export async function proveFounderBrowser({base,token,sessionWitness=null}){
   const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(15000)})).json();
   const tab=tabs.find(x=>x.type==="page");if(!tab)throw Error("browser target absent");
   ws=new WebSocket(tab.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=()=>reject(Error("CDP connection refused"));});
-  let id=0;const pending=new Map();const runtimeErrors=[];
-  ws.onmessage=e=>{const j=JSON.parse(e.data);if(j.id){const p=pending.get(j.id);if(p){pending.delete(j.id);j.error?p.reject(Error(j.error.message)):p.resolve(j.result);}}else if(j.method==="Runtime.exceptionThrown")runtimeErrors.push(j.params.exceptionDetails.text);};
+  let id=0;const pending=new Map();
+  ws.onmessage=e=>{const j=JSON.parse(e.data);if(j.id){const p=pending.get(j.id);if(p){pending.delete(j.id);j.error?p.reject(Error(j.error.message)):p.resolve(j.result);}}else if(j.method==="Runtime.exceptionThrown")runtimeErrors.push(browserException(j.params.exceptionDetails));};
   function cdp(method,params={}){return new Promise((resolve,reject)=>{const i=++id;pending.set(i,{resolve,reject});ws.send(JSON.stringify({id:i,method,params}));setTimeout(()=>{if(pending.delete(i))reject(Error("CDP timeout "+method));},15000).unref();});}
   async function ev(expression){const r=await cdp("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error("page script evaluation failed");return r.result.value;}
   await cdp("Page.enable");await cdp("Runtime.enable");await cdp("Network.enable");

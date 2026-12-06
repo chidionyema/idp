@@ -2,6 +2,10 @@ name = "estate-live-state"
 main = "src/index.mjs"
 compatibility_date = "2026-11-01"
 workers_dev = false
+# AEI_PAGE serializes seven pure projection functions into a different JS realm.
+# esbuild keepNames inserts module-scope __name calls inside serialized functions;
+# the browser does not have that helper. Do not enable this Worker-only transform.
+keep_names = false
 
 # Its own worker, not a route on meridian-router-edge: the model router serves every agent's
 # calls, and a fault in the live-state endpoint must not be able to take it down.

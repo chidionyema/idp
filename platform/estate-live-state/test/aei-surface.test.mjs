@@ -2,6 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { browserException } from "../scripts/prove-founder-browser.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import worker from "../src/index.mjs";
@@ -193,4 +195,33 @@ test("Founder home exposes exact safe deployed revision, never an injected value
  assert.equal(health.commit_sha,sha);
  const invalid=await (await rig({sha:"<script>bad()</script>"}).call("/")).text();
  assert.ok(!invalid.includes("<script>bad()</script>"));
+});
+
+
+test("browser projection functions execute without Worker bundler globals",()=>{
+ const start=AEI_PAGE.indexOf("function projectFounderSessions(");
+ const end=AEI_PAGE.indexOf("const RESEARCH_GROUPS",start);
+ assert.ok(start>=0&&end>start);
+ const script=AEI_PAGE.slice(start,end);
+ const now=1800000000000;
+ const context={snap:{seq:12,subjects:{"issue-intelligence:estate":{status:"DIRECT",ts:now,value:{classes_total:1,class_status_counts:{open:1},coverage:"SCANNED"}}}},now};
+ const result=runInNewContext(script+"\n({initial:projectFounder2300(null,false,false,now),live:projectFounder2300(snap,true,true,now),intel:homeIntelligence(snap,true,true,now),ml:projectLearningPortfolio(snap,true,true,now)})",context);
+ assert.equal(result.initial.axes.length,7);
+ assert.equal(result.initial.connected,false);
+ assert.equal(result.live.connected,true);
+ assert.equal(result.live.certified,false);
+ assert.equal(result.intel.classes,1);
+ assert.equal(result.ml.disciplineCount,13);
+ const config=readFileSync(new URL("../wrangler.toml",import.meta.url),"utf8");
+ assert.match(config,/^keep_names\s*=\s*false\s*$/m,"the deployed bundler must not inject module-scope name helpers");
+ // Reproduce the documented esbuild keepNames transform in the isolated realm.
+ const injected=script.replace(/const unknown\s*=\s*\(\)\s*=>\s*labels\.map\(([^\n]+)\);/, "const unknown=__name(()=>labels.map($1),\"unknown\");");
+ assert.notEqual(injected,script);
+ assert.throws(()=>runInNewContext(injected+"\nprojectFounder2300(null,false,false,now)",{now}),/__name is not defined/);
+});
+
+
+test("browser runtime diagnostics identify the helper failure without leaking arbitrary exception text",()=>{
+ assert.equal(browserException({exception:{className:"ReferenceError",description:"ReferenceError: __name is not defined\nprivate payload"},lineNumber:8}),"ReferenceError: __name is not defined at line 9");
+ assert.equal(browserException({exception:{className:"TypeError",description:"private payload"}}),"TypeError");
 });
