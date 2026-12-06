@@ -355,7 +355,13 @@ jobs:
             # A rejected key reads: 401 {"type":"error","error":{"type":"authentication_error",...
             status=$(grep -oE '^[0-9]{3} ' "$out/stdout" | head -1 || true)
             kind=$(grep -oE '"type":"[a-z_]+_error"' "$out/stdout" | head -1 | cut -d'"' -f4 || true)
-            echo "::error::the harness failed (exit $rc); provider said: ${status:-no status}${kind:-}"
+            # The launcher's refusal CODES (REFUSED: SCOPE_NOT_EXACT, OFF_SCHEMA_WORKER_OUTPUT, ...)
+            # are a closed upper-case vocabulary, so they may reach this public log; the text after
+            # the code is the agent's and does not. Run 47634887297 (#9260) read `launcher_refusals=1`
+            # and `no status`: the cause was in a sealed artifact and the next run had to be spent
+            # to read it. Now the annotation names the code.
+            refusal_codes=$(grep -oE '^REFUSED: [A-Z][A-Z0-9_]*' "$out/stdout" | cut -c10- | sort | uniq -c | awk '{printf "%s%sx%s", sep, $2, $1; sep=","}' || true)
+            echo "::error::the harness failed (exit $rc); provider said: ${status:-no status}${kind:-}; launcher refusal: ${refusal_codes:-none}"
             exit "$rc"
           fi
           # The patch is everything the agent changed against the commit it started from,
