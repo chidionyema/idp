@@ -12,8 +12,9 @@ points production traffic at a host. That is the defect: live validation existed
 to exactly one place nobody was watching between requests.
 
 This script has no dependency on any other process, host, or physical machine. It reads
-llm/config.yaml directly, calls litellm.completion() once per (model, key) pair with
-max_tokens=1, and classifies the result:
+llm/config.yaml directly, calls litellm.completion() once per chat (model, key, endpoint, mode)
+with max_tokens=1, and classifies the result. Other modalities stay UNKNOWN until a
+modality-specific probe is available: a chat call cannot establish audio health.
   RED    the provider rejected the key or the model by name (4xx: authentication_error,
          invalid_request_error, not_found, and the Google "no longer available" shape) --
          this lane will fail every real call exactly the way it just failed one.
@@ -40,13 +41,13 @@ DEFAULT_CONFIG = ROOT / "llm" / "config.yaml"
 
 
 def _lanes(config_path: Path) -> list[dict]:
-    """Every distinct (model_name, litellm model string, key env var) triple worth a live call.
+    """Every distinct (model, key env var, endpoint, mode) worth a live call.
     A lane with no api_key (anthropic/claude-*, the router's own pass-through) is not ours to
     probe -- it carries no provider credential this estate controls."""
     import yaml
 
     cfg = yaml.safe_load(config_path.read_text())
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str, str]] = set()
     out: list[dict] = []
     for m in cfg.get("model_list", []):
         lp = m.get("litellm_params", {})
@@ -55,11 +56,16 @@ def _lanes(config_path: Path) -> list[dict]:
         if not key_param.startswith("os.environ/") or "*" in model:
             continue
         key_var = key_param.split("/", 1)[1]
-        dedupe = (model, key_var)
+        api_base = str(lp.get("api_base") or "")
+        mode = str(m.get("model_info", {}).get("mode") or "chat")
+        dedupe = (model, key_var, api_base, mode)
         if dedupe in seen:
             continue
         seen.add(dedupe)
-        out.append({"lane": m.get("model_name"), "model": model, "key_var": key_var})
+        out.append({
+            "lane": m.get("model_name"), "model": model, "key_var": key_var,
+            "api_base": api_base, "mode": mode,
+        })
     return out
 
 
@@ -94,6 +100,15 @@ def probe(lane: dict) -> dict:
     key = os.environ.get(key_var, "")
     if not key:
         return {**lane, "status": "UNKNOWN", "reason": f"{key_var} not set in this run"}
+    mode = lane.get("mode", "chat")
+    if mode != "chat":
+        return {**lane, "status": "UNKNOWN", "reason": f"no {mode} probe implemented"}
+    api_base = lane.get("api_base", "")
+    if api_base.startswith("os.environ/"):
+        api_base = os.environ.get(api_base.split("/", 1)[1], "")
+        if not api_base:
+            return {**lane, "status": "UNKNOWN", "reason": "configured api_base unavailable"}
+    endpoint = {"api_base": api_base} if api_base else {}
     try:
         litellm.completion(
             model=lane["model"],
@@ -101,6 +116,7 @@ def probe(lane: dict) -> dict:
             messages=[{"role": "user", "content": "1"}],
             max_tokens=1,
             timeout=20,
+            **endpoint,
         )
         return {**lane, "status": "GREEN", "reason": ""}
     except Exception as e:  # noqa: BLE001 -- classified below, never swallowed

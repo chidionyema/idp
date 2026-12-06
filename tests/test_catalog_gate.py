@@ -168,3 +168,59 @@ model_list:
     assert rc == 1
     out = capsys.readouterr().out
     assert '"lanes_checked": 2' in out
+
+
+def test_lanes_preserve_endpoint_and_modality(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("""
+model_list:
+  - model_name: chat-a
+    litellm_params: {model: "openai/model", api_key: "os.environ/TEST_KEY", api_base: "https://a.example/v1"}
+  - model_name: chat-b
+    litellm_params: {model: "openai/model", api_key: "os.environ/TEST_KEY", api_base: "https://b.example/v1"}
+  - model_name: speech
+    litellm_params: {model: "openai/model", api_key: "os.environ/TEST_KEY", api_base: "https://a.example/v1"}
+    model_info: {mode: audio_speech}
+""")
+    assert [(x["lane"], x["api_base"], x["mode"]) for x in cg._lanes(cfg)] == [
+        ("chat-a", "https://a.example/v1", "chat"),
+        ("chat-b", "https://b.example/v1", "chat"),
+        ("speech", "https://a.example/v1", "audio_speech"),
+    ]
+
+
+def test_probe_uses_configured_endpoint_and_never_default_provider(monkeypatch):
+    monkeypatch.setenv("TEST_KEY", "fixture-key")
+    calls = []
+    monkeypatch.setattr(litellm, "completion", lambda **kw: calls.append(kw))
+    lane = {"lane": "chat", "model": "openai/model", "key_var": "TEST_KEY",
+            "api_base": "https://provider.example/v1", "mode": "chat"}
+    assert cg.probe(lane)["status"] == "GREEN"
+    assert len(calls) == 1
+    assert calls[0]["api_base"] == lane["api_base"]
+    assert calls[0]["api_key"] == "fixture-key"
+
+
+def test_audio_is_unknown_without_spending_a_chat_call(monkeypatch):
+    monkeypatch.setenv("TEST_KEY", "fixture-key")
+    calls = []
+    monkeypatch.setattr(litellm, "completion", lambda **kw: calls.append(kw))
+    for mode in ("audio_speech", "audio_transcription"):
+        lane = {"lane": "audio", "model": "openai/model", "key_var": "TEST_KEY",
+                "mode": mode}
+        assert cg.probe(lane)["status"] == "UNKNOWN"
+    assert calls == []
+
+
+def test_unresolved_configured_endpoint_never_falls_back(monkeypatch):
+    monkeypatch.setenv("TEST_KEY", "fixture-key")
+    monkeypatch.delenv("TEST_API_BASE", raising=False)
+    calls = []
+    monkeypatch.setattr(litellm, "completion", lambda **kw: calls.append(kw))
+    lane = {"lane": "chat", "model": "openai/model", "key_var": "TEST_KEY",
+            "api_base": "os.environ/TEST_API_BASE"}
+    assert cg.probe(lane)["status"] == "UNKNOWN"
+    assert calls == []
+    monkeypatch.setenv("TEST_API_BASE", "https://provider.example/v1")
+    assert cg.probe(lane)["status"] == "GREEN"
+    assert calls[0]["api_base"] == "https://provider.example/v1"
