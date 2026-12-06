@@ -1,3 +1,4 @@
+import { FOUNDER_TOKENS, homeIntelligence } from "./founder-ui.mjs";
 // AEI-2400 Cloudflare Edge Voice-First Spatial Control Plane served at GET / and GET /pulse
 // on https://live.meridianlabs.cloud/ (Workstream 02: Face, grounded in #8415 5D Domain Model).
 // - Full-bleed 100vw x 100vh 3D volumetric orbital cosmos with spring-damped orbit, hover causal
@@ -81,6 +82,7 @@ export const AEI_PAGE = `<!doctype html>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0c0e'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%233ecf8e'/%3E%3C/svg%3E">
 <title>AEI-2400 &#x2014; MERIDIAN ESTATE PULSE</title>
 <style>
+${FOUNDER_TOKENS}
 :root, [data-theme="dark"] {
   --canvas:#0b0c0e; --s1:#121316; --s2:#17191d; --s3:#1c1f24;
   --bd:#232629; --bd2:#2e3238; --bd3:#5f6774;
@@ -372,6 +374,27 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
   .voice-dock{border-radius:var(--r-lg);padding:6px 8px}
   #refreshBtn{display:none}
 }
+/* Shared kit-backed founder command home; no canvas or glass behind operational evidence. */
+#homeView{background:var(--ui-canvas);border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;gap:var(--ui-space-6);padding:var(--ui-space-6) max(var(--ui-space-4),calc((100% - 1400px)/2));overscroll-behavior:contain}
+#homeView .home-top{align-items:center;border-bottom:1px solid var(--ui-border);padding-bottom:var(--ui-space-6)}
+#homeView .home-hello{font:700 var(--ui-type-xl)/1.2 var(--ui-font-display);letter-spacing:-.015em}
+#homeView .home-card{border-radius:var(--ui-radius-md);padding:var(--ui-space-4);border:1px solid var(--ui-border)}
+#homeView .home-grid{gap:var(--ui-space-4);align-items:start}
+#homeView .home-card li{overflow-wrap:anywhere}
+.command-kicker{font:700 var(--ui-type-xs) var(--ui-font-mono);letter-spacing:.11em;text-transform:uppercase;color:var(--ui-text-muted);margin-bottom:var(--ui-space-2)}
+.command-hero{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--ui-space-4)}
+.command-focus{padding:var(--ui-space-6);background:var(--ui-surface-1);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);min-width:0}
+.command-focus h2{font-size:var(--ui-type-lg);margin:0 0 var(--ui-space-2)}
+.command-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-space-3);margin-top:var(--ui-space-4)}
+.command-metric{background:var(--ui-surface-2);border:1px solid var(--ui-border);padding:var(--ui-space-3);border-radius:var(--ui-radius-md);min-width:0}
+.command-metric strong{display:block;font:700 var(--ui-type-xl)/1.2 var(--ui-font-display);font-variant-numeric:tabular-nums}
+.command-metric span{display:block;color:var(--ui-text-2);font-size:var(--ui-type-xs);overflow-wrap:anywhere}
+.command-link{display:flex;align-items:center;justify-content:space-between;gap:var(--ui-space-2);min-height:var(--ui-size-tap-min);border-bottom:1px solid var(--ui-border);font-weight:500;color:var(--ui-text)}
+.command-link:last-child{border-bottom:0}
+.command-status{font-size:var(--ui-type-xs);color:var(--ui-text-2);overflow-wrap:anywhere}
+#homeView .home-ask{min-height:var(--ui-size-tap-min);border-radius:var(--ui-radius-md)}
+@media(max-width:1024px){.command-hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){#homeView{padding:var(--ui-space-4);gap:var(--ui-space-4)}#homeView .home-top{align-items:stretch;padding-bottom:var(--ui-space-4)}.command-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.command-focus{padding:var(--ui-space-4)}#homeView .home-grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -444,17 +467,17 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 
   <section class="home glass hidden" id="homeView" aria-label="Founder home" aria-live="polite">
     <div class="home-top">
-      <div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
+      <div><div class="command-kicker">Meridian Intelligence / Founder command</div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
       <div><button class="home-ask" id="homeAsk" type="button">Ask the fleet a question</button><div class="home-ask-note" id="homeAskNote">An agent answers, a second agent checks it.</div></div>
     </div>
-    <div class="home-grid">
+    <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Command pathways</div><h2>Evidence before settlement</h2><a class="command-link" href="/trace">Instruction to operational effect <span aria-hidden="true">&#x2197;</span></a><a class="command-link" href="/issue-audit#history">Closure evidence <span aria-hidden="true">&#x2197;</span></a><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div><div class="home-grid">
       <article class="home-card"><h2>Needs you <span class="home-count" id="homeNeedsN">&#x2014;</span></h2><ul id="homeNeeds"></ul></article>
-      <article class="home-card"><h2>Landed today <span class="home-count" id="homeLandedN">&#x2014;</span></h2><ul id="homeLanded"></ul></article>
-      <article class="home-card"><h2>Broken <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
-      <article class="home-card"><h2>Fleet now <span class="home-count" id="homeFleetN">&#x2014;</span></h2><ul id="homeFleet"></ul></article>
+      <article class="home-card"><h2>Verified fleet answers (24h) <span class="home-count" id="homeLandedN">&#x2014;</span></h2><ul id="homeLanded"></ul></article>
+      <article class="home-card"><h2>Observed failures <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
+      <article class="home-card"><h2>Recent fleet activity <span class="home-count" id="homeFleetN">&#x2014;</span></h2><ul id="homeFleet"></ul></article>
     </div>
-    <article class="home-card"><h2>Research &amp; Dreams</h2><p class="home-meta">Dreams, simulations and research evidence.</p><button class="home-ask" id="homeResearch" type="button">Open Research &amp; Dreams</button></article>
-    <div class="home-foot">Every line comes from a signed receipt or a live feed. The other tabs are the engineering views.</div>
+    
+    <div class="home-foot">Counts describe the observed sources, not complete estate certification. Open the engineering views for source evidence.</div>
   </section>
 
   <section class="kpi-halo" aria-label="Live Cloud Telemetry">
@@ -1084,6 +1107,7 @@ function setLens(lens) {
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
 
 ${projectResearchDreams.toString()}
+${homeIntelligence.toString()}
 ${placeLabels.toString()}
 ${countOverlaps.toString()}
 const RESEARCH_GROUPS = [['dreams','Dream topology'],['simulations','ECHO / EIDOLON / TRIAD'],['coaching','Founder coaching receipts'],['consultation','Consultant / VIP'],['research','Research experiments'],['memory','Memory & inherited learning'],['cadence','Chronos delivered cadence']];
@@ -1159,10 +1183,13 @@ function homeList(id, nId, rows, empty) { $(id).innerHTML = rows.length ? rows.j
 function renderHome() {
   if (S.lens !== 'home') return;
   const now = Date.now();
+  const intel=homeIntelligence(S.snap, S.verified, S.wsAlive, now);
+  for(const [id,value] of [['homeClassTotal',intel?.classes],['homeClassOpen',intel?.unresolved],['homeIssueTotal',intel?.issues],['homeIssueDup',intel?.duplicates]]) $(id).textContent=value==null?'\\u2014':String(value);
+  $('homeIssueStatus').textContent=intel?'Observed / '+intel.coverage+' / '+agoText(now-intel.ts):'BLIND / awaiting verified live intelligence';
   const feeds = homeFeeds(S.snap, now);
   const quiet = feeds.filter((f) => f.quiet);
   const ex = S.home.ex || [];
-  const freshAll = S.snap && S.wsAlive !== false && quiet.length === 0 && S.home.exLoaded && !S.home.exErr;
+  const freshAll = S.snap && S.verified && S.wsAlive && quiet.length === 0 && S.home.exLoaded && !S.home.exErr;
   const newest = feeds.reduce((m, f) => Math.max(m, f.last), 0);
   $('homeFresh').textContent = !S.snap ? 'Not connected to the live state yet.'
     : (feeds.length + ' feeds \\u00b7 newest ' + agoText(newest ? now - newest : null) + (quiet.length ? ' \\u00b7 ' + quiet.length + ' quiet' : ' \\u00b7 all fresh') + (S.wsAlive ? ' \\u00b7 live' : ' \\u00b7 reconnecting'));
@@ -1195,7 +1222,7 @@ function renderHome() {
   });
   ex.filter((x) => ['DELIVERED', 'CLAIMED', 'RESULT_RECORDED', 'WAITING'].includes(x.state)).forEach((x) =>
     fleet.push(homeItem('run', x.headline + ': ' + x.question, 'Asked by ' + whoText(x.asked_by) + ' \\u00b7 ' + agoText(x.age_ms))));
-  homeList('homeFleet', 'homeFleetN', fleet, 'No agent is working on anything right now.');
+  homeList('homeFleet', 'homeFleetN', fleet, 'No current agent activity observed in these feeds.');
 }
 async function loadExchanges() {
   try {
