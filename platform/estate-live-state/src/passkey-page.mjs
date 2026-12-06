@@ -10,7 +10,7 @@ export const PASSKEY_PAGE = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Meridian &#x2014; Face ID</title>
+<title>Meridian Intelligence &#x2014; Private VIP Access</title>
 <style>
 :root{color-scheme:dark;--bg:#07080a;--bg2:#0e1014;--card:rgba(20,22,27,0.88);--card2:#1b1e25;--bd:rgba(255,255,255,0.09);--bd2:rgba(255,255,255,0.16);--tx:#f5f7fa;--mute:#949ba8;--ac:#f5f7fa;--ac-tx:#090a0c;--ac-h:#e4e8ef;--ok:#3ecf8e;--bad:#ff6b6b;--need:#f6b73c;--glow:rgba(62,207,142,0.14)}
 @media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#f5f6f8;--bg2:#eef0f4;--card:rgba(255,255,255,0.92);--card2:#f2f4f7;--bd:rgba(15,23,42,0.08);--bd2:rgba(15,23,42,0.16);--tx:#0b0d12;--mute:#5b6472;--ac:#0b0d12;--ac-tx:#ffffff;--ac-h:#1e232e;--ok:#0e8a52;--bad:#c62828;--need:#b45309;--glow:rgba(14,138,82,0.10)}}
@@ -18,8 +18,18 @@ export const PASSKEY_PAGE = `<!doctype html>
 body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(640px 420px at 50% 0%,var(--glow),transparent 70%),linear-gradient(180deg,var(--bg),var(--bg2));color:var(--tx);font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 .card{width:100%;max-width:400px;background:var(--card);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid var(--bd);border-radius:24px;padding:34px 28px 26px;display:flex;flex-direction:column;gap:18px;box-shadow:0 24px 64px rgba(0,0,0,0.34)}
 .mark{display:flex;align-items:center;gap:10px}
-.orb{width:11px;height:11px;border-radius:999px;background:var(--ok);box-shadow:0 0 0 4px var(--glow)}
-.wordmark{font-size:13px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:var(--mute)}
+.brand{display:grid;gap:13px;padding-bottom:17px;border-bottom:1px solid var(--bd)}
+.mark{--brand-ink:#F5F2E9;--brand-axis:#C5A36B;--brand-summit:#EAC47E;gap:13px}
+@media (prefers-color-scheme:light){.mark{--brand-ink:#0B1421;--brand-axis:#80602F;--brand-summit:#80602F}}
+@media (forced-colors:active){.mark{--brand-ink:currentColor;--brand-axis:currentColor;--brand-summit:currentColor}}
+.axis-mark{width:42px;height:42px;flex-shrink:0}
+.wordmark{display:inline-grid;gap:4px;white-space:nowrap;color:var(--brand-ink)}
+.brand-name{font-family:Georgia,serif;font-size:21px;font-weight:500;line-height:1;letter-spacing:.075em;text-transform:uppercase}
+.brand-descriptor{font-size:10px;font-weight:600;line-height:1.15;letter-spacing:.22em;text-transform:uppercase;color:var(--brand-summit)}
+.estate-caption{margin:0;color:var(--tx);font-size:11px;font-weight:500;letter-spacing:.09em;text-transform:uppercase}
+.vip-caption{margin:0;font-size:10px;font-weight:600;letter-spacing:.17em;text-transform:uppercase;color:#EAC47E}
+@media (prefers-color-scheme:light){.vip-caption{color:#80602F}}
+@media (forced-colors:active){.vip-caption{color:currentColor}}
 .hero{display:flex;flex-direction:column;gap:6px}
 h1{margin:0;font-size:26px;font-weight:650;letter-spacing:-0.025em;line-height:1.15}
 .sub{margin:0;color:var(--mute);font-size:15px;line-height:1.45}
@@ -47,10 +57,19 @@ a{color:var(--tx);opacity:.78;text-decoration:none}a:hover{opacity:1;text-decora
 </head>
 <body>
 <main class="card">
-  <div class="mark">
-    <span class="orb"></span>
-    <span class="wordmark">Meridian</span>
-  </div>
+  <header class="brand">
+    <div class="mark">
+      <svg class="axis-mark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="8.7" stroke="var(--brand-ink)" stroke-width="1.5"/>
+        <ellipse cx="12" cy="12" rx="3.83" ry="8.7" transform="rotate(36 12 12)" stroke="var(--brand-ink)" stroke-width="1.4"/>
+        <path d="M12 0.9V23.1" stroke="var(--brand-axis)" stroke-width="1.4" stroke-linecap="round"/>
+        <circle cx="12" cy="3.3" r="1.45" fill="var(--brand-summit)"/>
+      </svg>
+      <span class="wordmark"><span class="brand-name">Meridian</span><span class="brand-descriptor">Intelligence</span></span>
+    </div>
+    <p class="estate-caption">Autonomous Intelligence Estate</p>
+    <p class="vip-caption">Private &#xB7; VIP Access</p>
+  </header>
 
   <div class="hero">
     <h1 id="headline">Welcome back</h1>
