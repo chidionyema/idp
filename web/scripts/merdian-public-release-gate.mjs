@@ -29,8 +29,8 @@ function forbidden(file, value) {
 const canon = 'MERIDIAN_SITE_URL';
 for (const [file, markers] of Object.entries({
   'app/page.tsx': [
-    'mi-hero-title', 'mi-hero', 'MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS',
-    'Meridian IDE', 'Meridian One Brain', 'Meridian Assurance', 'BYOK developer preview',
+    'mi-hero-title', 'mi-hero', 'MERIDIAN INTELLIGENCE · TECHNOLOGY',
+    'Autonomous Systems', 'AI Assistant', 'Agent Cloud', 'Machine Intelligence', 'Meridian IDE', 'Meridian One Brain', 'Meridian Assurance', 'BYOK developer preview',
     'href="/research#playground"', 'Request Developer Access',
     '01 / MANIFESTO', '02 / CONSULTANCY', '03 / THE LABORATORY', '04 / VENTURES + PRODUCTS',
     '02.1', '02.2', '02.3', '02.4', '03.1', '03.2', '03.3',
@@ -85,8 +85,8 @@ if (!inkToken || !bgToken) {
 // Verify the actual headline, not text anywhere in the page.
 const hero = source('app/page.tsx').match(/<h1\b[^>]*\bid="mi-hero-title"[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? '';
 const heroText = hero.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-const approvedHero = 'Intelligence that learns. Intelligence that acts. Intelligence that proves.';
-if (heroText !== approvedHero) failures.push('app/page.tsx: approved autonomous learning hero missing or replaced');
+const approvedHero = 'Intelligent systems, software and computing infrastructure.';
+if (heroText !== approvedHero) failures.push('app/page.tsx: approved product-led hero missing or replaced');
 forbidden('app/page.tsx', 'INTELLIGENCE, MADE REAL.');
 // Visitor-facing corporate identity must not regress to the deprecated spelling.
 // Legacy environment variable names are permitted for compatibility, but visible copy is not.

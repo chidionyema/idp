@@ -150,10 +150,10 @@ test('red: an obsolete h1 cannot release even when new positioning appears elsew
   const original = readFileSync(page, 'utf8');
   const replaced = original.replace(/(<h1\b[^>]*\bid="mi-hero-title"[^>]*>)[\s\S]*?(<\/h1>)/, '$1INTELLIGENCE, MADE REAL.$2');
   assert.notEqual(replaced, original);
-  writeFileSync(page, replaced + '\n// Intelligence that learns. Intelligence that acts. Intelligence that proves.');
+  writeFileSync(page, replaced + '\n// Intelligent systems, software and computing infrastructure.');
   const result = run(dir);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /approved autonomous learning hero missing or replaced/);
+  assert.match(result.stderr, /approved product-led hero missing or replaced/);
 }));
 test('red: missing playground or product direction cannot release', () => withFixture(dir => {
   const research = join(dir, 'app/research/page.tsx');

@@ -52,9 +52,9 @@ async function checkHome(origin) {
       html.includes('mi-hero-title') &&
       html.includes('mi-hero') &&
       html.includes('mi-services-grid') &&
-      heroText === 'Intelligence that learns. Intelligence that acts. Intelligence that proves.' &&
-      html.includes('AUTONOMOUS LEARNING SYSTEMS') &&
-      ['Meridian IDE','Meridian One Brain','Meridian Assurance','BYOK developer preview','href="/research#playground"'].every(marker => html.includes(marker)) &&
+      heroText === 'Intelligent systems, software and computing infrastructure.' &&
+      html.includes('MERIDIAN INTELLIGENCE · TECHNOLOGY') &&
+      ['Autonomous Systems','AI Assistant','Agent Cloud','Machine Intelligence','Meridian IDE','Meridian One Brain','Meridian Assurance','BYOK developer preview','href="/research#playground"'].every(marker => html.includes(marker)) &&
       !html.includes('INTELLIGENCE, MADE REAL.');
     assert(identity, origin + ': public homepage is NOT the approved premium company design');
     assert(!html.includes(OLD), origin + ': retired consulting-only homepage resurfaced');
