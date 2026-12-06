@@ -44,3 +44,23 @@ test("empty replacement does not silently erase prior source", t => {
   f.git("rm", "src/index.js"); f.set("12345678", { "README.md": "placeholder" });
   assert.equal(f.run("--write").status, 1); assert.equal(f.run("--verify").status, 1); assert.equal(readFileSync(join(f.dir, "index.js"), "utf8"), "source");
 });
+
+test("historical identical README-only mirror is retained but never certified as an app", t => {
+  const f = fixture(t);
+  f.set("12345678", { "README.md": "placeholder" });
+  f.set("87654321", { "src/index.js": "source" });
+  mkdirSync(join(f.dir, "_root"), { recursive: true });
+  const path = join(f.dir, "_root", "README.md");
+  writeFileSync(path, "placeholder");
+  assert.equal(f.run("--write").status, 0);
+  const v = f.run("--verify");
+  assert.equal(v.status, 0);
+  assert.match(v.stdout, /verified=1 empty=1 mismatched=0/);
+  assert.equal(readFileSync(path, "utf8"), "placeholder");
+  writeFileSync(path, "divergent");
+  assert.equal(f.run("--verify").status, 1);
+  writeFileSync(path, "placeholder");
+  writeFileSync(join(f.dir, "real.js"), "prior application");
+  assert.equal(f.run("--write").status, 1);
+  assert.equal(readFileSync(join(f.dir, "real.js"), "utf8"), "prior application");
+});

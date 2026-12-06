@@ -47,7 +47,16 @@ for (const a of apps) {
   if (isEmpty) {
     empty++;
     console.log(`empty   ${a.id}  custody holds no source`);
-    if (existsSync(dir)) { mismatched++; console.log(`FAIL    ${a.id}  prior Argon content exists for empty custody; refusing silent data loss`); }
+    if (existsSync(dir)) {
+      // A historical intake may have copied the exact placeholder without a receipt.
+      // Accept only that byte-identical README, never substantive or divergent files.
+      const paths = walk(dir);
+      const placeholder = files.length === 1 && paths.length === 1 &&
+        paths[0] === placeOf(files[0].path) &&
+        sha1(readFileSync(join(dir, paths[0]))) === files[0].blob;
+      if (!placeholder) { mismatched++; console.log(`FAIL    ${a.id}  prior Argon content exists for empty custody; refusing silent data loss`); }
+      else console.log(`empty   ${a.id}  byte-identical historical placeholder retained`);
+    }
     continue;
   }
   const want = new Map(files.map((f) => [placeOf(f.path), f.blob]));
