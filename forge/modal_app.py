@@ -37,7 +37,7 @@ REMOTE = "/root/forge"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(REMOTE)
-from common import compute_plan, cost_gate, modal_spend_gate, usd_for  # noqa: E402
+from common import ci_training_refusal, compute_plan, cost_gate, modal_spend_gate, usd_for  # noqa: E402
 from export_toolchain import DEFAULT_DIR, install_commands  # noqa: E402
 
 LLAMA_CPP_DIR = DEFAULT_DIR
@@ -185,7 +185,7 @@ def main(
         )
     )
     plan = compute_plan(task_yaml)
-    refusal = cost_gate(task_yaml)  # per-run worst-case budget
+    refusal = ci_training_refusal(task_yaml) or cost_gate(task_yaml)
     # Aggregate fail-closed guard (real spend control, founder 2026-09-09): refuse BEFORE any
     # GPU bills once the committed forge/experiments/ ledger total is at/over the cap, so a card
     # cannot be reached on the free-credit plan. The ledger is the git-tracked dir on the branch

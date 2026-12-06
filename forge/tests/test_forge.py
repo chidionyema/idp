@@ -499,3 +499,20 @@ def test_a_record_without_an_envelope_renders_without_inventing_one():
 
     task = yaml.safe_load((Path(__file__).parents[1] / "task.yaml").read_text())
     assert er.envelope_sections(task, {"held_out": 160, "agreement": 0.9}) == ""
+
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"dry_run": True}, {"compute": {"budget_usd": 100}},
+     {"provenance": "verified", "training_eligible": True}],
+)
+def test_ci_proxy_corpus_cannot_launch(extra):
+    assert common.ci_training_refusal({"task": "ci-flake-triage", **extra})
+
+
+@pytest.mark.parametrize(
+    "task", [{}, {"task": "example-classify"}, {"task": "unrelated-certified-task"}]
+)
+def test_other_tasks_keep_existing_admission(task):
+    assert common.ci_training_refusal(task) is None

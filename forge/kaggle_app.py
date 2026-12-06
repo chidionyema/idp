@@ -45,7 +45,7 @@ REMOTE_STAGING = "/kaggle/working"
 # tests/test_kaggle_app.py sees both a sys.path.insert and a sys.path.append at module scope.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(REMOTE_STAGING)
-from common import cost_gate  # noqa: E402,F401  reused, never reimplemented
+from common import ci_training_refusal, cost_gate  # noqa: E402,F401  reused, never reimplemented
 
 
 def accelerator_for(gpu: str) -> str:
@@ -63,7 +63,7 @@ def plan_run(task: dict) -> dict:
     """
     compute = task.get("compute") or {}
     gpu = str(compute.get("gpu") or "T4")
-    common_refusal = cost_gate(task)  # None (ok) or a refusal string
+    common_refusal = ci_training_refusal(task) or cost_gate(task)
     accel = accelerator_for(gpu)
     base = {
         "task": task.get("task"),
@@ -134,6 +134,9 @@ def run_on_kaggle(task: dict, max_steps: int) -> dict:
 
     Requires the `kaggle` CLI on PATH and KAGGLE_USERNAME/KAGGLE_KEY exported (R52 root); missing
     root raises OSError before any push -- a refusal, never a pretend run."""
+    refusal = ci_training_refusal(task)
+    if refusal:
+        raise RuntimeError(refusal)
     for var in ("KAGGLE_USERNAME", "KAGGLE_KEY"):
         if not os.environ.get(var):
             raise OSError(

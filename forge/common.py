@@ -24,6 +24,18 @@ GPU_USD_PER_HOUR = {
 DEFAULT_COMPUTE = {"gpu": "T4", "timeout_s": 3600, "budget_usd": 1.00}
 
 
+def ci_training_refusal(task: dict) -> str | None:
+    """Scoped hold: this task has no independently admitted causal dataset yet.
+
+    Do not accept self-asserted provenance, a dry-run flag or a higher budget
+    as a replacement for the existing independent data-science obligation.
+    Other tasks retain their existing admission rules.
+    """
+    if task.get("task") == "ci-flake-triage":
+        return "ci-flake-triage: independently admitted causal dataset required (#9212)"
+    return None
+
+
 def compute_plan(task: dict) -> dict:
     """The task's compute block with defaults filled; the worst case a run may bill."""
     return {**DEFAULT_COMPUTE, **(task.get("compute") or {})}
