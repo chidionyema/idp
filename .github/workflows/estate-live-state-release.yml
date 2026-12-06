@@ -73,6 +73,28 @@ jobs:
       - name: Tests before anything touches Cloudflare
         working-directory: platform/estate-live-state
         run: npm test
+      - name: Pin the currently serving recovery source
+        id: recovery
+        if: github.event_name != 'schedule'
+        run: |
+          set -euo pipefail
+          sha=$(curl -fsS --max-time 20 https://live.meridianlabs.cloud/health | jq -er '.commit_sha | select(test("^[a-f0-9]{40}$"))')
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'schedule'
+        with:
+          ref: ${{ steps.recovery.outputs.sha }}
+          path: .release-recovery-baseline
+          persist-credentials: false
+      - name: Execute exact serving-revision rollback compatibility
+        if: github.event_name != 'schedule'
+        env:
+          RECOVERY_SHA: ${{ steps.recovery.outputs.sha }}
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+        run: |
+          set -euo pipefail
+          node platform/estate-live-state/scripts/prove-release-compatibility.mjs "$RECOVERY_SHA" "$RELEASE_SHA" .release-recovery-baseline | tee "$RUNNER_TEMP/estate-release-compatibility.json"
+          rm -rf .release-recovery-baseline
       - name: Derive the two tokens from the one root
         id: tokens
         run: |
@@ -189,6 +211,7 @@ jobs:
           curl -fsS --max-time 20 -X POST -H "Authorization: Bearer $stage" "$url/api/staging/probe" | jq -e --arg sha "$RELEASE_SHA" '.ring=="staging" and .observed_value==$sha and .operational_certified==false'
           curl -fsS --max-time 20 -H "Authorization: Bearer $stage" "$url/api/staging/probe" | jq -e --arg sha "$RELEASE_SHA" '.observed_value==$sha'
           curl -fsS --max-time 20 -H "Authorization: Bearer $PROD_READ_T" "https://live.meridianlabs.cloud/snapshot" | jq -e --arg key "optimus:staging-probe-$RELEASE_SHA" '(.subjects | type)=="object" and (.subjects | has($key) | not)'
+          node scripts/prove-provider-bytes.mjs estate-live-state-staging "$entry" "$digest" | tee "$RUNNER_TEMP/estate-staging-provider-bytes.json"
           echo "staging isolated state write/readback verified: $RELEASE_SHA / $digest" >> "$GITHUB_STEP_SUMMARY"
           echo "verified=true" >> "$GITHUB_OUTPUT"
       - name: Preserve immutable release artifact and manifest
@@ -199,6 +222,8 @@ jobs:
           path: |
             ${{ steps.staging.outputs.entry }}
             ${{ runner.temp }}/estate-release-manifest.json
+            ${{ runner.temp }}/estate-release-compatibility.json
+            ${{ runner.temp }}/estate-staging-provider-bytes.json
           if-no-files-found: error
           retention-days: 7
 
@@ -218,6 +243,7 @@ jobs:
           BUNDLE_ENTRY: ${{ steps.staging.outputs.entry }}
           BUNDLE_DIGEST: ${{ steps.staging.outputs.digest }}
           STAGING_VERIFIED: ${{ steps.staging.outputs.verified }}
+          RECOVERY_SHA: ${{ steps.recovery.outputs.sha }}
         run: |
           set -euo pipefail
           ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
@@ -225,7 +251,13 @@ jobs:
           test -f "$BUNDLE_ENTRY"
           test "$(sha256sum "$BUNDLE_ENTRY" | cut -d' ' -f1)" = "$BUNDLE_DIGEST"
           jq -e --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" '.source_sha==$sha and .artifact_sha256==$digest' "$RUNNER_TEMP/estate-release-manifest.json"
-          ./node_modules/.bin/wrangler deploy "$BUNDLE_ENTRY" --no-bundle --var "COMMIT_SHA:$RELEASE_SHA" --var "RELEASE_ARTIFACT_SHA256:$BUNDLE_DIGEST"
+          current=$(curl -fsS --max-time 20 https://live.meridianlabs.cloud/health | jq -er '.commit_sha')
+          test "$current" = "$RECOVERY_SHA"
+          if ! ./node_modules/.bin/wrangler deploy "$BUNDLE_ENTRY" --no-bundle --var "COMMIT_SHA:$RELEASE_SHA" --var "RELEASE_ARTIFACT_SHA256:$BUNDLE_DIGEST"; then
+            echo "Deployment acknowledgement failed; reconciling, not retrying."
+            node scripts/prove-provider-bytes.mjs estate-live-state "$BUNDLE_ENTRY" "$BUNDLE_DIGEST"
+            curl -fsS --max-time 20 https://live.meridianlabs.cloud/health | jq -e --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" '.commit_sha==$sha and .artifact_sha256==$digest'
+          fi
           printf '%s' "$READ_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_READ_TOKEN
           printf '%s' "$INGEST_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_INGEST_TOKEN
           # idp#7481: the edge wakes fleet-exchange-worker/observer with the SEED App (repository_dispatch).
@@ -259,6 +291,17 @@ jobs:
               echo "ok      telegram  founder door webhook set and read back (secret derived; values not printed)"
             fi
           fi
+      - name: Independently download and verify production Worker bytes
+        if: github.event_name != 'schedule'
+        working-directory: platform/estate-live-state
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          BUNDLE_ENTRY: ${{ steps.staging.outputs.entry }}
+          BUNDLE_DIGEST: ${{ steps.staging.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node scripts/prove-provider-bytes.mjs estate-live-state "$BUNDLE_ENTRY" "$BUNDLE_DIGEST" | tee "$RUNNER_TEMP/estate-production-provider-bytes.json"
       - name: Read back exact production release identity
         if: github.event_name != 'schedule'
         env:
@@ -275,6 +318,14 @@ jobs:
           jq -nc --arg trunk "$live" --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" --arg run "$GITHUB_RUN_ID" '[["TRUNK_HEAD",$trunk,null],["STAGING",$sha,$digest],["PRODUCTION",$sha,$digest]] | map({source:"estate-live-state-release",kind:"release-pointer",subject:("estate-live-state:"+.[0]),status:"DIRECT",interval_s:86400,value:{schema:"meridian.release.pointer.v1",pointer:.[0],source_sha:.[1],artifact_sha256:.[2],run_id:$run,operational_certified:false}})' > "$RUNNER_TEMP/estate-release-pointers.json"
           curl -fsS --max-time 20 -X POST -H "Authorization: Bearer $INGEST_T" -H "Content-Type: application/json" --data-binary @"$RUNNER_TEMP/estate-release-pointers.json" https://live.meridianlabs.cloud/append | jq -e '.accepted==3'
           curl -fsS --max-time 20 -H "Authorization: Bearer $READ_T" https://live.meridianlabs.cloud/snapshot | jq -e --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" '.subjects["release-pointer:estate-live-state:PRODUCTION"].value | .source_sha==$sha and .artifact_sha256==$digest'
+      - name: Preserve production provider witness
+        if: github.event_name != 'schedule'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: estate-production-witness-${{ steps.batch.outputs.sha }}
+          path: ${{ runner.temp }}/estate-production-provider-bytes.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Delete ephemeral Workers token (R5 - zero token leak)
         if: always() && steps.mint.outputs.id != ''
         env:
