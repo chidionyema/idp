@@ -496,6 +496,9 @@ pub fn verify_and_settle(
     {
         return Err(GateError::InvalidCertifierSignature);
     }
+    if r.observed_at_utc > now_utc || r.observed_at_utc > r.evidence_expires_utc {
+        return Err(GateError::InvalidCertifierSignature);
+    }
     if r.evidence_expires_utc < now_utc {
         return Ok(SettlementTransition::RecoveryRequired {
             instruction_id: obligation.instruction_id.clone(),
@@ -549,6 +552,7 @@ pub trait FencedCommitGate {
 struct Reservation {
     amount: i64,
     epoch: u64,
+    envelope: EffectEnvelope,
 }
 
 /// Reference deterministic AuthoritySequencer + FencedCommitGate implementation.
@@ -633,7 +637,7 @@ impl AuthoritySequencer for DeterministicKernel {
                 current: self.revocation_epoch,
             });
         }
-        if env.fencing_token < self.authoritative_token {
+        if env.fencing_token != self.authoritative_token {
             return Err(GateError::StaleFencingToken {
                 got: env.fencing_token,
                 authoritative: self.authoritative_token,
@@ -691,6 +695,11 @@ impl AuthoritySequencer for DeterministicKernel {
             return Err(GateError::ReplayNonceDetected);
         }
 
+        // A fresh nonce must never overwrite an existing effect reservation.
+        if env.effect_digest.trim().is_empty() || self.reservations.contains_key(&env.effect_digest) {
+            return Err(GateError::AuthorityEscalation);
+        }
+
         // Atomic commit of nonce + escrow reservation
         self.consumed_nonces.insert(nonce_norm);
         self.reservations.insert(
@@ -698,6 +707,7 @@ impl AuthoritySequencer for DeterministicKernel {
             Reservation {
                 amount: env.cost_minor_units,
                 epoch: self.revocation_epoch,
+                envelope: env.clone(),
             },
         );
         Ok(self.authoritative_token)
@@ -735,11 +745,19 @@ impl FencedCommitGate for DeterministicKernel {
                 current: self.revocation_epoch,
             });
         }
-        if env.fencing_token < self.authoritative_token {
+        if env.fencing_token != self.authoritative_token {
             return Err(GateError::StaleFencingToken {
                 got: env.fencing_token,
                 authoritative: self.authoritative_token,
             });
+        }
+        // Bind promotion to the exact admitted envelope. The existing OCC protocol permits
+        // a current fence refresh; all other admitted fields remain immutable.
+        let res = self.reservations.get(&env.effect_digest).ok_or(GateError::AuthorityEscalation)?;
+        let mut admitted = res.envelope.clone();
+        admitted.fencing_token = env.fencing_token;
+        if &admitted != env {
+            return Err(GateError::AuthorityEscalation);
         }
         if self.worker_pubkeys.contains(&receipt.verifier_pubkey_hex.to_ascii_lowercase()) {
             return Err(GateError::SelfCertificationForbidden);
@@ -1385,5 +1403,71 @@ mod tests {
                 instruction_id: "INS-23".to_string()
             })
         );
+    }
+
+    #[test]
+    fn omni_future_fence_is_not_authority() {
+        let (mut k, cert, _, _) = base_kernel();
+        let mut e = sample_env("OMNI-1", "crates/a.rs", 100, "aabbccdd00112233");
+        e.fencing_token = 2;
+        assert!(matches!(k.admit_effect(&e, 1000), Err(GateError::StaleFencingToken { .. })));
+        e.fencing_token = 1;
+        assert_eq!(k.admit_effect(&e, 1000), Ok(1));
+        e.fencing_token = 2;
+        let r = sign_receipt(&e, &cert, "https://llm.meridianlabs.cloud/health");
+        assert!(matches!(k.promote_occ(&e, &r, 1200), Err(GateError::StaleFencingToken { .. })));
+        assert_eq!(k.total_reserved(), 100);
+    }
+
+    #[test]
+    fn omni_unadmitted_promotion_refused() {
+        let (mut k, cert, _, _) = base_kernel();
+        let e = sample_env("OMNI-2", "crates/a.rs", 100, "aabbccdd00112244");
+        let r = sign_receipt(&e, &cert, "https://llm.meridianlabs.cloud/health");
+        assert_eq!(k.promote_occ(&e, &r, 1200), Err(GateError::AuthorityEscalation));
+        assert_eq!(k.spent_minor_units, 0);
+        assert_eq!(k.authoritative_token, 1);
+    }
+
+    #[test]
+    fn omni_duplicate_digest_cannot_replace_escrow() {
+        let (mut k, _, _, _) = base_kernel();
+        let e = sample_env("OMNI-3", "crates/a.rs", 1000, "aabbccdd00112255");
+        assert_eq!(k.admit_effect(&e, 1000), Ok(1));
+        let mut overwrite = e.clone();
+        overwrite.nonce_hex = "aabbccdd00112256".into();
+        overwrite.cost_minor_units = 1;
+        assert_eq!(k.admit_effect(&overwrite, 1000), Err(GateError::AuthorityEscalation));
+        assert_eq!(k.total_reserved(), 1000);
+    }
+
+    #[test]
+    fn omni_mutated_envelope_cannot_promote() {
+        let (mut k, cert, _, _) = base_kernel();
+        let e = sample_env("OMNI-4", "crates/a.rs", 100, "aabbccdd00112266");
+        assert_eq!(k.admit_effect(&e, 1000), Ok(1));
+        for altered in [e.clone(), e.clone(), e.clone()].into_iter().enumerate().map(|(i, mut v)| {
+            match i { 0 => v.cost_minor_units = 0, 1 => v.class = EffectClass::P, _ => v.parent_m_digest = "other".into() }
+            v
+        }) {
+            let r = sign_receipt(&altered, &cert, "https://llm.meridianlabs.cloud/health");
+            assert_eq!(k.promote_occ(&altered, &r, 1200), Err(GateError::AuthorityEscalation));
+        }
+        assert_eq!(k.total_reserved(), 100);
+        assert_eq!(k.spent_minor_units, 0);
+        let r = sign_receipt(&e, &cert, "https://llm.meridianlabs.cloud/health");
+        assert_eq!(k.promote_occ(&e, &r, 1200), Ok(2));
+    }
+
+    #[test]
+    fn omni_future_observation_cannot_settle() {
+        let (mut k, cert, _, _) = base_kernel();
+        let e = sample_env("OMNI-5", "crates/a.rs", 100, "aabbccdd00112277");
+        assert_eq!(k.admit_effect(&e, 1000), Ok(1));
+        let mut r = sign_receipt(&e, &cert, "https://llm.meridianlabs.cloud/health");
+        r.observed_at_utc = 1300;
+        r.signature_hex = hex::encode(cert.sign(&r.canonical_message()).to_bytes());
+        assert_eq!(k.promote_occ(&e, &r, 1200), Err(GateError::InvalidCertifierSignature));
+        assert_eq!(k.total_reserved(), 100);
     }
 }
