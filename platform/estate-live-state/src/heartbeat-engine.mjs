@@ -510,6 +510,103 @@ export async function verifyAtomChain(atoms) {
  * Fold canonical census + observed heartbeat atom histories into the live whole-estate
  * heartbeat & illumination view for the Founder Surface.
  */
+
+// Learn from the existing bounded per-entity atom ring. Server receipt cadence is
+// not uptime, and a self-reported latency is not an independent service verdict.
+// No authority change; an absent, damaged or shifted cohort cannot train.
+export function learnHeartbeat(atoms, nowMs, chainValid) {
+  const unknown = (reason, n = 0) => ({
+    state: "unknown", reason, observations: n, authority: "advisory_only",
+  });
+  if (!chainValid || !Array.isArray(atoms) || !Number.isFinite(nowMs))
+    return unknown("unverified chain or clock");
+  const latest = atoms.at(-1);
+  const interval = latest?.time?.interval_s;
+  if (!latest || !Number.isFinite(interval) || interval <= 0 ||
+      !Number.isFinite(latest.time.ts) || latest.time.ts > nowMs ||
+      nowMs - latest.time.ts > 2 * interval * 1000)
+    return unknown("no fresh cadence");
+  const entity = latest.identity?.entity_id, source = latest.identity?.source;
+  const contract = latest.capability?.contract, revision = latest.state?.commit_sha;
+  if (!entity || !source || source === "unknown-source" || !contract)
+    return unknown("unresolved stream identity");
+  // Only the contiguous most recent compatible cohort. An interval/producer/
+  // release change, planned silence or unresolved device clock starts a new regime.
+  const compatible = a => a?.identity?.entity_id === entity &&
+    a.identity.source === source && a.capability?.contract === contract &&
+    a.state?.commit_sha === revision && a.time?.interval_s === interval &&
+    Number.isFinite(a.time.ts) && a.time.ts > 0 && a.time.ts <= nowMs &&
+    a.time.low_time_confidence === false && !a.state?.declared_silence &&
+    a.tempo_kind === "heartbeat";
+  const cohort = [];
+  for (const a of atoms.slice(-32).reverse()) {
+    if (!compatible(a) || (cohort.length && a.time.ts >= cohort[0].time.ts)) break;
+    cohort.unshift(a);
+  }
+  const gaps = cohort.slice(1).map((a,i) =>
+    (a.time.ts - cohort[i].time.ts) / (interval * 1000));
+  if (gaps.length < 16) return unknown("insufficient compatible observations", gaps.length);
+  const median = xs => {
+    const a = [...xs].sort((x,y)=>x-y), j=Math.floor(a.length/2);
+    return a.length%2 ? a[j] : (a[j-1]+a[j])/2;
+  };
+  const mean = xs => xs.reduce((a,b)=>a+b,0)/xs.length;
+  const quantile = (xs,p) => [...xs].sort((a,b)=>a-b)[Math.max(0,Math.ceil(xs.length*p)-1)];
+  // Nested temporal evaluation: fixed training and calibration windows, then
+  // untouched final holdout. Learn a simple AR(1) transition and a robust constant
+  // challenger; choose on calibration only, evaluate on the final four intervals.
+  function fit(xs) {
+    const lag=xs.slice(0,-1),next=xs.slice(1),mx=mean(lag),my=mean(next);
+    const den=lag.reduce((s,x)=>s+(x-mx)**2,0);
+    const coefficient=den>1e-12 ? Math.max(-1,Math.min(1,lag.reduce((s,x,i)=>s+(x-mx)*(next[i]-my),0)/den)) : 0;
+    const intercept=my-coefficient*mx;
+    const center=median(xs);
+    return {constant:()=>center,ar1:x=>Math.max(0,intercept+coefficient*x),coefficient,intercept};
+  }
+  function score(predict, xs, last) {
+    const errors=xs.map((y,i)=>Math.abs(y-predict(i===0?last:xs[i-1])));
+    return {mae:mean(errors),max:Math.max(...errors)};
+  }
+  const train=gaps.slice(0,-8),calibration=gaps.slice(-8,-4),hold=gaps.slice(-4);
+  const model=fit(train);
+  const c=score(model.constant,calibration,train.at(-1)),a=score(model.ar1,calibration,train.at(-1));
+  const selected=a.mae<c.mae?"ar1":"constant";
+  const holdout=score(model[selected],hold,calibration.at(-1));
+  const baseline=score(()=>1,hold,calibration.at(-1));
+  const persistence=score(x=>x,hold,calibration.at(-1));
+  // No claimed uplift on ties; the conventional declared cadence remains the
+  // fallback. Holdout does not select hyperparameters or get refit for this claim.
+  const accepted=holdout.mae+1e-9<Math.min(baseline.mae,persistence.mae);
+  const prediction=accepted?model[selected](gaps.at(-1)):1;
+  const prior=gaps.slice(0,-4);
+  const late=prior.filter(x=>x>1.5).length;
+  const center=median(prior),mad=median(prior.map(x=>Math.abs(x-center)));
+  const ageRatio=(nowMs-latest.time.ts)/(interval*1000);
+  // Independent of the fitted forecast: empirical observed receipt-gap distribution.
+  // The beta mean is descriptive; not an outage probability or calibrated guarantee.
+  const p90=quantile(prior,.9);
+  const latency=cohort.filter(x=>typeof x.cost?.latency_ms==="number"&&
+    Number.isFinite(x.cost.latency_ms)&&x.cost.latency_ms>0).map(x=>x.cost.latency_ms);
+  const lagAnomaly=ageRatio>Math.max(1.5,p90);
+  return {
+    state:accepted?"validated_cadence_model":"declared_cadence_baseline",
+    observations:gaps.length, model:accepted?selected:"declared_interval",
+    training:train.length, calibration:calibration.length, holdout:hold.length,
+    holdout_mae_ratio:holdout.mae, baseline_mae_ratio:baseline.mae,
+    persistence_mae_ratio:persistence.mae,
+    predicted_next_receipt_ms:latest.time.ts+prediction*interval*1000,
+    forecast_is_overdue:ageRatio>prediction,
+    historical_late_gap_beta_mean:(late+1)/(prior.length+2),
+    historical_gap_p90_ms:p90*interval*1000,
+    robust_gap_anomaly:lagAnomaly,
+    robust_gap_z:mad>0?(ageRatio-center)/(1.4826*mad):null,
+    reported_latency_samples:latency.length,
+    reported_latency_p90_ms:latency.length>=12?quantile(latency,.9):null,
+    scope:"receipt_cadence_not_service_availability",
+    authority:"advisory_only",
+  };
+}
+
 export async function evaluateHeartbeats(
   historyByEntity = {},
   nowMs = Date.now(),
@@ -580,6 +677,7 @@ export async function evaluateHeartbeats(
       ttl_ms: ttlMs,
       atom_count: atoms.length,
       chain_valid: chainCheck.valid,
+      learning: learnHeartbeat(atoms, nowMs, chainCheck.valid),
       ed25519_verified: Boolean(latest?.authority?.ed25519_verified),
       receipt_sha256: latest?.authority?.receipt_sha256 || null,
       receipt_resolution,
@@ -606,6 +704,7 @@ export async function evaluateHeartbeats(
     illumination: illuminationCounts,
     authority: authorityCounts,
     blind_entities: blindEntities,
+    learning_coverage: { total: entities.length, evaluated: entities.filter(e => e.learning.state !== "unknown").length, validated: entities.filter(e => e.learning.state === "validated_cadence_model").length, anomalous: entities.filter(e => e.learning.robust_gap_anomaly === true).length, authority: "advisory_only" },
     entities,
   };
 }

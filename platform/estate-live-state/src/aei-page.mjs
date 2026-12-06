@@ -648,11 +648,12 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
         <span class="pill red mono" id="hbAnomPill">0 ANOMALY</span>
         <span class="pill blind mono" id="hbBlindPill">0 BLIND</span>
         <span class="pill good mono" id="hbChainPill">chain: checking</span>
+        <span class="pill need mono" id="hbLearningPill">ML evidence: unknown</span>
         <button class="dock-btn" id="hbRefreshBtn" type="button">Refresh Beats</button>
       </div>
       <div class="tbl-wrap">
         <table>
-          <thead><tr><th>Pulse</th><th>Entity</th><th>Tempo Liveness</th><th>Lightbulb (SET-01)</th><th>Auth</th><th>Age / TTL</th><th>Atoms</th><th>Source</th></tr></thead>
+          <thead><tr><th>Pulse</th><th>Entity</th><th>Tempo Liveness</th><th>Lightbulb (SET-01)</th><th>Auth</th><th>Age / TTL</th><th>Atoms</th><th>Learned cadence</th><th>Source</th></tr></thead>
           <tbody id="hbBody"></tbody>
         </table>
       </div>
@@ -1689,6 +1690,8 @@ async function loadHeartbeats() {
 function renderHeartbeats(hb) {
   if (!hb || !$('hbBody')) return;
   const il = hb.illumination || {};
+  const lc=hb.learning_coverage;
+  $('hbLearningPill').textContent=lc?lc.evaluated+'/'+lc.total+' cadence evaluated; '+lc.validated+' validated; '+lc.anomalous+' gap anomalies':'ML evidence: unknown';
   $('hbIllumPill').textContent = (il.ILLUMINATED || 0) + ' ILLUMINATED';
   $('hbProvPill').textContent = (il.PROVISIONAL || 0) + ' PROVISIONAL';
   $('hbStalePill').textContent = (il.STALE || 0) + ' STALE';
@@ -1712,6 +1715,7 @@ function renderHeartbeats(hb) {
       '<td class="mono">' + esc(e.authority_effective) + '/' + esc(e.authority_granted) + '</td>' +
       '<td class="mono">' + esc(ageTxt) + '</td>' +
       '<td class="mono">' + esc(e.atom_count) + (e.chain_valid ? '' : ' !') + '</td>' +
+      '<td class="mono">' + esc(e.learning?.state === 'unknown' || !e.learning ? 'UNKNOWN: '+(e.learning?.reason || 'no model') : e.learning.state+' / n='+e.learning.observations+(e.learning.robust_gap_anomaly?' / GAP ANOMALY':'')) + '</td>' +
       '<td>' + srcLink + '</td></tr>';
   }).join('');
   document.querySelectorAll('.hb-row').forEach((tr) => {
