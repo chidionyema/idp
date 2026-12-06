@@ -24,7 +24,7 @@ permissions:
 jobs:
   candidate-assurance:
     name: Public brand / types / functionality / build
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -68,7 +68,7 @@ jobs:
 
   stage-vercel-release:
     name: Stage tested Merdian web changes
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: candidate-assurance
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -79,12 +79,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/release/merdian" \
             --jq '.[] | select(.ref == "refs/heads/release/merdian") | .object.sha')
-          baseline=${current:-$EVENT_BEFORE}
 
           web_tree() {
             gh api "repos/$GITHUB_REPOSITORY/git/trees/$1" \
@@ -92,29 +90,37 @@ jobs:
           }
 
           candidate_tree=$(web_tree "$GITHUB_SHA")
-          baseline_tree=$(web_tree "$baseline")
-          if ! [[ "$candidate_tree" =~ ^[a-f0-9]{40}$ && "$baseline_tree" =~ ^[a-f0-9]{40}$ ]]; then
-            printf 'Merdian release requires both verified Git tree IDs.\n' >&2
-            exit 2
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$candidate_tree" =~ ^[a-f0-9]{40}$ && "$main" =~ ^[a-f0-9]{40}$ ]]
+          main_tree=$(web_tree "$main")
+          if [[ "$candidate_tree" != "$main_tree" ]]; then
+            echo "SUPERSEDED: a newer web tree requires its own assurance; no stale deployment."
+            exit 1
           fi
-          if [[ "$candidate_tree" == "$baseline_tree" ]]; then
-            printf 'Merdian web tree %s already staged or unchanged.\n' "$candidate_tree"
-            exit 0
-          fi
-
           if [[ -n "$current" ]]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/release/merdian" \
-              -f sha="$GITHUB_SHA" -F force=false --jq .object.sha
+            baseline_tree=$(web_tree "$current")
+            [[ "$baseline_tree" =~ ^[a-f0-9]{40}$ ]]
+            if [[ "$candidate_tree" == "$baseline_tree" ]]; then
+              echo "Exact web tree already staged: $candidate_tree"
+              exit 0
+            fi
+            staged=$(gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/release/merdian" \
+              -f sha="$GITHUB_SHA" -F force=false --jq .object.sha)
           else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f ref=refs/heads/release/merdian -f sha="$GITHUB_SHA" --jq .object.sha
+            staged=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref=refs/heads/release/merdian -f sha="$GITHUB_SHA" --jq .object.sha)
           fi
+          [[ "$staged" == "$GITHUB_SHA" ]]
+          observed=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/merdian" --jq .object.sha)
+          [[ "$observed" == "$GITHUB_SHA" ]]
+          echo "Staged exact tested revision $observed; visitor readback is still required."
 
   public-readback:
     name: Public customer-view canary and incident notification
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    needs: stage-vercel-release
+    if: always() && (github.event_name == 'schedule' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && needs.stage-vercel-release.result == 'success'))
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 12
     permissions:
       contents: read
       issues: write

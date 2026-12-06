@@ -11,6 +11,11 @@
 # interrupted run is finished by the next one with nothing lost or duplicated.
 name: aistudio-argon-intake
 on:
+  push:
+    branches: [main]
+    paths:
+      - "bin/aistudio-argon-intake.mjs"
+      - ".github/workflows/aistudio-argon-intake.yml"
   schedule:
     - cron: "7,37 * * * *"
   workflow_run:
@@ -92,7 +97,13 @@ jobs:
           n=$(sed -n 's/.* integrated=\([0-9]*\).*/\1/p' "$T/out.txt")
           echo "integrated=$n" >> "$GITHUB_OUTPUT"
           cd "$T/argon"
-          if [ -z "$(git status --porcelain -- src/aistudio)" ]; then echo "ok      aistudio-argon-intake  argon already holds every captured app"; exit 0; fi
+          if [ -z "$(git status --porcelain -- src/aistudio)" ]; then
+            git fetch --quiet origin main
+            git checkout --quiet --detach FETCH_HEAD
+            node "$GITHUB_WORKSPACE/bin/aistudio-argon-intake.mjs" --custody "$T/custody" --argon "$T/argon" --verify
+            echo "ok      aistudio-argon-intake  remote argon main holds every captured app"
+            exit 0
+          fi
           branch="aistudio-intake/${GITHUB_RUN_ID}"
           git checkout --quiet -b "$branch"
           git add -A src/aistudio
@@ -103,6 +114,11 @@ jobs:
           result=$(gh api -X PUT "repos/chidionyema/argon/pulls/$pr/merge" -f merge_method=squash -f sha="$head")
           jq -e '.merged == true and (.sha | test("^[a-f0-9]{40}$"))' <<<"$result" >/dev/null
           jq -r '"merged=\(.merged) \(.sha[0:9])"' <<<"$result"
+          merged_sha=$(jq -r .sha <<<"$result")
+          git fetch --quiet origin main
+          git checkout --quiet --detach FETCH_HEAD
+          node "$GITHUB_WORKSPACE/bin/aistudio-argon-intake.mjs" --custody "$T/custody" --argon "$T/argon" --verify
+          echo "ok      aistudio-argon-intake  remote main verified; merged=$merged_sha observed=$(git rev-parse HEAD)"
           gh api -X DELETE "repos/chidionyema/argon/git/refs/heads/$branch" >/dev/null || true
           echo "ok      aistudio-argon-intake  argon#$pr merged with $n app update(s)"
       - name: Beat the verdict on the founder surface
