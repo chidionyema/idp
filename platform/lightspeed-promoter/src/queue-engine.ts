@@ -21,6 +21,8 @@
 // Not ported here (they stay in engine.py until their own falsifiers are ported): adaptive batch
 // sizing, the cross-main breaker, learned holds, Ferrari preflight, post-landing verification.
 
+import { chooseBatch, observation } from "./queue-learning.mjs";
+
 export const PENDING = "pending";
 export const TESTING = "testing";
 export const LANDED = "landed";
@@ -67,7 +69,7 @@ export interface State {
   candidates: number;
   conflicts: number;
   retired: Record<string, string>;
-  history: { batch: string; outcome: string; action: string; size: number }[];
+  history: { batch: string; outcome: string; action: string; size: number; observation?: ReturnType<typeof observation> }[];
 }
 
 export const emptyState = (): State => ({
@@ -249,8 +251,8 @@ export class Engine {
     return [members.slice(0, half).map((m) => m[0]), members.slice(half).map((m) => m[0])];
   }
 
-  private record(b: Batch, outcome: string, action = ""): void {
-    this.s.history.push({ batch: b.id, outcome, action, size: b.members.length });
+  private record(b: Batch, outcome: string, action = "", reason = ""): void {
+    this.s.history.push({ batch: b.id, outcome, action, size: b.members.length, observation: observation(b, this.b.now(), outcome, reason) });
     if (this.s.history.length > HISTORY_KEEP) this.s.history.splice(0, this.s.history.length - HISTORY_KEEP);
   }
 
@@ -335,20 +337,20 @@ export class Engine {
         lane.status = PENDING;
         lane.reason = `retry after: ${reason}`;
         await this.b.report(name, head, TESTING, `retry ${lane.attempts}/${this.retries} queued after red in ${b.id}: ${reason}`);
-        this.record(b, outcome, "retried");
+        this.record(b, outcome, "retried", reason);
       } else {
         lane.status = RED;
         lane.reason = `recovery hold: ${reason}; new causal evidence or corrected source required`;
         if (await this.b.mainRed(b.base)) lane.judgedOn = b.base; // re-judged on a green main (#5618)
         await this.b.report(name, head, RED, lane.reason);
-        this.record(b, outcome, "parked");
+        this.record(b, outcome, "parked", reason);
       }
     } else {
       const halves = this.split(b.members);
       this.s.queued.unshift(...halves);
       for (const n of halves.flat()) this.s.lanes[n].status = PENDING;
       this.log.push(`batch ${b.id}: red, bisected into ${halves.map((h) => h.length).join("+")}`);
-      this.record(b, outcome, "bisected");
+      this.record(b, outcome, "bisected", reason);
     }
     this.s.batch = null;
   }
@@ -383,8 +385,12 @@ export class Engine {
       const pend = Object.values(this.s.lanes)
         .filter((l) => l.status === PENDING)
         .sort((x, y) => x.seq - y.seq);
+      // Learned policy only controls batch size after deterministic capacity admission.
+      // Oldest-first ordering, exact checks, retries and already admitted splits are unchanged.
+      const decision = chooseBatch(this.s.history, pend.length, this.batchSize);
+      this.log.push("ferrari " + JSON.stringify(decision));
       for (const l of pend) {
-        if (names.length === this.batchSize) break;
+        if (names.length === decision.size) break;
         if (l.attempts && names.length) continue; // a suspect runs alone
         if (!(await this.held(l, base))) {
           names.push(l.name);

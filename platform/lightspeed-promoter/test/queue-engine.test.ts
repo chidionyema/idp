@@ -371,3 +371,30 @@ test("capacity hold conserves admitted lanes and bisection work, then resumes", 
   }
   assert.equal(w.landedNames.has("a"), true, "existing candidate drains during saturation");
 });
+
+
+test("Ferrari is in actual queue assembly, below the capacity gate, with no verification bypass", async () => {
+  const w = new World(3, 0);
+  for (let i=0;i<8;i++) w.sim.set("l"+i,{name:"l"+i,good:true,slot:"s"+i,head:"h"+i});
+  const state = emptyState();
+  const sha = (n:number)=>n.toString(16).padStart(40,"0");
+  state.history = Array.from({length:64},(_,i)=>{
+    const size=i%2===0?2:8, started=i*100;
+    return {batch:"historic"+i,outcome:"historical",action:"",size,observation:{
+      version:"ferrari-batch-v1",base:sha(i+1),tip:sha(i+1000),
+      heads:Array.from({length:size},(_,j)=>sha(10000+i*10+j)),size,started,
+      ended:started+(size===2?3:40),label:size===2||i%8===1?"landed":"check_failure"}};
+  });
+  const e=new Engine(w,state);
+  w.candidateCapacity=()=>false;
+  await e.tick();
+  assert.equal(w.candidatesRun,0);
+  w.candidateCapacity=()=>true;
+  await e.tick();
+  assert.equal(e.s.batch?.members.length,2);
+  assert.equal(w.landedNames.size,0);
+  assert.equal(w.candidatesRun,1);
+  for(let i=0;i<25;i++){w.clock+=3;await e.tick();}
+  assert.deepEqual(w.violations,[]);
+  assert.ok(w.landedNames.size>=2);
+});
