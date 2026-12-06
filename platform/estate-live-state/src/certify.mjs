@@ -76,7 +76,8 @@ export function certify({ events, surfaces, coverage, invariant, secondHomeLastM
     new Set(coverage.github_failed).size === coverage.github_failed.length &&
     coverage.github_failed.every(Number.isSafeInteger) &&
     coverage.missing.every((id) => coverage.github_failed.includes(id));
-  const homeFresh = secondHomeLastMs && nowMs - secondHomeLastMs < 45 * 60 * 1000;
+  const homeFresh = Number.isSafeInteger(secondHomeLastMs) && secondHomeLastMs > 0 &&
+    secondHomeLastMs <= nowMs && nowMs - secondHomeLastMs < 45 * 60 * 1000;
   const verified = critical.filter(
     (s) => (s.capture === "gha-workflow" && fresh && (coverage.missing ?? []).length === 0) || (s.capture === "watchdog-heartbeat" && homeFresh),
   );

@@ -66,6 +66,8 @@ const TRACE_CURSOR = "trace:cursor";
 const TRACE_REPORT = "trace:report";
 const TRACE_OLDER = "trace:older";
 const TRACE_FITNESS = "trace:fitness";
+const TRACE_ATTESTED_COVERAGE = "trace:attested:coverage";
+const TRACE_ATTESTED_HEARTBEAT = "trace:attested:heartbeat";
 const TRACE_WAKE = "trace:wake-second-home";
 const FITNESS_EVERY_MS = 10 * 60 * 1000;
 const SECOND_HOME_SILENT_MS = 45 * 60 * 1000;
@@ -190,7 +192,7 @@ export class EstateLiveStateDO {
     }
     if (pathname === "/trace/certificate" && request.method === "GET") {
       const { events } = await this.traceEvents();
-      const c = this.certificate(events, foldTrace(events, Date.now()));
+      const c = await this.certificate(events, foldTrace(events, Date.now()));
       // Public: counts and verdicts only, no evidence text, no entity names.
       return json({ computed_at: c.computed_at, certified: c.certified, failing: c.failing, denominator: c.denominator, predicates: c.predicates.map(({ id, value, target, status }) => ({ id, value, target, status })) });
     }
@@ -296,13 +298,17 @@ export class EstateLiveStateDO {
     const report = (await this.state.storage.get(TRACE_REPORT)) ?? null;
     const fitness = (await this.state.storage.get(TRACE_FITNESS)) ?? null;
     const dof = dofDecision(await this.state.storage.get(DOF_KEY), Date.now());
-    return { ...view, head, generaliser: report, fitness, dof, certificate: this.certificate(events, view), view_sha256: await sha256(canonicalView(view)) };
+    return { ...view, head, generaliser: report, fitness, dof, certificate: await this.certificate(events, view), view_sha256: await sha256(canonicalView(view)) };
   }
 
-  certificate(events, view) {
-    const cov = events.filter((e) => e.kind === "coverage.check" && e.source === "estate-live-state-release").sort((a, b) => b.t.committed - a.t.committed)[0];
-    const home = events.filter((e) => e.kind === "watchdog.gha").reduce((m, e) => Math.max(m, e.t.committed), 0);
-    return certify({ events, surfaces: SURFACES.surfaces, coverage: cov ? { at_ms: cov.t.committed, ...cov.value } : null, invariant: view.invariant, secondHomeLastMs: home || null, nowMs: Date.now() });
+  async certificate(events, view) {
+    // A source string in shared ingestion or a restored export is not an OIDC attestation.
+    // Only the verified observer path can set these separate custody pointers.
+    const cov = await this.state.storage.get(TRACE_ATTESTED_COVERAGE);
+    const home = await this.state.storage.get(TRACE_ATTESTED_HEARTBEAT);
+    return certify({ events, surfaces: SURFACES.surfaces,
+      coverage: cov ? { ...cov.value, at_ms: cov.t.committed } : null,
+      invariant: view.invariant, secondHomeLastMs: home?.t.committed ?? null, nowMs: Date.now() });
   }
 
   /** Records exported by /trace/export, restored verbatim: the second home's copy comes back. */
@@ -355,6 +361,8 @@ export class EstateLiveStateDO {
     } else if (type === "observation") {
       if (!OBSERVERS.has(identity)) return { status: 403, body: { error: `${identity} is not an admitted observer` } };
       const evs = (Array.isArray(body?.events) ? body.events : []).map((e) => ({ ...e, source: identity.split("/").pop().replace(/\.ya?ml$/, "") }));
+      if (evs.some(e => ["coverage.check", "watchdog.gha"].includes(e.kind)) &&
+          identity !== VERIFIER) return { status: 403, body: { error: "only the second home attests certification coverage and heartbeat" } };
       out = { status: 200, body: { events: evs } };
     } else {
       return { status: 422, body: { error: `unknown attestation type '${type.slice(0, 40)}'` } };
@@ -364,6 +372,23 @@ export class EstateLiveStateDO {
       const a = await this.appendTrace(evs);
       out.body.appended = a.accepted;
       if (a.refused.length > 0) return { status: 422, body: { ...out.body, refused: a.refused } };
+      if (a.conflicts.length > 0 || a.accepted + a.duplicates !== evs.length) {
+        return { status: 409, body: { error: "attestation custody conflict", conflicts: a.conflicts } };
+      }
+      if (type === "observation" && identity === VERIFIER) {
+        await this.state.storage.transaction(async txn => {
+          for (const e of evs) {
+            const key = e.kind === "coverage.check" ? TRACE_ATTESTED_COVERAGE :
+              e.kind === "watchdog.gha" ? TRACE_ATTESTED_HEARTBEAT : null;
+            if (!key) continue;
+            const record = await txn.get(`${TRACE_EV}${e.id}`);
+            if (!record || meaningOf(record) !== meaningOf(e)) continue;
+            const previous = await txn.get(key);
+            // Replaying an old attestation cannot extend its freshness or displace a newer one.
+            if (!previous || record.t.committed > previous.t.committed) await txn.put(key, record);
+          }
+        });
+      }
     }
     return out;
   }
@@ -374,8 +399,8 @@ export class EstateLiveStateDO {
     const prev = await this.state.storage.get(TRACE_FITNESS);
     if (!force && prev && now - prev.at_ms < FITNESS_EVERY_MS) return prev;
     const steps = await (this.selfTestImpl ?? selfTest)(now);
-    const { events } = await this.traceEvents();
-    const lastGha = events.filter((e) => e.kind === "watchdog.gha").reduce((m, e) => Math.max(m, e.t.committed), 0);
+    const heartbeat = await this.state.storage.get(TRACE_ATTESTED_HEARTBEAT);
+    const lastGha = heartbeat?.t.committed ?? 0;
     const rec = {
       at_ms: now,
       ok: steps.every(([, ok]) => ok),

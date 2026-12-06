@@ -196,3 +196,34 @@ test("historical causal enrichment remains exact-attempt and authority bound",()
   assert.equal(count([f,{...e,id:"g2:123:1:investigation:causal-repair"}]),1);
   assert.equal(count([f,{...e,source:"foreign"}]),1);
 });
+
+
+test("shared ingestion cannot manufacture independent coverage or second-home freshness", async () => {
+  const m=new Map();
+  const storage={get:async k=>m.get(k),put:async(k,v)=>void m.set(k,structuredClone(v)),delete:async k=>void m.delete(k),list:async({prefix})=>new Map([...m].filter(([k])=>k.startsWith(prefix))),transaction:async fn=>fn(storage),getAlarm:async()=>1,setAlarm:async()=>{}};
+  const obj=new EstateLiveStateDO({storage,getWebSockets:()=>[],acceptWebSocket(){}},{});
+  const t=Date.now()-100;
+  const coverage={id:"wd:gha:coverage:fixture",source:"estate-live-state-release",kind:"coverage.check",entity:"watchdog:gha",t:{occurred:t,observed:t},value:{complete:true,window_start_ms:t-2*3600_000,window_end_ms:t,github_failed:[],missing:[]}};
+  const hb={id:"wd:gha:heartbeat:fixture",source:"estate-live-state-release",kind:"watchdog.gha",entity:"watchdog:gha",t:{occurred:t,observed:t},value:{fitness_ok:true}};
+  await obj.appendTrace([coverage,hb]);
+  const predicate=async()=> (await obj.certificate([], {invariant:{count:0}})).predicates.find(p=>p.id==="uncaptured_failures");
+  assert.equal((await predicate()).status,"BLIND");
+  const foreign=await obj.traceAttest({identity:"gha:chidionyema/idp/.github/workflows/context-index.yml",claims:{run_id:"1"},body:{type:"observation",events:[coverage]}});
+  assert.equal(foreign.status,403);
+  const authentic=await obj.traceAttest({identity:VERIFIER,claims:{run_id:"2"},body:{type:"observation",events:[coverage,hb]}});
+  assert.equal(authentic.status,200);
+  assert.equal((await predicate()).status,"PASS");
+  const committed=m.get("trace:attested:coverage").t.committed;
+  const replay=await obj.traceAttest({identity:VERIFIER,claims:{run_id:"2"},body:{type:"observation",events:[coverage]}});
+  assert.equal(replay.status,200);
+  assert.equal(m.get("trace:attested:coverage").t.committed,committed);
+  const conflict=structuredClone(coverage);conflict.value.missing=[123];
+  const refused=await obj.traceAttest({identity:VERIFIER,claims:{run_id:"2"},body:{type:"observation",events:[conflict]}});
+  assert.equal(refused.status,409);
+  assert.equal((await predicate()).status,"PASS");
+});
+
+test("future-dated second-home evidence does not satisfy coverage",()=>{
+  const cert=certify(base({surfaces:[{id:"surface:watchdog",critical:true,capture:"watchdog-heartbeat"}],secondHomeLastMs:NOW+1}));
+  assert.equal(cert.predicates.find(p=>p.id==="independently_verified_coverage").value,0);
+});
