@@ -253,7 +253,7 @@ jobs:
           jq -e --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" '.source_sha==$sha and .artifact_sha256==$digest' "$RUNNER_TEMP/estate-release-manifest.json"
           current=$(curl -fsS --max-time 20 https://live.meridianlabs.cloud/health | jq -er '.commit_sha')
           test "$current" = "$RECOVERY_SHA"
-          if ! ./node_modules/.bin/wrangler deploy "$BUNDLE_ENTRY" --no-bundle --var "COMMIT_SHA:$RELEASE_SHA" --var "RELEASE_ARTIFACT_SHA256:$BUNDLE_DIGEST"; then
+          if ! ./node_modules/.bin/wrangler deploy "$BUNDLE_ENTRY" --no-bundle --config wrangler.toml --var "COMMIT_SHA:$RELEASE_SHA" --var "RELEASE_ARTIFACT_SHA256:$BUNDLE_DIGEST"; then
             echo "Deployment acknowledgement failed; reconciling, not retrying."
             node scripts/prove-provider-bytes.mjs estate-live-state "$BUNDLE_ENTRY" "$BUNDLE_DIGEST"
             curl -fsS --max-time 20 https://live.meridianlabs.cloud/health | jq -e --arg sha "$RELEASE_SHA" --arg digest "$BUNDLE_DIGEST" '.commit_sha==$sha and .artifact_sha256==$digest'
