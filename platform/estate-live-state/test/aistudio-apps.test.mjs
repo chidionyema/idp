@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appId, listAppRepos, readHead, readCustody, gradeCustody, mirrorApp, beatFor, CUSTODY_REPO } from "../scripts/aistudio-apps-lib.mjs";
+import { appId, listAppRepos, readHead, readCustody, gradeCustody, mirrorApp, beatFor, CUSTODY_REPO, readBranchInventory, readHistory, archiveApp, missingHistory, gradeCoverage } from "../scripts/aistudio-apps-lib.mjs";
 import { SYNC_ENTITIES } from "../src/sync-entities.mjs";
 
 const reply = (status, body) => async () => ({ status, ok: status >= 200 && status < 300, json: async () => body });
@@ -85,4 +85,52 @@ test("the beat carries the verdict and the counts", () => {
 test("the custody sync is a registered entity whose producer is the workflow", () => {
   const e = SYNC_ENTITIES.find((x) => x.entity_id === "sync:aistudio-app-custody");
   assert.ok(e); assert.equal(e.sync.home_status, "github-actions"); assert.equal(e.sync.probe.kind, "none");
+});
+
+test("a partially unreadable census cannot produce a green result",()=>{
+  const app={id:"aaaaaaaa",head:sha("1"),branches:[{name:"main",sha:sha("1")}]};
+  const producer={id:"bb30d281",branches:[{name:"main",sha:sha("2")}]};
+  const args={apps:[app],supplemental:[producer],custody:{aaaaaaaa:sha("1")},history:new Set(["aaaaaaaa/"+sha("1"),"bb30d281/"+sha("2")]),failures:[],discovered:1,unparsed:0,publicCount:0,missingKnown:[]};
+  assert.equal(gradeCoverage(args).verdict,"OK");
+  assert.equal(gradeCoverage({...args,discovered:2}).verdict,"INVENTORY_GAP");
+  assert.equal(gradeCoverage({...args,failures:[{reason:"source unreadable"}]}).exit_code,1);
+  assert.equal(gradeCoverage({...args,supplemental:[]}).exit_code,1);
+  assert.equal(gradeCoverage({...args,missingKnown:["bbbbbbbb"]}).exit_code,1);
+  assert.equal(gradeCoverage({...args,history:new Set()}).exit_code,1);
+  assert.equal(gradeCoverage(args).metrics.native_workspace_verified,0);
+});
+test("branch inventory includes non-default work and refuses missing default",async()=>{
+  const app={full_name:"o/x",default_branch:"main"};
+  const b=[{name:"main",commit:{sha:sha("1")}},{name:"wip/research",commit:{sha:sha("2")}}];
+  const v=await readBranchInventory({fetchFn:reply(200,b),token:"t",app});
+  assert.equal(v.ok,true);assert.equal(v.branches.length,2);
+  assert.equal((await readBranchInventory({fetchFn:reply(200,b.slice(1)),token:"t",app})).ok,false);
+  assert.equal((await readBranchInventory({fetchFn:reply(403,{}),token:"t",app})).ok,false);
+});
+test("duplicate app identity and incomplete installation page fail closed",async()=>{
+  assert.equal((await listAppRepos({fetchFn:reply(200,inst(["ais-aaaaaaaa-x","ais-aaaaaaaa-y"])),token:"t"})).ok,false);
+  assert.equal((await listAppRepos({fetchFn:reply(200,{...inst(["ais-aaaaaaaa"]),total_count:2}),token:"t"})).ok,false);
+});
+test("history snapshots cannot lie about their SHA",async()=>{
+  const ref="refs/heads/aistudio-history/aaaaaaaa/"+sha("1");
+  assert.equal((await readHistory({fetchFn:reply(200,[{ref,object:{sha:sha("2")}}]),token:"t"})).ok,false);
+  assert.equal((await readHistory({fetchFn:reply(200,[{ref,object:{sha:sha("1")}}]),token:"t"})).ok,true);
+});
+test("atomic archive retains prior force-pushed head and all observed branch heads",async()=>{
+  const app={id:"aaaaaaaa",full_name:"o/x",head:sha("1"),branches:[{name:"main",sha:sha("1")},{name:"work",sha:sha("2")}]};
+  const old=sha("3"),calls=[];
+  const result=await archiveApp({run:async(args)=>{calls.push(args);return {code:0}},token:"t",app,previous:old,history:new Set(),tmp:"/tmp"});
+  assert.equal(result.ok,true);
+  assert.deepEqual(missingHistory(app,new Set(),old),[sha("1"),sha("2"),old]);
+  const push=calls.at(-1);
+  assert.ok(push.includes("--atomic"));
+  assert.ok(push.includes("--force-with-lease=refs/heads/aistudio/aaaaaaaa:"+old));
+  for(const head of [sha("1"),sha("2"),old])assert.ok(push.includes(head+":refs/heads/aistudio-history/aaaaaaaa/"+head));
+  assert.ok(calls.some(args=>args.includes("refs/heads/aistudio/aaaaaaaa:refs/mirror/previous")));
+});
+test("supplemental producer preserves history without overwriting app intake",async()=>{
+  const app={id:"bb30d281",full_name:"o/geaistudio",supplemental:true,head:sha("1"),branches:[{name:"main",sha:sha("1")}]};
+  const calls=[];
+  const r=await archiveApp({run:async(args)=>{calls.push(args);return{code:0}},token:"t",app,history:new Set(),tmp:"/tmp"});
+  assert.equal(r.ok,true);assert.ok(!calls.at(-1).some(s=>s.includes(":refs/heads/aistudio/bb30d281")));
 });

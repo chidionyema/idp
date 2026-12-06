@@ -10,6 +10,12 @@
 # that). Source is mirrored to a private repository and never executed; nothing goes to this repository.
 name: aistudio-apps-sync
 on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/estate-live-state/scripts/aistudio-apps*.mjs"
+      - "platform/estate-live-state/test/aistudio-apps.test.mjs"
+      - ".github/workflows/aistudio-apps-sync.yml"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -30,6 +36,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      - name: Verify private custody regression contract
+        run: node --test platform/estate-live-state/test/aistudio-apps.test.mjs
       - name: Decode the App key
         id: pem
         env:

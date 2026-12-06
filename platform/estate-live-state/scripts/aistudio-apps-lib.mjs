@@ -5,6 +5,10 @@
 // nothing goes toward the public idp repository (the public-release fence is a separate, later promotion).
 // Pure and injectable (fetchFn, run, now) so every failure mode is testable with no network.
 
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 export const APP_PREFIX = "ais-";
 export const CUSTODY_REPO = "chidionyema/gemini-sync";
 export const CUSTODY_REF_PREFIX = "aistudio/";
@@ -37,22 +41,32 @@ async function gh(fetchFn, token, path) {
 export async function listAppRepos({ fetchFn, token }) {
   const repos = [];
   const unparsed = [];
-  for (let page = 1; page <= 10; page += 1) {
+  const supplemental = [];
+  let scanned = 0;
+  let complete = false;
+  for (let page = 1; page <= 100; page += 1) {
     const r = await gh(fetchFn, token, `/installation/repositories?per_page=100&page=${page}`);
     if (!r.ok) return { ok: false, reason: r.reason };
     const batch = Array.isArray(r.body?.repositories) ? r.body.repositories : null;
     if (!batch) return { ok: false, reason: "installation answer had no repositories" };
+    scanned += batch.length;
     for (const x of batch) {
+      if (x?.full_name?.toLowerCase() === "chidionyema/geaistudio") supplemental.push({ id: "bb30d281", name: x.name, full_name: x.full_name, private: x.private === true, default_branch: x.default_branch || "main", created_at: x.created_at ?? null, updated_at: x.updated_at ?? null, pushed_at: x.pushed_at ?? null, supplemental: true });
       const id = appId(x?.name);
       if (id && x.name.startsWith(APP_PREFIX)) {
-        repos.push({ id, name: x.name, full_name: x.full_name, private: x.private === true, default_branch: x.default_branch || "main", pushed_at: x.pushed_at ?? null });
+        repos.push({ id, name: x.name, full_name: x.full_name, private: x.private === true, default_branch: x.default_branch || "main", created_at: x.created_at ?? null, updated_at: x.updated_at ?? null, pushed_at: x.pushed_at ?? null });
       } else if (typeof x?.name === "string" && x.name.startsWith(APP_PREFIX)) {
         unparsed.push(x.name); // an ais- repo this module cannot name an id for is a finding, never a silent skip
       }
     }
-    if (batch.length < 100) break;
+    if (batch.length < 100) {
+      if (Number.isInteger(r.body.total_count) && scanned !== r.body.total_count) return { ok: false, reason: "installation census count changed or is incomplete" };
+      complete = true; break;
+    }
   }
-  return { ok: true, repos, unparsed };
+  if (!complete) return { ok: false, reason: "installation pagination bound reached" };
+  if (new Set([...repos, ...supplemental].map(x => x.id)).size !== repos.length + supplemental.length) return { ok: false, reason: "duplicate app identity" };
+  return { ok: true, repos, unparsed, supplemental };
 }
 
 export async function readHead({ fetchFn, token, app }) {
@@ -115,4 +129,103 @@ export async function mirrorApp({ run, token, app, head, custody = CUSTODY_REPO,
 
 export function beatFor(entityId, grade, intervalS, now) {
   return { entity_id: entityId, tempo_kind: grade.tempo_kind, verdict: grade.verdict, exit_code: grade.exit_code, source: "aistudio-custody", device_ts: now, interval_s: intervalS, metrics: grade.metrics };
+}
+
+// Immutable branch-head snapshots live outside aistudio/<id>, so Argon's
+// existing intake continues to consume only the canonical application head.
+export const HISTORY_PREFIX = "aistudio-history/";
+const validSha = s => /^[0-9a-f]{40}$/.test(s ?? "");
+export async function readBranchInventory({ fetchFn, token, app }) {
+  const branches = [];
+  for (let page = 1; page <= 100; page++) {
+    const r = await gh(fetchFn, token, `/repos/${app.full_name}/branches?per_page=100&page=${page}`);
+    if (!r.ok || !Array.isArray(r.body)) return { ok: false, reason: r.reason || "invalid branch inventory" };
+    for (const b of r.body) {
+      if (typeof b.name !== "string" || !b.name || !validSha(b.commit?.sha)) return { ok: false, reason: "malformed branch" };
+      branches.push({ name: b.name, sha: b.commit.sha });
+    }
+    if (r.body.length < 100) {
+      if (new Set(branches.map(b => b.name)).size !== branches.length) return { ok: false, reason: "duplicate branch or changing pagination" };
+      const head = branches.find(b => b.name === app.default_branch)?.sha;
+      if (!head) return { ok: false, reason: "default branch absent" };
+      return { ok: true, head, branches: branches.sort((a,b) => a.name.localeCompare(b.name)) };
+    }
+  }
+  return { ok: false, reason: "branch pagination bound reached" };
+}
+export async function readHistory({ fetchFn, token }) {
+  const r = await gh(fetchFn, token, "/repos/" + CUSTODY_REPO + "/git/matching-refs/heads/" + HISTORY_PREFIX);
+  if (!r.ok || !Array.isArray(r.body)) return { ok: false, reason: r.reason || "history inventory unreadable" };
+  const keys = new Set();
+  for (const x of r.body) {
+    const key = String(x.ref ?? "").replace("refs/heads/" + HISTORY_PREFIX, "");
+    if (!/^[0-9a-f]{8}\/[0-9a-f]{40}$/.test(key) || !validSha(x.object?.sha) || !key.endsWith("/" + x.object.sha)) return { ok: false, reason: "immutable history reference mismatch" };
+    keys.add(key);
+  }
+  return { ok: true, keys };
+}
+export const historyKey = (id, sha) => id + "/" + sha;
+export function missingHistory(app, history, previous) {
+  const heads = new Set(app.branches.map(b => b.sha));
+  if (previous) heads.add(previous);
+  return [...heads].filter(sha => !history.has(historyKey(app.id, sha)));
+}
+export async function archiveApp({ run, token, app, previous, history, tmp }) {
+  if (!/^[0-9a-f]{8}$/.test(app.id) || !validSha(app.head) || app.branches.some(b=>!validSha(b.sha)) || (previous && !validSha(previous))) return { ok:false, reason:"invalid source identity" };
+  const auth = Buffer.from(`x-access-token:${token}`).toString("base64");
+  const env = { GIT_CONFIG_COUNT:"1", GIT_CONFIG_KEY_0:"http.extraheader", GIT_CONFIG_VALUE_0:`AUTHORIZATION: basic ${auth}`, GIT_TERMINAL_PROMPT:"0" };
+  const dir = join(tmp, app.id + ".history.git");
+  const source = `https://github.com/${app.full_name}.git`, dest = `https://github.com/${CUSTODY_REPO}.git`;
+  const missing = missingHistory(app, history, previous);
+  const commands = [
+    ["init","--bare","--quiet",dir],
+    ["-C",dir,"fetch","--quiet","--no-tags",source,"+refs/heads/*:refs/mirror/heads/*"],
+  ];
+  // Preserve a previous canonical revision even if the producer force-pushed it away.
+  if (previous && missing.includes(previous)) commands.push(["-C",dir,"fetch","--quiet","--no-tags",dest,`refs/heads/aistudio/${app.id}:refs/mirror/previous`]);
+  for (const args of commands) if ((await run(args,env)).code !== 0) return {ok:false,reason:"source/history fetch failed"};
+  const push = ["-C",dir,"push","--quiet","--atomic"];
+  if (!app.supplemental && app.head !== previous) push.push(`--force-with-lease=refs/heads/aistudio/${app.id}:${previous || ""}`);
+  push.push(dest,...missing.map(sha=>`${sha}:refs/heads/${HISTORY_PREFIX}${historyKey(app.id,sha)}`));
+  if (!app.supplemental && app.head !== previous) push.push(`${app.head}:refs/heads/aistudio/${app.id}`);
+  if ((await run(push,env)).code !== 0) return {ok:false,reason:"atomic history/canonical push refused"};
+  return {ok:true};
+}
+export function gradeCoverage({apps, supplemental, custody, history, failures, discovered, unparsed, publicCount, missingKnown}) {
+  const grade = gradeCustody({apps,custody});
+  const missing = [...apps,...supplemental].filter(a=>missingHistory(a,history).length>0);
+  Object.assign(grade.metrics,{
+    discovered_apps:discovered, unreadable_or_changed:failures.length, unparsed_apps:unparsed,
+    public_exports_excluded:publicCount, missing_known_apps:missingKnown.length,
+    branch_history_pending:missing.length, observed_branches:[...apps,...supplemental].reduce((n,a)=>n+a.branches.length,0),
+    supplemental_producers:supplemental.length, native_workspace_verified:0,
+    coverage_scope:"visible GitHub branch heads and reachable history; native workspace not certified"
+  });
+  if (failures.length || unparsed || publicCount || missingKnown.length || missing.length || apps.length !== discovered || supplemental.length!==1) {
+    grade.verdict="INVENTORY_GAP";grade.tempo_kind="anomaly";grade.exit_code=1;
+  }
+  return grade;
+}
+// Detailed receipt stays in private custody, not public logs or artifacts.
+export async function persistCensus({run,fetchFn,token,tmp,receipt,now=Date.now()}) {
+  const ref="aistudio-census", dest=`https://github.com/${CUSTODY_REPO}.git`;
+  const prior=await gh(fetchFn,token,`/repos/${CUSTODY_REPO}/git/ref/heads/${ref}`);
+  if ((!prior.ok && prior.status!==404) || (prior.ok && !validSha(prior.body?.object?.sha))) return {ok:false,reason:"census ref unreadable"};
+  const dir=join(tmp,"census");
+  const env={GIT_CONFIG_COUNT:"1",GIT_CONFIG_KEY_0:"http.extraheader",GIT_CONFIG_VALUE_0:`AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,GIT_TERMINAL_PROMPT:"0"};
+  const commands=[["init","--quiet","--initial-branch="+ref,dir]];
+  if(prior.ok) commands.push(["-C",dir,"fetch","--quiet","--no-tags",dest,`refs/heads/${ref}:refs/remotes/origin/${ref}`],["-C",dir,"checkout","--quiet","--detach",prior.body.object.sha]);
+  for(const args of commands) if((await run(args,env)).code!==0)return {ok:false,reason:"census checkout failed"};
+  const bytes=JSON.stringify(receipt,null,2)+"\n";
+  const digest=createHash("sha256").update(bytes).digest("hex");
+  const path=`receipts/${new Date(now).toISOString().replace(/[:.]/g,"-")}-${digest}.json`;
+  mkdirSync(join(dir,"receipts"),{recursive:true});
+  writeFileSync(join(dir,path),bytes,{flag:"wx"});
+  for(const args of [["-C",dir,"add","--",path],["-C",dir,"-c","user.name=estate-agents[bot]","-c","user.email=estate-agents[bot]@users.noreply.github.com","commit","--quiet","-m","Record private AI Studio source census "+digest],["-C",dir,"push","--quiet",dest,`HEAD:refs/heads/${ref}`]]) {
+    if((await run(args,env)).code!==0)return {ok:false,reason:"census receipt write failed"};
+  }
+  const check=await gh(fetchFn,token,`/repos/${CUSTODY_REPO}/contents/${path}?ref=${ref}`);
+  const readback=check.ok && check.body?.encoding==="base64" ? Buffer.from(check.body.content,"base64") : null;
+  if(!readback || createHash("sha256").update(readback).digest("hex")!==digest)return {ok:false,reason:"census receipt readback mismatch"};
+  return {ok:true,digest};
 }
