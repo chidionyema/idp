@@ -240,8 +240,37 @@ export async function proveSessionProjection({
     must((await call(path+"/event","POST",{kind:"tool.call"},token)).status===409,"terminal worker refused");
     await read("COMPLETED",5);
     await health();
+    // A narrowly scoped read-only grant, revoked even on a failed witness.
+    const m=await call("/v1/mcp/grants","POST",{principal:"session-proof-reader",tools:["github.repo.read"],prefix:"chidionyema/idp",tier:0,ttl_days:1},token);
+    must(m.status===201&&typeof m.data?.grant==="string"&&typeof m.data?.claims?.gid==="string","read-only proof grant");
+    const grant=m.data.grant,gid=m.data.claims.gid,sid="grant-"+gid,sp="/sessions/"+sid;
+    const rpc=(id)=>call("/v1/mcp","POST",{jsonrpc:"2.0",id,method:"tools/call",params:{name:"github.repo.read",arguments:{repo:"chidionyema/idp",idempotency_key:"session-proof-"+gid+"-"+id}}},grant);
+    try{
+      const first=await rpc(1),receipt=first.data?.result?.structuredContent?.receipt,p=receipt?.execution_provenance;
+      must(first.status===200&&receipt?.status==="VERIFIED"&&p?.agent_session_id===sid&&p.credential_session_bound===true&&p.agent_session_verified===false,"credential-bound verified read receipt");
+      const account=async()=> (await call("/api/session-account?id="+encodeURIComponent(sid))).data?.account;
+      const a=await account();
+      must(a?.sealed_receipts===1&&a.verified_receipts===1&&a.last_receipt_hash===receipt.receipt_hash&&a.cost_micro===null&&a.token_count===null,"session account exact receipt and unknown billing");
+      const replay=await rpc(1);
+      must(replay.data?.result?.structuredContent?.replayed===true&&replay.data.result.structuredContent.receipt.receipt_hash===receipt.receipt_hash,"original receipt replay");
+      must((await account())?.sealed_receipts===1,"replay not double counted");
+      must((await call(sp+"/interrupt","POST",{},token)).status===200,"credential session interrupted");
+      const denied=await rpc(2);
+      must(denied.data?.error?.message==="SESSION_INTERRUPTED","interrupted credential refused");
+      must((await account())?.sealed_receipts===1,"denied call not billed as receipt");
+      must((await call(sp+"/resume","POST",{},token)).status===200,"credential session resumed");
+      const second=await rpc(2);
+      must(second.data?.result?.structuredContent?.receipt?.status==="VERIFIED","resumed credential executes");
+      must((await account())?.sealed_receipts===2,"second receipt counted once");
+    }finally{
+      const revoke=await call("/v1/mcp/grants/revoke","POST",{grant_id:gid,reason:"release proof complete"},token);
+      must(revoke.status===200&&revoke.data?.ok===true,"proof grant revoked");
+    }
+    const revoked=await rpc(3);
+    must(revoked.status===401,"revoked credential refused");
+    await health();
     const summary={schema:"meridian.session.projection.witness.v1",commit_sha:expectedSha,session_id:sessionId,runner_id:runnerId,checks,
-      scope:"production lifecycle and central projection only",identity_verified:false,operational_certified:false};
+      scope:"production lifecycle, central projection, read-only grant execution and sealed-receipt accounting",identity_verified:false,operational_certified:false};
     return {ok:true,summary,receipt_sha256:createHash("sha256").update(JSON.stringify(summary)).digest("hex")};
   }catch(e){
     if(admitted){try{await call(path+"/resume","POST",{},token);await call(path+"/event","POST",{kind:"session.failed",payload:{canary:true}},token);}catch{}}

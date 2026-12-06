@@ -804,6 +804,18 @@ export default {
         ...historicalLearningReport(rows,now)},200,{"cache-control":"no-store"});
     }
 
+    // Session accounting is read-only and restricted to the authenticated founder surface.
+    if(pathname==="/api/session-account"&&request.method==="GET"){
+      const auth=await authorizeRead(request,env.LIVE_STATE_READ_TOKEN);
+      if(!auth.ok)return json({error:auth.error},auth.status);
+      const id=url.searchParams.get("id")??"";
+      if(!SESSION_ID_RE.test(id))return json({error:"invalid session"},422);
+      if(!env.TOOL_GATEWAY)return json({error:"accounting unavailable"},503);
+      const g=env.TOOL_GATEWAY.get(env.TOOL_GATEWAY.idFromName("tool-gateway"));
+      const r=await g.fetch(new Request("https://tool-gateway/session-account?id="+encodeURIComponent(id)));
+      return new Response(r.body,{status:r.status,headers:{"content-type":"application/json","cache-control":"no-store"}});
+    }
+
     // --- Whole-Estate Control Theory Endpoints (#8847, #8415, #8184) ---------
     if (pathname === "/control/state" && request.method === "GET") {
       const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);

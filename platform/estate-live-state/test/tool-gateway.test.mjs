@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../src/index.mjs";
-import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, executionProvenance, parseInstructionBlock, parseClaimComment, surfaceFor, pathMatchesClaim, runInstructionIntake } from "../src/tool-gateway.mjs";
+import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, executionProvenance, accountSessionReceipt, parseInstructionBlock, parseClaimComment, surfaceFor, pathMatchesClaim, runInstructionIntake } from "../src/tool-gateway.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 import { AgentSessionDO } from "../src/agent-session-do.mjs";
 import { canonicalJson, sha256Hex } from "../src/instruction-custody.mjs";
@@ -768,4 +768,16 @@ test("new work packet lease cannot be spent by a different credential session",a
  assert.equal((await j("/wtlease/fence",{...req,session_id:"session-other"})).error,"LEASE_SESSION_MISMATCH");
  assert.equal((await j("/wtlease/fence",{...req,session_id:"session-original"})).record.id,record.id);
  assert.equal((await j("/wtlease/fence",{...req,session_id:"session-original"})).error,"LEASE_CONSUMING");
+});
+
+test("sealed receipt accounting deduplicates and leaves unknown economics unknown",()=>{
+ const p={credential_session_bound:true,agent_session_id:"grant-proof"};
+ const r={execution_provenance:p,seq:1,status:"VERIFIED",risk_tier:0,started_at:"2026-12-06T00:00:00Z",executed_at:"2026-12-06T00:00:01Z",receipt_hash:"a"};
+ const a=accountSessionReceipt(null,r);
+ assert.equal(a.sealed_receipts,1);assert.equal(a.elapsed_ms_sum,1000);
+ assert.equal(a.cost_micro,null);assert.equal(a.token_count,null);
+ assert.deepEqual(accountSessionReceipt(a,r),a);
+ const b=accountSessionReceipt(a,{...r,seq:2,risk_tier:1,status:"RECONCILE_REQUIRED"});
+ assert.equal(b.sealed_receipts,2);assert.equal(b.reconcile_required_receipts,1);assert.equal(b.mutation_receipts,1);
+ assert.equal(accountSessionReceipt(null,{...r,execution_provenance:null}),null);
 });

@@ -624,7 +624,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
     output_sha256: await sha256Hex(outputText),
     external_ref: done.ref ?? null,
     readback: { verified: readback.verified === true, observed_state_digest: await sha256Hex(canonicalJson(readback.state ?? null)), summary: String(readback.summary ?? "").slice(0, 300) },
-    at: nowMs,
+    at: Math.max(nowMs,Date.now()),
   });
   if (!commit.receipt) return { error: [-32603, commit.error ?? "journal could not seal the receipt"] };
   return { result: toolResult({ ...commit.receipt, output: done.output }, false) };
@@ -840,6 +840,25 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
 // ---------------------------------------------------------------------------------------------
 // The journal: one Durable Object, one writer, so the receipt chain has exactly one head.
 
+// Accounting covers sealed gateway receipts only, not all agent activity.
+// Never turn missing provider billing or token measurements into zero.
+export function accountSessionReceipt(prior,receipt){
+ const p=receipt?.execution_provenance;
+ if(p?.credential_session_bound!==true||typeof p.agent_session_id!=="string"||
+    !Number.isSafeInteger(receipt.seq)||receipt.seq<1)return prior??null;
+ const a=prior??{schema:"meridian.session.gateway-account.v1",session_id:p.agent_session_id,
+  first_receipt_seq:receipt.seq,last_receipt_seq:0,sealed_receipts:0,verified_receipts:0,
+  reconcile_required_receipts:0,read_receipts:0,mutation_receipts:0,elapsed_ms_sum:0,
+  token_count:null,cost_micro:null,scope:"sealed gateway receipts since accounting deployment"};
+ if(a.session_id!==p.agent_session_id||receipt.seq<=a.last_receipt_seq)return a;
+ const start=Date.parse(receipt.started_at),end=Date.parse(receipt.executed_at);
+ return {...a,last_receipt_seq:receipt.seq,last_receipt_hash:receipt.receipt_hash,
+  sealed_receipts:a.sealed_receipts+1,verified_receipts:a.verified_receipts+(receipt.status==="VERIFIED"?1:0),
+  reconcile_required_receipts:a.reconcile_required_receipts+(receipt.status==="RECONCILE_REQUIRED"?1:0),
+  read_receipts:a.read_receipts+(receipt.risk_tier===0?1:0),mutation_receipts:a.mutation_receipts+(receipt.risk_tier>=1?1:0),
+  elapsed_ms_sum:Number.isFinite(start)&&Number.isFinite(end)&&end>=start?a.elapsed_ms_sum+end-start:a.elapsed_ms_sum};
+}
+
 export class ToolGatewayDO {
   constructor(state, env) {
     this.state = state;
@@ -936,9 +955,10 @@ export class ToolGatewayDO {
 
     if (url.pathname === "/commit") {
       const xk = `x:${await sha256Hex(`${body.principal}\u0000${body.key}`)}`;
-      const ex = await s.get(xk);
+      return s.transaction(async txn=>{
+      const ex = await txn.get(xk);
       if (!ex || ex.status !== "EXECUTING") return reply({ error: "no executing call for this key" }, 409);
-      const head = (await s.get("head")) ?? { seq: 0, hash: GENESIS_HASH };
+      const head = (await txn.get("head")) ?? { seq: 0, hash: GENESIS_HASH };
       const receipt = {
         schema: GATEWAY_SCHEMA,
         receipt_id: crypto.randomUUID(),
@@ -959,11 +979,27 @@ export class ToolGatewayDO {
         prev_receipt_hash: head.hash,
       };
       receipt.receipt_hash = await sha256Hex(canonicalJson(receipt));
-      await s.put(`r:${receipt.receipt_id}`, { ...receipt, output: body.output ?? null });
-      await s.put(xk, { ...ex, status: receipt.status, receipt_id: receipt.receipt_id });
-      await s.put("head", { seq: receipt.seq, hash: receipt.receipt_hash });
-      await this.bump({ receipts: 1, verified: receipt.status === "VERIFIED" ? 1 : 0, reconcile_required: receipt.status === "VERIFIED" ? 0 : 1 });
+      await txn.put(`r:${receipt.receipt_id}`, { ...receipt, output: body.output ?? null });
+      await txn.put(xk, { ...ex, status: receipt.status, receipt_id: receipt.receipt_id });
+      await txn.put("head", { seq: receipt.seq, hash: receipt.receipt_hash });
+      const stats=(await txn.get("stats"))??{};
+      stats.receipts=(stats.receipts??0)+1;
+      const field=receipt.status==="VERIFIED"?"verified":"reconcile_required";stats[field]=(stats[field]??0)+1;
+      await txn.put("stats",stats);
+      const p=receipt.execution_provenance;
+      if(p?.credential_session_bound===true&&typeof p.agent_session_id==="string"){
+        const key="session-account:"+p.agent_session_id;
+        const a=accountSessionReceipt(await txn.get(key),receipt);
+        if(a)await txn.put(key,a);
+      }
       return reply({ receipt });
+      });
+    }
+
+    if(url.pathname==="/session-account"&&request.method==="GET"){
+      const id=url.searchParams.get("id")??"";
+      if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/.test(id))return reply({error:"invalid session"},422);
+      return reply({account:(await s.get("session-account:"+id))??null});
     }
 
     if (url.pathname === "/receipt") {
