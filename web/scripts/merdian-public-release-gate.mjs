@@ -32,10 +32,17 @@ for (const [file, markers] of Object.entries({
     'mi-hero-title', 'mi-hero', 'MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS',
     'Meridian IDE', 'Meridian One Brain', 'Meridian Assurance', 'BYOK developer preview',
     'href="/research#playground"', 'Request Developer Access',
-    '01 / MANIFESTO', '02 / CONSULTANCY', '03 / THE LABORATORY', '04 / VENTURES + PRODUCTS',
-    '02.1', '02.2', '02.3', '02.4', '03.1', '03.2', '03.3',
-    'CONSULTANCY', 'LABORATORY', 'VENTURES', '/consulting', '/research',
+    'LiveEstateActivity', 'Estate Heartbeat',
+    'MANIFESTO', 'CONSULTANCY', 'THE LABORATORY', 'VENTURES',
+    'ADVISE', 'BUILD', 'AUTOMATE', 'DISCOVER',
+    'LABORATORY', '/consulting', '/research',
   ],
+  'components/LiveEstateActivity.tsx': ['/api/heartbeat', 'Estate Heartbeat', 'meridian.public-heartbeat.v1', 'animateMotion'],
+  'components/MeridianAssistant.tsx': ['/api/assistant', 'Ask Meridian', 'Meridian Guide'],
+  'app/api/heartbeat/route.ts': ['collectPublicHeartbeat', 'X-Content-Type-Options', 'nosniff'],
+  'app/api/assistant/route.ts': ['answerPublicQuestion', 'X-Content-Type-Options', 'nosniff'],
+  'lib/public-heartbeat.mjs': ['meridian.public-heartbeat.v1', 'resolveEstateZone', 'resolveHeartbeatHref'],
+  'lib/public-assistant.mjs': ['meridian.public-assistant.v1', 'public_boundary_enforced'],
   'app/research/page.tsx': ['id="playground"', '<ScientificPlayground/>', 'id="deep-learning"', 'id="evidence-lab"', 'Benchmarks pending'],
   'app/layout.tsx': ['./merian.css', 'Meridian Intelligence', 'MERIDIAN_SITE_URL'],
   'app/merian.css': ['.mi-hero', '.mi-header', '.mi-footer', '.mi-interior', 'prefers-reduced-motion', '.mi-services .mi-eyebrow', '.mi-hero-actions', '.mi-art-label-top'],
@@ -101,11 +108,14 @@ for (const file of [
   forbidden(file, 'Merdian');
   forbidden(file, 'MERDIAN INTELLIGENCE');
 }
-// Content debt and false affordances are release failures, not editorial follow-up.
+// Content debt, static hero placeholders and raw source-code index clutter are release failures.
 for (const file of ['app/page.tsx', 'app/products/page.tsx']) {
   for (const phrase of ['Blabka', 'More information will be shared', 'Further details will be published', 'Part of the Merdian product portfolio.']) {
     forbidden(file, phrase);
   }
+}
+for (const phrase of ['MERIDIAN / FIG. 01', 'Conceptual illustration', '01 / MANIFESTO', '02 / CONSULTANCY', '02.1']) {
+  forbidden('app/page.tsx', phrase);
 }
 for (const file of ['app/page.tsx','app/layout.tsx','app/robots.ts','app/sitemap.ts']) {
   forbidden(file, 'http://localhost');
@@ -118,7 +128,7 @@ for (const file of ['app/layout.tsx','app/robots.ts','app/sitemap.ts']) {
   forbidden(file, '.vercel.app');
 }
 // A directional external-link glyph on same-origin navigation is misleading.
-for (const file of ['app/page.tsx', 'app/products/page.tsx']) {
+for (const file of ['app/page.tsx', 'app/products/page.tsx', 'app/consulting/page.tsx']) {
   const markup = source(file);
   const internal = /<(?:Link|a)\b[^>]*href=["']\/(?!\/)[^"']*["'][^>]*>[\s\S]*?<\/(?:Link|a)>/g;
   for (const link of markup.matchAll(internal)) {

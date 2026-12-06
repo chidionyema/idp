@@ -76,13 +76,16 @@ async function inspect(page, route, width) {
         if (anchor.textContent?.includes("↗")) failures.push("internal link uses external arrow: " + anchor.getAttribute("href"));
       }
       const markers = [
-        ["01 / MANIFESTO", document.querySelector(".mi-manifesto .mi-eyebrow")],
-        ["02 / CONSULTANCY", document.querySelector(".mi-services .mi-eyebrow")],
-        ["03 / THE LABORATORY", document.querySelector(".mi-lab .mi-eyebrow")],
-        ["04 / VENTURES + PRODUCTS", document.querySelector(".mi-ventures .mi-eyebrow")],
+        ["MANIFESTO", document.querySelector(".mi-manifesto .mi-eyebrow")],
+        ["CONSULTANCY", document.querySelector(".mi-services .mi-eyebrow")],
+        ["THE LABORATORY", document.querySelector(".mi-lab .mi-eyebrow")],
+        ["VENTURES", document.querySelector(".mi-ventures .mi-eyebrow")],
       ];
       for (const [expected, el] of markers) {
-        if (!el?.textContent?.includes(expected)) failures.push("section numbering drift: " + expected);
+        if (!el?.textContent?.includes(expected)) failures.push("section hierarchy drift: " + expected);
+      }
+      if (!document.querySelector(".mi-study-live") || !document.querySelector(".mi-study-telemetry")) {
+        failures.push("live estate activity visual missing");
       }
       const luminance = rgb => {
         const v = rgb.match(/\d+(?:\.\d+)?/g)?.slice(0, 3).map(Number);
