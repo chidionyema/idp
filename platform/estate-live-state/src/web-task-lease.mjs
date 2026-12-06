@@ -8,6 +8,7 @@
 // admitted, is single-use, and is consumed BEFORE any GitHub write, so a replay finds it spent.
 
 import { hydrateTask, validateProposal, PacketError } from "../../lifeboat/src/task-packet.js";
+import { exactLeasePaths, assessPathFence } from "../../lightspeed-promoter/src/path-fence.mjs";
 
 export const LEASE_MAX_FILES = 3; // the packet validator's own ceiling
 export const LEASE_TTL_MS = Object.freeze({ min: 60_000, default: 900_000, max: 1_800_000 });
@@ -36,12 +37,21 @@ const sha256Hex = async (text) =>
 // large trees, and a mode must be read, never guessed from a shebang.
 export async function readSourceFiles(gh, repo, paths) {
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > LEASE_MAX_FILES) throw new LeaseError("INVALID_PATH_SET");
+  const canonical=exactLeasePaths(paths,LEASE_MAX_FILES);
+  if(!canonical)throw new LeaseError("INVALID_FILE_PATH");
+  if(!assessPathFence(canonical).ok)throw new LeaseError("D1_SEAL_REQUIRED");
   const ref = await gh.call(repo, READ, "GET", `/repos/${repo}/git/ref/heads/main`);
-  const sourceSha = ref.object.sha;
+  const sourceSha = ref?.object?.sha;
+  if(!/^[a-f0-9]{40}$/.test(sourceSha??""))throw new LeaseError("SOURCE_IDENTITY_UNVERIFIED");
   const commit = await gh.call(repo, READ, "GET", `/repos/${repo}/git/commits/${sourceSha}`);
+  if(!/^[a-f0-9]{40}$/.test(commit?.tree?.sha??""))throw new LeaseError("SOURCE_TREE_UNVERIFIED");
   const cache = new Map();
   const entries = async (treeSha) => {
-    if (!cache.has(treeSha)) cache.set(treeSha, (await gh.call(repo, READ, "GET", `/repos/${repo}/git/trees/${treeSha}`)).tree ?? []);
+    if (!cache.has(treeSha)) {
+      const result=await gh.call(repo, READ, "GET", `/repos/${repo}/git/trees/${treeSha}`);
+      if(result?.truncated===true||!Array.isArray(result?.tree))throw new LeaseError("SOURCE_TREE_INCOMPLETE");
+      cache.set(treeSha,result.tree);
+    }
     return cache.get(treeSha);
   };
   const files = [];
@@ -116,6 +126,11 @@ export async function submitLease({ journal, gh, role, repo = "chidionyema/idp",
     const verdict = await validateProposal(rec.packet, proposal);
     if (verdict.status !== "PROPOSED_UNTRUSTED") throw new LeaseError("PROPOSAL_VALIDATION_FAILED");
     const paths = proposal.files.map((f) => f.path);
+    if(!exactLeasePaths(paths,LEASE_MAX_FILES)||!assessPathFence(paths).ok)throw new LeaseError("D1_SEAL_REQUIRED");
+    // No authenticated dependency evidence exists for a stale source lease yet.
+    // Fail before claim, blob, tree or ref effects; do not infer safety from disjoint filenames.
+    const head=await gh.call(rec.repo,READ,"GET",`/repos/${rec.repo}/git/ref/heads/main`);
+    if(head?.object?.sha!==rec.packet.source_sha)throw new LeaseError("SOURCE_ADVANCED_REHYDRATION_REQUIRED");
     const claim = await write(rec.repo, WRITE, "POST", `/repos/${rec.repo}/issues/${rec.issue}/comments`, {
       body: [
         `CLAIM agent=${role} paths=${paths.join(",")} heartbeat=${new Date(nowMs).toISOString()}`,

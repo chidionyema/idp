@@ -176,3 +176,15 @@ test("revocation between fence and first write denies the effect",async()=>{
   await assert.rejects(submitLease({journal,gh:a.gh,role:"estate-forge",grantId,leaseId:a.lease.lease_id,proposal:proposal(a.lease),proofCommand:"p",shipContract:CONTRACT,nowMs:NOW+1}),{code:"LEASE_GRANT_REVOKED_OR_UNKNOWN"});
   assert.equal(a.gh.log.length,before);
 });
+
+test("guarded paths are refused before hydration and no network effect",async()=>{
+ const {journal}=rig(),gh=fakeGithub([]);
+ await assert.rejects(issueLease({journal,gh,role:"estate-forge",issue:8430,paths:[".github/workflows/ci.yml"],nowMs:NOW}),{code:"D1_SEAL_REQUIRED"});
+ assert.equal(gh.log.length,0);
+});
+test("a stale source lease refuses before any GitHub mutation",async()=>{
+ const a=await leased(),original=a.gh.call.bind(a.gh);
+ a.gh.call=async(...args)=>args[3].endsWith("/git/ref/heads/main")?{object:{sha:"f".repeat(40)}}:original(...args);
+ await assert.rejects(submitLease({journal:a.journal,gh:a.gh,role:"estate-forge",leaseId:a.lease.lease_id,proposal:proposal(a.lease),proofCommand:"p",shipContract:CONTRACT,nowMs:NOW+1}),{code:"SOURCE_ADVANCED_REHYDRATION_REQUIRED"});
+ assert.equal(a.gh.log.filter(x=>x.method==="POST").length,0);
+});

@@ -17,14 +17,15 @@ function fakeGh(over = {}) {
   const state = { refs: new Map(), commits: new Map(), signed: true, ...over };
   const routes = [
     [/rules\/branches\/main$/, () => [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "fast-gate / fast-gate" }, { context: "ci-success" }] } }]],
-    [/\/branches\/main$/, () => (state.noAuthority ? Promise.reject(new Error("HTTP 403")) : { commit: { sha: MAIN } })],
+    [/\/branches\/main$/, () => (state.noAuthority ? Promise.reject(new Error("HTTP 403")) : { commit: { sha: state.main??MAIN } })],
     [/check-runs/, () => ({ check_runs: [{ name: "fast-gate / fast-gate", conclusion: state.redMain ? "failure" : "success" }, { name: "pr-age", conclusion: "failure" }] })],
     [/workflows\/submit-gate\.yml$/, () => ({ state: "active" })],
     [/runs\?status=in_progress/, () => ({ total_count: state.stalled ? 0 : 12 })],
     [/runs\?status=queued/, () => ({ total_count: state.stalled ? 16 : 3 })],
     [/deploy-rehearsals\.json/, () => ({ content: b64({ surfaces: [{ name: "x" }], uncovered: [{ workflow: ".github/workflows/unrehearsed.yml" }] }) })],
     [/pulls\?state=open/, () => [{ number: 9364, head: { ref: "lane/solomon-gateway" }, draft: true }]],
-    [/compare\/main\.\.\./, () => ({ merge_base_commit: { sha: BASE }, commits: [{ sha: HEAD, commit: { tree: { sha: TREE } } }], files: (state.files ?? ["platform/estate-live-state/src/a.mjs"]).map((filename) => ({ filename })) })],
+    [/compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40}/, () => ({status:"ahead",base_commit:{sha:MAIN},merge_base_commit:{sha:state.base??MAIN},behind_by:0,ahead_by:1,total_commits:1, commits:[{sha:HEAD,commit:{tree:{sha:TREE}}}],files:(state.files??["platform/estate-live-state/src/a.mjs"]).map(f=>typeof f==="string"?{filename:f,status:"modified"}:f)})],
+    [/\/commits\/submit%2F/i, () => ({sha:HEAD,commit:{tree:{sha:TREE}}})],
     [/git\/commits$/, (b) => { state.commits.set(MADE, b); return { sha: MADE }; }],
     [/git\/refs$/, (b) => { state.refs.set(b.ref, b.sha); return { ref: b.ref }; }],
     [/git\/ref\/heads\//, (_b, p) => ({ object: { sha: state.refs.get("refs/heads/" + p.split("/git/ref/heads/")[1]) } })],
@@ -86,7 +87,7 @@ test("custody.import re-authors the candidate's exact tree on its own merge base
   const done = await imp.execute(args, ctx(gh));
   const made = gh.state.commits.get(MADE);
   assert.equal(made.tree, TREE, "the same tree");
-  assert.deepEqual(made.parents, [BASE], "parent is the merge base, so the diff is unchanged");
+  assert.deepEqual(made.parents, [MAIN], "parent is the immutable leased base");
   assert.match(made.message, /X-Estate-Door: custody\.import principal=grant:scout-agent lease=[0-9a-f-]{36} source=c{40}/);
   assert.equal(gh.state.refs.get("refs/heads/submit/9172-isi-door"), MADE);
   const rb = await imp.readback(args, done.output, ctx(gh));
@@ -125,4 +126,13 @@ test("globs: exact, /** prefix and one-segment *", () => {
   assert.ok(globCovers("tests/test_*.py", "tests/test_a.py"));
   assert.ok(!globCovers("tests/test_*.py", "tests/sub/test_a.py"));
   assert.ok(!globCovers("platform/x/**", "platform/xy/a.mjs"));
+});
+
+test("import rejects stale main and guarded rename sources without writing",async()=>{
+ const gh=fakeGh(),{output:b}=await boot(gh),imp=tool("custody.import");
+ const a={repo:REPO,lease:b.lease,source:"submit/x",branch:"submit/x-door",message:"m\n\nClaim: chidionyema/idp#1\nAgent: scout-agent"};
+ gh.state.main=BASE;await assert.rejects(imp.execute(a,ctx(gh)),/SOURCE_ADVANCED/);
+ gh.state.main=MAIN;gh.state.files=[{filename:"platform/estate-live-state/src/a.mjs",previous_filename:".github/workflows/x.yml",status:"renamed"}];
+ await assert.rejects(imp.execute(a,ctx(gh)),/outside the lease/);
+ assert.equal(gh.state.commits.size,0);
 });

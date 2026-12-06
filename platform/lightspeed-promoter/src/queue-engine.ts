@@ -305,6 +305,11 @@ export class Engine {
       // An older in-flight candidate must satisfy the current exact-tree fence too.
       if(this.b.candidateFence){
         const fence=await this.b.candidateFence(b.base,b.tip);
+        if(fence.reason==="PATH_MANIFEST_UNVERIFIED"){
+          // Do not discard a tested candidate or create redundant CI on a transient read failure.
+          this.log.push("PATH_MANIFEST_UNVERIFIED: retain exact tested candidate "+b.id);
+          return;
+        }
         if(!fence.ok||b.members.length>1){
           this.record(b,"path-fence-hold","requeued",fence.reason||"DEPENDENCY_EVIDENCE_REQUIRED");
           this.requeue(live.map(m=>m[0]));

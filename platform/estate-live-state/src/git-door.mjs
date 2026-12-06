@@ -20,6 +20,7 @@
 //                    the lease. Measured 2026-12-05: two built candidates (521ddb2f, c115413) were
 //                    refused only because a connector authored them unsigned.
 
+import { importManifest, assessPathFence } from "../../lightspeed-promoter/src/path-fence.mjs";
 const enc = new TextEncoder();
 export const LEASE_PREFIX = "msl1_";
 export const LEASE_TTL_MS = 30 * 60 * 1000;
@@ -191,7 +192,7 @@ export const DOOR_TOOLS = Object.freeze([
       const unproven = ROUTE_LEGS.filter((l) => !legs[l]?.ok);
       const packet = { repo, main_sha: mainSha, open_pull_requests: pulls, legs, admitted: unproven.length === 0 };
       if (unproven.length) return { output: { ...packet, lease: null, refused: unproven.map((l) => `${l}: ${legs[l]?.why ?? "unproven"}`) } };
-      const claims = { lid: crypto.randomUUID(), sub: ctx.principal, repo, paths, main_sha: mainSha, iat: nowMs, exp: nowMs + LEASE_TTL_MS };
+      const claims = { lid: crypto.randomUUID(), sub: ctx.principal, session_id:ctx.sessionId??null, repo, paths, main_sha: mainSha, iat: nowMs, exp: nowMs + LEASE_TTL_MS };
       const m = await mintLease(ctx.env, claims);
       if (!m.ok) return { output: { ...packet, admitted: false, lease: null, refused: [m.error] } };
       return { output: { ...packet, lease: m.lease, lease_id: claims.lid, expires_at: new Date(claims.exp).toISOString() } };
@@ -221,6 +222,7 @@ export const DOOR_TOOLS = Object.freeze([
       const v = await verifyLease(ctx.env, a.lease, ctx.principal, nowMs);
       if (!v.ok) throw new DoorInputError(v.error);
       if (v.claims.repo !== repo) throw new DoorInputError(`lease is for ${v.claims.repo}, not ${repo}`);
+      if((v.claims.session_id??null)!==(ctx.sessionId??null))throw new DoorInputError("lease session mismatch");
       const source = String(a.source ?? "");
       if (!REF_RE.test(source)) throw new DoorInputError("source must be a branch name or a 40-hex sha");
       const branch = String(a.branch ?? "");
@@ -228,16 +230,25 @@ export const DOOR_TOOLS = Object.freeze([
       const message = String(a.message ?? "");
       if (!/^Claim: \S+#\d+$/m.test(message) || !/^Agent: [a-z0-9][a-z0-9._-]{1,63}$/m.test(message)) throw new DoorInputError("message needs 'Claim: owner/repo#N' and 'Agent: <name>' lines");
       if (message.length > 20000) throw new DoorInputError("message too long");
-      const cmp = await ctx.gh.call(repo, READ_REPO, "GET", `/repos/${repo}/compare/main...${source}`);
-      const head = cmp?.commits?.length ? cmp.commits[cmp.commits.length - 1] : null;
-      const base = String(cmp?.merge_base_commit?.sha ?? "");
-      if (!head || !SHA_RE.test(base)) throw new DoorInputError(`${source} has no commits beyond main`);
-      const files = (cmp.files ?? []).map((f) => f.filename);
-      if (files.length >= 300) throw new DoorInputError("candidate changes 300+ files; split it");
-      const outside = files.filter((f) => !v.claims.paths.some((g) => globCovers(g, f)));
-      if (outside.length) throw new DoorInputError(`paths outside the lease: ${outside.slice(0, 8).join(", ")}`);
-      const tree = String(head.commit?.tree?.sha ?? "");
+      const live=await ctx.gh.call(repo,READ_REPO,"GET",`/repos/${repo}/branches/main`);
+      const base=v.claims.main_sha;
+      if(!SHA_RE.test(base??"")||live?.commit?.sha!==base)throw new DoorInputError("SOURCE_ADVANCED_REHYDRATION_REQUIRED");
+      // Resolve branch once, then compare immutable SHAs. No caller-supplied diff.
+      const sourceCommit=await ctx.gh.call(repo,READ_REPO,"GET",`/repos/${repo}/commits/${encodeURIComponent(source)}`);
+      const sourceHead=sourceCommit?.sha;
+      if(!SHA_RE.test(sourceHead??""))throw new DoorInputError("SOURCE_IDENTITY_UNVERIFIED");
+      const cmp=await ctx.gh.call(repo,READ_REPO,"GET",`/repos/${repo}/compare/${base}...${sourceHead}?per_page=100&page=1`);
+      const files=importManifest(cmp,base,sourceHead);
+      if(!files||!files.length)throw new DoorInputError("CANDIDATE_MANIFEST_UNVERIFIED");
+      const outside=files.filter(f=>!v.claims.paths.some(g=>globCovers(g,f)));
+      if(outside.length)throw new DoorInputError(`paths outside the lease: ${outside.slice(0,8).join(", ")}`);
+      if(!assessPathFence(files).ok)throw new DoorInputError("D1_SEAL_REQUIRED");
+      const head=cmp.commits.at(-1);
+      const tree=String(head.commit?.tree?.sha??"");
+      if(!SHA_RE.test(tree)||sourceCommit?.commit?.tree?.sha!==tree)throw new DoorInputError("SOURCE_TREE_UNVERIFIED");
       const door = `\n\nX-Estate-Door: custody.import principal=${ctx.principal} lease=${v.claims.lid} source=${head.sha}`;
+      const current=await ctx.gh.call(repo,READ_REPO,"GET",`/repos/${repo}/branches/main`);
+      if(current?.commit?.sha!==base)throw new DoorInputError("SOURCE_ADVANCED_REHYDRATION_REQUIRED");
       const made = await ctx.gh.call(repo, WRITE_CONTENTS, "POST", `/repos/${repo}/git/commits`, { message: message + door, tree, parents: [base] });
       await ctx.gh.call(repo, WRITE_CONTENTS, "POST", `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: made.sha });
       return { output: { branch, commit: made.sha, tree, base, source_head: head.sha, files: files.length }, ref: `https://github.com/${repo}/tree/${branch}` };

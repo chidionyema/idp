@@ -86,3 +86,16 @@ export function leaseDisjoint(paths,q){
  if(!Array.isArray(paths)||!paths.length||paths.some(p=>!canonicalPath(p))||!["CLEAR","QUARANTINE"].includes(q?.state)||!Array.isArray(q.paths)||q.paths.some(p=>!canonicalPath(p)))return false;
  return paths.every(p=>q.paths.every(r=>p!==r&&!p.startsWith(r+"/")&&!r.startsWith(p+"/")));
 }
+
+// Scope requests must be exact canonical paths before bytes are hydrated; never
+// silently normalise a path supplied by an untrusted agent.
+export function exactLeasePaths(paths,max=3){
+ if(!Array.isArray(paths)||!Number.isSafeInteger(max)||paths.length<1||paths.length>max||paths.some(p=>!canonicalPath(p)||p.includes("*"))||new Set(paths).size!==paths.length)return null;
+ return [...paths].sort();
+}
+// Custody imports may originate on a stale branch. Both sides of every rename,
+// immutable source head, complete manifest and the signed lease base are required.
+export function importManifest(v,leasedBase,sourceHead){
+ if(!SHA.test(leasedBase)||!SHA.test(sourceHead)||v?.base_commit?.sha!==leasedBase||v.merge_base_commit?.sha!==leasedBase)return null;
+ return exactPathManifest(v,leasedBase,sourceHead);
+}
