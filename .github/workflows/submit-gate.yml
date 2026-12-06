@@ -170,6 +170,11 @@ jobs:
             echo "FAIL    submit-gate  nothing proves $SHA; not promoted (see the repair above)"
             exit 1
           }
+          # Policy comes from current trusted main, not the candidate it judges.
+          git fetch -q origin main
+          git show origin/main:bin/pre-pr-certification.mjs > "$RUNNER_TEMP/pre-pr-certification.mjs" || exit 1
+          cert=$(node "$RUNNER_TEMP/pre-pr-certification.mjs" "$SHA" origin/main "$cmd") || exit 1
+          [[ "$cert" =~ ^[0-9a-f]{64}$ ]] || exit 1
           python -m pip install --quiet -r .github/requirements/proof.txt  # the gate's own toolchain (idp#8925)
           python -m pip install --quiet -r sovereign/requirements-dev.txt
           # The one contract (bin/proof-run, idp#8925): the same file bin/lane-preflight runs before
@@ -181,8 +186,8 @@ jobs:
             exit 1
           fi
           { echo "block<<PROOF_EOF"
-            printf 'BDD-PROOF\nhead: %s\ncommand: %s\n%s\nproduced-by: submit-gate run %s\nEND-BDD-PROOF\n' \
-              "$SHA" "$cmd" "$summary" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            printf 'BDD-PROOF\nhead: %s\ncommand: %s\n%s\ncertification-plan-sha256: %s\nproduction-status: PENDING_INDEPENDENT_EVIDENCE\nproduced-by: submit-gate run %s\nEND-BDD-PROOF\n' \
+              "$SHA" "$cmd" "$summary" "$cert" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "PROOF_EOF"; } >> "$GITHUB_OUTPUT"
           echo "ok      submit-gate  proof ran on $SHA: $(printf '%s' "$summary" | tr '\n' ' ')"
       - name: Decode the App key
@@ -220,6 +225,127 @@ jobs:
           proof_head=$(printf '%s\n' "$PROOF" | grep -Fx "head: $SHA" || true)
           [ "$proof_head" = "head: $SHA" ] || { echo "REFUSED submit-gate missing exact-head proof"; exit 2; }
           [ "$(printf '%s\n' "$PROOF" | sed -n '/^BDD-PROOF$/,/^END-BDD-PROOF$/p')" = "$PROOF" ] || { echo "REFUSED submit-gate incomplete proof"; exit 2; }
+          [ "$(printf '%s\n' "$PROOF" | grep -Ec '^certification-plan-sha256: [0-9a-f]{64}
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          remote_sha() {
+            git -c "http.extraHeader=Authorization: Basic $auth" ls-remote --refs origin "$1" | cut -f1
+          }
+          submit_ref="refs/heads/$REF"
+          lane_ref="refs/heads/lane/$name"
+          [ "$(remote_sha "$submit_ref")" = "$SHA" ] || { echo "REFUSED submit-gate superseded submission"; exit 2; }
+          prior=$(remote_sha "$lane_ref")
+          num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${owner}:lane/${name}" --jq 'if length > 1 then error("ambiguous lane PR") else .[0].number // empty end')
+          if [ -n "$num" ]; then
+            [ -n "$prior" ] && [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq .head.sha)" = "$prior" ] || { echo "REFUSED submit-gate lane/PR mismatch"; exit 2; }
+            old=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq '.body // ""')
+            new=$(printf '%s\n' "$old" | sed '/^BDD-PROOF$/,/^END-BDD-PROOF$/d')
+            body=$(printf '%s\n\n%s\n' "$new" "$PROOF")
+            # Publish the machine proof BEFORE the ref changes and triggers PR CI.
+            if [ "$(printf '%s\n' "$old" | sed -n '/^BDD-PROOF$/,/^END-BDD-PROOF$/p')" != "$PROOF" ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/$num" -f body="$body" >/dev/null
+              [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq '.body // ""')" = "$body" ] || { echo "REFUSED submit-gate proof readback mismatch"; exit 2; }
+            fi
+          fi
+          [ "$(remote_sha "$submit_ref")" = "$SHA" ] || { echo "REFUSED submit-gate superseded before promotion"; exit 2; }
+          if [ "$prior" != "$SHA" ]; then
+            git fetch -q --depth=1 origin "$SHA"
+            git -c "http.extraHeader=Authorization: Basic $auth" push -q --force-with-lease="$lane_ref:$prior" origin "$SHA:refs/heads/lane/$name"
+          fi
+          [ "$(remote_sha "$lane_ref")" = "$SHA" ] || { echo "REFUSED submit-gate promotion readback mismatch"; exit 2; }
+          if [ -z "$num" ]; then
+            title=$(git log -1 --format=%s "$SHA")
+            trailers=$(git log -1 --format=%B "$SHA" | grep -E '^(Claim|Agent): ' || true)
+            body=$(printf 'Opened by submit-gate after fast-gate and parity passed on %s.\n\n%s\n\n%s\n' "$SHA" "$trailers" "$PROOF")
+            num=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="lane/$name" -f base=main -f body="$body" -F draft=true --jq .number)
+          fi
+          [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq .head.sha)" = "$SHA" ] || { echo "REFUSED submit-gate final PR head mismatch"; exit 2; }
+          [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/$num" --jq '.body // ""' | sed -n '/^BDD-PROOF$/,/^END-BDD-PROOF$/p')" = "$PROOF" ] || { echo "REFUSED submit-gate final proof mismatch"; exit 2; }
+          echo "ok submit-gate #$num exact head $SHA with proof published" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  tell-the-owner:
+    needs: [gate, parity, rehearse]
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+      actions: read   # I-8455 Stage 2: download the failing jobs' log for inline evidence
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Post the failing run to the claim issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          msg=$(git log -1 --format=%B "$SHA")
+          claim=$(printf '%s\n' "$msg" | sed -n 's/^Claim:[[:space:]]*\(chidionyema\/idp\)\{0,1\}#\([0-9][0-9]*\)[[:space:]]*$/\2/p' | tail -1)
+          agent=$(printf '%s\n' "$msg" | sed -n 's/^Agent:[[:space:]]*\([^[:space:]]*\).*$/\1/p' | tail -1)
+          if [ -z "$claim" ]; then
+            echo "BLIND   submit-gate  $REF ($SHA) failed and names no Claim: trailer; no owner to tell"
+            exit 1
+          fi
+          # I-8455 Stage 2: failure carries its own evidence -- redacted last 20 lines
+          # of the failing jobs' output, inlined in the issue comment, plus the
+          # 2-strike breaker ledger stamp.
+          # idp#9221/#9260: this used the run-level failed log of its own, still-running run, which
+          # has no run-level log yet -- every failure read "log unavailable" and stamped the same
+          # fingerprint, so any two unrelated failures tripped the breaker as "identical". The jobs
+          # API names what failed, a finished job's own log is readable mid-run, and the module's
+          # fingerprint_failure ignores run ids and timestamps. A failure nothing could read gets no
+          # fingerprint and is never a strike.
+          GH_TOKEN="$GH_TOKEN" python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, ".")
+          from greenlane.submit_gate_upgrade import failed_run_evidence
+          ev = failed_run_evidence(os.environ["GITHUB_REPOSITORY"], os.environ["RUN_ID"])
+          head = f"failed: {ev['job'] or 'unknown'} / {ev['step'] or 'unknown'}"
+          body = "\n".join([head, *ev["tail"]]) if ev["tail"] else head + "\n(no job log readable)"
+          open("/tmp/evidence.txt", "w").write(body)
+          open("/tmp/fingerprint.txt", "w").write(ev["fingerprint"])
+          open("/tmp/failed-job.txt", "w").write(ev["job"])
+          PY
+          evidence=$(cat /tmp/evidence.txt)
+          fingerprint=$(cat /tmp/fingerprint.txt)
+          failed_job=$(cat /tmp/failed-job.txt)
+          # Main moving under the head (a conflict, a head behind main, a stale expected head) is
+          # normal concurrency, not a defect of the lane: it is reported but never a strike.
+          if printf '%s' "$evidence" | grep -qiE 'CONFLICT|merge conflict|behind main|not up to date|expectedHeadOid'; then
+            stamp="<!-- submit-gate-base-moved fp=${fingerprint} owner=${agent:-unknown} -->"
+          elif [ -z "$fingerprint" ]; then
+            stamp="<!-- submit-gate-unclassified owner=${agent:-unknown} -->"
+          elif [ "$failed_job" = "breaker" ]; then
+            # The breaker refusing a retry is the gate acting, not a new defect: stamping it as a
+            # strike is the self-ratchet that took handover from 2 strikes to 3 on #9260.
+            stamp="<!-- submit-gate-breaker-held owner=${agent:-unknown} -->"
+          else
+            stamp="<!-- submit-gate-breaker fp=${fingerprint} owner=${agent:-unknown} -->"
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/issues/${claim}/comments" -X POST -f body="$(cat <<EOF
+          <!-- submit-gate head=${SHA} -->
+          **submit door: \`${REF}\` failed the fast gate** -- owner \`${agent:-unknown}\`.
+
+          - head: \`${SHA}\`
+          - failing run: ${RUN}
+
+          \`\`\`
+          ${evidence}
+          \`\`\`
+
+          - next: fix on \`${REF}\` and push again; only a green commit is promoted to \`lane/${REF#submit/}\`.
+          ${stamp}
+          EOF
+          )" >/dev/null
+          echo "told claim #${claim} (${agent:-unknown}) with inline evidence; breaker fp=${fingerprint}"
+)" = 1 ] || { echo "REFUSED submit-gate missing certification plan"; exit 2; }
           owner="${GITHUB_REPOSITORY%%/*}"
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"

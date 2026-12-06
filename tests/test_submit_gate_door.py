@@ -214,3 +214,14 @@ def test_existing_pr_proof_precedes_leased_ref_update():
     assert script.index("proof readback mismatch") < script.index(
         " push -q --force-with-lease="
     )
+
+
+def test_certification_is_checked_from_main_before_credentials_and_published():
+    steps = _flow()["jobs"]["promote"]["steps"]
+    proof = next(s["run"] for s in steps if s.get("id") == "proof")
+    assert "git show origin/main:bin/pre-pr-certification.mjs" in proof
+    assert proof.index("cert=$(node") < proof.index("bash bin/proof-run")
+    assert "certification-plan-sha256: %s" in proof
+    assert "production-status: PENDING_INDEPENDENT_EVIDENCE" in proof
+    opener = next(s["run"] for s in steps if "pull request" in (s.get("name") or ""))
+    assert "missing certification plan" in opener

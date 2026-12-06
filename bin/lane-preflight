@@ -274,6 +274,14 @@ fi
 if [ "${LANE_PREFLIGHT_SKIP_PROOF:-}" = "1" ]; then
   echo "BLIND lane-preflight proof (LANE_PREFLIGHT_SKIP_PROOF=1; the door will still run it)"
 else
+  cert_script=$(mktemp --suffix=.mjs)
+  if git show origin/main:bin/pre-pr-certification.mjs > "$cert_script" && cert_cmd=$(bash bin/submit-proof-command "$head_sha" origin/main); then
+    node "$cert_script" "$head_sha" origin/main "$cert_cmd" || rc_all=1
+  else
+    echo "FAIL lane-preflight certification: trusted contract or proof command missing"
+    rc_all=1
+  fi
+  rm -f "$cert_script"
   proof_out=$(PROOF_TIMEOUT=95 bash bin/proof-run "$head_sha" origin/main 2>&1)
   case $? in
     0) echo "ok    lane-preflight proof $(printf '%s\n' "$proof_out" | tail -1 | sed 's/^ok *proof-run *//')" ;;
