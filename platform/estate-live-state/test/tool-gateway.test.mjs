@@ -781,3 +781,16 @@ test("sealed receipt accounting deduplicates and leaves unknown economics unknow
  assert.equal(b.sealed_receipts,2);assert.equal(b.reconcile_required_receipts,1);assert.equal(b.mutation_receipts,1);
  assert.equal(accountSessionReceipt(null,{...r,execution_provenance:null}),null);
 });
+
+
+test("Z.ai Web is enumerated separately and cannot be impersonated by API or opaque web identities", async () => {
+  const rig = await makeRig();
+  const summary = await ledger(rig, "/instructions/summary");
+  const zai = summary.surfaces.find((s) => s.surface_id === "surface:zai-web");
+  assert.equal(zai?.status, "UNENFORCED");
+  assert.equal(surfaceFor("surface:zai-web", "grant:zai-web")?.surface_id, "surface:zai-web");
+  assert.equal(surfaceFor("zai-web", "grant:zai-web-c1")?.surface_id, "surface:zai-web");
+  for (const p of ["grant:zai", "grant:glm", "grant:chatgpt", "grant:web-aabbccdd", "zai-web", "grant:other-zai-web"]) assert.equal(surfaceFor("zai-web", p), null, p);
+  assert.equal(surfaceFor("zai", "grant:zai-web"), null);
+  assert.equal(surfaceFor("chatgpt", "grant:zai-web"), null);
+});

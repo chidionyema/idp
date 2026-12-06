@@ -1308,6 +1308,13 @@ export function surfaceFor(declared, principal) {
   const d = String(declared ?? "").toLowerCase().replace(/^surface:/, "");
   const p = String(principal ?? "").toLowerCase().replace(/^grant:/, "");
   if (!d || !p) return null;
+  // Z.ai Web is a separate surface, not the GLM API or a self-named OAuth client.
+  // Only a specifically authorised named grant may identify it; generic web-* grants
+  // stay unenforced until a trusted adapter binds their actual source.
+  if (d === "zai-web") {
+    const namedGrant = /^grant:zai-web(?:-[a-z0-9]{1,64})?$/.test(String(principal ?? "").toLowerCase());
+    return namedGrant ? CANONICAL_SURFACES.find((s) => s.surface_id === "surface:zai-web") ?? null : null;
+  }
   for (const c of CANONICAL_SURFACES) {
     const names = SURFACE_ALIASES[c.surface_id];
     if (!names) continue;

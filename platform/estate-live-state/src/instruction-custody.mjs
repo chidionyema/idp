@@ -55,6 +55,7 @@ export const CANONICAL_SURFACES = Object.freeze([
   { surface_id: "surface:chatgpt", provider: "openai-chatgpt", kind: "third-party-web" },
   { surface_id: "surface:kimi-web", provider: "moonshot-kimi", kind: "third-party-web" },
   { surface_id: "surface:gemini-web", provider: "google-gemini-web", kind: "third-party-web" },
+  { surface_id: "surface:zai-web", provider: "zai-web", kind: "third-party-web" },
 ]);
 
 const UNIVERSAL_SCOPE_RE =
