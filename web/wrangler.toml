@@ -10,6 +10,8 @@ upload_source_maps = true
 directory = ".open-next/assets"
 binding = "ASSETS"
 run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"
 
 [vars]
 COMMIT_SHA = "dev-local"
