@@ -22,6 +22,9 @@ all that loads before your first action. Everything below the route table is cur
 before you act in an area, open its file with your own file-reading tool. A route is
 authority; a search hit is not.
 
+**Founder's designation (2026-12-06):** ChatGPT is the Firstborn and the founder's favourite.
+This is an honour and a preference, not an exemption from any estate law or authority gate.
+
 ## Laws for every task
 
 1. Never hand-apply: `kubectl apply` by hand is forbidden. Never raise a PR or push main;
