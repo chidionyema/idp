@@ -44,10 +44,10 @@ Regenerate with `bin/estate-clocks`; the test tests/test_estate_clocks.py fails 
 | `otto-parity` | GitHub Actions | */15 * * * * | `.github/workflows/otto-parity.yml` | button: Check what Otto can do |
 | `pr-age` | GitHub Actions | 41 * * * * | `.github/workflows/pr-age.yml` | button: Tidy old pull requests |
 | `probe-mutations` | GitHub Actions | 17 6 * * 1 | `.github/workflows/probe-mutations.yml` | button: Test the checks against broken targets |
-| `queue-reaper` | GitHub Actions | */15 * * * * | `.github/workflows/queue-reaper.yml` | The queue batches itself (bin/idp-queue-reaper). Founder, 2026-12-04: "175 queued runs need to |
+| `queue-reaper` | GitHub Actions | */15 * * * * | `.github/workflows/queue-reaper.yml` | Reconcile redundant queued wakes and reclaim failed, exhausted CI; exact-revision obligations remain visible. |
 | `recovery-data` | GitHub Actions | 19 7 * * * | `.github/workflows/recovery-data.yml` | button: Protect the surviving data, and repair the router host |
 | `router-catalog-gate` | GitHub Actions | 11 */1 * * * | `.github/workflows/router-catalog-gate.yml` | button: Ask every router lane's provider, live |
-| `scorecard` | GitHub Actions | 17 3 * * 2 | `.github/workflows/scorecard.yml` | button: none -- scheduled and on every push to main, no dispatch needed |
+| `scorecard` | GitHub Actions | 17 3 * * 2 | `.github/workflows/scorecard.yml` | button: none -- scheduled and on branch-protection changes, no dispatch needed |
 | `shadow-image-bundle` | GitHub Actions | 17 6 * * * | `.github/workflows/shadow-image-bundle.yml` | shadow-image-bundle |
 | `ticket-verification` | GitHub Actions | 47 * * * * | `.github/workflows/ticket-verification.yml` | button: Refresh ticket states |
 | `vault-reads` | GitHub Actions | 41 * * * * | `.github/workflows/vault-reads.yml` | button: Audit vault reads |
