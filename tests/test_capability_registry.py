@@ -874,3 +874,32 @@ def test_8907_the_optimus_reading_is_blind_without_a_listing(tmp_path):
     )
     assert done.returncode == 1, "no listing is BLIND, never a zero"
     assert "optimus." not in done.stdout
+
+
+def test_registry_refresh_has_one_guarded_execution_path():
+    import subprocess
+    import yaml
+
+    path = REPO / ".github" / "workflows" / "registry-snapshot.yml"
+    steps = yaml.safe_load(path.read_text())["jobs"]["regenerate"]["steps"]
+    ids = [s["id"] for s in steps if "id" in s]
+    assert len(ids) == len(set(ids))
+    assert ids == ["current", "witness"]
+    assert len([s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]) == 1
+    for step in steps[1:]:
+        assert step["if"] == "steps.current.outputs.eligible == 'true'"
+    for step in steps:
+        if "run" in step:
+            subprocess.run(["bash", "-n"], input=step["run"], text=True, check=True)
+    writes = [s["run"] for s in steps if "git push " in s.get("run", "")]
+    assert len(writes) == 1
+    assert 'git push --force-with-lease="refs/heads/$BRANCH:$EXPECTED"' in writes[0]
+
+
+def test_scorecard_is_periodic_not_per_commit():
+    import yaml
+
+    path = REPO / ".github" / "workflows" / "scorecard.yml"
+    doc = yaml.safe_load(path.read_text())
+    assert set(doc.get(True, doc.get("on"))) == {"schedule", "branch_protection_rule"}
+    assert doc["jobs"]["analysis"]["timeout-minutes"] == 15

@@ -1,4 +1,4 @@
-# button: none -- scheduled and on every push to main, no dispatch needed
+# button: none -- scheduled and on branch-protection changes, no dispatch needed
 # founder: runs OpenSSF Scorecard (scorecard.dev) against this repository and publishes the
 # public supply-chain-health signal a buyer's or investor's engineer checks first. Read-only:
 # it grades what is already on the tree (branch protection, pinned actions, signed releases,
@@ -8,8 +8,6 @@ on:
   branch_protection_rule:
   schedule:
     - cron: "17 3 * * 2"   # weekly, matches OSSF's own reference workflow
-  push:
-    branches: [main]
 permissions: read-all
 concurrency:
   group: scorecard
@@ -17,6 +15,7 @@ concurrency:
 jobs:
   analysis:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       security-events: write   # to upload SARIF results to the Security tab
       id-token: write          # to publish results and get a badge (OSSF publish flag below)
