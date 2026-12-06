@@ -10,7 +10,7 @@
 //   report       a commit status `lightspeed/queue` on the lane head, so an agent reads its lane
 //                state where it pushed, without polling anyone
 //   foreign PRs  an open pull request into the target is closed and kept as a lane (I3)
-import type { Backend, Member, Status, Verdict } from "./queue-engine.ts";
+import type { Backend, Member, Status, Verdict, CheckObservation } from "./queue-engine.ts";
 import type { Gh } from "./github.ts";
 
 export interface QueueTarget {
@@ -72,6 +72,7 @@ interface CheckPage {
 export async function readRequiredChecks(
   read: (page: number) => Promise<CheckPage>,
   required: string[],
+  observe?: (checks: CheckObservation[]) => void,
 ): Promise<[Verdict, string]> {
   const latest = new Map<string, CheckRun>();
   const seen = new Set<number>();
@@ -102,6 +103,10 @@ export async function readRequiredChecks(
     if (seen.size > j.total_count) return ["pending", "unstable check census"];
     if (j.check_runs.length < 100 || seen.size === j.total_count) {
       if (seen.size !== j.total_count) return ["pending", "incomplete check census"];
+      observe?.([...new Set(required)].map(name => {
+        const c = latest.get(name);
+        return {name, outcome:c?.status === "completed" && (c.conclusion === "success" || c.conclusion === "failure") ? c.conclusion : "unknown"};
+      }));
       for (const name of required) {
         const c = latest.get(name);
         if (c && c.status === "completed" && c.conclusion !== "success") {
@@ -127,6 +132,8 @@ export class GithubQueueBackend implements Backend {
   private t: QueueTarget;
   private clock: () => number;
   log: string[] = [];
+  private pressure: { at: number; counts: number[] } | null = null;
+  private lastChecks: { tip: string; checks: CheckObservation[] } | null = null;
 
   constructor(gh: Gh, target: QueueTarget, nowMs: () => number = Date.now) {
     if (!gh.request) throw new Error("the GitHub client has no request door");
@@ -198,12 +205,16 @@ export class GithubQueueBackend implements Backend {
     }
   }
 
+  capacitySample() { return this.pressure; }
+  checkObservations(tip: string): CheckObservation[] { return this.lastChecks?.tip === tip ? this.lastChecks.checks : []; }
   async candidateCapacity(): Promise<boolean> {
+    this.pressure = null;
     try {
       const counts = await Promise.all(["queued", "pending", "in_progress"].map(async status => {
         const r = await this.json<{ total_count: number }>(`/actions/runs?status=${status}&per_page=1`);
         return r.total_count;
       }));
+      if (counts.length === 3 && counts.every(n => Number.isSafeInteger(n) && n >= 0)) this.pressure = { at: this.now(), counts };
       return candidateCapacity(counts);
     } catch {
       return false;
@@ -215,10 +226,12 @@ export class GithubQueueBackend implements Backend {
   }
 
   async checks(tip: string): Promise<[Verdict, string]> {
+    this.lastChecks = null;
     if (!SHA.test(tip)) return ["pending", "invalid candidate sha"];
     return readRequiredChecks(
       page => this.json<CheckPage>(`/commits/${tip}/check-runs?filter=all&per_page=100&page=${page}`),
       this.t.required,
+      checks => { this.lastChecks = { tip, checks }; },
     );
   }
 

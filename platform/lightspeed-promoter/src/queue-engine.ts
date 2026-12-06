@@ -21,7 +21,7 @@
 // Not ported here (they stay in engine.py until their own falsifiers are ported): adaptive batch
 // sizing, the cross-main breaker, learned holds, Ferrari preflight, post-landing verification.
 
-import { chooseBatch, observation, queueForecast } from "./queue-learning.mjs";
+import { chooseBatch, observation, queueForecast, appendPressure, pressureForecast, checkIntelligence } from "./queue-learning.mjs";
 
 export const PENDING = "pending";
 export const TESTING = "testing";
@@ -69,7 +69,8 @@ export interface State {
   candidates: number;
   conflicts: number;
   retired: Record<string, string>;
-  history: { batch: string; outcome: string; action: string; size: number; observation?: ReturnType<typeof observation> }[];
+  history: { batch: string; outcome: string; action: string; size: number; observation?: ReturnType<typeof observation>; checks?: CheckObservation[] }[];
+  pressureHistory?: { at: number; counts: number[] }[];
 }
 
 export const emptyState = (): State => ({
@@ -119,11 +120,15 @@ export function eligibleRetry(proof: RetryEvidence | null | undefined, batch: Ba
     proof.recoveredAt <= now;
 }
 
+export interface CheckObservation { name: string; outcome: "success" | "failure" | "unknown"; }
+
 export interface Backend {
   now(): number; // minutes
   main(): Maybe<string>;
   lanes(): Maybe<Record<string, string>>; // lane name -> head sha
   rebase(head: string, onto: string, lane: string): Maybe<string | null>; // null: does not apply
+  capacitySample?(): { at: number; counts: number[] } | null;
+  checkObservations?(tip: string): CheckObservation[];
   candidateCapacity?(): Maybe<boolean>; // production admission; never blocks existing verdicts
   pushCandidate(id: string, tip: string): Maybe<void>; // the candidate ref CI grades
   checks(tip: string): Maybe<[Verdict, string]>;
@@ -252,7 +257,8 @@ export class Engine {
   }
 
   private record(b: Batch, outcome: string, action = "", reason = ""): void {
-    this.s.history.push({ batch: b.id, outcome, action, size: b.members.length, observation: observation(b, this.b.now(), outcome, reason) });
+    const checks = outcome === "main-moved" || outcome === "member-changed" ? [] : this.b.checkObservations?.(b.tip) ?? [];
+    this.s.history.push({ batch: b.id, outcome, action, size: b.members.length, observation: observation(b, this.b.now(), outcome, reason), checks });
     if (this.s.history.length > HISTORY_KEEP) this.s.history.splice(0, this.s.history.length - HISTORY_KEEP);
   }
 
@@ -375,6 +381,11 @@ export class Engine {
     if (this.b.candidateCapacity) {
       let allowed = false;
       try { allowed = await this.b.candidateCapacity(); } catch { /* blind capacity is not permission */ }
+      const sample = this.b.capacitySample?.();
+      if (sample) {
+        this.s.pressureHistory = appendPressure(this.s.pressureHistory, sample);
+        this.log.push("ferrari pressure " + JSON.stringify(pressureForecast(this.s.pressureHistory, this.b.now())));
+      }
       if (!allowed) {
         this.log.push("candidate admission held: saturated or unobserved Actions capacity");
         return;
@@ -393,6 +404,7 @@ export class Engine {
       const decision = chooseBatch(this.s.history, pend.length, this.batchSize);
       this.log.push("ferrari " + JSON.stringify(decision));
       this.log.push("ferrari forecast " + JSON.stringify(queueForecast(this.s.history, this.b.now())));
+      this.log.push("ferrari checks " + JSON.stringify(checkIntelligence(this.s.history, this.b.now())));
       for (const l of pend) {
         if (names.length === decision.size) break;
         if (l.attempts && names.length) continue; // a suspect runs alone

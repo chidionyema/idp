@@ -193,3 +193,81 @@ export function releaseForecast(raw,{workflow,now,currentRunId=null,event=null}=
   return {...summary(accepted),scope:"workflow_outcome_not_deployment_health",excluded,
     queueP90Minutes:accepted.length>=12?empiricalQuantile(accepted.map(x=>x.queueMinutes),.9):null};
 }
+
+export function appendPressure(history,sample){
+  const rows=Array.isArray(history)?history.slice(-59):[];
+  if(!sample||!Number.isFinite(sample.at)||!Array.isArray(sample.counts)||sample.counts.length!==3||
+    sample.counts.some(x=>!Number.isSafeInteger(x)||x<0)|| (rows.length&&sample.at<=rows.at(-1).at))return rows;
+  return [...rows,{at:sample.at,counts:[...sample.counts]}];
+}
+const total=r=>r.counts.reduce((a,b)=>a+b,0);
+function trend(rows){
+  const slopes=rows.slice(1).map((r,i)=>(total(r)-total(rows[i]))/(r.at-rows[i].at)).sort((a,b)=>a-b);
+  return slopes[Math.floor(slopes.length/2)];
+}
+export function pressureForecast(history,now){
+  const unknown=reason=>({state:"unknown",reason});
+  if(!Number.isFinite(now)||!Array.isArray(history))return unknown("invalid inputs");
+  let rows=[];
+  for(const s of history.slice(-60))rows=appendPressure(rows,s);
+  if(rows.length<12||rows.at(-1).at>now||now-rows.at(-1).at>5)return unknown("insufficient or stale evidence");
+  for(let i=rows.length-1;i>0;i--)if(rows[i].at-rows[i-1].at>15){rows=rows.slice(i);break;}
+  if(rows.length<12)return unknown("observation gap");
+  const errors=[],baseline=[];
+  for(let i=rows.length-4;i<rows.length;i++){
+    const p=rows[i-1],actual=total(rows[i]);
+    errors.push(Math.abs(actual-Math.max(0,total(p)+trend(rows.slice(0,i))*(rows[i].at-p.at))));
+    baseline.push(Math.abs(actual-total(p)));
+  }
+  const mae=mean(errors),baselineMae=mean(baseline),accepted=mae<baselineMae;
+  const rate=accepted?trend(rows):0,current=total(rows.at(-1)),predicted=Math.max(0,current+10*rate);
+  return {state:accepted?"validated_trend":"persistence_baseline",scope:"outstanding_workflow_runs_not_runner_capacity",
+    n:rows.length,current,netRunsPerMinute:rate,forecastMinutes:10,predictedRuns:predicted,predictedSaturated:predicted>=24,
+    oneStepMae:accepted?mae:baselineMae,baselineMae};
+}
+export function checkIntelligence(history,now){
+  const unknown=(reason,extra={})=>({state:"unknown",reason,ranking:[],...extra});
+  if(!Number.isFinite(now))return unknown("invalid clock");
+  const rows=[],seen=new Set();
+  for(const row of (Array.isArray(history)?history.slice(-200):[])){
+    const x=row?.observation;
+    if(!valid(x)||x.ended>now||seen.has(x.tip)||!Array.isArray(row.checks)||!row.checks.length||row.checks.length>64)continue;
+    const names=new Set();
+    if(row.checks.some(c=>!c||typeof c.name!=="string"||!c.name.length||c.name.length>160||/[\r\n]/.test(c.name)||
+      names.has(c.name)||!["success","failure","unknown"].includes(c.outcome)||(names.add(c.name),false)))continue;
+    seen.add(x.tip);rows.push({...x,checks:row.checks});
+  }
+  rows.sort((a,b)=>a.ended-b.ended||a.tip.localeCompare(b.tip));
+  const names=[...new Set(rows.flatMap(r=>r.checks.map(c=>c.name)))].sort();
+  const families=names.flatMap(name=>{
+    const failed=rows.filter(r=>r.checks.some(c=>c.name===name&&c.outcome==="failure"));
+    return failed.length>=2?[{name,failedCandidates:failed.length,distinctBases:new Set(failed.map(r=>r.base)).size,
+      classification:"recurring_check_symptom_not_root_cause"}]:[];
+  }).sort((a,b)=>b.failedCandidates-a.failedCandidates);
+  const review=names.map(name=>{
+    const all=rows.flatMap(r=>r.checks.filter(c=>c.name===name)),known=all.filter(c=>c.outcome!=="unknown");
+    const ci=wilson(known.filter(c=>c.outcome==="failure").length,known.length);
+    return {name,known:known.length,unknown:all.length-known.length,uncertainty:ci?ci.upper-ci.lower:1};
+  }).sort((a,b)=>b.unknown-a.unknown||b.uncertainty-a.uncertainty);
+  const diagnostics={families,review,authority:"advisory_only_no_check_skipping"};
+  if(rows.length<32)return unknown("insufficient evidence",diagnostics);
+  const cut=rows[Math.floor(rows.length*.75)].started,hold=rows.filter(r=>r.started>=cut);
+  const bases=new Set(hold.map(r=>r.base)),heads=new Set(hold.flatMap(r=>r.heads));
+  const train=rows.filter(r=>r.ended<cut&&!bases.has(r.base)&&!r.heads.some(h=>heads.has(h)));
+  const examples=rs=>rs.flatMap(r=>r.checks.filter(c=>c.outcome!=="unknown").map(c=>({...c,base:r.base})));
+  const tr=examples(train),te=examples(hold);
+  if(train.length<24||hold.length<8||tr.length<24||te.length<8)return unknown("insufficient disjoint evidence",diagnostics);
+  const pooled=(tr.filter(c=>c.outcome==="failure").length+1)/(tr.length+2);
+  const ranking=names.flatMap(name=>{
+    const a=tr.filter(c=>c.name===name),v=te.filter(c=>c.name===name);
+    if(a.length<12||new Set(a.map(c=>c.base)).size<8||v.length<4)return [];
+    const failures=a.filter(c=>c.outcome==="failure").length;
+    return [{name,n:a.length,holdout:v.length,probability:(failures+4*pooled)/(a.length+4),interval:wilson(failures,a.length)}];
+  });
+  const by=new Map(ranking.map(x=>[x.name,x])),v=te.filter(c=>by.has(c.name));
+  if(!v.length)return unknown("no supported checks",diagnostics);
+  const brier=mean(v.map(c=>(by.get(c.name).probability-Number(c.outcome==="failure"))**2));
+  const baselineBrier=mean(v.map(c=>(pooled-Number(c.outcome==="failure"))**2));
+  return {state:brier<baselineBrier?"validated_shadow_ranking":"baseline_retained",train:train.length,holdout:hold.length,
+    validation:{brier,baselineBrier},ranking:brier<baselineBrier?ranking.sort((a,b)=>b.probability-a.probability):[],...diagnostics};
+}
