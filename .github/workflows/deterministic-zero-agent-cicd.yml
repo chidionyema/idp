@@ -93,6 +93,7 @@ jobs:
           echo "asked   freeze  one Face ID button for #$PR at ${HEAD:0:12} is on the founder's Telegram"
 
   rust-and-bdd-verify:
+    needs: control-primitive-freeze
     name: deterministic-gate / rust-and-bdd-verify
     runs-on: ubuntu-latest
     timeout-minutes: 20

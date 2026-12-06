@@ -238,7 +238,14 @@ def test_exhausted_ci_reclaims_only_failed_ancestral_read_only_work():
     now = reaper.datetime.fromisoformat("2026-12-06T00:31:00+00:00").timestamp()
     assert reaper.exhausted_ci(run, jobs, ancestry, main, now)
     assert not reaper.exhausted_ci(run, jobs, ancestry, head, now)
-    assert not reaper.exhausted_ci(run, jobs, ancestry, main, now - 120)
+    assert reaper.exhausted_ci(run, jobs, ancestry, main, now - 120)
+    # Other failures keep the original execution budget; only a red security scan is decisive immediately.
+    other = deepcopy(jobs)
+    other['jobs'][0]['conclusion'] = 'success'
+    other['jobs'].append(dict(name='fast-gate / fast-gate', status='completed', conclusion='failure', head_sha=head))
+    other['total_count'] = 3
+    assert not reaper.exhausted_ci(run, other, ancestry, main, now - 120)
+    assert reaper.exhausted_ci(run, other, ancestry, main, now)
     for key, value in [("name", "estate-live-state-release"), ("event", "pull_request"), ("status", "queued")]:
         assert not reaper.exhausted_ci(dict(run, **{key: value}), jobs, ancestry, main, now)
     for key, value in [("name", "estate-graph-sync"), ("head_sha", main)]:
@@ -249,3 +256,18 @@ def test_exhausted_ci_reclaims_only_failed_ancestral_read_only_work():
     bad["jobs"][0]["conclusion"] = "success"
     assert not reaper.exhausted_ci(run, bad, ancestry, main, now)
     assert not reaper.exhausted_ci(run, dict(jobs, total_count=3), ancestry, main, now)
+
+
+def test_no_runner_for_unrelated_landing_wakes_and_bounded_factory():
+    import yaml
+
+    root = Path(__file__).resolve().parents[1] / ".github/workflows"
+    deterministic = yaml.safe_load((root / "deterministic-zero-agent-cicd.yml").read_text())
+    assert deterministic["jobs"]["rust-and-bdd-verify"]["needs"] == "control-primitive-freeze"
+    factory = yaml.safe_load((root / "factory-ci.yml").read_text())
+    assert factory["permissions"] == {"contents": "read"}
+    assert factory["jobs"]["test"]["timeout-minutes"] == 15
+    merge = yaml.safe_load((root / "merge-when-green.yml").read_text())
+    condition = merge["jobs"]["land"]["if"]
+    assert "github.event.workflow_run.name != 'deterministic-zero-agent-cicd'" in condition
+    assert "github.event.workflow_run.event == 'pull_request'" in condition

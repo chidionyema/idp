@@ -196,6 +196,10 @@ def exhausted_ci(run, jobs, ancestry, main, now):
     active = [j for j in batch if j.get("status") != "completed"]
     if not active or any(j.get("name") not in READ_ONLY_CI or j.get("status") not in {"queued", "in_progress"} for j in active):
         return False
+    # A decisive security failure cannot be repaired by more tests on this immutable SHA.
+    # Preserve every independent job and the red scan above; only the allowlisted remainder is reclaimed.
+    if security[0].get("conclusion") in FAILED:
+        return True
     return any(j.get("status") == "in_progress" and elapsed(j.get("started_at"), now) >= BUDGET_SECONDS for j in active)
 
 
