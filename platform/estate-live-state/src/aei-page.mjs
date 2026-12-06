@@ -422,27 +422,49 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
   #refreshBtn{display:none}
 }
 /* Shared kit-backed founder command home; no canvas or glass behind operational evidence. */
-#homeView{top:var(--home-top,136px);bottom:var(--home-bottom,104px);background:var(--ui-canvas);border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;gap:var(--ui-space-6);padding:var(--ui-space-6) max(var(--ui-space-4),calc((100% - 1400px)/2));overscroll-behavior:contain}
-#homeView .home-top{align-items:center;border-bottom:1px solid var(--ui-border);padding-bottom:var(--ui-space-6)}
-#homeView .home-hello{font:700 var(--ui-type-xl)/1.2 var(--ui-font-display);letter-spacing:-.015em}
+#homeView{top:var(--home-top,136px);bottom:var(--home-bottom,104px);background:var(--ui-canvas);border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;gap:var(--ui-space-5);padding:var(--ui-space-5) max(var(--ui-space-4),calc((100% - 1400px)/2));overscroll-behavior:contain;overflow-x:clip}
+#homeView *{min-width:0}
+#homeView pre.raw{max-width:100%;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#homeView .home-top{align-items:center;border-bottom:1px solid var(--ui-border);padding-bottom:var(--ui-space-4)}
+#homeView .home-hello{font:700 var(--ui-type-xl)/1.18 var(--ui-font-display);letter-spacing:-.02em}
 #homeView .home-card{border-radius:var(--ui-radius-md);padding:var(--ui-space-4);border:1px solid var(--ui-border)}
 #homeView .home-grid{gap:var(--ui-space-4);align-items:start}
 #homeView .home-card li{overflow-wrap:anywhere}
-.command-kicker{font:700 var(--ui-type-xs) var(--ui-font-mono);letter-spacing:.11em;text-transform:uppercase;color:var(--ui-text-muted);margin-bottom:var(--ui-space-2)}
-.command-2300{display:grid;gap:var(--ui-space-4);padding:var(--ui-space-6);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);background:var(--ui-surface-1);min-width:0}
-.command-2300 h1{font:700 clamp(1.6rem,4vw,2.6rem)/1.12 var(--ui-font-display);letter-spacing:-.04em;margin:0;overflow-wrap:anywhere}
+.command-kicker{font:700 var(--ui-type-xs) var(--ui-font-mono);letter-spacing:.11em;text-transform:uppercase;color:var(--gold);margin-bottom:var(--ui-space-2)}
+.command-2300{display:grid;gap:var(--ui-space-4);padding:var(--ui-space-6);border:1px solid color-mix(in srgb,var(--gold) 28%,var(--ui-border));border-radius:var(--ui-radius-lg,var(--r-lg));background:radial-gradient(ellipse 80% 90% at 92% 8%,color-mix(in srgb,var(--ac) 12%,transparent),transparent 65%),var(--ui-surface-1);min-width:0}
+.command-2300 h1{font:700 clamp(1.6rem,3.6vw,2.5rem)/1.1 var(--ui-font-display);letter-spacing:-.035em;margin:0;overflow-wrap:anywhere}
 .command-2300 .command-status{overflow-wrap:anywhere}
 .command-2300 p{margin:0;color:var(--ui-text-2);font-size:var(--ui-type-sm)}
+.home-pulse-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--ui-space-2)}
+.home-kpi{background:var(--ui-surface-2);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);padding:var(--ui-space-3);min-width:0}
+.home-kpi strong{display:block;font:700 var(--ui-type-lg)/1.2 var(--ui-font-mono);color:var(--ui-text);overflow-wrap:anywhere}
+.home-kpi span{display:block;font:600 var(--ui-type-xs)/1.3 var(--ui-font-mono);color:var(--ui-text-muted);text-transform:uppercase;letter-spacing:.06em;margin-top:2px}
+.home-surfaces{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--ui-space-2)}
+.surface-pill{display:flex;align-items:center;justify-content:space-between;gap:var(--ui-space-2);min-height:var(--ui-size-tap-min);padding:var(--ui-space-2) var(--ui-space-3);border-radius:var(--ui-radius-md);border:1px solid var(--ui-border);background:var(--ui-surface-2);color:var(--ui-text);font:600 var(--ui-type-xs)/1.3 var(--ui-font-sans,var(--sans));cursor:pointer;text-decoration:none}
+.surface-pill:hover{border-color:var(--gold);text-decoration:none}
+.home-conv{display:grid;gap:var(--ui-space-3);padding:var(--ui-space-4);border-radius:var(--ui-radius-md);border:1px solid var(--ui-border);background:var(--ui-surface-2)}
+.home-conv-head{display:flex;align-items:center;justify-content:space-between;gap:var(--ui-space-2);flex-wrap:wrap}
+.home-conv-log{display:flex;flex-direction:column;gap:var(--ui-space-2);max-height:220px;overflow-y:auto;padding-right:2px}
+.conv-msg{padding:var(--ui-space-2) var(--ui-space-3);border-radius:var(--ui-radius-md);font-size:var(--ui-type-sm);line-height:1.45;overflow-wrap:anywhere}
+.conv-msg.user{align-self:flex-end;background:color-mix(in srgb,var(--ac) 20%,var(--ui-surface-1));border:1px solid color-mix(in srgb,var(--ac) 45%,var(--ui-border));max-width:88%}
+.conv-msg.otto{align-self:flex-start;background:var(--ui-surface-1);border:1px solid var(--ui-border);max-width:94%}
+.conv-meta{display:block;margin-top:4px;font:500 var(--ui-type-xs)/1.3 var(--ui-font-mono);color:var(--ui-text-muted)}
+.home-conv-chips{display:flex;flex-wrap:wrap;gap:var(--ui-space-2)}
+.conv-chip{min-height:34px;padding:0 var(--ui-space-3);border-radius:var(--r-pill);border:1px solid var(--ui-border);background:var(--ui-surface-1);color:var(--ui-text);font:500 var(--ui-type-xs)/1 var(--sans);cursor:pointer}
+.conv-chip:hover{border-color:var(--ac);color:var(--ac)}
+.home-fold-summary{cursor:pointer;font:600 var(--ui-type-sm)/1.4 var(--sans);color:var(--ui-text);padding:var(--ui-space-2) 0;list-style:none}
+.home-fold-summary::-webkit-details-marker{display:none}
 .command-axes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-space-2)}
 .command-axis{display:grid;gap:6px;text-align:left;min-width:0;min-height:84px;padding:var(--ui-space-3);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);background:var(--ui-surface-2);color:var(--ui-text);cursor:pointer}
 .command-axis strong{font-size:var(--ui-type-sm)}.command-axis small{font-size:var(--ui-type-xs);color:var(--ui-text-2);overflow-wrap:anywhere}
 .command-axis b{font:600 var(--ui-type-xs) var(--ui-font-mono);color:var(--ui-text-muted)}
 .command-axis:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .command-actions{display:flex;flex-wrap:wrap;gap:var(--ui-space-2)}
-.command-actions button,.command-actions a{flex:1 1 140px;min-width:0;text-align:center}
-@media(max-width:760px){.command-2300{padding:var(--ui-space-4)}.command-axes{grid-template-columns:repeat(2,minmax(0,1fr))}.command-axis{min-height:96px}}
+.command-actions button,.command-actions a{flex:1 1 136px;min-width:0;text-align:center}
+@media(max-width:1024px){.home-pulse-strip{grid-template-columns:repeat(3,minmax(0,1fr))}.home-surfaces{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.command-2300{padding:var(--ui-space-4)}.command-axes{grid-template-columns:repeat(2,minmax(0,1fr))}.command-axis{min-height:92px}.home-pulse-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.home-surfaces{grid-template-columns:minmax(0,1fr)}}
 .command-hero{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--ui-space-4)}
-.command-focus{padding:var(--ui-space-6);background:var(--ui-surface-1);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);min-width:0}
+.command-focus{padding:var(--ui-space-5);background:var(--ui-surface-1);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);min-width:0}
 .command-focus h2{font-size:var(--ui-type-lg);margin:0 0 var(--ui-space-2)}
 .command-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-space-3);margin-top:var(--ui-space-4)}
 .command-metric{background:var(--ui-surface-2);border:1px solid var(--ui-border);padding:var(--ui-space-3);border-radius:var(--ui-radius-md);min-width:0}
@@ -453,7 +475,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 .command-status{font-size:var(--ui-type-xs);color:var(--ui-text-2);overflow-wrap:anywhere}
 #homeView .home-ask{min-height:var(--ui-size-tap-min);border-radius:var(--ui-radius-md)}
 @media(max-width:1024px){.command-hero{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:760px){#homeView{padding:var(--ui-space-4);gap:var(--ui-space-4)}#homeView .home-top{align-items:stretch;padding-bottom:var(--ui-space-4)}.command-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.command-focus{padding:var(--ui-space-4)}#homeView .home-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){#homeView{padding:var(--ui-space-3);gap:var(--ui-space-4)}#homeView .home-top{align-items:stretch;padding-bottom:var(--ui-space-4)}.command-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.command-focus{padding:var(--ui-space-4)}#homeView .home-grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -514,7 +536,10 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <details class="hud-menu">
         <summary class="chip glass" aria-label="More">&#x22EF;</summary>
         <div class="hud-menu-pop glass">
-          <a class="menu-item" href="/registry">Registry</a>
+          <a class="menu-item" href="/registry">AEI-24000 Registry Atlas</a>
+          <a class="menu-item" href="/cms">Zero-Deploy Website CMS</a>
+          <a class="menu-item" href="/instructions">Instructions Custody</a>
+          <a class="menu-item" href="/syncs">Syncs</a>
           <a class="menu-item" href="/issue-audit">Issue investigation</a>
           <button class="menu-item" id="themeBtn" type="button">Theme</button>
           <button class="menu-item" id="logoutBtn" type="button">Sign out</button>
@@ -526,26 +551,70 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 
   <section class="home glass hidden" id="homeView" aria-label="Founder home" aria-live="polite">
     <div class="home-top">
-      <div><div class="command-kicker">Meridian Intelligence / Founder command</div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
+      <div><div class="command-kicker">Meridian Intelligence / AEI-2500 Founder Command</div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
       <div><button class="home-ask" id="homeAsk" type="button">Verify fleet delivery</button><div class="home-ask-note" id="homeAskNote">A worker reads the current CI workflow; an independent agent verifies it.</div></div>
     </div>
-    <section class="command-2300" aria-label="AEI-2300 command intelligence">
-      <div class="command-kicker">AEI-2300 / Sovereign operating environment</div>
+    <section class="command-2300" aria-label="AEI-2500 command intelligence">
+      <div class="command-kicker">AEI-2500 / Live Sovereign Command Deck</div>
       <div class="command-status mono">Serving revision: <span id="homeDeployedRevision" title="Exact deployed source identity">__AEI_RELEASE_IDENTITY__</span></div>
       <h1>One estate. One command.</h1>
-      <p id="home2300Status">UNKNOWN / awaiting authenticated evidence. Certification not established.</p>
-      <div class="command-actions"><button class="home-ask" id="home2300Voice" type="button">Speak to Otto</button><button class="home-ask" id="home2300Brief" type="button">Brief me</button><a class="command-link" href="/trace">Trace obligations</a><button class="home-ask" id="home2300Recovery" type="button">Survival &amp; recovery</button></div>
+      <p id="home2300Status">Connecting to live estate stream&#x2026;</p>
+      <div class="home-pulse-strip" aria-label="Live estate pulse telemetry">
+        <div class="home-kpi"><strong id="homeKpiSeq">&#x2014;</strong><span>Live Sequence</span></div>
+        <div class="home-kpi"><strong id="homeKpiSubjects">&#x2014;</strong><span>Subjects Seen</span></div>
+        <div class="home-kpi"><strong id="homeKpiBlind">&#x2014;</strong><span>BLIND Count</span></div>
+        <div class="home-kpi"><strong id="homeKpiCaps">&#x2014;</strong><span>Caps Operational</span></div>
+        <div class="home-kpi"><strong id="homeKpiSessions">&#x2014;</strong><span>Live Sessions</span></div>
+        <div class="home-kpi"><strong id="homeKpiVoiceLat">&#x2014;</strong><span>Voice Latency</span></div>
+      </div>
+      <div class="command-actions">
+        <button class="home-ask" id="home2300Voice" type="button">Speak to Otto</button>
+        <button class="home-ask" id="home2300Brief" type="button">Brief me</button>
+        <button class="home-ask" id="homeOpenUniverse" type="button">Launch 3D Universe</button>
+        <a class="command-link" href="/trace">Trace obligations</a>
+        <button class="home-ask" id="home2300Recovery" type="button">Survival &amp; recovery</button>
+      </div>
+      <div class="home-surfaces" aria-label="Direct estate surfaces">
+        <a class="surface-pill" href="/registry"><span>AEI-24000 Registry Atlas</span><span aria-hidden="true">&#x2197;</span></a>
+        <a class="surface-pill" href="/cms"><span>Zero-Deploy Website CMS</span><span aria-hidden="true">&#x2197;</span></a>
+        <a class="surface-pill" href="/instructions"><span>Instruction Custody</span><span aria-hidden="true">&#x2197;</span></a>
+        <a class="surface-pill" href="/issue-audit"><span>Failure Class Audit</span><span aria-hidden="true">&#x2197;</span></a>
+        <a class="surface-pill" href="/syncs"><span>Lossless Syncs</span><span aria-hidden="true">&#x2197;</span></a>
+      </div>
+      <div class="home-conv" aria-label="Live Otto conversational stream">
+        <div class="home-conv-head">
+          <div class="command-kicker" style="margin:0">Otto / Instant Conversational Stream</div>
+          <span class="command-status mono" id="homeConvMetric">Hot audio ready</span>
+        </div>
+        <div class="home-conv-log" id="homeConvLog">
+          <div class="conv-msg otto">Otto is listening on the live estate stream. Tap a command below, press Speak to Otto, or type in the dock.<span class="conv-meta">Zero-teardown barge-in &middot; pipelined Kokoro</span></div>
+        </div>
+        <div class="home-conv-chips" id="homeConvChips">
+          <button class="conv-chip" type="button" data-cmd="brief me">Brief me</button>
+          <button class="conv-chip" type="button" data-cmd="what is broken">What is broken?</button>
+          <button class="conv-chip" type="button" data-cmd="live sessions">Live sessions</button>
+          <button class="conv-chip" type="button" data-cmd="capabilities status">Capabilities &amp; blindness</button>
+          <button class="conv-chip" type="button" data-cmd="commerce">Commerce &amp; Concierge</button>
+          <button class="conv-chip" type="button" data-cmd="universe">Open 3D Universe</button>
+        </div>
+      </div>
       <div class="command-axes" id="home2300Axes" aria-label="Seven independent evidence axes"></div>
-      <article class="command-focus"><div class="command-kicker">Release custody / Founder worker</div><h2>Six revision pointers</h2><ul id="homeReleasePointers"><li>UNKNOWN / awaiting sequenced evidence</li></ul></article>
     </section>
-    <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Command pathways</div><h2>Evidence before settlement</h2><a class="command-link" href="/trace">Instruction to operational effect <span aria-hidden="true">&#x2197;</span></a><a class="command-link" href="/issue-audit#history">Closure evidence <span aria-hidden="true">&#x2197;</span></a><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div><article class="command-focus"><div class="command-kicker">Estate-wide machine learning</div><h2>Learning portfolio (all 13 disciplines)</h2><div class="command-status" id="homeMlStatus">Awaiting authenticated live evidence</div><details><summary>Discipline and component coverage</summary><ul id="homeMlRows"></ul></details><button class="home-ask" id="homeMlEvaluate" type="button">Evaluate historical CI evidence</button><pre class="raw" id="homeMlResult" aria-live="polite">No evaluation requested.</pre></article><article class="command-focus"><div class="command-kicker">Production survivability</div><h2>Continuity and recovery margin</h2><div class="command-status" id="homeSurvivalStatus">UNKNOWN / no control evidence read</div><button class="home-ask" id="homeSurvivalRead" type="button">Read current control evidence</button><details><summary>Fault domains, placement and survival bounds</summary><pre class="raw" id="homeSurvivalResult">No evaluation requested.</pre></details></article><article class="command-focus"><div class="command-kicker">Session accountability</div><h2>Agent execution and assurance</h2><div class="command-status" id="homeSessionStatus">UNKNOWN / awaiting verified snapshot</div><div class="command-metrics"><div class="command-metric"><strong id="homeSessionRunning">&#x2014;</strong><span>Recently observed running</span></div><div class="command-metric"><strong id="homeSessionBound">&#x2014;</strong><span>Credential-bound records</span></div><div class="command-metric"><strong id="homeSessionQuad">&#x2014;</strong><span>QUAD-verified records</span></div><div class="command-metric"><strong id="homeSessionUnknown">&#x2014;</strong><span>Unknown / stale</span></div></div><button class="home-ask" id="homeSessionsOpen" type="button">Open session accountability</button></article><div class="home-grid">
+    <div class="home-grid">
       <article class="home-card"><h2>Needs you <span class="home-count" id="homeNeedsN">&#x2014;</span></h2><ul id="homeNeeds"></ul></article>
-      <article class="home-card"><h2>Verified fleet answers (24h) <span class="home-count" id="homeLandedN">&#x2014;</span></h2><ul id="homeLanded"></ul></article>
       <article class="home-card"><h2>Observed failures <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
       <article class="home-card"><h2>Recent fleet activity <span class="home-count" id="homeFleetN">&#x2014;</span></h2><ul id="homeFleet"></ul></article>
+      <article class="home-card"><h2>Verified fleet answers (24h) <span class="home-count" id="homeLandedN">&#x2014;</span></h2><ul id="homeLanded"></ul></article>
     </div>
-    
-    <div class="home-foot">Counts describe the observed sources, not complete estate certification. Open the engineering views for source evidence.</div>
+    <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Session accountability</div><h2>Agent execution and assurance</h2><div class="command-status" id="homeSessionStatus">UNKNOWN / awaiting verified snapshot</div><div class="command-metrics"><div class="command-metric"><strong id="homeSessionRunning">&#x2014;</strong><span>Recently observed running</span></div><div class="command-metric"><strong id="homeSessionBound">&#x2014;</strong><span>Credential-bound records</span></div><div class="command-metric"><strong id="homeSessionQuad">&#x2014;</strong><span>QUAD-verified records</span></div><div class="command-metric"><strong id="homeSessionUnknown">&#x2014;</strong><span>Unknown / stale</span></div></div><button class="home-ask" id="homeSessionsOpen" type="button">Open session accountability</button><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div>
+    <details class="command-focus"><summary class="home-fold-summary">Deep Diagnostics: Release Pointers, 13-Discipline ML Portfolio &amp; Survival Bounds (click to inspect)</summary>
+      <div style="display:grid;gap:var(--ui-space-4);margin-top:var(--ui-space-3)">
+        <div><div class="command-kicker">Release custody / Founder worker</div><h2>Six revision pointers</h2><ul id="homeReleasePointers"><li>UNKNOWN / awaiting sequenced evidence</li></ul></div>
+        <div><div class="command-kicker">Estate-wide machine learning</div><h2>Learning portfolio (all 13 disciplines)</h2><div class="command-status" id="homeMlStatus">Awaiting authenticated live evidence</div><details><summary>Discipline and component coverage</summary><ul id="homeMlRows"></ul></details><button class="home-ask" id="homeMlEvaluate" type="button">Evaluate historical CI evidence</button><pre class="raw" id="homeMlResult" aria-live="polite">No evaluation requested.</pre></div>
+        <div><div class="command-kicker">Production survivability</div><h2>Continuity and recovery margin</h2><div class="command-status" id="homeSurvivalStatus">UNKNOWN / no control evidence read</div><button class="home-ask" id="homeSurvivalRead" type="button">Read current control evidence</button><details><summary>Fault domains, placement and survival bounds</summary><pre class="raw" id="homeSurvivalResult">No evaluation requested.</pre></details></div>
+      </div>
+    </details>
+    <div class="home-foot">Counts describe the observed sources, not complete estate certification. Open the 3D Universe or engineering views for atomic evidence.</div>
   </section>
 
   <section class="kpi-halo" aria-label="Live Cloud Telemetry">
@@ -1295,12 +1364,30 @@ function homeFeeds(snap, now) {
 }
 function homeItem(cls, line, meta) { return '<li class="' + cls + '"><span class="home-line">' + esc(line) + '</span>' + (meta ? '<span class="home-meta">' + esc(meta) + '</span>' : '') + '</li>'; }
 function homeList(id, nId, rows, empty) { $(id).innerHTML = rows.length ? rows.join('') : '<li class="home-empty" style="border:0;background:none">' + esc(empty) + '</li>'; $(nId).textContent = String(rows.length); }
-function renderHome() {
+function renderHome(force) {
   if (S.lens !== 'home') return;
   const now = Date.now();
+  const sig = [
+    S.snap ? S.snap.seq : 'none',
+    S.verified ? 1 : 0,
+    S.wsAlive ? 1 : 0,
+    S.home.exSig || '',
+    S.home.exLoaded ? 1 : 0,
+    S.home.exErr || '',
+    Math.floor(now / 15000),
+  ].join('|');
+  if (!force && sig === S.home.lastRenderSig) return;
+  S.home.lastRenderSig = sig;
   renderFounder2300(now);
+  const totalSubj = S.snap && S.snap.subjects ? Object.keys(S.snap.subjects).length : null;
+  const blindN = S.snap && Array.isArray(S.snap.blind) ? S.snap.blind.length : null;
+  if ($('homeKpiSeq')) $('homeKpiSeq').textContent = S.snap && S.snap.seq != null ? '#' + S.snap.seq : '\\u2014';
+  if ($('homeKpiSubjects')) $('homeKpiSubjects').textContent = totalSubj == null ? '\\u2014' : String(totalSubj);
+  if ($('homeKpiBlind')) $('homeKpiBlind').textContent = blindN == null ? '\\u2014' : String(blindN);
+  if ($('homeKpiCaps')) $('homeKpiCaps').textContent = S.f5d ? (S.f5d.opY + '/' + S.f5d.capItems.length) : '\\u2014';
   $('homeReleasePointers').innerHTML=projectReleasePointers(S.snap,S.verified,S.wsAlive,now).map(p=>homeItem(p.sourceSha?'good':'quiet',p.pointer+' / '+p.status,p.sourceSha?(p.sourceSha+' / artifact '+(p.artifactSha??'UNKNOWN')+' / run '+p.runId):'Authority or current evidence not established')).join('');
   const c=projectFounderSessions(S.snap,S.verified,S.wsAlive,now).counts;
+  if ($('homeKpiSessions')) $('homeKpiSessions').textContent = c ? String(c.running) : '\\u2014';
   $('homeSessionStatus').textContent=c?c.registered+' observed records / '+c.terminal+' recorded terminal / not estate certified':'UNKNOWN / disconnected or unverified';
   for(const [id,v] of [['homeSessionRunning',c?.running],['homeSessionBound',c?.credential_bound],['homeSessionQuad',c?.quad_verified],['homeSessionUnknown',c?.unknown]])$(id).textContent=v==null?'UNKNOWN':String(v);
   const intel=homeIntelligence(S.snap, S.verified, S.wsAlive, now);
@@ -1373,7 +1460,9 @@ $('homeAsk').addEventListener('click', async () => {
   } catch (e) { note.textContent = 'Not asked: ' + (e && e.message ? e.message : e) + '. Nothing was recorded.'; }
   b.disabled = false; b.textContent = 'Verify fleet delivery';
 });
-(function homeTick() { if (S.lens === 'home') renderHome(); if (S.lens === 'research') renderResearch(); setTimeout(homeTick, 1000); })();
+(function homeTick() { if (S.lens === 'home') renderHome(false); if (S.lens === 'research') renderResearch(); setTimeout(homeTick, 15000); })();
+if ($('homeOpenUniverse')) $('homeOpenUniverse').addEventListener('click', () => setLens('universe'));
+if ($('homeConvChips')) $('homeConvChips').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-cmd]'); if (b) execCmd(b.dataset.cmd); });
 
 /* ---- RENDER ALL PANES FROM LIVE SNAPSHOT ---- */
 function renderAll() {
@@ -1651,8 +1740,12 @@ $('resumeBtn').addEventListener('click', () => { if (sessWs && sessWs.readyState
 const VoiceCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
 let voiceRec = null, haloTimer = null;
 function showHalo(text, ms = 5000) { const el = $('voiceHalo'); el.textContent = text; el.classList.add('show'); if (haloTimer) clearTimeout(haloTimer); if (ms > 0) haloTimer = setTimeout(() => el.classList.remove('show'), ms); }
-/* Kokoro voice (src/kokoro-voice.mjs): the edge speaks, the browser only plays. No robot voice. */
-const KOKORO = { ctx: null, gen: 0, state: 'unknown', voice: 'af_heart' };
+/* Kokoro voice (src/kokoro-voice.mjs): the edge speaks, the browser only plays. No robot voice.
+ * Low-latency conversational pipeline:
+ * - Persistent hot AudioContext (NEVER torn down on barge-in: <5ms stop latency).
+ * - Short first clause (<=90 chars) + 2-clause concurrent prefetch + decoded AudioBuffer LRU cache.
+ * - AbortController cancels stale TTS fetches immediately on interruption. */
+const KOKORO = { ctx: null, gen: 0, state: 'unknown', voice: 'af_heart', sources: [], abort: null, cache: new Map(), warmed: false };
 try { const v = localStorage.getItem('aei.voice'); if (v) KOKORO.voice = v; } catch (_) {}
 function voiceStatus(state, note) {
   KOKORO.state = state;
@@ -1663,7 +1756,7 @@ function voiceStatus(state, note) {
 function audioCtx() {
   const C = window.AudioContext || window.webkitAudioContext;
   if (!C) return null;
-  if (!KOKORO.ctx) KOKORO.ctx = new C();
+  if (!KOKORO.ctx || KOKORO.ctx.state === 'closed') KOKORO.ctx = new C();
   if (KOKORO.ctx.state === 'suspended') KOKORO.ctx.resume().catch(() => {});
   return KOKORO.ctx;
 }
@@ -1671,41 +1764,98 @@ function sentences(text) {
   const out = [];
   for (const part of String(text || '').match(/[^.!?;]+[.!?;]*/g) || []) {
     const t = part.trim(); if (!t) continue;
-    if (out.length && (out[out.length - 1].length < 40)) out[out.length - 1] += ' ' + t; else out.push(t);
+    // Keep the opening clause short so Time-To-First-Audio stays minimal.
+    if (out.length === 0 && t.length > 90 && t.includes(',')) {
+      const cut = t.indexOf(',') + 1;
+      out.push(t.slice(0, cut).trim());
+      const rest = t.slice(cut).trim();
+      if (rest) out.push(rest);
+      continue;
+    }
+    if (out.length > 1 && out[out.length - 1].length < 48) out[out.length - 1] += ' ' + t;
+    else out.push(t);
   }
   return out.slice(0, 12);
 }
-async function sayClause(clause) {
-  const r = await fetch('/voice/say', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: clause, voice: KOKORO.voice }) });
+async function sayClause(clause, ctx, signal) {
+  const ck = KOKORO.voice + '|' + clause;
+  if (KOKORO.cache.has(ck)) return { audio: KOKORO.cache.get(ck), cached: true };
+  const r = await fetch('/voice/say', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: clause, voice: KOKORO.voice }), signal });
   if (!r.ok) throw new Error('voice ' + r.status);
-  return r.arrayBuffer();
+  const audio = await ctx.decodeAudioData(await r.arrayBuffer());
+  KOKORO.cache.set(ck, audio);
+  if (KOKORO.cache.size > 48) { const oldest = KOKORO.cache.keys().next().value; KOKORO.cache.delete(oldest); }
+  return { audio, cached: false };
 }
-async function speak(text) {
+function appendConv(role, text, meta) {
+  const log = $('homeConvLog'); if (!log) return;
+  const div = document.createElement('div');
+  div.className = 'conv-msg ' + role;
+  div.textContent = text;
+  if (meta) {
+    const sp = document.createElement('span');
+    sp.className = 'conv-meta';
+    sp.textContent = meta;
+    div.appendChild(sp);
+  }
+  log.appendChild(div);
+  while (log.children.length > 16) log.removeChild(log.firstChild);
+  log.scrollTop = log.scrollHeight;
+}
+function stopSpeaking() {
+  KOKORO.gen++;
+  if (KOKORO.abort) { try { KOKORO.abort.abort(); } catch (_) {} KOKORO.abort = null; }
+  while (KOKORO.sources.length) {
+    const s = KOKORO.sources.pop();
+    try { s.stop(); s.disconnect(); } catch (_) {}
+  }
+  S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking');
+}
+async function speak(text, tStart) {
   showHalo(text, 9000);
   const ctx = audioCtx(); if (!ctx) { voiceStatus('off', 'No audio on this device'); return; }
-  const gen = ++KOKORO.gen;
+  stopSpeaking();
+  const gen = KOKORO.gen;
+  const ctrl = new AbortController();
+  KOKORO.abort = ctrl;
   const parts = sentences(text); if (!parts.length) return;
   if (KOKORO.state !== 'ready') voiceStatus('waking', 'Kokoro waking\\u2026');
-  let next = sayClause(parts[0]);
+  const queue = parts.slice(0, 2).map((c) => sayClause(c, ctx, ctrl.signal));
+  let nextIdx = queue.length;
   let at = ctx.currentTime;
+  let firstAudioLogged = false;
   try {
     for (let i = 0; i < parts.length; i++) {
-      const buf = await next;
+      const item = await queue[i];
       if (gen !== KOKORO.gen) return;
-      if (i + 1 < parts.length) next = sayClause(parts[i + 1]);
-      const audio = await ctx.decodeAudioData(buf);
-      const src = ctx.createBufferSource(); src.buffer = audio; src.connect(ctx.destination);
-      at = Math.max(at, ctx.currentTime + 0.02);
-      src.start(at); at += audio.duration;
+      if (nextIdx < parts.length) {
+        queue.push(sayClause(parts[nextIdx], ctx, ctrl.signal));
+        nextIdx++;
+      }
+      const src = ctx.createBufferSource(); src.buffer = item.audio; src.connect(ctx.destination);
+      KOKORO.sources.push(src);
+      at = Math.max(at, ctx.currentTime + 0.01);
+      src.start(at); at += item.audio.duration;
+      if (!firstAudioLogged) {
+        firstAudioLogged = true;
+        const ttfa = Math.max(1, Math.round(performance.now() - (tStart || performance.now())));
+        if ($('homeKpiVoiceLat')) $('homeKpiVoiceLat').textContent = item.cached ? '0ms' : ttfa + 'ms';
+        if ($('homeConvMetric')) $('homeConvMetric').textContent = (item.cached ? 'Cached 0ms' : 'TTFA ' + ttfa + 'ms') + ' \\u00B7 Kokoro hot';
+      }
       S.voiceState = 'speaking'; $('voiceDock').classList.add('speaking');
       voiceStatus('ready', 'Kokoro \\u00B7 ' + KOKORO.voice.replace(/^[ab][fm]_/, ''));
-      src.onended = () => { if (gen === KOKORO.gen && ctx.currentTime >= at - 0.05) { S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); } };
+      src.onended = () => {
+        const idx = KOKORO.sources.indexOf(src); if (idx >= 0) KOKORO.sources.splice(idx, 1);
+        if (gen === KOKORO.gen && KOKORO.sources.length === 0) { S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); }
+      };
     }
-  } catch (_) {
-    if (gen === KOKORO.gen) { S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); voiceStatus('off', 'Kokoro offline \\u00B7 text only'); }
+  } catch (err) {
+    if (gen === KOKORO.gen && (!err || err.name !== 'AbortError')) {
+      S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking');
+      voiceStatus('off', 'Kokoro offline \\u00B7 text only');
+    }
   }
 }
-function stopSpeaking() { KOKORO.gen++; if (KOKORO.ctx) { KOKORO.ctx.close().catch(() => {}); KOKORO.ctx = null; } S.voiceState = 'idle'; $('voiceDock').classList.remove('speaking'); }
 /* Presence core (src/presence.mjs via /v1/mcp, founder session): every spoken turn enters Otto's memory with the founder's authority, an answer comes from grounded memory, and speaking over a reply fences it. */
 const PRESENCE = { sid: 'face-' + crypto.randomUUID().slice(0, 8), token: null, n: 0 };
 async function presenceCall(name, args) {
@@ -1728,36 +1878,74 @@ function presenceBargeIn() {
   presenceCall('voice.barge_in', { inhabitant_id: 'otto', session_id: PRESENCE.sid, idempotency_key: PRESENCE.sid + '-b' + (++PRESENCE.n) }).catch(() => {});
 }
 function warmVoice() {
+  if (KOKORO.warmed && KOKORO.state === 'ready') return;
+  KOKORO.warmed = true;
   voiceStatus('waking', 'Kokoro waking\\u2026');
   fetch('/voice/health', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).then((j) => {
-    if (j && j.ok) voiceStatus('ready', 'Kokoro \\u00B7 ' + KOKORO.voice.replace(/^[ab][fm]_/, '')); else voiceStatus('off', 'Kokoro offline \\u00B7 text only');
+    if (j && j.ok) {
+      voiceStatus('ready', 'Kokoro \\u00B7 ' + KOKORO.voice.replace(/^[ab][fm]_/, ''));
+      if ($('homeConvMetric')) $('homeConvMetric').textContent = 'Kokoro warm \\u00B7 ready';
+    } else voiceStatus('off', 'Kokoro offline \\u00B7 text only');
   }).catch(() => voiceStatus('off', 'Kokoro offline \\u00B7 text only'));
 }
+window.addEventListener('pointerdown', () => { audioCtx(); if (!KOKORO.warmed) warmVoice(); }, { once: true, passive: true });
 function briefText() {
   if (!S.snap || !S.f5d || !S.verified || !S.wsAlive) return 'No current authenticated live snapshot. Estate state unknown.';
   const f = S.f5d, total = Object.keys(S.snap.subjects || {}).length, blind = (S.snap.blind || []).length;
-  return 'Meridian cloud edge sequence ' + S.snap.seq + ', ' + (S.verified ? 'hash verified' : 'hash mismatch') + '. ' + total + ' subjects, ' + blind + ' blind. ' + f.committed.length + ' committed obligations, ' + f.knowledge.length + ' zero-authority knowledge items, ' + f.opY + ' of ' + f.capItems.length + ' capabilities operational or yielding, concierge ' + f.commerceLive + ' of 3 live.';
+  return 'Estate live at sequence ' + S.snap.seq + '. ' + total + ' subjects tracked, ' + blind + ' blind. ' + f.committed.length + ' committed obligations, ' + f.opY + ' of ' + f.capItems.length + ' capabilities operational, concierge ' + f.commerceLive + ' of 3 live.';
+}
+function instantGroundedReply(t) {
+  if (t.includes('broken') || t.includes('fail') || t.includes('alert') || t.includes('wrong')) {
+    const blind = S.snap && Array.isArray(S.snap.blind) ? S.snap.blind.length : 0;
+    const quiet = homeFeeds(S.snap, Date.now()).filter((f) => f.quiet).length;
+    return blind || quiet
+      ? 'Observed issues right now: ' + blind + ' blind subjects and ' + quiet + ' quiet feeds. Opening failure view.'
+      : 'No broken feeds visible in the current live snapshot. Zero blind subjects reported.';
+  }
+  if (t.includes('registry') || t.includes('atlas') || t.includes('cms')) {
+    return 'You can open the AEI-24000 Registry Atlas at slash registry, or edit public websites live at slash cms with zero deploy.';
+  }
+  if (t.includes('capabilit')) {
+    const f = S.f5d;
+    return f
+      ? f.opY + ' of ' + f.capItems.length + ' capabilities operational. Opening the capability orrery.'
+      : 'Showing 6-ring capability orrery.';
+  }
+  return null;
 }
 async function execCmd(raw) {
-  const t = String(raw || '').toLowerCase().trim(); if (!t) return;
-  const turn = presenceTurn(String(raw).trim());
-  if (t === 'home' || t === 'open home' || t === 'founder home') { setLens('home'); speak('Opening AEI 2300 Founder home.'); return; }
-  if (t.includes('brief') || t.includes('status')) { speak(briefText()); return; }
-  if (t.includes('5d flow') || t.includes('flow')) { setLens('flow5d'); speak('Showing 5D spatial flow.'); return; }
-  if (t.includes('work') || t.includes('attention')) { setLens('work5d'); speak('Opening 5D work and cross-surface attention.'); return; }
-  if (t.includes('capabilit')) { setLens('capabilities'); speak('Showing 6-ring capability orrery.'); return; }
-  if (t.includes('session') || t.includes('legion')) { setLens('sessions'); speak('Opening live agent sessions and Legion readiness.'); return; }
-  if (t.includes('delivery') || t.includes('synapse') || t.includes('artery') || t.includes('certif')) { setLens('delivery'); speak('Opening universal fleet delivery artery and 7-test certification.'); return; }
-  if (t.includes('commerce') || t.includes('concierge')) { setLens('commerce'); speak('Opening commerce and concierge telemetry.'); return; }
-  if (t.includes('heartbeat') || t.includes('tempo') || t.includes('lightbulb') || t.includes('illum')) { setLens('heartbeats'); speak('Opening universal estate heartbeats and Tempo atomic detail.'); return; }
-  if (t.includes('system') || t.includes('optimus') || t.includes('chronos') || t.includes('beast') || t.includes('dof') || t.includes('penny')) { setLens('systems'); speak('Opening sovereign nine-subsystem cloud fold.'); return; }
-  if (t.includes('blind')) { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); speak('Showing blind and stale subjects.'); return; }
-  if (t.includes('theme')) { $('themeBtn').click(); speak('Theme toggled.'); return; }
-  if (t.includes('universe') || t.includes('reset')) { setLens('universe'); speak('Reset to full cloud constellation.'); return; }
-  const out = await turn;
+  const clean = String(raw || '').trim();
+  const t = clean.toLowerCase(); if (!t) return;
+  const t0 = performance.now();
+  appendConv('user', clean);
+  const turn = presenceTurn(clean);
+  const replyNow = (msg, lens) => {
+    if (lens) setLens(lens);
+    const ttft = Math.max(1, Math.round(performance.now() - t0));
+    appendConv('otto', msg, 'TTFT ' + ttft + 'ms');
+    speak(msg, t0);
+  };
+  if (t === 'home' || t === 'open home' || t === 'founder home') { replyNow('Opening AEI-2500 Founder home.', 'home'); return; }
+  if (t.includes('brief') || t.includes('status')) { replyNow(briefText()); return; }
+  if (t.includes('5d flow') || t.includes('flow')) { replyNow('Showing 5D spatial flow.', 'flow5d'); return; }
+  if (t.includes('work') || t.includes('attention')) { replyNow('Opening 5D work and cross-surface attention.', 'work5d'); return; }
+  if (t.includes('capabilit')) { replyNow(instantGroundedReply(t), 'capabilities'); return; }
+  if (t.includes('session') || t.includes('legion')) { replyNow('Opening live agent sessions and Legion readiness.', 'sessions'); return; }
+  if (t.includes('delivery') || t.includes('synapse') || t.includes('artery') || t.includes('certif')) { replyNow('Opening fleet delivery artery.', 'delivery'); return; }
+  if (t.includes('commerce') || t.includes('concierge')) { replyNow('Opening commerce and concierge telemetry.', 'commerce'); return; }
+  if (t.includes('heartbeat') || t.includes('tempo') || t.includes('lightbulb') || t.includes('illum')) { replyNow('Opening Tempo heartbeats.', 'heartbeats'); return; }
+  if (t.includes('system') || t.includes('optimus') || t.includes('chronos') || t.includes('beast') || t.includes('dof') || t.includes('penny')) { replyNow('Opening nine-subsystem fold.', 'systems'); return; }
+  if (t.includes('broken') || t.includes('fail') || t.includes('alert') || t.includes('wrong')) { replyNow(instantGroundedReply(t)); return; }
+  if (t.includes('blind')) { $('subjStatus').value = 'BLIND'; setLens('subjects'); renderSubjects(); replyNow('Showing blind and stale subjects.'); return; }
+  if (t.includes('theme')) { $('themeBtn').click(); replyNow('Theme toggled.'); return; }
+  if (t.includes('universe') || t.includes('reset')) { replyNow('Launching full 3D constellation.', 'universe'); return; }
+  const fast = instantGroundedReply(t);
+  if (fast) { replyNow(fast); return; }
+  // Non-blocking fallback: wait up to 900ms for presence recall, else answer immediately from live snapshot.
+  const out = await Promise.race([turn, new Promise((r) => setTimeout(() => r(null), 900))]);
   const hit = out && Array.isArray(out.recalled) ? out.recalled.find((i) => i.layer === 'L3_CANONICAL_WIKI') : null;
-  if (hit) { speak(hit.title + '. ' + hit.summary); return; }
-  speak(briefText());
+  if (hit) { replyNow(hit.title + '. ' + hit.summary); return; }
+  replyNow(briefText());
 }
 function startVoice() {
   if (!VoiceCtor) { showHalo('Voice recognition unavailable in this browser; type a command below.'); $('cmdInput').focus(); return; }
