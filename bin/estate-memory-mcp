@@ -25,6 +25,7 @@ process per session, so the plan it holds is that session's plan.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -57,38 +58,63 @@ IDP_ROOT = Path(os.path.dirname(os.path.realpath(__file__))).parent
 TOOLS_URL = os.environ.get("ESTATE_TOOLS_URL", "https://live.meridianlabs.cloud/v1/mcp")
 
 
-def tool_grant() -> str:
-    """This runtime's tool-gateway grant, by name: ESTATE_TOOL_GRANT, else the vault entry."""
-    given = os.environ.get("ESTATE_TOOL_GRANT", "").strip()
-    if given:
-        return given
+def _grant_matches(grant, principal) -> bool:
+    """Check identity locally; the remote gateway remains the signature/revocation authority."""
+    if not isinstance(grant, str) or not principal or not grant.startswith("mtg1_"):
+        return False
     try:
-        out = subprocess.run(  # noqa: S603 -- the estate's one vault reader, fixed argv
-            [
-                str(IDP_ROOT / "bin" / "idp-cloud"),
-                "secret",
-                "get",
-                "ESTATE_TOOL_GRANTS",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        held = (
-            json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else {}
-        )
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
-    if not isinstance(held, dict):
-        return ""
+        body, signature = grant[5:].split(".", 1)
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return bool(signature and isinstance(claims, dict) and claims.get("sub") == principal)
+    except (ValueError, TypeError):
+        return False
+
+
+def _vault_reader() -> str:
+    """Resolve the provisioned reader without depending on a guessed checkout or PATH."""
+    pointer = IDP_ROOT / "platform/estate/memory/tool-vault-reader.json"
+    if pointer.exists():
+        try:
+            configured = json.loads(pointer.read_text())
+            reader = Path(configured["reader"])
+            if not reader.is_absolute() or not reader.is_file() or not os.access(reader, os.X_OK):
+                return ""
+            return str(reader)
+        except (OSError, ValueError, TypeError, KeyError):
+            return ""
+    # Source-tree invocation only. The installed home has an explicit pointer.
+    return str(IDP_ROOT / "bin/idp-cloud")
+
+
+def tool_grant() -> str:
+    """Select only the runtime's own grant; the gateway validates actual authority."""
     runtime = (os.environ.get("ESTATE_RUNTIME") or "local").strip()
     principal = (
         "fleet-local" if runtime == "local"
         else door.MANIFEST.get("runtimes", {}).get(runtime, {}).get("gateway_principal")
     )
-    # Never borrow another runtime's identity. Missing enrollment is a refusal.
-    grant = held.get(principal) if principal else None
-    return grant if isinstance(grant, str) else ""
+    if not principal:
+        return ""
+    given = os.environ.get("ESTATE_TOOL_GRANT", "").strip()
+    if given:
+        return given if _grant_matches(given, principal) else ""
+    reader = _vault_reader()
+    if not reader:
+        return ""
+    try:
+        out = subprocess.run(  # noqa: S603 -- the provisioned vault reader, fixed argv
+            [reader, "secret", "get", "ESTATE_TOOL_GRANTS"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        held = json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+    if not isinstance(held, dict):
+        return ""
+    grant = held.get(principal)
+    return grant if _grant_matches(grant, principal) else ""
 
 
 # A bridge is one process per session and lives for hours, so a module imported once at start is

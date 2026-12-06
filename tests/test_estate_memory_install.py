@@ -548,3 +548,27 @@ def test_each_mcp_launcher_selects_its_manifest_runtime():
             continue
         entry = installer.mcp_entry(mcp["shape"], Path("/estate"), name)
         assert entry.get("environment", entry.get("env")) == {"ESTATE_RUNTIME": name}
+
+
+def test_installed_bridge_reads_only_its_own_grant_from_provisioned_reader(home, tmp_path):
+    import base64
+
+    assert run(home, "--runtime", "cursor").returncode == 0
+    root = home / ".estate" / "memory"
+    pointer = json.loads((root / "platform/estate/memory/tool-vault-reader.json").read_text())
+    assert pointer == {"reader": os.path.join(ROOT, "bin", "idp-cloud")}
+    vault = tmp_path / "fixture-vault" / "secrets"
+    vault.mkdir(parents=True)
+    def grant(principal):
+        body = base64.urlsafe_b64encode(json.dumps({"sub": principal}).encode()).decode().rstrip("=")
+        return f"mtg1_{body}.fixture"
+    own = grant("fleet-console-04")
+    (vault / "ESTATE_TOOL_GRANTS").write_text(json.dumps({
+        "fleet-console-04": own, "fleet-local": grant("fleet-local"),
+    }))
+    env = {**os.environ, "HOME": str(home), "ESTATE_RUNTIME": "cursor",
+           "IDP_CLOUD_BACKEND": "file", "IDP_CLOUD_FILE_ROOT": str(vault.parent)}
+    env.pop("ESTATE_TOOL_GRANT", None)
+    script = f"import runpy; m=runpy.run_path({str(root / 'bin/estate-memory-mcp')!r}); assert m['tool_grant']() == {own!r}"
+    out = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr

@@ -159,6 +159,22 @@ def plan_home(root: Path) -> list[tuple[str, Path, object]]:
             os.replace(tmp, dest)
 
         changes.append(("copy", dest, copy))
+    # The copied bridge has no checkout and idp-cloud is not a standalone script.
+    # Record the existing, explicitly selected vault reader, not any credential.
+    reader = Path(os.environ.get("ESTATE_TOOL_VAULT_READER") or HERE / "bin/idp-cloud").resolve()
+    if not reader.is_file() or not os.access(reader, os.X_OK):
+        raise SystemExit("refused: configured tool vault reader is not executable")
+    pointer = root / "platform/estate/memory/tool-vault-reader.json"
+    payload = {"reader": str(reader)}
+    if not pointer.exists() or pointer.read_text() != json.dumps(payload) + "\n":
+        def write_pointer():
+            pointer.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=pointer.parent, prefix=".vault-reader.")
+            with os.fdopen(fd, "w") as out:
+                out.write(json.dumps(payload) + "\n")
+            os.replace(tmp, pointer)
+
+        changes.append(("vault-reader", pointer, write_pointer))
     return changes
 
 

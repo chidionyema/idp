@@ -251,6 +251,7 @@ def test_ac_e4_the_bridge_serves_gateway_tools_with_the_runtime_grant(
     try:
         mod = load_bridge()
         monkeypatch.setattr(mod, "TOOLS_URL", f"{gw.origin}/v1/mcp")
+        monkeypatch.setenv("ESTATE_RUNTIME", "pi")
         monkeypatch.setenv("ESTATE_TOOL_GRANT", grant_for("fleet-pi"))
         b = mod.Bridge()
         monkeypatch.setattr(
@@ -360,3 +361,17 @@ def test_already_running_bridge_recovers_after_enrollment(monkeypatch):
         assert gw.calls[-1][0] == f"Bearer {held['grant']}"
     finally:
         gw.close()
+
+
+def test_explicit_grant_cannot_override_named_runtime_identity(monkeypatch):
+    bridge = load_bridge()
+    monkeypatch.setenv("ESTATE_RUNTIME", "pi")
+    monkeypatch.setenv("ESTATE_TOOL_GRANT", grant_for("fleet-local"))
+    assert bridge.tool_grant() == ""
+    monkeypatch.setenv("ESTATE_TOOL_GRANT", grant_for("fleet-pi"))
+    assert bridge.tool_grant() == grant_for("fleet-pi")
+    monkeypatch.setenv("ESTATE_RUNTIME", "unknown")
+    assert bridge.tool_grant() == ""
+    monkeypatch.setenv("ESTATE_RUNTIME", "pi")
+    monkeypatch.setenv("ESTATE_TOOL_GRANT", "mtg1_invalid.invalid")
+    assert bridge.tool_grant() == ""
