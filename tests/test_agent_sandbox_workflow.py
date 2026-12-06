@@ -735,3 +735,16 @@ def test_pi_admitted_alternative_uses_generic_route_launcher():
         text=True,
     )
     assert result.returncode == 0 and result.stdout == "pi"
+
+
+def test_named_provider_uses_existing_admission_and_only_manual_input():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    inputs = workflow[True]["workflow_dispatch"]["inputs"]
+    assert inputs["provider"]["default"] == ""
+    step = _step("admit", "Admit exact scope and provider capacity")
+    assert "inputs.provider" in step["env"]["LEGION_PROVIDER"]
+    assert "workflow_dispatch" in step["env"]["LEGION_PROVIDER"]
+    assert "named provider requires harness=auto" in step["run"]
+    assert "named model requires an explicit provider" in step["run"]
+    assert 'python3 bin/legion-admit --out "$out" --fitness-dir "$fitness"' in step["run"]
+    assert "python3 bin/legion-admit --launch-admitted" in _step("agent", "Run the agent")["run"]

@@ -54,8 +54,13 @@ on:
         description: "The task, in plain words"
         required: true
         type: string
+      provider:
+        description: "Exact registered provider for harness=auto (empty: normal routing)"
+        required: false
+        default: ""
+        type: string
       model:
-        description: "Model for harness=gemini (empty: gemini-3.5-flash)"
+        description: "Exact model for a named auto provider, or model for gemini"
         required: false
         default: ""
         type: string
@@ -146,6 +151,7 @@ jobs:
           LEGION_DISABLED_PROVIDERS: ${{ vars.LEGION_DISABLED_PROVIDERS }}
           NATIVE_OAUTH_READY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           MODEL: ${{ inputs.model }}
+          LEGION_PROVIDER: ${{ github.event_name == 'workflow_dispatch' && inputs.provider || '' }}
           # Only founder-issued Legion missions receive a bounded provider fallback.
           LEGION_FAILOVER: ${{ github.event_name == 'issues' && '1' || '0' }}
         run: |
@@ -153,6 +159,12 @@ jobs:
           out="$RUNNER_TEMP/admission"
           mkdir -p "$out"
           case "$HARNESS" in auto|gemini|pi|claude-code) ;; *) exit 2 ;; esac
+          if [ -n "${LEGION_PROVIDER:-}" ] && [ "$HARNESS" != auto ]; then
+            echo "::error::named provider requires harness=auto"; exit 2
+          fi
+          if [ "$HARNESS" = auto ] && [ -n "${MODEL:-}" ] && [ -z "${LEGION_PROVIDER:-}" ]; then
+            echo "::error::named model requires an explicit provider"; exit 2
+          fi
           if [ "$HARNESS" = claude-code ] && [ "$NATIVE_OAUTH_READY" != true ]; then
             printf '%s\n' '{"decision":"REFUSED_CAPACITY","reason":"CLAUDE_NATIVE_OAUTH_UNPROVISIONED"}' > "$out/admission.json"
             echo "::error::REFUSED: CLAUDE_NATIVE_OAUTH_UNPROVISIONED before inference"
