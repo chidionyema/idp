@@ -535,3 +535,9 @@ c368db0dd662bddd57545d869d3707e989a6f6dc:rescued_patches2/rescue_2026-09-03_wt-v
 # GitHub webhook Receiver's token in plain stringData. Recorded so the gate measures new leaks
 # again; the value is live and must be rotated and moved to an ExternalSecret (reported on #5513).
 c1735783a207c2d6d1efd9f81b494f1d9f5b1d7f:clusters/oke/flux-system/receiver.yaml:generic-api-key:7
+
+# idp#9172: the six strings on this exact historical assertion line are scenario IDs,
+# constructed by adversarial-classes.mjs as adv-${class.id}-${clause index + 1}.
+# All six independently matched the declared classes in the same commit; no credential.
+# CI job 145956863147 reported only this historical fingerprint. Keep every rule enabled.
+e9838ad90bf42cf57775c45dc92c9dcc36402a58:platform/estate-live-state/test/adversarial-classes.test.mjs:generic-api-key:57
