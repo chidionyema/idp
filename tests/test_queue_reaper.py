@@ -133,3 +133,54 @@ def test_test_selection_scans_literal_patterns_as_one_union():
     assert '-f "$patterns"' in source
     assert "count[$NF]==1" in source
     assert "TESTS_FOR_ALL" in source
+
+
+def test_queue_census_reacquires_shifted_pages_without_cancelling(monkeypatch):
+    import json
+
+    def page(total, ids):
+        return {"total_count": total, "workflow_runs": [
+            {"id": i, "status": "queued"} for i in ids
+        ]}
+
+    for unstable in (
+        page(100, []),
+        page(101, [99]),
+    ):
+        replies = iter([page(101, range(100)), unstable, page(1, [200])])
+        monkeypatch.setattr(reaper, "_gh", lambda *_: json.dumps(next(replies)))
+        assert [r["id"] for r in reaper.queued_runs("fixture/repo")] == [200]
+
+
+def test_queue_census_refuses_incomplete_or_duplicate_pages_after_bound(monkeypatch):
+    import json
+    import pytest
+
+    for rows in (
+        [{"total_count": 2, "workflow_runs": [{"id": 1, "status": "queued"}]}] * 3,
+        [
+            {"total_count": 101, "workflow_runs": [
+                {"id": i, "status": "queued"} for i in range(100)
+            ]},
+            {"total_count": 101, "workflow_runs": [{"id": 99, "status": "queued"}]},
+        ] * 3,
+    ):
+        replies = iter(rows)
+        monkeypatch.setattr(reaper, "_gh", lambda *_: json.dumps(next(replies)))
+        with pytest.raises(ValueError, match="after 3 attempts"):
+            reaper.queued_runs("fixture/repo")
+        assert next(replies, None) is None
+
+
+def test_queue_census_accepts_complete_or_empty_observation(monkeypatch):
+    import json
+
+    rows = [{"id": i, "status": "queued"} for i in range(101)]
+    replies = iter([
+        {"total_count": 101, "workflow_runs": rows[:100]},
+        {"total_count": 101, "workflow_runs": rows[100:]},
+        {"total_count": 0, "workflow_runs": []},
+    ])
+    monkeypatch.setattr(reaper, "_gh", lambda *_: json.dumps(next(replies)))
+    assert reaper.queued_runs("fixture/repo") == rows
+    assert reaper.queued_runs("fixture/repo") == []

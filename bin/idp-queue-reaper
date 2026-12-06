@@ -69,21 +69,33 @@ def _gh(*args: str) -> str:  # pragma: no cover - network
 
 
 def queued_runs(repo: str) -> list[dict]:  # pragma: no cover - network
-    runs, page = [], 1
-    while page <= 10:
-        data = json.loads(
-            _gh(f"repos/{repo}/actions/runs?status=queued&per_page=100&page={page}")
-        )
-        batch = data.get("workflow_runs")
-        if not isinstance(batch, list):
-            raise ValueError("invalid queue census")
-        runs += batch
-        if len(batch) < 100:
-            break
-        page += 1
-    if len({r['id'] for r in runs}) != len(runs) or len(runs) != data.get('total_count'):
-        raise ValueError('incomplete or unstable queue census')
-    return runs
+    # Status-filtered pagination can move while runners start. Never act on an
+    # incomplete census; reacquire it a bounded number of times instead.
+    for _attempt in range(3):
+        runs = []
+        expected = None
+        for page in range(1, 11):
+            data = json.loads(
+                _gh(f"repos/{repo}/actions/runs?status=queued&per_page=100&page={page}")
+            )
+            batch = data.get("workflow_runs")
+            count = data.get("total_count")
+            if type(count) is not int or count < 0 or not isinstance(batch, list):
+                raise ValueError("invalid queue census")
+            if expected is None:
+                expected = count
+            if count != expected or len(batch) > 100:
+                break
+            if any(not isinstance(r, dict) or type(r.get("id")) is not int or r.get("status") != "queued" for r in batch):
+                break
+            runs.extend(batch)
+            if len({r["id"] for r in runs}) != len(runs) or len(runs) > expected:
+                break
+            if len(runs) == expected:
+                return runs
+            if len(batch) < 100:
+                break
+    raise ValueError("incomplete or unstable queue census after 3 attempts")
 
 
 def main(argv: list[str]) -> int:  # pragma: no cover - network
