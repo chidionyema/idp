@@ -534,7 +534,8 @@ export function superviseEstate(state, cfg = DEFAULT_CBF_CONFIG) {
       queue_rho: q.rho,
     },
     cbf_verdict: cbf,
-    continuity: evaluateContinuity(s.continuity, s.continuity_at_ms),
+    continuity: s.continuity?.schema === "meridian.continuity.capacity.v2" ? evaluateContinuityV2(s.continuity,s.continuity_at_ms) : evaluateContinuity(s.continuity, s.continuity_at_ms),
+    survival: survivalClock(s.survival, s.continuity_at_ms),
     directives,
   };
 }
@@ -597,6 +598,7 @@ export function deriveEstateStateFromSnapshot(snapshot) {
     economics: econRec || {},
     attention: attnRec || {},
     continuity: subjects["control:continuity"]?.status === "DIRECT" ? subjects["control:continuity"].value : null,
+    survival: subjects["control:survival"]?.status === "DIRECT" ? subjects["control:survival"].value : null,
     continuity_at_ms: typeof snapshot?.as_of === "string" ? Date.parse(snapshot.as_of) : snapshot?.as_of,
     cloud_provider_count: Number.isInteger(infraRec?.cloud_provider_count)
       ? infraRec.cloud_provider_count
@@ -697,4 +699,117 @@ export function evaluateContinuity(input, now) {
     worst_case:worst.failure,maximum_essential_shortfall:worst.essential_shortfall,scenarios,
     limitations:"conditional on supplied inventory, lower capacity bounds, demand and domain mapping; not an independent proof of readiness, quorum, RTO or recovery",
     authority:"simulation_only",operational_certified:false};
+}
+
+// Continuity v2: exact bounded discrete placement with multiple simultaneous
+// resource constraints, overlapping quota groups, and common-cause faults.
+// Input is a hypothesis, not a signed attestation. No live action or certification.
+export function evaluateContinuityV2(input, now) {
+  const unknown=reason=>({state:"UNKNOWN",reason,authority:"simulation_only",operational_certified:false});
+  const id=x=>typeof x==="string"&&/^[a-zA-Z0-9._:/-]{1,80}$/.test(x);
+  const nat=x=>Number.isSafeInteger(x)&&x>=0&&x<=1000000;
+  const list=(x,max)=>Array.isArray(x)&&x.length<=max&&x.every(id)&&new Set(x).size===x.length;
+  if(!input||input.schema!=="meridian.continuity.capacity.v2"||!Number.isFinite(now)||now<=0)
+    return unknown("invalid schema or clock");
+  const {dimensions,pools,groups,services}=input;
+  if(!list(dimensions,8)||!dimensions.length||![pools,groups,services].every(x=>Array.isArray(x)&&x.length>0&&x.length<=16))
+    return unknown("incomplete or oversized inventory");
+  const vec=x=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===dimensions.length&&dimensions.every(k=>Object.hasOwn(x,k)&&nat(x[k]));
+  const fresh=x=>Number.isFinite(x.observed_at_ms)&&x.observed_at_ms>0&&x.observed_at_ms<=now&&now-x.observed_at_ms<=300000;
+  const bounded=x=>x&&id(x.id)&&vec(x.capacity)&&vec(x.reserved)&&dimensions.every(k=>x.reserved[k]<=x.capacity[k])&&list(x.domains,12)&&fresh(x);
+  if(!groups.every(bounded)||!pools.every(x=>bounded(x)&&x.domains.length>0&&typeof x.ready==="boolean"&&list(x.groups,8)&&x.groups.length>0))
+    return unknown("invalid or stale capacity evidence");
+  const gm=new Map(groups.map(x=>[x.id,x])),pm=new Map(pools.map(x=>[x.id,x]));
+  if(gm.size!==groups.length||pm.size!==pools.length||pools.some(x=>x.groups.some(g=>!gm.has(g))))return unknown("unresolved quota or pool identity");
+  if(!services.every(x=>x&&id(x.id)&&nat(x.minimum)&&nat(x.desired)&&x.desired>=x.minimum&&x.desired>0&&
+    vec(x.per_unit)&&dimensions.some(k=>x.per_unit[k]>0)&&list(x.eligible_pools,16)&&x.eligible_pools.length>0&&
+    x.eligible_pools.every(p=>pm.has(p))))return unknown("invalid service demand or eligibility");
+  if(new Set(services.map(x=>x.id)).size!==services.length||services.reduce((s,x)=>s+x.minimum,0)===0||
+    services.reduce((s,x)=>s+x.desired,0)>64)return unknown("duplicate services or discrete study too large");
+  const domains=[...new Set([...pools,...groups].flatMap(x=>x.domains))].sort();
+  if(domains.length>32)return unknown("fault inventory too large");
+  const compound=input.compound_faults??[];
+  if(!Array.isArray(compound)||compound.length>8||!compound.every(x=>x&&id(x.id)&&list(x.domains,8)&&list(x.pools,8)&&
+    x.domains.length+x.pools.length>=2&&x.domains.every(d=>domains.includes(d))&&x.pools.every(p=>pm.has(p)))||
+    new Set(compound.map(x=>x.id)).size!==compound.length)return unknown("invalid compound faults");
+  const cases=[{id:"nominal",kind:"nominal",pools:[],domains:[]},
+    ...pools.map(x=>({id:x.id,kind:"pool",pools:[x.id],domains:[]})),
+    ...domains.map(d=>({id:d,kind:"domain",pools:[],domains:[d]})),
+    ...compound.map(x=>({...x,kind:"compound"}))];
+  let budget=50000;
+  function place(live,field){
+    const ss=[...services].sort((a,b)=>a.eligible_pools.filter(p=>live.has(p)).length-b.eligible_pools.filter(p=>live.has(p)).length||a.id.localeCompare(b.id));
+    const remaining=new Map([...live].map(p=>[p,dimensions.map(k=>pm.get(p).capacity[k]-pm.get(p).reserved[k])]));
+    const shared=new Map(groups.map(g=>[g.id,dimensions.map(k=>g.capacity[k]-g.reserved[k])]));
+    const units=ss.flatMap(s=>Array.from({length:s[field]},(_,n)=>({s,n})));
+    const chosen=[];
+    let exhausted=false;
+    function search(i){
+      if(i===units.length)return true;
+      if(--budget<0){exhausted=true;return false;}
+      const {s}=units[i],need=dimensions.map(k=>s.per_unit[k]);
+      for(const pid of s.eligible_pools.filter(p=>live.has(p)).sort()){
+        const p=pm.get(pid),caps=[remaining.get(pid),...p.groups.map(g=>shared.get(g))];
+        if(caps.some(c=>c.some((v,j)=>v<need[j])))continue;
+        for(const c of caps)for(let j=0;j<need.length;j++)c[j]-=need[j];
+        chosen.push({service:s.id,pool:pid});
+        if(search(i+1))return true;
+        chosen.pop();
+        for(const c of caps)for(let j=0;j<need.length;j++)c[j]+=need[j];
+        if(exhausted)return false;
+      }
+      return false;
+    }
+    const ok=search(0);
+    return {state:ok?"FEASIBLE":exhausted?"UNKNOWN_SEARCH_BUDGET":"INFEASIBLE",units:units.length,placement:ok?chosen:null};
+  }
+  const scenarios=cases.map(c=>{
+    const down=new Set(c.domains);
+    const live=new Set(pools.filter(p=>p.ready&&!c.pools.includes(p.id)&&!p.domains.some(d=>down.has(d))&&
+      !p.groups.some(g=>gm.get(g).domains.some(d=>down.has(d)))).map(p=>p.id));
+    return {failure:{kind:c.kind,id:c.id},survivors:[...live].sort(),essential:place(live,"minimum"),full:place(live,"desired")};
+  });
+  const anyUnknown=scenarios.some(s=>[s.essential.state,s.full.state].includes("UNKNOWN_SEARCH_BUDGET"));
+  const essential=scenarios.every(s=>s.essential.state==="FEASIBLE");
+  const full=scenarios.every(s=>s.full.state==="FEASIBLE");
+  const failures=scenarios.filter(s=>s.essential.state==="INFEASIBLE").map(s=>s.failure);
+  return {state:scenarios[0].essential.state==="INFEASIBLE"?"NOMINAL_SHORTFALL":failures.length?"FAULT_SHORTFALL":anyUnknown?"UNKNOWN_SEARCH_BUDGET":
+    full?"MODEL_FULL_DEMAND_FEASIBLE":essential?"MODEL_ESSENTIAL_ONLY_FEASIBLE":"UNKNOWN",
+    essential_feasible:essential,full_feasible:full,scenario_count:scenarios.length,dimensions,
+    failed_essential_scenarios:failures,scenarios,search_budget_remaining:Math.max(0,budget),
+    authority:"simulation_only",operational_certified:false,
+    limitations:"conditional on declared capacity, demand, fault domains and eligibility; does not establish real readiness, data integrity, quorum, fencing or recovery time"};
+}
+
+// Conservative survival clock: use a LOWER time-to-boundary estimate and
+// UPPER durations. Uncertainty bounds are external inputs, never manufactured
+// from a point prediction. A favourable model cannot override a safety breach.
+export function survivalClock(input,now){
+  const unknown=reason=>({state:"UNKNOWN",reason,margin_ms:null,authority:"advisory_only"});
+  if(!input||!Number.isFinite(now)||!Number.isFinite(input.observed_at_ms)||input.observed_at_ms<=0||
+    input.observed_at_ms>now||now-input.observed_at_ms>300000)return unknown("missing or stale observation");
+  const keys=["failure_lower_ms","detect_upper_ms","decide_upper_ms","recover_upper_ms"];
+  if(!keys.every(k=>Number.isFinite(input[k])&&input[k]>=0))return unknown("missing conservative bounds");
+  const age=now-input.observed_at_ms;
+  const margin=Math.max(0,input.failure_lower_ms-age)-input.detect_upper_ms-input.decide_upper_ms-input.recover_upper_ms;
+  return {state:margin>0?"MODEL_RECOVERY_WINDOW":"INTERVENTION_WINDOW_INSUFFICIENT",margin_ms:margin,
+    remaining_failure_lower_ms:Math.max(0,input.failure_lower_ms-age),bounds:"supplied_not_independently_certified",authority:"advisory_only"};
+}
+
+// Recovery planning is deliberately not a write capability. Unknown replacement
+// readiness cannot justify planned withdrawal. Mandatory containment is never delayed.
+export function continuityDecision({unsafe,withdrawal,placement,clock,unsettled_effects,independent_proofs}={}){
+  const result=(state,action)=>({state,action,authority:"advisory_only",authorises_effect:false});
+  if(unsafe===true)return result("CONTAIN_AND_RECONCILE","CONTAIN_UNSAFE_INSTANCE_AND_PRESERVE_DURABLE_CUSTODY");
+  if(unsafe!==false||typeof withdrawal!=="boolean"||!Number.isSafeInteger(unsettled_effects)||unsettled_effects<0)
+    return result("UNKNOWN","OBTAIN_CURRENT_SAFETY_AND_CUSTODY_EVIDENCE");
+  if(unsettled_effects>0)return result("RECONCILE","RESOLVE_PENDING_EFFECTS_BEFORE_PLANNED_TRANSFER");
+  if(clock?.state==="INTERVENTION_WINDOW_INSUFFICIENT")return result("AT_RISK","EXPEDITE_REPAIR_AND_QUALIFY_ALTERNATIVES");
+  if(!withdrawal)return result("OBSERVE","MAINTAIN_SERVICE_AND_MEASURE_RECOVERABILITY");
+  if(placement?.essential_feasible!==true||clock?.state!=="MODEL_RECOVERY_WINDOW")
+    return result("PRESERVE","KEEP_SAFE_CAPABILITY_AVAILABLE_AND_QUALIFY_REPLACEMENT");
+  // Counts alone do not establish proof independence, authenticity or exact
+  // service/revision binding; require the existing authority to validate receipts.
+  return result("REVIEW_TRANSFER",Number.isSafeInteger(independent_proofs)&&independent_proofs>=3?
+    "REQUEST_EXISTING_AUTHORITY_VALIDATE_EXACT_RECOVERY_RECEIPTS":"OBTAIN_INDEPENDENT_RECOVERY_RECEIPTS");
 }

@@ -34,6 +34,9 @@ import {
   deriveEstateStateFromSnapshot,
   identifyLinearDynamics,
   evaluateContinuity,
+  evaluateContinuityV2,
+  survivalClock,
+  continuityDecision,
   reconcileObservation,
   simulateMpcHorizon,
   superviseEstate,
@@ -869,7 +872,13 @@ export default {
       } else if (mode === "reconcile") {
         result = reconcileObservation(body || {});
       } else if (mode === "continuity") {
-        result = evaluateContinuity(body?.inventory, Date.now());
+        result = body?.inventory?.schema === "meridian.continuity.capacity.v2" ? evaluateContinuityV2(body.inventory,Date.now()) : evaluateContinuity(body?.inventory, Date.now());
+      } else if (mode === "survival") {
+        result = survivalClock(body?.bounds,Date.now());
+      } else if (mode === "recovery-plan") {
+        const now = Date.now();
+        result = continuityDecision({unsafe:body?.unsafe,withdrawal:body?.withdrawal,unsettled_effects:body?.unsettled_effects,
+          placement:evaluateContinuityV2(body?.inventory,now),clock:survivalClock(body?.bounds,now)});
       } else if (mode === "sysid") {
         result = identifyLinearDynamics(body?.samples);
       } else {
