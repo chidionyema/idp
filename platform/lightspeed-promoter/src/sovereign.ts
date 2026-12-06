@@ -28,7 +28,7 @@
 // The one JavaScript door to the Telegram Bot API (idp#9228); this file never names the API itself.
 import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 import { Engine as QueueEngine, emptyState, type State as QueueState } from "./queue-engine.ts";
-import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, type QueueTarget } from "./queue-github.ts";
+import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, readRequiredChecks, type QueueTarget } from "./queue-github.ts";
 import { githubAppClient, githubClient, type Gh } from "./github.ts";
 import { evaluateStaticTokenFallback, staticFenceMode } from "./static-token-fence.ts";
 
@@ -197,6 +197,22 @@ export function detectD1GuardedPaths(changed: Array<{ previous_filename?: string
     }
   }
   return [...hits].sort();
+}
+
+// A materialisable candidate must be a single, exact, fast-forward commit on the tested base.
+// GitHub, not the submitting agent, supplies the complete manifest and tree identity.
+export async function readCandidateIdentity(read: (path: string) => Promise<Response>, commit: string, tree: string, base: string) {
+  if (![commit,tree,base].every(x=>/^[0-9a-f]{40}$/.test(x))) throw Error("CANDIDATE_IDENTITY_INVALID");
+  const c=await read("/git/commits/"+commit);
+  if(!c.ok)throw Error("CANDIDATE_COMMIT_UNREADABLE");
+  const j=await c.json() as {sha?:string;tree?:{sha?:string};parents?:Array<{sha:string}>};
+  if(j.sha!==commit||j.tree?.sha!==tree||j.parents?.length!==1||j.parents[0].sha!==base)throw Error("CANDIDATE_COMMIT_TREE_BASE_MISMATCH");
+  const d=await read("/compare/"+base+"..."+commit+"?per_page=100");
+  if(!d.ok)throw Error("CANDIDATE_MANIFEST_UNREADABLE");
+  const v=await d.json() as {status?:string;ahead_by?:number;behind_by?:number;files?:Array<{filename:string;previous_filename?:string}>};
+  // Compare files are limited to 300 by GitHub. At the limit the manifest is unproven.
+  if(v.status!=="ahead"||v.ahead_by!==1||v.behind_by!==0||!Array.isArray(v.files)||v.files.length===0||v.files.length>=300||v.files.some(f=>!f||typeof f.filename!=="string"||!f.filename))throw Error("CANDIDATE_MANIFEST_INCOMPLETE");
+  return {commit,tree,base,files:v.files};
 }
 
 const allowedTargets = (env: SovereignEnv) =>
@@ -391,6 +407,7 @@ export class LightspeedBranchDO {
          tested_base_oid TEXT NOT NULL, exact_tree_sha TEXT NOT NULL, actor_role TEXT NOT NULL, state TEXT NOT NULL,
          deadline_ms INTEGER NOT NULL, d1_guarded_hash TEXT, created_at_ms INTEGER NOT NULL)`,
       "CREATE INDEX IF NOT EXISTS idx_candidates_deadline ON candidates(deadline_ms)",
+      "CREATE TABLE IF NOT EXISTS candidate_identity (candidate_id TEXT PRIMARY KEY, commit_sha TEXT NOT NULL, tree_sha TEXT NOT NULL, base_sha TEXT NOT NULL, manifest_sha TEXT NOT NULL)",
       `CREATE TABLE IF NOT EXISTS receipt_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id TEXT NOT NULL,
          instruction_id TEXT NOT NULL, outcome TEXT NOT NULL, es256_sig TEXT NOT NULL, payload_json TEXT NOT NULL, acked_at_ms INTEGER)`,
       `CREATE TABLE IF NOT EXISTS custody_checkpoints (instruction_id TEXT PRIMARY KEY, deadline_ms INTEGER NOT NULL,
@@ -576,7 +593,22 @@ export class LightspeedBranchDO {
       String(body.repo), String(body.target_branch || "main"), String(body.instruction_id),
       String(custody.prompt_sha256), String(body.tested_base_oid), tree,
     ]));
-    const guardedHits = detectD1GuardedPaths((body.changed_files as Array<{ filename: string }>) || []);
+    const candidateCommit=String(body.candidate_commit_sha??"");
+    let manifest=(body.changed_files as Array<{filename:string;previous_filename?:string}>)||[];
+    let manifestSha="";
+    if(candidateCommit){
+      if(String(body.target_branch||"main")!=="main")return json(422,{ok:false,error:"SOVEREIGN_PROMOTION_TARGET_UNSUPPORTED"});
+      if(!this.env.GH_DISPATCHER_APP_TOKEN)return json(503,{ok:false,error:"CANDIDATE_IDENTITY_AUTHORITY_UNAVAILABLE"});
+      try{
+        const read=(path:string)=>this.fetchImpl("https://api.github.com/repos/"+String(body.repo)+path,{headers:{Authorization:"Bearer "+this.env.GH_DISPATCHER_APP_TOKEN,Accept:"application/vnd.github+json","User-Agent":"lightspeed-ring1"}});
+        const identity=await readCandidateIdentity(read,candidateCommit,tree,String(body.tested_base_oid));
+        const base=await read("/git/ref/heads/main");
+        if(!base.ok||(await base.json() as {object?:{sha:string}}).object?.sha!==identity.base)return json(409,{ok:false,error:"CANDIDATE_BASE_MOVED"});
+        manifest=identity.files;
+        manifestSha=await sha256Hex(JSON.stringify(manifest.map(f=>[f.filename,f.previous_filename??""]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))));
+      }catch(e){return json(422,{ok:false,error:String((e as Error).message)});}
+    }
+    const guardedHits = detectD1GuardedPaths(manifest);
     let guardedHash: string | null = null;
     if (guardedHits.length > 0) {
       guardedHash = await sha256Hex(guardedHits.join("\n"));
@@ -615,6 +647,7 @@ export class LightspeedBranchDO {
       candidateId, String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree,
       String(body.actor_role || "role:unknown"), state, deadlineMs, guardedHash, nowMs,
     );
+    if(candidateCommit)this.sql.exec("INSERT INTO candidate_identity (candidate_id,commit_sha,tree_sha,base_sha,manifest_sha) VALUES (?,?,?,?,?)",candidateId,candidateCommit,tree,String(body.tested_base_oid),manifestSha);
     await this.scheduleEarliestDeadline();
     let candidateRef = "not_materialised";
     if (state === "ADMITTED" && this.env.GH_DISPATCHER_APP_TOKEN && body.candidate_commit_sha) {
@@ -649,15 +682,16 @@ export class LightspeedBranchDO {
         ...init,
         headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "lightspeed-ring1", ...(init.headers ?? {}) },
       });
-    const checks = (await (await gh(`https://api.github.com/repos/${cand.repo}/commits/${cand.exact_tree_sha}/check-runs?per_page=100`, this.env.GH_DISPATCHER_APP_TOKEN)).json()) as {
-      check_runs?: Array<{ status: string; conclusion: string | null }>;
-    };
-    const runs = checks.check_runs ?? [];
-    const green = runs.length > 0 && runs.every((r) => r.status === "completed" && ["success", "skipped", "neutral"].includes(String(r.conclusion)));
-    if (!green) {
-      this.sql.exec("UPDATE candidates SET state = 'REJECTED_GATE' WHERE candidate_id = ?", candidateId);
-      return json(422, { ok: false, state: "REJECTED_GATE" });
-    }
+    const identity=this.one("SELECT * FROM candidate_identity WHERE candidate_id = ?",candidateId);
+    if(!identity||identity.tree_sha!==cand.exact_tree_sha||identity.base_sha!==cand.tested_base_oid)return json(409,{ok:false,error:"VERIFIED_CANDIDATE_IDENTITY_REQUIRED"});
+    const commit=String(identity.commit_sha);
+    const required=(this.env.QUEUE_REQUIRED_CHECKS??"ci-success").split(",").map(x=>x.trim()).filter(Boolean);
+    const [verdict,reason]=await readRequiredChecks(async page=>{
+      const r=await gh(`https://api.github.com/repos/${cand.repo}/commits/${commit}/check-runs?filter=all&per_page=100&page=${page}`,this.env.GH_DISPATCHER_APP_TOKEN as string);
+      if(!r.ok)throw Error("CHECK_CENSUS_UNREADABLE");
+      return await r.json() as Awaited<ReturnType<Parameters<typeof readRequiredChecks>[0]>>;
+    },required);
+    if(verdict!=="green")return json(verdict==="red"?422:409,{ok:false,error:"REQUIRED_CHECKS_NOT_GREEN",reason});
     const [owner, name] = String(cand.repo).split("/");
     const gql = (query: string, variables: Record<string, unknown>) =>
       gh("https://api.github.com/graphql", this.env.GH_PROMOTER_APP_TOKEN as string, {
@@ -676,9 +710,11 @@ export class LightspeedBranchDO {
     }
     const cas = await gql(
       `mutation($refId:ID!,$newOid:GitObjectID!){updateRef(input:{refId:$refId,oid:$newOid,force:false}){ref{target{oid}}}}`,
-      { refId: ref.id, newOid: cand.exact_tree_sha },
+      { refId: ref.id, newOid: commit },
     );
-    if (cas.errors) return json(409, { ok: false, error: "CAS_BASE_MOVED_RETRY_REQUIRED", details: cas.errors });
+    if (cas.errors||cas.data?.updateRef?.ref?.target?.oid!==commit) return json(409, { ok: false, error: "PROMOTION_RECONCILIATION_REQUIRED", details: cas.errors });
+    const readback=await gql("query($o:String!,$n:String!){repository(owner:$o,name:$n){ref(qualifiedName:\"refs/heads/main\"){target{oid}}}}",{o:owner,n:name});
+    if(readback.errors||readback.data?.repository?.ref?.target?.oid!==commit)return json(409,{ok:false,error:"PROMOTION_READBACK_UNPROVEN"});
     this.sql.exec("UPDATE candidates SET state = 'PROMOTED' WHERE candidate_id = ?", candidateId);
     return json(200, { ok: true, candidateId, state: "PROMOTED", operationalYield: 0 });
   }

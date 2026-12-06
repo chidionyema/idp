@@ -9,6 +9,7 @@ import {
   d1SealCanonical,
   detectD1GuardedPaths,
   handleSovereign,
+  readCandidateIdentity,
   sha256Hex,
   signEs256Receipt,
   type SovereignEnv,
@@ -254,3 +255,6 @@ test("the release's derived receipt key signs a receipt the public half verifies
   assert.equal(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, raw, new TextEncoder().encode(msg)), true);
   assert.throws(() => deriveReceiptJwk(""), /BLIND/);
 });
+
+test("one-shot candidate identity is read from GitHub; tree, base and truncated manifest cannot be forged",async()=>{const commit="c".repeat(40);const read=(over:Record<string,unknown>={},files= [{filename:".github/workflows/ci.yml"}])=>async(path:string)=>new Response(JSON.stringify(path.startsWith("/git/commits/")?{sha:commit,tree:{sha:TREE},parents:[{sha:BASE}],...over}:{status:"ahead",ahead_by:1,behind_by:0,files}));const identity=await readCandidateIdentity(read(),commit,TREE,BASE);assert.deepEqual(detectD1GuardedPaths(identity.files),[".github/workflows/ci.yml"]);await assert.rejects(readCandidateIdentity(read({tree:{sha:BASE}}),commit,TREE,BASE),/MISMATCH/);await assert.rejects(readCandidateIdentity(read({parents:[{sha:TREE}]}),commit,TREE,BASE),/MISMATCH/);await assert.rejects(readCandidateIdentity(read({},Array.from({length:300},(_,i)=>({filename:"docs/"+i}))),commit,TREE,BASE),/INCOMPLETE/);});
+test("materialisation refuses caller-supplied benign manifest when GitHub shows a guarded file",async()=>{const k=await keys(),commit="c".repeat(40);const {env}=rig({LIGHTSPEED_RECEIPT_ES256_PRIV_JWK:k.receiptPriv,GH_DISPATCHER_APP_TOKEN:"fixture",__fetch:(async(url:RequestInfo|URL)=>{const u=String(url);return new Response(JSON.stringify(u.includes("/git/commits/")?{sha:commit,tree:{sha:TREE},parents:[{sha:BASE}]}:u.includes("/compare/")?{status:"ahead",ahead_by:1,behind_by:0,files:[{filename:".github/workflows/ci.yml"}]}:{object:{sha:BASE}}));}) as typeof fetch});const post=(path:string,body:unknown)=>call(env,path,{method:"POST",headers:{Authorization:`Bearer ${INGRESS}`},body:JSON.stringify(body)});await post("/v1/custody/prompt",{instruction_id:"I-manifest",prompt_verbatim:"ship"});const r=await post("/v1/submissions",{repo:"chidionyema/idp",instruction_id:"I-manifest",candidate_commit_sha:commit,exact_tree_sha:TREE,tested_base_oid:BASE,actor_role:"role:coder",changed_files:[{filename:"docs/benign.md"}]});assert.equal(r.status,403);assert.equal((await r.json()).error,"D1_CORE_SECURITY_SEAL_REQUIRED");});
