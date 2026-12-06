@@ -27,12 +27,15 @@ permissions:
 jobs:
   release:
     concurrency:
-      group: estate-live-state-release
-      queue: max
+      # Retain the original deployment lock across workflow versions. Scheduled read-only
+      # sweeps must not evict pending deployment obligations.
+      group: ${{ github.event_name == 'schedule' && 'estate-live-state-release-sweep' || 'estate-live-state-release' }}
       cancel-in-progress: false
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25   # idp#7481: + up to 8 min for the verified-exchange proof
+    timeout-minutes: 25
+    outputs:
+      selected_sha: ${{ steps.batch.outputs.sha }}
     env:
       ROOT: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
     steps:
@@ -42,6 +45,31 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      - name: Select consolidated release revision
+        id: batch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOW: .github/workflows/estate-live-state-release.yml
+          RELEASE_HEALTH: https://live.meridianlabs.cloud/health
+          RELEASE_HEALTH_SHA: commit_sha
+          RELEASE_EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE_EVENT" = schedule ]; then
+            sha="$GITHUB_SHA"
+          else
+            sha=$(node platform/lightspeed-promoter/scripts/release-batch.mjs)
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.batch.outputs.sha }}
+          persist-credentials: false
+      - name: Pin selected source identity
+        env:
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
       - name: Tests before anything touches Cloudflare
         working-directory: platform/estate-live-state
         run: npm test
@@ -59,7 +87,12 @@ jobs:
         if: github.event_name != 'schedule'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node platform/estate-live-state/scripts/release-order.mjs
+          RELEASE_WORKFLOW: .github/workflows/estate-live-state-release.yml
+          RELEASE_HEALTH: https://live.meridianlabs.cloud/health
+          RELEASE_HEALTH_SHA: commit_sha
+          RELEASE_PHASE: predeploy
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+        run: node platform/lightspeed-promoter/scripts/release-batch.mjs
       - name: Mint the ephemeral Workers token (R52 - one root, code mints the rest)
         id: mint
         if: github.event_name != 'schedule'
@@ -113,6 +146,7 @@ jobs:
         if: github.event_name != 'schedule'
         working-directory: platform/estate-live-state
         env:
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
           CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
           READ_T: ${{ steps.tokens.outputs.read }}
@@ -125,7 +159,7 @@ jobs:
           set -euo pipefail
           npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
           ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
-          ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA"
+          ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$RELEASE_SHA"
           printf '%s' "$READ_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_READ_TOKEN
           printf '%s' "$INGEST_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_INGEST_TOKEN
           # idp#7481: the edge wakes fleet-exchange-worker/observer with the SEED App (repository_dispatch).
@@ -191,7 +225,6 @@ jobs:
     if: always() && github.ref == 'refs/heads/main'
     concurrency:
       group: estate-live-state-assurance
-      queue: max
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -200,6 +233,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.release.outputs.selected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -256,8 +290,8 @@ jobs:
           path: ${{ runner.temp }}/trace-export.json
           retention-days: 90
           if-no-files-found: warn
-      # Certification is reported as it is: CERTIFIED only with real verified yield and an
-      # independent readback. Not yet certified is a fact in the summary, not a red deploy.
+      # The deployment and assurance are separate jobs. Failed certification must fail
+      # assurance, not roll back a healthy deployment or masquerade as certified.
       - name: Generaliser certification (truthful, read back independently)
         if: always() && steps.tokens.outputs.read != ''
         env:
@@ -269,3 +303,4 @@ jobs:
           node platform/estate-live-state/scripts/trace-proof.mjs --live > "$RUNNER_TEMP/certify.txt" 2>&1 || rc=$?
           cat "$RUNNER_TEMP/certify.txt"
           { echo "certification exit $rc"; echo '```'; cat "$RUNNER_TEMP/certify.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
