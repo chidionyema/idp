@@ -88,3 +88,23 @@ def test_reaper_is_not_triggered_by_each_push():
     assert "push:" not in trigger
     assert "schedule:" in trigger and "workflow_dispatch:" in trigger
     assert "cancel-in-progress: false" in workflow
+
+
+def test_lightspeed_driver_only_allocates_for_pr_wakes_or_explicit_dispatch():
+    root = Path(__file__).resolve().parents[1]
+    source = (root / ".github/workflows/lightspeed-land.yml").read_text()
+    assert "branches-ignore: [main, 'queue/**', 'ls-scratch/**']" in source
+    assert "github.event.workflow_run.event == 'pull_request'" in source
+    assert "repository_dispatch:" in source and "workflow_dispatch:" in source
+
+
+def test_lightspeed_release_reclaims_both_ephemeral_credentials():
+    root = Path(__file__).resolve().parents[1]
+    source = (root / ".github/workflows/lightspeed-promoter-release.yml").read_text()
+    assert 'echo "probe_id=$probe_id" >> "$GITHUB_OUTPUT"' in source
+    assert 'echo "token_id=$token_id" >> "$GITHUB_OUTPUT"' in source
+    cleanup = source.split("- name: Reclaim ephemeral Cloudflare credentials", 1)[1]
+    assert "if: always()" in cleanup
+    assert 'revoke "$PROBE_ID"' in cleanup
+    assert 'revoke "$TOKEN_ID"' in cleanup
+    assert '.success == true' in cleanup

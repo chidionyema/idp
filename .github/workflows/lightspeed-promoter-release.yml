@@ -75,10 +75,13 @@ jobs:
           # zone-read child token, then delete that child (the proven road in estate-live-state-release).
           probe=$(cf "$ROOT" -X POST -d "$(jq -nc --arg n "lightspeed-promoter-release zone-read $GITHUB_RUN_ID" --arg g "$ZREAD" --arg e "$(date -u -d '+15 minutes' +%FT%TZ)" '{name:$n,expires_on:$e,policies:[{effect:"allow",resources:{"com.cloudflare.api.account.zone.*":"*"},permission_groups:[{id:$g}]}]}')" "$API/user/tokens")
           jq -e '.success' <<<"$probe" >/dev/null || { echo "FAIL    cloudflare  zone-read child refused:"; jq -c '.errors' <<<"$probe"; exit 1; }
-          probe_id=$(jq -r .result.id <<<"$probe"); probe_value=$(jq -r .result.value <<<"$probe")
+          probe_id=$(jq -er '.result.id | select(type == "string" and length > 0)' <<<"$probe")
+          echo "probe_id=$probe_id" >> "$GITHUB_OUTPUT"
+          probe_value=$(jq -er '.result.value | select(type == "string" and length > 0)' <<<"$probe")
           echo "::add-mask::$probe_value"
           zone=$(cf "$probe_value" "$API/zones?name=$ZONE_NAME" | jq -r '.result[0] // empty')
-          cf "$ROOT" -X DELETE "$API/user/tokens/$probe_id" >/dev/null
+          cf "$ROOT" -X DELETE "$API/user/tokens/$probe_id" | jq -e '.success == true' >/dev/null
+          echo "probe_deleted=true" >> "$GITHUB_OUTPUT"
           [ -n "$zone" ] || { echo "FAIL    cloudflare  $ZONE_NAME is not a zone of the account this root can reach"; exit 1; }
           zid=$(jq -r .id <<<"$zone")
           expires=$(date -u -d '+2 hours' +%FT%TZ)
@@ -88,7 +91,9 @@ jobs:
                {effect:"allow", resources:{("com.cloudflare.api.account.zone."+$z):"*"}, permission_groups:[{id:$zr},{id:$wr}]}]}')
           out=$(cf "$ROOT" -X POST -d "$body" "$API/user/tokens")
           jq -e '.success' <<<"$out" >/dev/null || { echo "FAIL    cloudflare  Workers token mint refused:"; jq -c '.errors' <<<"$out"; exit 1; }
-          value=$(jq -r .result.value <<<"$out")
+          token_id=$(jq -er '.result.id | select(type == "string" and length > 0)' <<<"$out")
+          echo "token_id=$token_id" >> "$GITHUB_OUTPUT"
+          value=$(jq -er '.result.value | select(type == "string" and length > 0)' <<<"$out")
           echo "::add-mask::$value"
           echo "token=$value" >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  Workers token minted (Scripts@account + ZoneRead/Routes@$ZONE_NAME), expires $expires"
@@ -160,3 +165,23 @@ jobs:
           printf '%s' "$r" | jq -e '.ok == true and (.queues | type == "object") and (.queues | keys == ["chidionyema/idp:lightspeed-canary"]) and .queues["chidionyema/idp:lightspeed-canary"].ok == true' >/dev/null \
             || { echo "FAIL    queue  the canary queue did not tick: $r"; exit 1; }
           echo "ok      queue  canary registered and ticking as the App; the Durable Object alarm drives it from here"
+
+      - name: Reclaim ephemeral Cloudflare credentials
+        if: always()
+        env:
+          PROBE_ID: ${{ steps.mint.outputs.probe_id }}
+          PROBE_DELETED: ${{ steps.mint.outputs.probe_deleted }}
+          TOKEN_ID: ${{ steps.mint.outputs.token_id }}
+        run: |
+          set -euo pipefail
+          API=https://api.cloudflare.com/client/v4
+          rc=0
+          revoke() {
+            [ -n "$1" ] || return 0
+            # Check the result, not just the HTTP transport.
+            curl -fsS -m 20 -X DELETE -H "Authorization: Bearer $ROOT" "$API/user/tokens/$1" \
+              | jq -e '.success == true' >/dev/null
+          }
+          if [ "$PROBE_DELETED" != true ]; then revoke "$PROBE_ID" || rc=1; fi
+          revoke "$TOKEN_ID" || rc=1
+          exit "$rc"

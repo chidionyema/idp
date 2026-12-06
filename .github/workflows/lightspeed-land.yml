@@ -10,6 +10,9 @@ on:
   workflow_run:
     workflows: [ci, portal-app]
     types: [completed]
+    # Main and batch/scratch checks cannot change the evidence of an open PR.
+    # The legacy deploy tick remains the backstop; manual/dispatch recovery is unchanged.
+    branches-ignore: [main, 'queue/**', 'ls-scratch/**']
   repository_dispatch:
     types: [lightspeed-land]
   workflow_dispatch: {}
@@ -23,6 +26,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   land:
+    # Do not allocate a runner for a stale event that is not a PR check completion.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
