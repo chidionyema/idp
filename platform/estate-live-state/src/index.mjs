@@ -33,6 +33,7 @@ import { projectGreaterBeast } from "./greater-beast.mjs";
 import {
   deriveEstateStateFromSnapshot,
   identifyLinearDynamics,
+  evaluateContinuity,
   reconcileObservation,
   simulateMpcHorizon,
   superviseEstate,
@@ -867,6 +868,8 @@ export default {
         result = simulateMpcHorizon(body || {});
       } else if (mode === "reconcile") {
         result = reconcileObservation(body || {});
+      } else if (mode === "continuity") {
+        result = evaluateContinuity(body?.inventory, Date.now());
       } else if (mode === "sysid") {
         result = identifyLinearDynamics(body?.samples);
       } else {

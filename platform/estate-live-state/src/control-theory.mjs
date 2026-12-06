@@ -534,6 +534,7 @@ export function superviseEstate(state, cfg = DEFAULT_CBF_CONFIG) {
       queue_rho: q.rho,
     },
     cbf_verdict: cbf,
+    continuity: evaluateContinuity(s.continuity, s.continuity_at_ms),
     directives,
   };
 }
@@ -595,8 +596,105 @@ export function deriveEstateStateFromSnapshot(snapshot) {
     delivery: delRec || {},
     economics: econRec || {},
     attention: attnRec || {},
+    continuity: subjects["control:continuity"]?.status === "DIRECT" ? subjects["control:continuity"].value : null,
+    continuity_at_ms: typeof snapshot?.as_of === "string" ? Date.parse(snapshot.as_of) : snapshot?.as_of,
     cloud_provider_count: Number.isInteger(infraRec?.cloud_provider_count)
       ? infraRec.cloud_provider_count
       : null,
   };
+}
+
+// Continuity feasibility, NOT a production certificate or a routing authority.
+// Single commensurate capacity unit per study. Groups model a shared quota /
+// capacity constraint; domains model common-cause failure. Multi-resource,
+// quorum, fencing, latency, data residency and RTO constraints must be verified
+// by the actual consumers before any transition can be authorised.
+export function evaluateContinuity(input, now) {
+  const unknown=(reason)=>({state:"UNKNOWN",reason,authority:"simulation_only",operational_certified:false});
+  const id=x=>typeof x==="string"&&/^[a-zA-Z0-9._:/-]{1,80}$/.test(x);
+  const count=x=>Number.isSafeInteger(x)&&x>=0&&x<=1000000;
+  const domains=x=>Array.isArray(x)&&x.length<=12&&x.every(id)&&new Set(x).size===x.length;
+  if(!input||input.schema!=="meridian.continuity.capacity.v1"||
+    !id(input.capacity_unit)||!Number.isFinite(now)||now<=0)return unknown("invalid schema, capacity unit or clock");
+  const {services,pools,groups}=input;
+  if(![services,pools,groups].every(x=>Array.isArray(x)&&x.length>0&&x.length<=24))return unknown("missing or oversized inventory");
+  const fresh=x=>Number.isFinite(x.observed_at_ms)&&x.observed_at_ms>0&&x.observed_at_ms<=now&&now-x.observed_at_ms<=300000;
+  if(!groups.every(x=>x&&id(x.id)&&count(x.capacity_lower)&&count(x.reserved)&&x.reserved<=x.capacity_lower&&domains(x.domains)&&fresh(x)))
+    return unknown("invalid, stale or incomplete shared capacity evidence");
+  const gm=new Map(groups.map(x=>[x.id,x]));
+  if(gm.size!==groups.length)return unknown("duplicate group identity");
+  if(!pools.every(x=>x&&id(x.id)&&gm.has(x.group_id)&&count(x.capacity_lower)&&count(x.reserved)&&x.reserved<=x.capacity_lower&&
+     domains(x.domains)&&x.domains.length>0&&typeof x.ready==="boolean"&&fresh(x)))
+    return unknown("invalid, stale or incomplete pool evidence");
+  const pm=new Map(pools.map(x=>[x.id,x]));
+  if(pm.size!==pools.length)return unknown("duplicate pool identity");
+  if(!services.every(x=>x&&id(x.id)&&count(x.minimum)&&count(x.desired)&&x.desired>=x.minimum&&
+     x.desired>0&&Array.isArray(x.eligible_pools)&&x.eligible_pools.length>0&&
+     x.eligible_pools.every(k=>pm.has(k))&&new Set(x.eligible_pools).size===x.eligible_pools.length))
+    return unknown("invalid service demand or capability mapping");
+  if(new Set(services.map(x=>x.id)).size!==services.length)return unknown("duplicate service identity");
+  const minimum=services.reduce((n,x)=>n+x.minimum,0),desired=services.reduce((n,x)=>n+x.desired,0);
+  if(minimum<=0)return unknown("no essential service floor declared");
+  const faults=[...new Set([...pools,...groups].flatMap(x=>x.domains))].sort();
+  if(faults.length>48)return unknown("fault domain inventory exceeds bound");
+  // Edmonds-Karp integer max flow: demand -> eligible pools -> quota groups.
+  // Reverse residual edges permit reassignment of an earlier flexible service
+  // to avoid starving a constrained service. Each unit is counted exactly once.
+  function allocate(alive,field){
+    const live=pools.filter(x=>alive.has(x.id)).sort((a,b)=>a.id.localeCompare(b.id));
+    const ss=[...services].sort((a,b)=>a.id.localeCompare(b.id));
+    const gg=[...groups].sort((a,b)=>a.id.localeCompare(b.id));
+    const N=2+ss.length+live.length+gg.length,src=0,sink=N-1;
+    const adj=Array.from({length:N},()=>[]);
+    function edge(u,v,c){
+      const f={to:v,cap:c,original:c,rev:adj[v].length},r={to:u,cap:0,original:0,rev:adj[u].length};
+      adj[u].push(f);adj[v].push(r);return f;
+    }
+    const pidx=new Map(live.map((x,j)=>[x.id,1+ss.length+j]));
+    const gidx=new Map(gg.map((x,j)=>[x.id,1+ss.length+live.length+j]));
+    const refs=[];
+    for(let j=0;j<ss.length;j++){
+      const x=ss[j],u=j+1,need=x[field],supply=edge(src,u,need),out=[];
+      for(const pool of [...x.eligible_pools].sort())if(pidx.has(pool))out.push({pool,edge:edge(u,pidx.get(pool),need)});
+      refs.push({service:x.id,need,supply,out});
+    }
+    for(const x of live)edge(pidx.get(x.id),gidx.get(x.group_id),x.capacity_lower-x.reserved);
+    for(const x of gg)edge(gidx.get(x.id),sink,x.capacity_lower-x.reserved);
+    let flow=0;
+    for(;;){
+      const parent=Array(N).fill(null),queue=[src];parent[src]={u:src};
+      for(let k=0;k<queue.length&&!parent[sink];k++){
+        const u=queue[k];
+        for(let j=0;j<adj[u].length;j++){const e=adj[u][j];if(e.cap>0&&!parent[e.to]){parent[e.to]={u,j};queue.push(e.to);}}
+      }
+      if(!parent[sink])break;
+      let inc=Infinity;
+      for(let v=sink;v!==src;){const {u,j}=parent[v];inc=Math.min(inc,adj[u][j].cap);v=u;}
+      for(let v=sink;v!==src;){const {u,j}=parent[v],e=adj[u][j];e.cap-=inc;adj[v][e.rev].cap+=inc;v=u;}
+      flow+=inc;
+    }
+    return {served:flow,demand:refs.reduce((n,r)=>n+r.need,0),
+      assignments:refs.map(r=>({service:r.service,demand:r.need,served:r.supply.original-r.supply.cap,
+       pools:r.out.map(o=>({pool:o.pool,units:o.edge.original-o.edge.cap})).filter(o=>o.units>0)}))};
+  }
+  const cases=[{kind:"nominal",id:null},...pools.map(x=>({kind:"pool",id:x.id})),...faults.map(x=>({kind:"domain",id:x}))];
+  const scenarios=cases.map(c=>{
+    const live=new Set(pools.filter(x=>x.ready&&!(c.kind==="pool"&&x.id===c.id)&&
+      !(c.kind==="domain"&&(x.domains.includes(c.id)||gm.get(x.group_id).domains.includes(c.id)))).map(x=>x.id));
+    const essential=allocate(live,"minimum");
+    // Full-demand allocation is a separate feasibility test, NOT an instruction
+    // to give discretionary traffic priority over essential demand.
+    const full=allocate(live,"desired");
+    return {failure:c,available_pools:[...live].sort(),essential,full,
+      essential_feasible:essential.served===minimum,full_feasible:full.served===desired,
+      essential_shortfall:minimum-essential.served,full_shortfall:desired-full.served};
+  });
+  const nominal=scenarios[0],worst=[...scenarios].sort((a,b)=>b.essential_shortfall-a.essential_shortfall||b.full_shortfall-a.full_shortfall)[0];
+  const essentialOk=scenarios.every(x=>x.essential_feasible),fullOk=scenarios.every(x=>x.full_feasible);
+  return {state:!nominal.essential_feasible?"NOMINAL_SHORTFALL":!essentialOk?"N_MINUS_ONE_SHORTFALL":fullOk?"MODEL_FULL_DEMAND_FEASIBLE":"MODEL_ESSENTIAL_ONLY_FEASIBLE",
+    capacity_unit:input.capacity_unit,minimum_demand:minimum,desired_demand:desired,
+    scenario_count:scenarios.length,essential_n_minus_one_feasible:essentialOk,full_n_minus_one_feasible:fullOk,
+    worst_case:worst.failure,maximum_essential_shortfall:worst.essential_shortfall,scenarios,
+    limitations:"conditional on supplied inventory, lower capacity bounds, demand and domain mapping; not an independent proof of readiness, quorum, RTO or recovery",
+    authority:"simulation_only",operational_certified:false};
 }
