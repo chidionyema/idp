@@ -291,3 +291,27 @@ test("runtime accepts independently signed exact-candidate evidence once, never 
   env.OPTIMUS_TRUST_JSON=undefined;
   assert.equal((await request(signed)).status,503);
 });
+
+test("signed policy pin requires distinct authority signatures, CAS epoch, expiry and serial clamp",async()=>{
+ const {receiptPriv}=await keys();
+ const pair=async()=>crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]) as Promise<CryptoKeyPair>;
+ const c=await pair(),g=await pair();
+ const trust={conscience:{id:"conscience",publicJwk:await crypto.subtle.exportKey("jwk",c.publicKey)},genesis:{id:"genesis",publicJwk:await crypto.subtle.exportKey("jwk",g.publicKey)}};
+ let now=1800000000000;
+ const target="chidionyema/idp:main";
+ const {env}=rig({QUEUE_TARGETS:target,QUEUE_REQUIRED_CHECKS:"ci-success",LIGHTSPEED_POLICY_TRUST_JSON:JSON.stringify(trust),LIGHTSPEED_RECEIPT_ES256_PRIV_JWK:receiptPriv},()=>now);
+ const {policyPayload}=await import("../src/signed-policy.mjs");
+ const sign=async(k:CryptoKey,p:any)=>Buffer.from(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},k,new TextEncoder().encode(policyPayload(p)))).toString("base64");
+ const p:any={schema:"LIGHTSPEED-POLICY-V1",target,epoch:1,previous_sha:null,instruction_id:"I-8986",issued_at_ms:now,not_before_ms:now,expires_at_ms:now+60000,batch_ceiling:4,emergency_reserved_slots:1,evidence_sha:"a".repeat(64),shadow_receipt_sha:"b".repeat(64),conscience_id:"conscience",genesis_id:"genesis"};
+ const seal=async(v:any)=>({...v,conscience_signature:await sign(c.privateKey,v),genesis_signature:await sign(g.privateKey,v)});
+ const path="/v1/queue/policy?target="+encodeURIComponent(target);
+ const send=(v:any,token=BUS)=>call(env,path,{method:"POST",headers:{authorization:"Bearer "+token},body:JSON.stringify({policy:v})});
+ const sealed=await seal(p);
+ assert.equal((await send(sealed,"bad")).status,401);
+ assert.equal((await send({...sealed,batch_ceiling:8})).status,422);
+ const first=await send(sealed);assert.equal(first.status,201);const a=await first.json() as any;assert.equal(a.enforcedBatchCeiling,1);
+ assert.equal((await send(sealed)).status,200);
+ assert.equal((await send(await seal({...p,epoch:3,previous_sha:a.policySha}))).status,409);
+ assert.equal((await send(await seal({...p,epoch:2,previous_sha:a.policySha}))).status,201);
+ now+=60000;assert.equal((await send(sealed)).status,422);
+});

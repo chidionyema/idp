@@ -28,6 +28,7 @@
 // The one JavaScript door to the Telegram Bot API (idp#9228); this file never names the API itself.
 import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 import { Engine as QueueEngine, emptyState, type State as QueueState } from "./queue-engine.ts";
+import { policyPayload, validPolicy, verifyPolicy, nextPolicyEpoch } from "./signed-policy.mjs";
 import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, readRequiredChecks, type QueueTarget } from "./queue-github.ts";
 import { githubAppClient, githubClient, type Gh } from "./github.ts";
 import { evaluateStaticTokenFallback, staticFenceMode } from "./static-token-fence.ts";
@@ -50,6 +51,8 @@ export interface SovereignEnv {
   LIGHTSPEED_GENESIS_BUS_TOKEN?: string;
   /** Independently provisioned public keys only; never derive these from LightSpeed receipt keys. */
   OPTIMUS_TRUST_JSON?: string;
+  /** Distinct pre-provisioned Conscience and Genesis public verification keys. */
+  LIGHTSPEED_POLICY_TRUST_JSON?: string;
   GH_DISPATCHER_APP_TOKEN?: string;
   GH_PROMOTER_APP_TOKEN?: string;
   LIGHTSPEED_RECEIPT_ES256_PRIV_JWK?: string;
@@ -394,6 +397,15 @@ export async function handleSovereign(request: Request, env: SovereignEnv): Prom
     return coordinator(env).fetch(new Request("https://do.internal/reap-zombie-claims", { method: "POST", body: await request.text() }));
   }
 
+  if (request.method === "POST" && url.pathname === "/v1/queue/policy") {
+    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) return json(401,{ok:false,error:"UNAUTHORIZED_GENESIS_BUS"});
+    const target=url.searchParams.get("target")??"";
+    if (!parseQueueTargets(env.QUEUE_TARGETS,env.QUEUE_REQUIRED_CHECKS).some(t=>t.repo+":"+t.branch===target))return json(422,{ok:false,error:"QUEUE_TARGET_NOT_CONFIGURED"});
+    const body=await request.json().catch(()=>null) as {policy?:{target?:string}}|null;
+    if(body?.policy?.target!==target)return json(422,{ok:false,error:"POLICY_TARGET_MISMATCH"});
+    return coordinator(env,target).fetch(new Request("https://do.internal/queue/policy",{method:"POST",body:JSON.stringify(body)}));
+  }
+
   if (url.pathname === "/v1/queue/tick" || url.pathname === "/v1/queue/state") {
     if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) {
       return json(401, { ok: false, error: "UNAUTHORIZED_GENESIS_BUS" });
@@ -478,6 +490,7 @@ export class LightspeedBranchDO {
       `CREATE TABLE IF NOT EXISTS instruction_custody_ledger (instruction_id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
          surface TEXT NOT NULL, prompt_verbatim TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
          next_checkpoint_ms INTEGER NOT NULL, status TEXT NOT NULL)`,
+      "CREATE TABLE IF NOT EXISTS queue_policy_pin (target TEXT PRIMARY KEY, epoch INTEGER NOT NULL, policy_sha TEXT NOT NULL, policy_json TEXT NOT NULL, trust_json TEXT NOT NULL)",
       `CREATE TABLE IF NOT EXISTS queue_state (target TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_ms INTEGER NOT NULL,
          last_log TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '')`,
     ]) {
@@ -560,14 +573,54 @@ export class LightspeedBranchDO {
       key, JSON.stringify(engine.s), this.now(), log,
     );
     await this.scheduleEarliestDeadline();
-    return { ok: true, key, ...this.queueSummary(engine.s), log: engine.log };
+    return { ok: true, key, ...this.queueSummary(engine.s,key), log: engine.log };
   }
 
-  private queueSummary(s: QueueState) {
+  // Only a receipt-backed pinned policy may be considered. Until path disjointness
+  // and emergency capacity are independently enforced, the hard admission clamp is SERIAL.
+  private activePolicy(key:string) {
+    const row=this.one("SELECT * FROM queue_policy_pin WHERE target = ?",key);
+    if(!row||row.trust_json!==this.env.LIGHTSPEED_POLICY_TRUST_JSON)return null;
+    try{
+      const p=JSON.parse(String(row.policy_json));
+      if(!validPolicy(p,key,this.now()))return null;
+      return {sha:String(row.policy_sha),epoch:Number(row.epoch),requestedBatchCeiling:p.batch_ceiling,expiresAt:p.expires_at_ms};
+    }catch{return null;}
+  }
+
+  private async admitQueuePolicy(raw:unknown):Promise<Response>{
+    if(!raw||typeof raw!=="object"||Array.isArray(raw))return json(422,{ok:false,error:"POLICY_REQUIRED"});
+    const p=raw as any,key=p.target;
+    if(!parseQueueTargets(this.env.QUEUE_TARGETS,this.env.QUEUE_REQUIRED_CHECKS).some(t=>t.repo+":"+t.branch===key))return json(422,{ok:false,error:"QUEUE_TARGET_NOT_CONFIGURED"});
+    const trustJson=this.env.LIGHTSPEED_POLICY_TRUST_JSON;
+    let trust:any,own:any;
+    try{trust=JSON.parse(trustJson??"");own=JSON.parse(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK??"");}catch{return json(503,{ok:false,error:"POLICY_TRUST_UNPROVISIONED"});}
+    if(!await verifyPolicy(p,key,this.now(),trust,own))return json(422,{ok:false,error:"POLICY_UNVERIFIED"});
+    const policySha=await sha256Hex(policyPayload(p));
+    const canonical=JSON.stringify({schema:"meridian.lightspeed.policy-pin.v1",target:key,epoch:p.epoch,policySha,previousSha:p.previous_sha,evidenceSha:p.evidence_sha,shadowReceiptSha:p.shadow_receipt_sha,requestedBatchCeiling:p.batch_ceiling,enforcedBatchCeiling:1,expiresAt:p.expires_at_ms,operationalYield:0});
+    const sig=await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK,canonical);
+    const atomic=this.ctx.storage.transactionSync?.bind(this.ctx.storage);
+    if(!sig||!atomic)return json(503,{ok:false,error:"POLICY_ATOMIC_RECEIPT_UNAVAILABLE"});
+    return atomic(()=>{
+      if(!validPolicy(p,key,this.now())||trustJson!==this.env.LIGHTSPEED_POLICY_TRUST_JSON)return json(409,{ok:false,error:"POLICY_EXPIRED_OR_TRUST_CHANGED"});
+      const prior=this.one("SELECT epoch, policy_sha FROM queue_policy_pin WHERE target = ?",key);
+      if(prior?.policy_sha===policySha)return json(200,{ok:true,policySha,replayed:true,enforcedBatchCeiling:1,operationalYield:0});
+      if(!nextPolicyEpoch(prior?{epoch:Number(prior.epoch),policy_sha:prior.policy_sha}:null,p.epoch,p.previous_sha))return json(409,{ok:false,error:"POLICY_EPOCH_CAS_REFUSED"});
+      const queue=this.one("SELECT state_json FROM queue_state WHERE target = ?",key);
+      if(this.queueFlights.has(key))return json(409,{ok:false,error:"POLICY_QUEUE_BUSY"});
+      if(queue){const q=JSON.parse(String(queue.state_json));if(q.batch||q.queued?.length)return json(409,{ok:false,error:"POLICY_QUEUE_BUSY"});}
+      this.sql.exec("INSERT INTO queue_policy_pin (target,epoch,policy_sha,policy_json,trust_json) VALUES (?,?,?,?,?) ON CONFLICT(target) DO UPDATE SET epoch=excluded.epoch,policy_sha=excluded.policy_sha,policy_json=excluded.policy_json,trust_json=excluded.trust_json",key,p.epoch,policySha,JSON.stringify(p),trustJson);
+      this.sql.exec("INSERT INTO receipt_outbox (candidate_id,instruction_id,outcome,es256_sig,payload_json) VALUES (?,?,?,?,?)","policy-"+policySha,p.instruction_id,"POLICY_PINNED_SERIAL_CLAMP",sig,canonical);
+      return json(201,{ok:true,policySha,enforcedBatchCeiling:1,operationalYield:0});
+    });
+  }
+
+  private queueSummary(s: QueueState,key:string) {
     const by: Record<string, number> = {};
     for (const l of Object.values(s.lanes)) by[l.status] = (by[l.status] ?? 0) + 1;
+    const policy=this.activePolicy(key);
     return { lanes: by, batch: s.batch ? { id: s.batch.id, size: s.batch.members.length, tip: s.batch.tip } : null, landed: s.landed, candidates: s.candidates,
-      learning: { state:"OFFLINE_ANALYSIS_REQUIRED", observations:s.history.length, pressureObservations:s.pressureHistory?.length??0, activePolicySha:null, newBatchCeiling:1, authority:"observation_only" } };
+      learning: { state:"OFFLINE_ANALYSIS_REQUIRED", observations:s.history.length, pressureObservations:s.pressureHistory?.length??0, activePolicySha:policy?.sha??null, policyEpoch:policy?.epoch??null, requestedBatchCeiling:policy?.requestedBatchCeiling??null, policyExpiresAt:policy?.expiresAt??null, newBatchCeiling:1, authority:"observation_only" } };
   }
 
   private queueState(key: string): Record<string, unknown> {
@@ -580,7 +633,7 @@ export class LightspeedBranchDO {
       registered: true,
       updatedMs: row.updated_ms,
       lastError: row.last_error || null,
-      ...this.queueSummary(s),
+      ...this.queueSummary(s,key),
       learning_observations: {schema:"meridian.lightspeed.queue-observations.v1",target:key,clock_minutes:this.now()/60000,history:s.history.slice(-200),pressure:s.pressureHistory?.slice(-60)??[],active:s.batch},
       lanes_detail: Object.values(s.lanes).map((l) => ({ name: l.name, head: l.head, status: l.status, reason: l.reason })),
     };
@@ -600,6 +653,7 @@ export class LightspeedBranchDO {
     if (url.pathname === "/verify-and-promote") return this.verifyAndPromote(String(body.candidateId ?? ""));
     if (url.pathname === "/certifications" && request.method === "POST") return this.admitIndependentProof(body.certificate);
     if (url.pathname === "/reap-zombie-claims") return this.reap(body);
+    if (url.pathname === "/queue/policy" && request.method==="POST") return this.admitQueuePolicy(body.policy);
     if (url.pathname === "/queue/tick") return json(200, await this.queueTick(String(body.target ?? "")));
     if (url.pathname === "/queue/state") return json(200, this.queueState(String(body.target ?? "")));
     return json(404, { ok: false, error: "UNKNOWN_DO_ROUTE" });
