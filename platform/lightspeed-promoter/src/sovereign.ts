@@ -31,6 +31,8 @@ import { Engine as QueueEngine, emptyState, type State as QueueState } from "./q
 import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, readRequiredChecks, type QueueTarget } from "./queue-github.ts";
 import { githubAppClient, githubClient, type Gh } from "./github.ts";
 import { evaluateStaticTokenFallback, staticFenceMode } from "./static-token-fence.ts";
+import { compilePromptToScenarios } from "../../estate-live-state/src/instruction-custody.mjs";
+import { compileAdversarialScenarios } from "../../estate-live-state/src/adversarial-classes.mjs";
 
 export interface SovereignEnv {
   LIGHTSPEED_BRANCH_DO: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } };
@@ -213,6 +215,51 @@ export async function readCandidateIdentity(read: (path: string) => Promise<Resp
   // Compare files are limited to 300 by GitHub. At the limit the manifest is unproven.
   if(v.status!=="ahead"||v.ahead_by!==1||v.behind_by!==0||!Array.isArray(v.files)||v.files.length===0||v.files.length>=300||v.files.some(f=>!f||typeof f.filename!=="string"||!f.filename))throw Error("CANDIDATE_MANIFEST_INCOMPLETE");
   return {commit,tree,base,files:v.files};
+}
+
+// The execution model admits a bounded plan; it never attests that a planned proof passed.
+export function validateOneShotModel(raw: unknown, expected: {instruction:string;promptSha:string;commit:string;tree:string;base:string;requirements:string[];now:number;maxMs:number}): string | null {
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))return "EXECUTION_MODEL_REQUIRED";
+  const m=raw as Record<string,any>;
+  if(m.version!==1||m.instruction!==expected.instruction||m.prompt_sha256!==expected.promptSha||m.commit!==expected.commit||m.tree!==expected.tree||m.base!==expected.base)return "EXECUTION_MODEL_IDENTITY_MISMATCH";
+  if(m.incremental_cost_pence!==0||m.paid_inference_calls!==0)return "ZERO_INCREMENTAL_COST_REQUIRED";
+  if(!Number.isSafeInteger(m.deadline_ms)||m.deadline_ms<=expected.now||m.deadline_ms-expected.now>expected.maxMs)return "EXECUTION_DEADLINE_INVALID";
+  if(!Array.isArray(m.steps)||m.steps.length<3||m.steps.length>256)return "EXECUTION_GRAPH_INVALID";
+  const ids=new Map<string,any>(),covered=new Set<string>(),effects=new Set<string>();
+  const required=new Set(expected.requirements);
+  if(!required.size||required.size!==expected.requirements.length)return "REQUIREMENT_DENOMINATOR_INVALID";
+  for(const x of m.steps){
+    if(!x||typeof x.id!=="string"||!/^[a-zA-Z0-9_-]{1,96}$/.test(x.id)||ids.has(x.id)||!["prepare","effect","verify"].includes(x.kind)||!Array.isArray(x.depends_on)||new Set(x.depends_on).size!==x.depends_on.length||!Number.isSafeInteger(x.max_ms)||x.max_ms<1)return "EXECUTION_STEP_INVALID";
+    ids.set(x.id,x);
+    if(x.kind==="effect"){
+      if(x.operation!=="promote_exact_commit"||x.resource!==expected.commit||x.compensation!=="verified_rollback_or_freeze"||effects.size)return "UNSUPPORTED_OR_CONFLICTING_EFFECT";
+      effects.add(x.id);
+    }
+    if(x.kind==="verify"){
+      if(!Array.isArray(x.requirements)||!x.requirements.length||x.requirements.some((r:unknown)=>typeof r!=="string"||!required.has(r)))return "VERIFICATION_REQUIREMENTS_INVALID";
+      for(const r of x.requirements){if(covered.has(r))return "DUPLICATE_REQUIREMENT_ASSIGNMENT";covered.add(r);}
+    }
+  }
+  if(effects.size!==1||covered.size!==required.size)return "EXECUTION_COVERAGE_INCOMPLETE";
+  const effect=[...effects][0],visiting=new Set<string>(),done=new Map<string,{ms:number;ancestors:Set<string>}>();
+  function walk(id:string):{ms:number;ancestors:Set<string>}{
+    if(done.has(id))return done.get(id)!;
+    if(visiting.has(id)||!ids.has(id))throw Error("EXECUTION_CYCLE_OR_UNKNOWN_DEPENDENCY");
+    visiting.add(id);const x=ids.get(id);let ms=0;const ancestors=new Set<string>();
+    for(const d of x.depends_on){if(typeof d!=="string")throw Error("EXECUTION_DEPENDENCY_INVALID");const v=walk(d);ms=Math.max(ms,v.ms);ancestors.add(d);for(const a of v.ancestors)ancestors.add(a);}
+    visiting.delete(id);const out={ms:ms+x.max_ms,ancestors};done.set(id,out);return out;
+  }
+  try{
+    for(const [id,x] of ids){
+      const v=walk(id);
+      if(v.ms>m.deadline_ms-expected.now)return "EXECUTION_CRITICAL_PATH_OVER_BUDGET";
+      if(x.kind==="verify"&&!v.ancestors.has(effect))return "VERIFICATION_NOT_AFTER_EFFECT";
+      if(x.kind==="prepare"&&v.ancestors.has(effect))return "PREPARATION_AFTER_EFFECT";
+      if(x.kind==="effect"&&![...v.ancestors].some(a=>ids.get(a).kind==="prepare"))return "EFFECT_WITHOUT_PREPARATION";
+      if(x.kind==="effect"&&[...v.ancestors].some(a=>ids.get(a).kind==="verify"))return "EFFECT_DEPENDS_ON_POST_VERIFICATION";
+    }
+  }catch(e){return (e as Error).message;}
+  return null;
 }
 
 const allowedTargets = (env: SovereignEnv) =>
@@ -408,6 +455,7 @@ export class LightspeedBranchDO {
          deadline_ms INTEGER NOT NULL, d1_guarded_hash TEXT, created_at_ms INTEGER NOT NULL)`,
       "CREATE INDEX IF NOT EXISTS idx_candidates_deadline ON candidates(deadline_ms)",
       "CREATE TABLE IF NOT EXISTS candidate_identity (candidate_id TEXT PRIMARY KEY, commit_sha TEXT NOT NULL, tree_sha TEXT NOT NULL, base_sha TEXT NOT NULL, manifest_sha TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS candidate_execution_model (candidate_id TEXT PRIMARY KEY, model_sha TEXT NOT NULL, model_json TEXT NOT NULL, deadline_ms INTEGER NOT NULL)",
       `CREATE TABLE IF NOT EXISTS receipt_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id TEXT NOT NULL,
          instruction_id TEXT NOT NULL, outcome TEXT NOT NULL, es256_sig TEXT NOT NULL, payload_json TEXT NOT NULL, acked_at_ms INTEGER)`,
       `CREATE TABLE IF NOT EXISTS custody_checkpoints (instruction_id TEXT PRIMARY KEY, deadline_ms INTEGER NOT NULL,
@@ -585,7 +633,7 @@ export class LightspeedBranchDO {
     if (!/^[0-9a-f]{40}$/.test(tree) || !/^[0-9a-f]{40}$/.test(String(body.tested_base_oid || "")) || !body.instruction_id) {
       return json(422, { ok: false, error: "SUBMISSION_NEEDS_INSTRUCTION_TREE_AND_BASE" });
     }
-    const custody = this.one("SELECT prompt_sha256 FROM instruction_custody_ledger WHERE instruction_id = ?", String(body.instruction_id));
+    const custody = this.one("SELECT prompt_sha256,prompt_verbatim FROM instruction_custody_ledger WHERE instruction_id = ?", String(body.instruction_id));
     if (!custody) return json(409, { ok: false, error: "INSTRUCTION_CUSTODY_REQUIRED" });
     if (!ROLE_NAMESPACES.includes(String(body.actor_role))) return json(422, { ok: false, error: "ROLE_NAMESPACE_REQUIRED" });
     // A stable semantic candidate identity, not a timestamp or a caller-chosen retry key.
@@ -629,11 +677,26 @@ export class LightspeedBranchDO {
         });
       }
     }
+    let modelJson="",modelSha="",modelDeadline=0;
+    if(candidateCommit){
+      const prompt=String(custody.prompt_verbatim??"");
+      if(!prompt||await sha256Hex(prompt)!==custody.prompt_sha256)return json(409,{ok:false,error:"CUSTODY_PROMPT_INTEGRITY_FAILURE"});
+      const requirements=[...compilePromptToScenarios(prompt),...compileAdversarialScenarios(prompt)].map(x=>x.id);
+      const maxMs=Math.min(900000,Number(this.env.VERIFY_DEADLINE_MS||"600000"));
+      if(!Number.isSafeInteger(maxMs)||maxMs<1)return json(503,{ok:false,error:"EXECUTION_BUDGET_UNAVAILABLE"});
+      const problem=validateOneShotModel(body.execution_model,{instruction:String(body.instruction_id),promptSha:String(custody.prompt_sha256),commit:candidateCommit,tree,base:String(body.tested_base_oid),requirements,now:this.now(),maxMs});
+      if(problem)return json(422,{ok:false,error:problem,required_scenarios:requirements});
+      modelJson=JSON.stringify(body.execution_model);modelSha=await sha256Hex(modelJson);modelDeadline=Number((body.execution_model as Record<string,unknown>).deadline_ms);
+    }
     const prior = this.one("SELECT candidate_id, state FROM candidates WHERE instruction_id = ? AND repo = ? AND tested_base_oid = ? AND exact_tree_sha = ?", String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree);
-    if (prior) return json(409, { ok: false, error: "CANDIDATE_ALREADY_RESERVED", candidateId: prior.candidate_id, state: prior.state });
+    if (prior) {
+      const saved=this.one("SELECT model_sha FROM candidate_execution_model WHERE candidate_id = ?",prior.candidate_id);
+      if(candidateCommit&&saved?.model_sha!==modelSha)return json(409,{ok:false,error:"EXECUTION_MODEL_REPLAY_MISMATCH"});
+      return json(409, { ok: false, error: "CANDIDATE_ALREADY_RESERVED", candidateId: prior.candidate_id, state: prior.state });
+    }
     const active = Number(this.one("SELECT COUNT(*) AS c FROM candidates WHERE state = 'ADMITTED'")?.c ?? 0);
     const state: CandidateState = active >= Number(this.env.HYSTERESIS_Q_HIGH || "6") ? "SUBMITTED" : "ADMITTED";
-    const deadlineMs = nowMs + Number((state === "ADMITTED" ? this.env.VERIFY_DEADLINE_MS : this.env.CUSTODY_QUEUE_TTL_MS) || "600000");
+    const deadlineMs = Math.min(nowMs + Number((state === "ADMITTED" ? this.env.VERIFY_DEADLINE_MS : this.env.CUSTODY_QUEUE_TTL_MS) || "600000"),modelDeadline||Infinity);
     const canonical = `SUBMISSION_CUSTODY:${candidateId}:${body.instruction_id}:${tree}:${state}`;
     const sig = await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK, canonical);
     if (!sig) return json(503, { ok: false, error: "RECEIPT_KEY_UNPROVISIONED" });
@@ -647,7 +710,10 @@ export class LightspeedBranchDO {
       candidateId, String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree,
       String(body.actor_role || "role:unknown"), state, deadlineMs, guardedHash, nowMs,
     );
-    if(candidateCommit)this.sql.exec("INSERT INTO candidate_identity (candidate_id,commit_sha,tree_sha,base_sha,manifest_sha) VALUES (?,?,?,?,?)",candidateId,candidateCommit,tree,String(body.tested_base_oid),manifestSha);
+    if(candidateCommit){
+      this.sql.exec("INSERT INTO candidate_identity (candidate_id,commit_sha,tree_sha,base_sha,manifest_sha) VALUES (?,?,?,?,?)",candidateId,candidateCommit,tree,String(body.tested_base_oid),manifestSha);
+      this.sql.exec("INSERT INTO candidate_execution_model (candidate_id,model_sha,model_json,deadline_ms) VALUES (?,?,?,?)",candidateId,modelSha,modelJson,modelDeadline);
+    }
     await this.scheduleEarliestDeadline();
     let candidateRef = "not_materialised";
     if (state === "ADMITTED" && this.env.GH_DISPATCHER_APP_TOKEN && body.candidate_commit_sha) {
@@ -684,6 +750,8 @@ export class LightspeedBranchDO {
       });
     const identity=this.one("SELECT * FROM candidate_identity WHERE candidate_id = ?",candidateId);
     if(!identity||identity.tree_sha!==cand.exact_tree_sha||identity.base_sha!==cand.tested_base_oid)return json(409,{ok:false,error:"VERIFIED_CANDIDATE_IDENTITY_REQUIRED"});
+    const model=this.one("SELECT * FROM candidate_execution_model WHERE candidate_id = ?",candidateId);
+    if(!model||Number(model.deadline_ms)<=this.now()||await sha256Hex(String(model.model_json))!==model.model_sha)return json(409,{ok:false,error:"EXECUTION_MODEL_MISSING_EXPIRED_OR_CORRUPT"});
     const commit=String(identity.commit_sha);
     const required=(this.env.QUEUE_REQUIRED_CHECKS??"ci-success").split(",").map(x=>x.trim()).filter(Boolean);
     const [verdict,reason]=await readRequiredChecks(async page=>{
@@ -708,6 +776,8 @@ export class LightspeedBranchDO {
     if (ref.target?.oid !== cand.tested_base_oid) {
       return json(409, { ok: false, error: "CAS_BASE_MOVED_RETRY_REQUIRED", main: ref.target?.oid, tested: cand.tested_base_oid });
     }
+    // The clock and candidate state must still admit the effect immediately before it.
+    if(Number(model.deadline_ms)<=this.now()||this.one("SELECT state FROM candidates WHERE candidate_id = ?",candidateId)?.state!=="ADMITTED")return json(409,{ok:false,error:"EXECUTION_ADMISSION_EXPIRED"});
     const cas = await gql(
       `mutation($refId:ID!,$newOid:GitObjectID!){updateRef(input:{refId:$refId,oid:$newOid,force:false}){ref{target{oid}}}}`,
       { refId: ref.id, newOid: commit },
