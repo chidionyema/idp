@@ -16,7 +16,15 @@ import yaml
 from datasets import load_dataset
 
 import export_toolchain
-from common import envelope, frontier, grade, label_probs, majority_agreement, next_move
+from common import (
+    ci_training_refusal,
+    envelope,
+    frontier,
+    grade,
+    label_probs,
+    majority_agreement,
+    next_move,
+)
 
 # Where forge/modal_app.py bakes llama.cpp into the image; a laptop run points it elsewhere.
 LLAMA_CPP_DIR = os.environ.get("LLAMA_CPP_DIR", export_toolchain.DEFAULT_DIR)
@@ -112,6 +120,12 @@ def main() -> None:
 
     with open(args.task, encoding="utf-8") as f:
         task = yaml.safe_load(f)
+    refusal = ci_training_refusal(task)
+    if refusal:
+        os.makedirs(args.out, exist_ok=True)
+        with open(os.path.join(args.out, "eval.json"), "w", encoding="utf-8") as f:
+            json.dump({"verdict": "refused", "refusal": refusal}, f)
+        raise SystemExit(refusal)
     # The export path proven BEFORE the GPU trains: five runs passed both gates and then lost
     # the model at the converter. Seconds here; a refused export costs the whole run.
     export_toolchain.preflight(LLAMA_CPP_DIR, task["base"])
