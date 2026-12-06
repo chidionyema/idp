@@ -88,10 +88,15 @@ class FastGateWiringTests(unittest.TestCase):
             require_valid_gate(self.source.replace(PYTHON_DEPS, "", 1))
 
 
-CALLERS = (
-    Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml",
-    Path(__file__).resolve().parents[1] / ".github/workflows/build-multiarch.yml",
-    Path(__file__).resolve().parents[1] / ".github/workflows/portal-app.yml",
+# Discover actual callers so retired workflows do not break unrelated releases.
+# Retain explicit required callers to fail closed if either loses its gate.
+CALLER_REFERENCE = "uses: ./.github/workflows/fast-gate.yml"
+REQUIRED_CALLERS = {"ci.yml", "build-multiarch.yml"}
+CALLERS = tuple(
+    path for path in sorted(WORKFLOW.parent.glob("*.y*ml"))
+    if path.name in REQUIRED_CALLERS or any(
+        line.strip() == CALLER_REFERENCE for line in path.read_text().splitlines()
+    )
 )
 
 
@@ -116,6 +121,9 @@ def require_caller_pr_read(source: str) -> None:
 
 
 class FastGateCallerPermissionTests(unittest.TestCase):
+    def test_required_callers_exist(self) -> None:
+        self.assertTrue(REQUIRED_CALLERS <= {path.name for path in CALLERS})
+
     def test_all_real_callers_grant_pr_read(self) -> None:
         for path in CALLERS:
             with self.subTest(caller=path.name):
