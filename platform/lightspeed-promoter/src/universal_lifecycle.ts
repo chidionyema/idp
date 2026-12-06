@@ -145,7 +145,13 @@ export async function verifyOptimusCertificate(c: OptimusFitnessCertificate, tx:
 }
 
 export class UniversalDeliveryCoordinator {
-  constructor(private readonly optimusTrust: OptimusTrust = {}, private readonly now: () => number = Date.now) {}
+  private readonly optimusTrust: OptimusTrust;
+  private readonly now: () => number;
+
+  constructor(optimusTrust: OptimusTrust = {}, now: () => number = Date.now) {
+    this.optimusTrust = optimusTrust;
+    this.now = now;
+  }
   private seqCounter = 0;
   public readonly outbox: OutboxEnvelope[] = [];
 
