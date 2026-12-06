@@ -34,6 +34,7 @@ import { githubAppClient, githubClient, type Gh } from "./github.ts";
 import { evaluateStaticTokenFallback, staticFenceMode } from "./static-token-fence.ts";
 import { compilePromptToScenarios } from "../../estate-live-state/src/instruction-custody.mjs";
 import { compileAdversarialScenarios } from "../../estate-live-state/src/adversarial-classes.mjs";
+import { verifyOptimusCertificate, certificatePayload, type OptimusTrust, type OptimusFitnessCertificate, type DeliveryTransaction } from "./universal_lifecycle.ts";
 
 export interface SovereignEnv {
   LIGHTSPEED_BRANCH_DO: { idFromName(n: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } };
@@ -48,6 +49,8 @@ export interface SovereignEnv {
   /** Service binding to estate-live-state: where a Solomon gateway grant is asked whether it stands. */
   LIVE_STATE_HTTP?: { fetch(r: Request): Promise<Response> };
   LIGHTSPEED_GENESIS_BUS_TOKEN?: string;
+  /** Independently provisioned public keys only; never derive these from LightSpeed receipt keys. */
+  OPTIMUS_TRUST_JSON?: string;
   GH_DISPATCHER_APP_TOKEN?: string;
   GH_PROMOTER_APP_TOKEN?: string;
   LIGHTSPEED_RECEIPT_ES256_PRIV_JWK?: string;
@@ -415,6 +418,15 @@ export async function handleSovereign(request: Request, env: SovereignEnv): Prom
     return json(200, { ok: true, queues: out });
   }
 
+  if (request.method === "POST" && url.pathname === "/v1/certifications") {
+    if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) {
+      return json(401, { ok: false, error: "UNAUTHORIZED_GENESIS_BUS" });
+    }
+    const targetKey = url.searchParams.get("target") || "chidionyema/idp:main";
+    if (!allowedTargets(env).includes(targetKey)) return json(403, { ok: false, error: "FORBIDDEN_TARGET" });
+    return coordinator(env, targetKey).fetch(new Request("https://do.internal/certifications", { method: "POST", body: await request.text() }));
+  }
+
   if (url.pathname === "/v1/receipts/ws") {
     if (!constantTimeBearerMatch(request.headers.get("Authorization"), env.LIGHTSPEED_GENESIS_BUS_TOKEN)) {
       return new Response("UNAUTHORIZED_BUS_STREAM", { status: 401 });
@@ -586,6 +598,7 @@ export class LightspeedBranchDO {
     if (url.pathname === "/custody") return this.custody(body);
     if (url.pathname === "/submit") return this.submit(body);
     if (url.pathname === "/verify-and-promote") return this.verifyAndPromote(String(body.candidateId ?? ""));
+    if (url.pathname === "/certifications" && request.method === "POST") return this.admitIndependentProof(body.certificate);
     if (url.pathname === "/reap-zombie-claims") return this.reap(body);
     if (url.pathname === "/queue/tick") return json(200, await this.queueTick(String(body.target ?? "")));
     if (url.pathname === "/queue/state") return json(200, this.queueState(String(body.target ?? "")));
@@ -764,7 +777,7 @@ export class LightspeedBranchDO {
     const atomic=this.ctx.storage.transactionSync?.bind(this.ctx.storage);
     if(!atomic)return json(503,{ok:false,error:"ATOMIC_RESERVATION_UNAVAILABLE"});
     const finish=async()=>{
-      const canonical=JSON.stringify({candidateId,commit,base,modelSha:effect.model_sha,state:"PROMOTED",operationalYield:0});
+      const canonical=JSON.stringify({candidateId,commit,base,exactTreeSha:cand.exact_tree_sha,instructionId:cand.instruction_id,modelSha:effect.model_sha,state:"PROMOTED",verificationState:"AWAITING_INDEPENDENT_PRODUCTION_PROOFS",operationalYield:0});
       const sig=await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK,canonical);
       if(!sig)return json(503,{ok:false,error:"RECEIPT_KEY_UNPROVISIONED"});
       atomic(()=>{
@@ -810,6 +823,71 @@ export class LightspeedBranchDO {
       if(main===commit||await gh.contains(commit,main))return finish();
     }catch{/* the durable ATTEMPTED record survives every transport failure */}
     return json(409,{ok:false,error:"PROMOTION_RECONCILIATION_REQUIRED"});
+  }
+
+  /**
+   * Admit an independently signed service proof to the existing durable outbox.
+   * This is evidence intake, not universal certification: service inventory,
+   * scenario coverage and acknowledged Chronos fitness remain separate obligations.
+   * A caller's certificate never grants authority to close a candidate.
+   */
+  private async admitIndependentProof(raw: unknown): Promise<Response> {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return json(422,{ok:false,error:"CERTIFICATE_REQUIRED"});
+    const cert = raw as OptimusFitnessCertificate;
+    if (typeof cert.candidateId !== "string" || !cert.candidateId || typeof cert.certificateId !== "string" ||
+        !cert.certificateId || cert.certificateId.length > 256 || typeof cert.verifierAuthorityId !== "string") {
+      return json(422,{ok:false,error:"CERTIFICATE_IDENTITY_REQUIRED"});
+    }
+    const cand = this.one("SELECT * FROM candidates WHERE candidate_id = ?",cert.candidateId);
+    const effect = this.one("SELECT * FROM candidate_effect WHERE candidate_id = ?",cert.candidateId);
+    if (!cand || !effect) return json(404,{ok:false,error:"UNKNOWN_CANDIDATE"});
+    if (cand.state !== "PROMOTED" || effect.state !== "OBSERVED") return json(409,{ok:false,error:"PROMOTION_NOT_OBSERVED"});
+    let trust: OptimusTrust;
+    try {
+      trust = JSON.parse(this.env.OPTIMUS_TRUST_JSON || "{}") as OptimusTrust;
+      if (!trust || typeof trust !== "object" || Array.isArray(trust) || !Object.keys(trust).length) throw Error("missing trust");
+      // Reject the LightSpeed receipt key even if accidentally provisioned as an Optimus key.
+      const own = JSON.parse(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK || "{}");
+      if (!own.x || !own.y) throw Error("missing own identity");
+      for (const authority of Object.values(trust)) {
+        const k = authority.publicJwk;
+        if (!k || k.d !== undefined || (k.x === own.x && k.y === own.y)) throw Error("non-independent trust");
+      }
+    } catch { return json(503,{ok:false,error:"INDEPENDENT_VERIFIER_TRUST_UNAVAILABLE"}); }
+    // The independent signer attests deployment identity; promotion time is a
+    // conservative lower bound for evidence. This does not attest full service coverage.
+    const tx: DeliveryTransaction = {
+      candidateId:String(cand.candidate_id), instructionId:String(cand.instruction_id),
+      exactTreeSha:String(cand.exact_tree_sha), testedBaseOid:String(cand.tested_base_oid),
+      lastKnownGoodSha:String(cand.tested_base_oid), affectedServices:[cert.serviceClass],
+      stage:"05_DEPLOYED", deploymentId:cert.deploymentId, deployedAtMs:Number(effect.updated_ms),
+      certificates:{}, sustainClocks:[],
+    };
+    if (!(await verifyOptimusCertificate(cert,tx,trust,this.now()))) return json(422,{ok:false,error:"INDEPENDENT_CERTIFICATE_UNVERIFIED"});
+    const certificateDigest = await sha256Hex(JSON.stringify([certificatePayload(cert),cert.es256Signature]));
+    const canonical = JSON.stringify({candidateId:tx.candidateId,instructionId:tx.instructionId,commit:effect.commit_sha,
+      exactTreeSha:tx.exactTreeSha,modelSha:effect.model_sha,certificateId:cert.certificateId,certificateDigest,
+      certificate:cert,verificationState:"INDEPENDENT_SERVICE_PROOF_ACCEPTED",operationalYield:0});
+    const sig = await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK,canonical);
+    if (!sig) return json(503,{ok:false,error:"RECEIPT_KEY_UNPROVISIONED"});
+    const atomic = this.ctx.storage.transactionSync?.bind(this.ctx.storage);
+    if (!atomic) return json(503,{ok:false,error:"ATOMIC_RESERVATION_UNAVAILABLE"});
+    return atomic(()=>{
+      const current=this.one("SELECT * FROM candidate_effect WHERE candidate_id = ?",tx.candidateId);
+      if (!current || current.state!=="OBSERVED" || current.commit_sha!==effect.commit_sha ||
+          current.model_sha!==effect.model_sha || current.updated_ms!==effect.updated_ms ||
+          this.one("SELECT state FROM candidates WHERE candidate_id = ?",tx.candidateId)?.state!=="PROMOTED")
+        return json(409,{ok:false,error:"PROMOTION_CHANGED"});
+      const prior=this.one("SELECT payload_json FROM receipt_outbox WHERE candidate_id = ? AND outcome = 'INDEPENDENT_SERVICE_PROOF_ACCEPTED' AND json_extract(payload_json, '$.certificateId') = ?",tx.candidateId,cert.certificateId);
+      if(prior) {
+        if(JSON.parse(String(prior.payload_json)).certificateDigest!==certificateDigest)
+          return json(409,{ok:false,error:"CERTIFICATE_ID_REUSED"});
+        return json(200,{ok:true,state:"INDEPENDENT_SERVICE_PROOF_ACCEPTED",certificateDigest,operationalYield:0,replayed:true});
+      }
+      this.sql.exec("INSERT INTO receipt_outbox (candidate_id,instruction_id,outcome,es256_sig,payload_json) VALUES (?,?,?,?,?)",
+        tx.candidateId,tx.instructionId,"INDEPENDENT_SERVICE_PROOF_ACCEPTED",sig,canonical);
+      return json(201,{ok:true,state:"INDEPENDENT_SERVICE_PROOF_ACCEPTED",certificateDigest,operationalYield:0});
+    });
   }
 
   private reap(body: Record<string, unknown>): Response {

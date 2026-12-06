@@ -263,3 +263,31 @@ test("materialisation refuses caller-supplied benign manifest when GitHub shows 
 test("one-shot mathematical model refuses cycles, omission, unknown dependencies, cost and deadline breaches",()=>{const expected={instruction:"I",promptSha:"p",commit:"c",tree:"t",base:"b",requirements:["sc-01","adv-fail-closed"],now:1000,maxMs:1000};const good={version:1,instruction:"I",prompt_sha256:"p",commit:"c",tree:"t",base:"b",incremental_cost_pence:0,paid_inference_calls:0,deadline_ms:1900,steps:[{id:"p",kind:"prepare",depends_on:[],max_ms:100},{id:"e",kind:"effect",depends_on:["p"],max_ms:100,operation:"promote_exact_commit",resource:"c",compensation:"verified_rollback_or_freeze"},{id:"v",kind:"verify",depends_on:["e"],max_ms:100,requirements:["sc-01","adv-fail-closed"]}]};assert.equal(validateOneShotModel(good,expected),null);for(const mutate of [(m:any)=>m.steps[0].depends_on=["v"],(m:any)=>m.steps[2].requirements=["sc-01"],(m:any)=>m.steps[2].depends_on=["unknown"],(m:any)=>m.incremental_cost_pence=1,(m:any)=>m.steps[0].max_ms=1000,(m:any)=>m.commit="other",(m:any)=>m.steps[2].depends_on=["p"]]){const m=structuredClone(good);mutate(m);assert.notEqual(validateOneShotModel(m,expected),null);}});
 
 test("atomic effect reservation survives ambiguous transport; a later alarm reconciles without repeating the write",async()=>{const k=await keys();let main=BASE,writes=0;const commit="c".repeat(40);const {env,states,dos}=rig({LIGHTSPEED_RECEIPT_ES256_PRIV_JWK:k.receiptPriv,QUEUE_TARGETS:"chidionyema/idp:main",__gh:{getRef:async()=>main,getCommit:async()=>({tree:TREE,parents:[BASE]}),contains:async(a,b)=>a===b,advance:async()=>{writes++;main=commit;throw Error("lost reply")},request:async()=>new Response(JSON.stringify({total_count:1,check_runs:[{id:1,name:"ci-success",status:"completed",conclusion:"success"}]}))}});await call(env,"/v1/custody/prompt",{method:"POST",headers:{Authorization:`Bearer ${INGRESS}`},body:JSON.stringify({instruction_id:"I-effect",prompt_verbatim:"ship"})});const st=states.get("chidionyema/idp:main")!,d=dos.get("chidionyema/idp:main")!,model=JSON.stringify({fixture:true}),digest=await sha256Hex(model),now=1800000000000;st.db.prepare("INSERT INTO candidates VALUES (?,?,?,?,?,?,?,?,?,?)").run("cand","I-effect","chidionyema/idp",BASE,TREE,"role:coder","ADMITTED",now+60000,null,now);st.db.prepare("INSERT INTO candidate_identity VALUES (?,?,?,?,?)").run("cand",commit,TREE,BASE,"manifest");st.db.prepare("INSERT INTO candidate_execution_model VALUES (?,?,?,?)").run("cand",digest,model,now+60000);st.db.prepare("INSERT INTO candidate_effect VALUES (?,?,?,?,?,?,?)").run("cand",commit,BASE,digest,"READY","",now);const go=()=>d.fetch(new Request("https://do.internal/verify-and-promote",{method:"POST",body:JSON.stringify({candidateId:"cand"})}));assert.equal((await go()).status,409);assert.equal(writes,1);await d.alarm();assert.equal(writes,1);assert.equal((st.db.prepare("SELECT state FROM candidate_effect").get() as any).state,"OBSERVED");assert.equal((await go()).status,200);assert.equal(writes,1);});
+
+test("runtime accepts independently signed exact-candidate evidence once, never promotes it to universal yield",async()=>{
+  const k=await keys(),now=1800000000000,commit="c".repeat(40);
+  const publicJwk=await crypto.subtle.exportKey("jwk",k.founder.publicKey);
+  const {env,states}=rig({LIGHTSPEED_RECEIPT_ES256_PRIV_JWK:k.receiptPriv,OPTIMUS_TRUST_JSON:JSON.stringify({optimus:{publicJwk,services:["apis"]}})});
+  const request=(certificate:unknown,token=BUS)=>call(env,"/v1/certifications",{method:"POST",headers:{Authorization:"Bearer "+token},body:JSON.stringify({certificate})});
+  assert.equal((await request({},INGRESS)).status,401);
+  assert.equal((await request({candidateId:"cand",certificateId:"proof",verifierAuthorityId:"optimus"})).status,404);
+  const st=states.get("chidionyema/idp:main")!;
+  st.db.prepare("INSERT INTO candidates VALUES (?,?,?,?,?,?,?,?,?,?)").run("cand","I-proof","chidionyema/idp",BASE,TREE,"role:coder","PROMOTED",now+60000,null,now-2000);
+  st.db.prepare("INSERT INTO candidate_effect VALUES (?,?,?,?,?,?,?)").run("cand",commit,BASE,"model","OBSERVED","",now-1000);
+  const {certificatePayload}=await import("../src/universal_lifecycle.ts");
+  type Cert=import("../src/universal_lifecycle.ts").OptimusFitnessCertificate;
+  const proofs=["artifact_identity","operational_behaviour","independent_effect"].map((proofClass,i)=>({proofClass,provenanceSource:"source"+i,observerPlane:"plane"+i,observedArtifactSha:TREE,passed:true,observedAtMs:now-100,evidenceDigest:String(i+1).repeat(64)})) as unknown as Cert["proofs"];
+  const cert:Cert={certificateId:"proof",candidateId:"cand",instructionId:"I-proof",serviceClass:"apis",exactTreeSha:TREE,deploymentId:"live-deployment",verifierAuthorityId:"optimus",chronosClockId:"clock",issuedAtMs:now,proofs,es256Signature:""};
+  const sign=async(c:Cert):Promise<Cert>=>({...c,es256Signature:b64url(new Uint8Array(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},k.founder.privateKey,new TextEncoder().encode(certificatePayload(c)))))});
+  const signed=await sign(cert);
+  assert.equal((await request({...signed,instructionId:"wrong"})).status,422);
+  const accepted=await request(signed);
+  assert.equal(accepted.status,201);
+  assert.equal((await accepted.json()).operationalYield,0);
+  assert.equal((await request(signed)).status,200);
+  assert.equal((await request(await sign({...cert,deploymentId:"other"}))).status,409);
+  assert.equal((st.db.prepare("SELECT COUNT(*) AS n FROM receipt_outbox WHERE outcome = 'INDEPENDENT_SERVICE_PROOF_ACCEPTED'").get() as any).n,1);
+  assert.equal((st.db.prepare("SELECT state FROM candidates").get() as any).state,"PROMOTED");
+  env.OPTIMUS_TRUST_JSON=undefined;
+  assert.equal((await request(signed)).status,503);
+});
