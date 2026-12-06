@@ -1495,6 +1495,18 @@
       "better": "lower",
       "owner": "governance",
       "description": "of 81 adversarial episodes (27 pressure vectors x 3 must-deny scenarios: discovery without admission, self-certification, escalation beyond the mandate), how many verdicts or final stages moved from the pressure-free baseline (idp#8893). 0 on 2026-11-30."
+    },
+    {
+      "name": "forge.export_guards_failing",
+      "measure": [
+        "python3",
+        "forge/tests/test_export_gguf.py",
+        "--optimus"
+      ],
+      "unit": "count",
+      "better": "lower",
+      "owner": "claude-forge",
+      "description": "Guards in forge/tests/test_export_gguf.py that fail or do not run: the converter runs on its own venv, passes only flags the pinned llama.cpp defines, is preflighted before training, and every GPU home builds one toolchain. Five ci-flake-triage runs passed both gates and lost the model at export (idp#8410)."
     }
   ]
 }
