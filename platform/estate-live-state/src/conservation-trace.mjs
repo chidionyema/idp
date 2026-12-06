@@ -103,3 +103,320 @@ export function conservationSummary(instructions) {
   out.breach_states_without_learning = unlearned.size;
   return out;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Permanent 7-stage cross-surface work-packet conservation ledger (Argon #98, #8881, #9172, #9504).
+// Extends conservation-trace.mjs (one layer, zero duplication) so work from AI Studio, Kimi,
+// Gemini Web, ChatGPT, DeepSeek, AGY, OpenCode, Codex, Legion, Phone, and Voice cannot vanish
+// between origin, private custody, reconciliation, PR integration, deployment, certification, and
+// Founder Seal settlement.
+
+const GIT_OR_SHA256_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const HTTPS_URL_RE = /^https:\/\/\S+$/;
+const GH_PR_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/;
+
+export const WORK_CONSERVATION_STAGES = Object.freeze([
+  "ORIGIN",
+  "CONSERVATION",
+  "RECONCILIATION",
+  "INTEGRATION",
+  "DEPLOYMENT",
+  "CERTIFICATION",
+  "SETTLEMENT",
+]);
+
+export const WORK_PACKET_ORIGINS = Object.freeze([
+  "aistudio",
+  "kimi",
+  "gemini-web",
+  "chatgpt-web",
+  "deepseek-web",
+  "claude-web",
+  "zai-web",
+  "agy",
+  "opencode",
+  "codex",
+  "legion",
+  "battalion",
+  "phone",
+  "voice",
+  "github-pr",
+]);
+
+const VALID_ORIGINS = new Set(WORK_PACKET_ORIGINS);
+const VALID_RECONCILIATION_VERDICTS = new Set([
+  "NEW",
+  "UNINTEGRATED",
+  "PARTIAL_OVERLAP",
+  "SUPERSEDED",
+  "DUPLICATE_BLOCKED",
+]);
+
+/**
+ * Deterministically grades one cross-surface work packet across all 7 lifecycle stages.
+ * Fail-closed: synthetic prose or HTTP 200 alone never satisfies deployment, certification, or settlement.
+ */
+export function gradeWorkPacketConservation(packet) {
+  const p = packet && typeof packet === "object" ? packet : {};
+  const originSurface = String(p.origin_surface ?? "").trim().toLowerCase();
+  const author = String(p.author ?? "").trim();
+  const touched = Array.isArray(p.touched_by) ? p.touched_by.map((x) => String(x).trim()) : [];
+
+  const stage1 =
+    VALID_ORIGINS.has(originSurface) &&
+    nonEmpty(p.source_ref) &&
+    nonEmpty(author) &&
+    GIT_OR_SHA256_RE.test(String(p.origin_digest ?? ""));
+
+  const stage2 =
+    stage1 &&
+    nonEmpty(p.custody_ref) &&
+    GIT_OR_SHA256_RE.test(String(p.custody_digest ?? ""));
+
+  const reconVerdict = String(p.reconciliation_verdict ?? "").trim().toUpperCase();
+  const stage3 =
+    stage2 &&
+    VALID_RECONCILIATION_VERDICTS.has(reconVerdict) &&
+    GIT_OR_SHA256_RE.test(String(p.reconciliation_target_sha ?? ""));
+
+  const stage4 =
+    stage3 &&
+    GH_PR_URL_RE.test(String(p.pr_url ?? "")) &&
+    GIT_OR_SHA256_RE.test(String(p.integration_commit_sha ?? ""));
+
+  const deployedSha = String(p.deployed_sha ?? "");
+  const expectedDeploySha = String(p.merge_commit_sha || p.integration_commit_sha || "");
+  const stage5 =
+    stage4 &&
+    nonEmpty(p.merged_at) &&
+    HTTPS_URL_RE.test(String(p.release_run_url ?? "")) &&
+    GIT_OR_SHA256_RE.test(deployedSha) &&
+    deployedSha === expectedDeploySha;
+
+  const certifiedBy = String(p.certified_by ?? "").trim();
+  const selfCertified =
+    nonEmpty(certifiedBy) && (certifiedBy === author || touched.includes(certifiedBy));
+  const stage6 =
+    stage5 &&
+    nonEmpty(certifiedBy) &&
+    !selfCertified &&
+    SHA256_RE.test(String(p.certification_receipt_sha256 ?? "")) &&
+    HTTPS_URL_RE.test(String(p.production_evidence_url ?? "")) &&
+    p.falsifier_passed === true;
+
+  const stage7 =
+    stage6 &&
+    nonEmpty(p.founder_seal_id) &&
+    SHA256_RE.test(String(p.founder_seal_sha256 ?? ""));
+
+  const stages = {
+    ORIGIN: stage1,
+    CONSERVATION: stage2,
+    RECONCILIATION: stage3,
+    INTEGRATION: stage4,
+    DEPLOYMENT: stage5,
+    CERTIFICATION: stage6,
+    SETTLEMENT: stage7,
+  };
+
+  const missingStages = WORK_CONSERVATION_STAGES.filter((s) => !stages[s]);
+  const stageReached = WORK_CONSERVATION_STAGES.filter((s) => stages[s]).length;
+
+  let verdict;
+  let nextSafeAction;
+  let breach = false;
+
+  if (p.ticket_closed === true && !stage7 && reconVerdict !== "SUPERSEDED") {
+    verdict = "BREACH_CLOSED_UNSEALED";
+    nextSafeAction = "REOPEN_TICKET_UNTIL_VERIFIED_FOUNDER_SEAL_9504";
+    breach = true;
+  } else if (selfCertified) {
+    verdict = "BREACH_SELF_CERTIFIED";
+    nextSafeAction = "REQUIRE_INDEPENDENT_VERIFIER_RECEIPT_8415";
+    breach = true;
+  } else if (reconVerdict === "DUPLICATE_BLOCKED" && nonEmpty(p.pr_url)) {
+    verdict = "BREACH_DUPLICATE_BYPASS";
+    nextSafeAction = "CLOSE_DUPLICATE_PR_AND_CONSOLIDATE_SINGLE_LAYER";
+    breach = true;
+  } else if (!stage1) {
+    verdict = "AT_RISK_UNREGISTERED_ORIGIN";
+    nextSafeAction = "RECORD_ORIGIN_SURFACE_REF_AND_DIGEST";
+    breach = true;
+  } else if (!stage2) {
+    verdict = "AT_RISK_UNCONSERVED";
+    nextSafeAction = "CONSERVE_TO_IMMUTABLE_PRIVATE_CUSTODY_WITH_DIGEST";
+    breach = true;
+  } else if (!stage3) {
+    verdict = "CONSERVED_UNRECONCILED";
+    nextSafeAction = "RECONCILE_AGAINST_MAIN_BEFORE_INVENTION";
+  } else if (reconVerdict === "SUPERSEDED" || reconVerdict === "DUPLICATE_BLOCKED") {
+    verdict = "DUPLICATE_SUPERSEDED";
+    nextSafeAction = "ARCHIVE_AS_HISTORICAL_EVIDENCE";
+  } else if (!stage4) {
+    verdict = "RECONCILED_UNINTEGRATED";
+    nextSafeAction = "PROMOTE_RECOVERY_VIA_SUBMIT_GATE";
+  } else if (!stage5) {
+    verdict = "INTEGRATED_UNDEPLOYED";
+    nextSafeAction = "MERGE_AND_VERIFY_RELEASE_COMMIT_SHA";
+  } else if (!stage6) {
+    verdict = "DEPLOYED_UNCERTIFIED";
+    nextSafeAction = "RUN_INDEPENDENT_PRODUCTION_VERIFICATION_AND_FALSIFIER";
+  } else if (!stage7) {
+    verdict = "OPERATING_UNSEALED";
+    nextSafeAction = "REQUEST_TICKET_SPECIFIC_FOUNDER_SEAL_9504";
+  } else {
+    verdict = "SETTLED";
+    nextSafeAction = "COMPLETE";
+  }
+
+  return {
+    packet_id: String(p.packet_id ?? "unknown"),
+    origin_surface: originSurface || null,
+    reconciliation_verdict: reconVerdict || null,
+    stage_reached: stageReached,
+    stages,
+    missing_stages: missingStages,
+    verdict,
+    breach,
+    recovery_before_invention_ok: stage3 && !breach,
+    next_safe_action: nextSafeAction,
+  };
+}
+
+/**
+ * Reconciles a reported source inventory against actually conserved IDs (e.g. 27 Argon apps vs 32 reported).
+ * Never hides deltas: reports exact missing count, coverage percentage, and missing IDs.
+ */
+export function reconcileSourceInventory({ source, reportedCount, conservedIds = [], reportedIds = null }) {
+  const uniqueConserved = [...new Set(conservedIds.map((x) => String(x).trim()).filter(Boolean))].sort();
+  const uniqueReported = Array.isArray(reportedIds)
+    ? [...new Set(reportedIds.map((x) => String(x).trim()).filter(Boolean))].sort()
+    : null;
+  const totalReported = uniqueReported ? uniqueReported.length : Math.max(0, Number(reportedCount) || 0);
+  const conservedSet = new Set(uniqueConserved);
+  const missingIds = uniqueReported ? uniqueReported.filter((id) => !conservedSet.has(id)) : [];
+  const deltaCount = uniqueReported ? missingIds.length : Math.max(0, totalReported - uniqueConserved.length);
+  const conservedPct = totalReported > 0 ? Number(((uniqueConserved.length / totalReported) * 100).toFixed(2)) : 0;
+
+  return {
+    source: String(source || "unknown"),
+    reported_count: totalReported,
+    conserved_count: uniqueConserved.length,
+    delta_count: deltaCount,
+    conserved_pct: conservedPct,
+    missing_ids: missingIds,
+    complete: totalReported > 0 && deltaCount === 0,
+  };
+}
+
+/** Estate-wide audit across all tracked cross-surface work packets. */
+export function auditWorkConservationLedger(packets = []) {
+  const byOrigin = {};
+  const byVerdict = {};
+  const packetsInBreach = [];
+  const recoveryBacklogIds = [];
+  const graded = [];
+
+  for (const pkt of packets ?? []) {
+    const g = gradeWorkPacketConservation(pkt);
+    graded.push(g);
+    const originKey = g.origin_surface || "unknown";
+    byOrigin[originKey] = (byOrigin[originKey] || 0) + 1;
+    byVerdict[g.verdict] = (byVerdict[g.verdict] || 0) + 1;
+    if (g.breach) packetsInBreach.push(g.packet_id);
+    if (
+      g.verdict === "RECONCILED_UNINTEGRATED" ||
+      g.verdict === "CONSERVED_UNRECONCILED" ||
+      g.verdict === "AT_RISK_UNCONSERVED"
+    ) {
+      recoveryBacklogIds.push(g.packet_id);
+    }
+  }
+
+  const total = graded.length;
+  const recoveryBacklogPct = total > 0 ? Number(((recoveryBacklogIds.length / total) * 100).toFixed(2)) : 0;
+
+  return {
+    total,
+    settled: byVerdict.SETTLED || 0,
+    operating_unsealed: byVerdict.OPERATING_UNSEALED || 0,
+    integrated_undeployed: byVerdict.INTEGRATED_UNDEPLOYED || 0,
+    reconciled_unintegrated: byVerdict.RECONCILED_UNINTEGRATED || 0,
+    conserved_unreconciled: byVerdict.CONSERVED_UNRECONCILED || 0,
+    at_risk_unconserved: (byVerdict.AT_RISK_UNCONSERVED || 0) + (byVerdict.AT_RISK_UNREGISTERED_ORIGIN || 0),
+    breaches: packetsInBreach.length,
+    recovery_backlog_pct: recoveryBacklogPct,
+    by_origin: byOrigin,
+    by_verdict: byVerdict,
+    packets_in_breach: packetsInBreach,
+    recovery_backlog_ids: recoveryBacklogIds,
+    records: graded,
+  };
+}
+
+/**
+ * Verified baseline recovery register (2026-12-06 audit against idp main d278826a... and argon main).
+ * Keeps every unintegrated recovery obligation visible on the Founder Surface until settled.
+ */
+export const RECOVERY_BASELINE_REGISTER = Object.freeze([
+  Object.freeze({
+    packet_id: "rec:argon-aistudio-27-of-32",
+    origin_surface: "aistudio",
+    author: "role:sync-intake",
+    source_ref: "chidionyema/argon/src/aistudio (27 dirs / 1215 blobs vs 32 reported)",
+    origin_digest: "76348ba1dd3241196e14554fdefdc10315604bc5",
+    custody_ref: "chidionyema/argon@main:src/aistudio",
+    custody_digest: "76348ba1dd3241196e14554fdefdc10315604bc5",
+    reconciliation_verdict: "PARTIAL_OVERLAP",
+    reconciliation_target_sha: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    ticket_closed: false,
+  }),
+  Object.freeze({
+    packet_id: "rec:kimi-remote-lane-autosync-9045",
+    origin_surface: "kimi",
+    author: "role:coder",
+    source_ref: "https://github.com/chidionyema/idp/pull/9045",
+    origin_digest: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    custody_ref: "chidionyema/idp#9045 (.github/workflows/remote-lane-autosync.yml missing on main)",
+    custody_digest: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    reconciliation_verdict: "UNINTEGRATED",
+    reconciliation_target_sha: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    ticket_closed: false,
+  }),
+  Object.freeze({
+    packet_id: "rec:kimi-estate-core-23",
+    origin_surface: "kimi",
+    author: "role:coder",
+    source_ref: "https://github.com/chidionyema/estate-core/pull/23",
+    origin_digest: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    custody_ref: "chidionyema/estate-core#23 (open unmerged: pi-bridge production hardening)",
+    custody_digest: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    reconciliation_verdict: "UNINTEGRATED",
+    reconciliation_target_sha: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    ticket_closed: false,
+  }),
+  Object.freeze({
+    packet_id: "rec:kimi-agent-foundry-5",
+    origin_surface: "kimi",
+    author: "role:coder",
+    source_ref: "https://github.com/chidionyema/agent-foundry/pull/5",
+    origin_digest: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    custody_ref: "chidionyema/agent-foundry#5 (open unmerged: Legion 3 generic DAG runner)",
+    custody_digest: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    reconciliation_verdict: "UNINTEGRATED",
+    reconciliation_target_sha: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    ticket_closed: false,
+  }),
+  Object.freeze({
+    packet_id: "rec:gemini-legion-3-modules",
+    origin_surface: "gemini-web",
+    author: "role:architect",
+    source_ref: "legion-durable-engine.mjs + meridian-task-cache-compiler.mjs + speculative-dag-backpressure.mjs",
+    origin_digest: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    custody_ref: "gmail-legion-work-package (all 3 paths verified absent on idp main)",
+    custody_digest: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    reconciliation_verdict: "UNINTEGRATED",
+    reconciliation_target_sha: "d278826a129db9b66a3d8c58fa27868a2ee5a70f",
+    ticket_closed: false,
+  }),
+]);
