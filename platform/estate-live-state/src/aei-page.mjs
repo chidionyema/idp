@@ -7,6 +7,26 @@ import { FOUNDER_TOKENS, homeIntelligence, projectLearningPortfolio } from "./fo
 // - Tokens match packages/estate-ui-kit/tokens.json verbatim; pure 7-bit ASCII; zero setInterval
 //   polling; zero localhost/loopback; zero inline onclick or rgba(); fail-closed HttpOnly cookie auth.
 
+export function projectFounderSessions(snap,verified,connected,now){
+ const trusted=Boolean(verified&&connected&&snap?.subjects&&Number.isFinite(now));
+ const counts={registered:0,running:0,interrupted:0,terminal:0,unknown:0,credential_bound:0,quad_verified:0},rows=[];
+ if(!trusted)return {trusted,counts:null,rows,certified:false};
+ for(const [key,r] of Object.entries(snap.subjects)){
+  if(!key.startsWith("agent-session:"))continue;
+  const id=key.slice(14),v=r?.value??{},canonical=r?.source==="agent-session-do"&&v.schema==="meridian.agent-session.lifecycle.v1"&&v.session_id===id&&Number.isSafeInteger(v.event_seq)&&v.event_seq>0;
+  const ts=r?.ts,fresh=canonical&&r.status==="DIRECT"&&Number.isFinite(ts)&&ts<=now&&now-ts<=300000;
+  const terminal=canonical&&["COMPLETED","FAILED"].includes(v.status);
+  const state=terminal?v.status+" (recorded)":fresh&&["RUNNING","INTERRUPTED"].includes(v.status)?v.status:"UNKNOWN / STALE";
+  counts.registered++;
+  if(terminal)counts.terminal++;else if(state==="RUNNING")counts.running++;else if(state==="INTERRUPTED")counts.interrupted++;else counts.unknown++;
+  const credential=canonical&&["grant","oidc"].includes(v.credential_binding?.kind);
+  const quad=canonical&&v.identity_verified===true&&typeof v.quad_id==="string"&&!!v.quad_id;
+  if(credential)counts.credential_bound++;if(quad)counts.quad_verified++;
+  rows.push({id,agent:canonical?String(v.agent??"UNKNOWN"):"UNKNOWN",model:canonical?String(v.model??"UNKNOWN"):"UNKNOWN",state,authority:canonical?String(v.authority??"UNKNOWN"):"UNKNOWN",identity:quad?"QUAD VERIFIED RECORD":credential?"CREDENTIAL BOUND":"UNVERIFIED",seq:canonical?v.event_seq:null,ts:canonical&&Number.isFinite(ts)?ts:null,certified:false});
+ }
+ rows.sort((a,b)=>(b.ts??0)-(a.ts??0)||a.id.localeCompare(b.id));
+ return {trusted,counts,rows,certified:false};
+}
 export function projectResearchDreams(snap, verified, wsAlive, now) {
   const groups = { dreams: [], simulations: [], coaching: [], consultation: [], research: [], memory: [], cadence: [] };
   if (!verified || !wsAlive || !snap || !snap.subjects || typeof snap.subjects !== "object" || !Number.isFinite(now)) return { connected:false, groups };
@@ -470,7 +490,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <div><div class="command-kicker">Meridian Intelligence / Founder command</div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
       <div><button class="home-ask" id="homeAsk" type="button">Verify fleet delivery</button><div class="home-ask-note" id="homeAskNote">A worker reads the current CI workflow; an independent agent verifies it.</div></div>
     </div>
-    <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Command pathways</div><h2>Evidence before settlement</h2><a class="command-link" href="/trace">Instruction to operational effect <span aria-hidden="true">&#x2197;</span></a><a class="command-link" href="/issue-audit#history">Closure evidence <span aria-hidden="true">&#x2197;</span></a><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div><article class="command-focus"><div class="command-kicker">Estate-wide machine learning</div><h2>Learning portfolio (all 13 disciplines)</h2><div class="command-status" id="homeMlStatus">Awaiting authenticated live evidence</div><details><summary>Discipline and component coverage</summary><ul id="homeMlRows"></ul></details><button class="home-ask" id="homeMlEvaluate" type="button">Evaluate historical CI evidence</button><pre class="raw" id="homeMlResult" aria-live="polite">No evaluation requested.</pre></article><article class="command-focus"><div class="command-kicker">Production survivability</div><h2>Continuity and recovery margin</h2><div class="command-status" id="homeSurvivalStatus">UNKNOWN / no control evidence read</div><button class="home-ask" id="homeSurvivalRead" type="button">Read current control evidence</button><details><summary>Fault domains, placement and survival bounds</summary><pre class="raw" id="homeSurvivalResult">No evaluation requested.</pre></details></article><div class="home-grid">
+    <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Command pathways</div><h2>Evidence before settlement</h2><a class="command-link" href="/trace">Instruction to operational effect <span aria-hidden="true">&#x2197;</span></a><a class="command-link" href="/issue-audit#history">Closure evidence <span aria-hidden="true">&#x2197;</span></a><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div><article class="command-focus"><div class="command-kicker">Estate-wide machine learning</div><h2>Learning portfolio (all 13 disciplines)</h2><div class="command-status" id="homeMlStatus">Awaiting authenticated live evidence</div><details><summary>Discipline and component coverage</summary><ul id="homeMlRows"></ul></details><button class="home-ask" id="homeMlEvaluate" type="button">Evaluate historical CI evidence</button><pre class="raw" id="homeMlResult" aria-live="polite">No evaluation requested.</pre></article><article class="command-focus"><div class="command-kicker">Production survivability</div><h2>Continuity and recovery margin</h2><div class="command-status" id="homeSurvivalStatus">UNKNOWN / no control evidence read</div><button class="home-ask" id="homeSurvivalRead" type="button">Read current control evidence</button><details><summary>Fault domains, placement and survival bounds</summary><pre class="raw" id="homeSurvivalResult">No evaluation requested.</pre></details></article><article class="command-focus"><div class="command-kicker">Session accountability</div><h2>Agent execution and assurance</h2><div class="command-status" id="homeSessionStatus">UNKNOWN / awaiting verified snapshot</div><div class="command-metrics"><div class="command-metric"><strong id="homeSessionRunning">&#x2014;</strong><span>Recently observed running</span></div><div class="command-metric"><strong id="homeSessionBound">&#x2014;</strong><span>Credential-bound records</span></div><div class="command-metric"><strong id="homeSessionQuad">&#x2014;</strong><span>QUAD-verified records</span></div><div class="command-metric"><strong id="homeSessionUnknown">&#x2014;</strong><span>Unknown / stale</span></div></div><button class="home-ask" id="homeSessionsOpen" type="button">Open session accountability</button></article><div class="home-grid">
       <article class="home-card"><h2>Needs you <span class="home-count" id="homeNeedsN">&#x2014;</span></h2><ul id="homeNeeds"></ul></article>
       <article class="home-card"><h2>Verified fleet answers (24h) <span class="home-count" id="homeLandedN">&#x2014;</span></h2><ul id="homeLanded"></ul></article>
       <article class="home-card"><h2>Observed failures <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
@@ -589,11 +609,14 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
         <button class="dock-btn" id="resumeBtn" type="button">Resume</button>
       </div>
       <div class="sheet-sub mono" id="sessNotice"></div>
+      <div class="banner blind" id="sessAssurance">UNCERTIFIED / awaiting authenticated session evidence</div>
       <div class="tbl-wrap">
-        <table><thead><tr><th>Session ID</th><th>Agent / Model</th><th>Status</th><th>Mission</th><th>Authority</th></tr></thead><tbody id="sessListBody"></tbody></table>
+        <table><thead><tr><th>Session ID</th><th>Agent / Model</th><th>Observed state</th><th>Identity / sequence</th><th>Authority</th></tr></thead><tbody id="sessListBody"></tbody></table>
       </div>
       <div class="s-card">
-        <div class="s-k">Attached AgentSessionDO Live Stream (WebSocket)</div>
+        <div class="s-k">Selected session execution accounting</div><div class="s-sub" id="sessAccountStatus">Select a session to read sealed receipts. No accounting evidence yet.</div><div class="s-grid" id="sessAccountMetrics"></div><button class="dock-btn" id="sessAccountRead" type="button">Read selected account</button><details><summary>Accounting receipt evidence</summary><pre class="raw" id="sessAccountRaw">UNKNOWN</pre></details>
+      </div><div class="s-card"><div class="s-k">Session-to-learning and infrastructure lineage</div><div class="s-sub" id="sessLineageStatus">No authenticated lineage readback yet.</div><button class="dock-btn" id="sessLineageRead" type="button">Verify evidence lineage</button><div class="tbl-wrap"><table><thead><tr><th>Evidence subject</th><th>Session</th><th>Attribution</th></tr></thead><tbody id="sessLineageBody"></tbody></table></div><details><summary>Control receipt</summary><pre class="raw" id="sessLineageRaw">UNKNOWN</pre></details>
+      </div><div class="s-card"><div class="s-k">Attached AgentSessionDO Live Stream (WebSocket)</div>
         <div class="tbl-wrap"><table><thead><tr><th>UTC</th><th>Seq</th><th>Kind</th><th>Actor</th><th>Payload</th></tr></thead><tbody id="sessEventBody"></tbody></table></div>
       </div>
       <div class="s-card">
@@ -1107,6 +1130,7 @@ function setLens(lens) {
 }
 document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => setLens(b.dataset.lens)));
 
+${projectFounderSessions.toString()}
 ${projectResearchDreams.toString()}
 ${homeIntelligence.toString()}
 ${projectLearningPortfolio.toString()}
@@ -1140,6 +1164,7 @@ function renderResearch() {
   }
 }
 $('homeResearch').addEventListener('click', () => setLens('research'));
+$('homeSessionsOpen').addEventListener('click',()=>setLens('sessions'));
 $('homeSurvivalRead').addEventListener('click',async()=>{
  const btn=$('homeSurvivalRead'),out=$('homeSurvivalResult'),status=$('homeSurvivalStatus');
  btn.disabled=true;status.textContent='Reading control evidence';out.textContent='';
@@ -1208,6 +1233,9 @@ function homeList(id, nId, rows, empty) { $(id).innerHTML = rows.length ? rows.j
 function renderHome() {
   if (S.lens !== 'home') return;
   const now = Date.now();
+  const c=projectFounderSessions(S.snap,S.verified,S.wsAlive,now).counts;
+  $('homeSessionStatus').textContent=c?c.registered+' observed records / '+c.terminal+' recorded terminal / not estate certified':'UNKNOWN / disconnected or unverified';
+  for(const [id,v] of [['homeSessionRunning',c?.running],['homeSessionBound',c?.credential_bound],['homeSessionQuad',c?.quad_verified],['homeSessionUnknown',c?.unknown]])$(id).textContent=v==null?'UNKNOWN':String(v);
   const intel=homeIntelligence(S.snap, S.verified, S.wsAlive, now);
   const ml=projectLearningPortfolio(S.snap,S.verified,S.wsAlive,now);
   $('homeMlStatus').textContent=ml.disciplineCount+' disciplines / '+ml.targetCount+' target integrations / '+ml.observedTargets+' observed / certification not established';
@@ -1464,7 +1492,7 @@ function renderSessionEvents(status) {
 function attachSessionWs(sid) {
   if (!sid) return;
   if (sessWs) { try { sessWs.close(); } catch (_) {} sessWs = null; }
-  activeSid = sid; $('sessIdInput').value = sid; $('sessNotice').textContent = 'Attaching WebSocket to ' + sid + '\\u2026';
+  activeSid = sid; readSessionAccount(sid); $('sessIdInput').value = sid; $('sessNotice').textContent = 'Attaching WebSocket to ' + sid + '\\u2026';
   const tok = ($('ingestTokenInput').value || '').trim();
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const url = proto + '//' + location.host + '/sessions/' + encodeURIComponent(sid) + '/ws';
@@ -1481,19 +1509,62 @@ function attachSessionWs(sid) {
     } catch (_) {}
   };
 }
+let accountGeneration=0;
+async function readSessionAccount(sid){
+ const gen=++accountGeneration,status=$('sessAccountStatus'),metrics=$('sessAccountMetrics'),raw=$('sessAccountRaw');
+ metrics.replaceChildren();raw.textContent='UNKNOWN';
+ if(!sid){status.textContent='Select a session';return;}
+ status.textContent='Reading sealed gateway account for '+sid;
+ try{
+  const r=await fetch('/api/session-account?id='+encodeURIComponent(sid),{credentials:'same-origin',cache:'no-store'});
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const a=(await r.json()).account;
+  if(gen!==accountGeneration)return;
+  if(!a||a.session_id!==sid||a.schema!=='meridian.session.gateway-account.v1'){status.textContent='UNKNOWN / no sealed account for '+sid;return;}
+  status.textContent='Measured sealed gateway receipts only / not complete session economics / read '+new Date().toISOString();
+  for(const [k,v] of [['Receipts',a.sealed_receipts],['Verified',a.verified_receipts],['Reconcile required',a.reconcile_required_receipts],['Reads',a.read_receipts],['Mutations',a.mutation_receipts],['Summed elapsed ms',a.elapsed_ms_sum],['Tokens',a.token_count],['Cost (micro units)',a.cost_micro]]){
+   const card=document.createElement('div');card.className='s-card';
+   const key=document.createElement('div');key.className='s-k';key.textContent=k;
+   const value=document.createElement('div');value.className='s-v';value.textContent=v==null?'UNKNOWN':String(v);
+   card.append(key,value);metrics.append(card);
+  }
+  raw.textContent=JSON.stringify(a,null,2);
+ }catch(e){if(gen===accountGeneration)status.textContent='UNKNOWN / '+String(e.message||e);}
+}
+$('sessAccountRead').addEventListener('click',()=>readSessionAccount(activeSid));
+$('sessLineageRead').addEventListener('click',async()=>{
+ const btn=$('sessLineageRead'),status=$('sessLineageStatus'),body=$('sessLineageBody'),raw=$('sessLineageRaw');
+ btn.disabled=true;status.textContent='Reading authenticated control evidence';body.replaceChildren();raw.textContent='UNKNOWN';
+ try{
+  const r=await fetch('/control/state',{credentials:'same-origin',cache:'no-store'});
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const d=await r.json(),e=d.decision?.session_evidence;
+  if(!e||!Array.isArray(e.links))throw Error('lineage unavailable');
+  status.textContent=(e.historical_matches??0)+' historical event matches / '+e.links.length+' references / attribution is not effect certification';
+  for(const l of e.links.slice(0,250)){
+   const tr=document.createElement('tr');
+   for(const v of [l.subject,l.session_id??'UNKNOWN',l.state]){const td=document.createElement('td');td.textContent=String(v??'UNKNOWN');tr.append(td);}
+   body.append(tr);
+  }
+  if(e.links.length>250)status.textContent+=' / showing first 250';
+  raw.textContent=JSON.stringify({as_of:d.as_of,receipt_sha256:d.receipt_sha256,evidence:e},null,2);
+ }catch(e){status.textContent='UNKNOWN / '+String(e.message||e);}
+ finally{btn.disabled=false;}
+});
 function renderSessions() {
-  if (!S.snap) return;
-  const rows = Object.entries(S.snap.subjects || {}).filter(([k]) => k.startsWith('agent-session:')).sort(([a], [b]) => a < b ? -1 : 1);
-  const tbody = $('sessListBody'); tbody.replaceChildren();
-  if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 5; td.textContent = 'No live agent-session subjects in snapshot.'; tr.appendChild(td); tbody.appendChild(tr); return; }
-  for (const [k, v] of rows) {
-    const sid = k.slice(14), val = (v && v.value) || {}, tr = document.createElement('tr');
-    tr.className = 'clickable';
-    [sid, (val.agent || '?') + ' / ' + (val.model || '?'), String(val.status || v.status || '\\u2014'), String(val.mission || ''), String(val.authority || '\\u2014')].forEach((txt, i) => {
-      const td = document.createElement('td'); td.className = i === 3 ? 'trunc' : 'mono'; td.textContent = txt; tr.appendChild(td);
-    });
-    tr.addEventListener('click', () => attachSessionWs(sid));
-    tbody.appendChild(tr);
+  const p=projectFounderSessions(S.snap,S.verified,S.wsAlive,Date.now());
+  const banner=$('sessAssurance');banner.className='banner '+(p.trusted?'need':'blind');
+  banner.textContent=p.trusted?'UNCERTIFIED / '+p.counts.registered+' observed records / '+p.counts.credential_bound+' credential bound / '+p.counts.quad_verified+' QUAD verified / '+p.counts.unknown+' unknown or stale':'UNKNOWN / disconnected or snapshot unverified';
+  const tbody=$('sessListBody');tbody.replaceChildren();
+  if(!p.rows.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=5;td.textContent=p.trusted?'No session records observed.':'Session evidence unavailable.';tr.append(td);tbody.append(tr);return;}
+  for(const row of p.rows){
+   const tr=document.createElement('tr');tr.className='clickable';tr.tabIndex=0;
+   for(const v of [row.id,row.agent+' / '+row.model,row.state,row.identity+' / #'+(row.seq??'UNKNOWN'),row.authority]){
+    const td=document.createElement('td');td.className='mono';td.textContent=v;tr.append(td);
+   }
+   tr.addEventListener('click',()=>attachSessionWs(row.id));
+   tr.addEventListener('keydown',e=>{if(e.key==='Enter')attachSessionWs(row.id);});
+   tbody.append(tr);
   }
 }
 $('startSessionBtn').addEventListener('click', async () => {

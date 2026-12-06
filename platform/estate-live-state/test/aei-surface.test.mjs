@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import worker from "../src/index.mjs";
-import { AEI_PAGE, projectResearchDreams } from "../src/aei-page.mjs";
+import { AEI_PAGE, projectResearchDreams, projectFounderSessions } from "../src/aei-page.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 
 test("Research and Dreams projection fails closed and separates simulated evidence", () => {
@@ -150,4 +150,17 @@ test("single cloud surface invariant (AGENTS.md \u00a76): / and /pulse serve the
   assert.match(pulseRes.headers.get("content-security-policy") || "", /frame-ancestors 'none'/);
   const legacyPulsePath = join(here, "..", "src", "pulse-page.mjs");
   assert.throws(() => readFileSync(legacyPulsePath, "utf8"), /ENOENT/, "duplicate pulse-page.mjs must stay deleted");
+});
+
+test("Founder session observatory distinguishes credential, QUAD, stale and terminal records",()=>{
+ const now=1800000000000;
+ const r=(id,over={},ts=now)=>({source:"agent-session-do",status:"DIRECT",ts,value:{schema:"meridian.agent-session.lifecycle.v1",session_id:id,event_seq:2,status:"RUNNING",agent:"worker",...over}});
+ const snap={subjects:{"agent-session:a":r("a",{credential_binding:{kind:"grant"}}),"agent-session:b":r("b",{identity_verified:true,quad_id:"q"}),"agent-session:c":r("c",{},now-400000),"agent-session:d":r("d",{status:"COMPLETED"},now-400000),"agent-session:e":{...r("e"),source:"forged"}}};
+ const p=projectFounderSessions(snap,true,true,now);
+ assert.equal(p.counts.running,2);assert.equal(p.counts.unknown,2);assert.equal(p.counts.terminal,1);
+ assert.equal(p.counts.credential_bound,1);assert.equal(p.counts.quad_verified,1);assert.equal(p.certified,false);
+ assert.equal(projectFounderSessions(snap,false,true,now).counts,null);
+ assert.equal(projectFounderSessions(snap,true,false,now).rows.length,0);
+ for(const id of ["homeSessionsOpen","sessAccountMetrics","sessLineageRead","sessAssurance"])assert.ok(AEI_PAGE.includes('id="'+id+'"'));
+ assert.ok(AEI_PAGE.includes("/api/session-account?id="));
 });
