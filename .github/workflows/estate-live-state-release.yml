@@ -26,6 +26,8 @@ permissions:
   issues: write   # the second home keeps failover captures on the custody issue while the edge is gone
 concurrency:
   group: estate-live-state-release
+  # Preserve admitted release obligations instead of replacing the pending run.
+  queue: max
   cancel-in-progress: false
 jobs:
   release:
