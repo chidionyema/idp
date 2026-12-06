@@ -1,4 +1,5 @@
 """Prevent the CI provisioning budget from becoming an unbounded blind spot."""
+
 from __future__ import annotations
 
 import unittest
@@ -17,7 +18,7 @@ class InstallerBudgetContractTests(unittest.TestCase):
         cls.offline = cls.content[start:stop]
 
     def test_job_and_dependency_steps_have_explicit_hard_budgets(self):
-        self.assertIn("    timeout-minutes: 45", self.offline)
+        self.assertIn("    timeout-minutes: 30", self.offline)
         self.assertIn("      - name: tools\n", self.offline)
         self.assertIn("        timeout-minutes: 15\n", self.offline)
         self.assertIn("timeout -k 10s", self.offline)
@@ -51,7 +52,7 @@ class InstallerBudgetContractTests(unittest.TestCase):
         self.assertNotIn("if: success()", self.offline)
 
     def test_no_manual_production_policy_override(self):
-        self.assertIn("needs: [fast-gate, verifier]", self.offline)
+        self.assertIn("needs: [fast-gate, verifier, security-scan]", self.offline)
         self.assertIn('IDP_CI_SKIP_PYTEST: "1"', self.offline)
         self.assertIn("IDP_CI_BASE:", self.offline)
 
