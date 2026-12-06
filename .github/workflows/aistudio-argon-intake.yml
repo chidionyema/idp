@@ -15,6 +15,7 @@ on:
     branches: [main]
     paths:
       - "bin/aistudio-argon-intake.mjs"
+      - "bin/aistudio-argon-intake.test.mjs"
       - ".github/workflows/aistudio-argon-intake.yml"
   schedule:
     - cron: "7,37 * * * *"
@@ -39,6 +40,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      - name: Prove intake regression contract before private source access
+        run: node --test bin/aistudio-argon-intake.test.mjs
       - name: Decode the App key
         id: pem
         env:
@@ -83,8 +86,13 @@ jobs:
         id: intake
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$UPSTREAM_CONCLUSION" != success ]]; then
+            echo "FAIL    upstream custody sync did not succeed; refusing fresh-intake claim"
+            exit 1
+          fi
           T="$RUNNER_TEMP/aistudio"; mkdir -p "$T"
           # Transient credential: never written to a checkout, .git/config, artifact or log.
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
@@ -96,11 +104,57 @@ jobs:
           node bin/aistudio-argon-intake.mjs --custody "$T/custody" --argon "$T/argon" --verify > "$T/verify.txt" || { cat "$T/verify.txt"; echo "FAIL    aistudio-argon-intake  argon would not match custody; nothing merged"; exit 1; }
           n=$(sed -n 's/.* integrated=\([0-9]*\).*/\1/p' "$T/out.txt")
           echo "integrated=$n" >> "$GITHUB_OUTPUT"
+          verify_remote() {
+            git -C "$T/custody" fetch --quiet --prune origin '+refs/heads/aistudio/*:refs/remotes/origin/aistudio/*'
+            git -C "$T/argon" fetch --quiet origin main
+            git -C "$T/argon" checkout --quiet --detach FETCH_HEAD
+            node "$GITHUB_WORKSPACE/bin/aistudio-argon-intake.mjs" --custody "$T/custody" --argon "$T/argon" --verify | tee "$T/remote-verify.txt"
+            summary=$(grep -E '^summary  apps=[0-9]+ verified=[0-9]+ empty=[0-9]+ mismatched=0            echo "ok      aistudio-argon-intake  remote argon main holds every captured app"
+            exit 0
+          fi
+          branch="aistudio-intake/${GITHUB_RUN_ID}"
+          git checkout --quiet -b "$branch"
+          git add -A src/aistudio
+          git -c user.name="estate-agents[bot]" -c user.email="estate-agents[bot]@users.noreply.github.com" commit --quiet -m "feat(aistudio): integrate $n AI Studio app update(s) from private custody" -m "Verified byte for byte against chidionyema/gemini-sync aistudio/* heads by bin/aistudio-argon-intake.mjs --verify (idp#9317)."
+          git push --quiet origin "$branch"
+          pr=$(gh api repos/chidionyema/argon/pulls -f title="AI Studio: integrate $n app update(s) from custody" -f head="$branch" -f base=main -f body="Machine intake from private custody, verified byte for byte (idp#9317)." --jq .number)
+          head=$(git rev-parse HEAD)
+          result=$(gh api -X PUT "repos/chidionyema/argon/pulls/$pr/merge" -f merge_method=squash -f sha="$head")
+          jq -e '.merged == true and (.sha | test("^[a-f0-9]{40}$"))' <<<"$result" >/dev/null
+          jq -r '"merged=\(.merged) \(.sha[0:9])"' <<<"$result"
+          merged_sha=$(jq -r .sha <<<"$result")
+          verify_remote
+          echo "ok      aistudio-argon-intake  remote main verified; merged=$merged_sha observed=$(git rev-parse HEAD)"
+          gh api -X DELETE "repos/chidionyema/argon/git/refs/heads/$branch" >/dev/null || true
+          echo "ok      aistudio-argon-intake  argon#$pr merged with $n app update(s)"
+      - name: Beat the verdict on the founder surface
+        if: always()
+        env:
+          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
+          OUTCOME: ${{ steps.intake.outcome }}
+          INTEGRATED: ${{ steps.intake.outputs.integrated }}
+          APPS: ${{ steps.intake.outputs.apps }}
+          VERIFIED: ${{ steps.intake.outputs.verified }}
+          EMPTY: ${{ steps.intake.outputs.empty }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const ok = process.env.OUTCOME === "success";
+            const body = [{ entity_id: "sync:aistudio-argon-intake", tempo_kind: ok ? "heartbeat" : "anomaly", verdict: ok ? "INTEGRATED" : "FAILED", exit_code: ok ? 0 : 1,
+              source: "aistudio-argon-intake", device_ts: Date.now(), interval_s: 1800,
+              metrics: { integrated: Number(process.env.INTEGRATED || 0), apps: Number(process.env.APPS || 0), verified: Number(process.env.VERIFIED || 0), empty: Number(process.env.EMPTY || 0), conclusion: process.env.OUTCOME, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` } }];
+            fetch("https://live.meridianlabs.cloud/api/heartbeats", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${process.env.LIVE_STATE_INGEST_TOKEN}` }, body: JSON.stringify(body) })
+              .then(async (r) => { console.log(`beat  sync:aistudio-argon-intake  ${body[0].verdict}  HTTP ${r.status}`); if (!r.ok) console.error(`telemetry refused: ${String(await r.text()).slice(0, 300)}`); process.exit(r.ok ? 0 : 1); });'
+ "$T/remote-verify.txt")
+            read -r _ app_count verified_count empty_count _ <<<"$summary"
+            apps=${app_count#apps=}; verified=${verified_count#verified=}; empty=${empty_count#empty=}
+            (( verified > 0 && verified + empty == apps ))
+            { echo "apps=$apps"; echo "verified=$verified"; echo "empty=$empty"; } >> "$GITHUB_OUTPUT"
+            { echo "### Remote Argon intake receipt"; echo "- Captured apps: $apps"; echo "- Byte-verified populated apps: $verified"; echo "- Empty custody entries (not certified applications): $empty"; echo "- Observed Argon revision: $(git -C "$T/argon" rev-parse HEAD)"; } >> "$GITHUB_STEP_SUMMARY"
+          }
           cd "$T/argon"
           if [ -z "$(git status --porcelain -- src/aistudio)" ]; then
-            git fetch --quiet origin main
-            git checkout --quiet --detach FETCH_HEAD
-            node "$GITHUB_WORKSPACE/bin/aistudio-argon-intake.mjs" --custody "$T/custody" --argon "$T/argon" --verify
+            verify_remote
             echo "ok      aistudio-argon-intake  remote argon main holds every captured app"
             exit 0
           fi
