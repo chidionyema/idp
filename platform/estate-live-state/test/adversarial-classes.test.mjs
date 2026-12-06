@@ -128,3 +128,45 @@ test("estate failure classes: every class the catalog records is routed to at le
 });
 
 test("incompatible trainer/exporter interpreters route to a falsifiable toolchain isolation scenario",()=>{assert.deepEqual(estateCoverage([{class:"exporter-shares-trainer-interpreter",gap:"incompatible upstream and downstream pins"}]).unrouted,[]);const s=compileAdversarialScenarios("Export the trained model using a separate exporter interpreter.").find(x=>x.kind==="adversarial_toolchain_isolation");assert.ok(s);assert.match(s.then,/refused before paid compute/);assert.ok(acceptanceCanFail(s.then));});
+
+
+test("one-shot certification requires all ten fault obligations before any clause cap", () => {
+  const ids = [
+    "transport-failover", "provider-expiry", "agent-death", "lost-ack", "duplicate-packet",
+    "intentional-repeat", "concurrent-promotion", "ci-exhaustion", "deploy-failure", "false-success",
+  ].map((id) => "adv-one-shot-" + id);
+  for (const prompt of [
+    "Certify the mathematical one-shot law.",
+    "Full autonomous certification.",
+    "Deploy the unified execution machinery.",
+    "Rotate the token every hour and build a new gateway. ".repeat(120) + "Certify one shot.",
+  ]) {
+    const scenarios = compileAdversarialScenarios(prompt);
+    const actual = scenarios.filter((s) => s.id.startsWith("adv-one-shot-"));
+    assert.deepEqual(actual.map((s) => s.id), ids);
+    assert.equal(new Set(scenarios.map((s) => s.id)).size, scenarios.length);
+    assert.ok(scenarios.length <= 96);
+    for (const s of actual) {
+      assert.equal(prompt.slice(s.start_offset, s.end_offset), s.source_quote);
+      assert.ok(acceptanceCanFail(s.then), s.id);
+      assert.equal(s.status, "PENDING_PRODUCTION_EVIDENCE");
+      assert.equal(s.receipt_sha256, null);
+      assert.equal(s.refusal_receipt_sha256, null);
+    }
+    assert.deepEqual(compileAdversarialScenarios(prompt), scenarios);
+  }
+  assert.ok(!compileAdversarialScenarios("Fix the thing.").some((s) => s.id.startsWith("adv-one-shot-")));
+});
+
+test("a missing or weakened one-shot fault obligation is detected by existing custody audit", () => {
+  const prompt = "Certify the one-shot law.";
+  const scenarios = compileAdversarialScenarios(prompt);
+  const required = scenarios.filter((s) => s.id.startsWith("adv-one-shot-"));
+  assert.equal(required.length, 10);
+  for (const target of required) {
+    const absent = scenarios.filter((s) => s.id !== target.id);
+    assert.deepEqual(adversarialAudit({ verbatim_text: prompt, scenarios: absent }).missing, [target.id]);
+    const altered = scenarios.map((s) => s.id === target.id ? { ...s, then: "A green build is enough." } : s);
+    assert.deepEqual(adversarialAudit({ verbatim_text: prompt, scenarios: altered }).altered, [target.id]);
+  }
+});

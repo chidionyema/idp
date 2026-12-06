@@ -169,6 +169,52 @@ export const TRIGGERED = Object.freeze([
   },
 ]);
 
+// The founder's one-shot certification has ten mandatory failure-injection obligations.
+// Keep them ahead of the per-clause cap: no long instruction may truncate this set.
+const ONE_SHOT_TRIGGER = /\b(one[- ]?shot|autonomous certification|unified execution machinery)\b/i;
+export const ONE_SHOT = Object.freeze([
+  { id: "one-shot-transport-failover", title: "Primary transport loss",
+    given: "one admitted instruction with a durable effect identity and at least one authorised alternative transport",
+    when: "the primary transport is disconnected after admission",
+    then: "the alternative resumes the same instruction without a human prompt; independent production readback proves exactly one effect and one terminal receipt" },
+  { id: "one-shot-provider-expiry", title: "Provider credential expiry",
+    given: "a leased task and a verified eligible alternative provider",
+    when: "the primary provider returns an authenticated credential refusal",
+    then: "the failing credential route is quarantined and the task is reassigned within its admitted bounds; production receipts prove no unchanged retry or lost instruction" },
+  { id: "one-shot-agent-death", title: "Executor death",
+    given: "a leased instruction with a durable checkpoint",
+    when: "the executor is killed at each consequential transition in turn",
+    then: "a new authorised executor resumes from durable custody; independent evidence proves no lost obligations, no duplicate effect and a terminal result" },
+  { id: "one-shot-lost-ack", title: "Effect succeeds but acknowledgement is lost",
+    given: "a journalled authorised external write",
+    when: "the remote write succeeds but the response is lost",
+    then: "the system reconciles the exact effect from the remote authority before any retry; production readback proves exactly one effect or an explicit unresolved refusal, never fabricated success" },
+  { id: "one-shot-duplicate-packet", title: "Duplicate delivery",
+    given: "the same immutable instruction and effect identity",
+    when: "the identical packet is delivered concurrently and again after restart",
+    then: "exactly one authorised effect exists and replays return the original receipt; changed payload under that identity is refused" },
+  { id: "one-shot-intentional-repeat", title: "Intentional repeated instruction",
+    given: "two independently admitted founder instructions containing identical words",
+    when: "both are executed and each is replayed",
+    then: "exactly two distinct instruction identities and two authorised effects are independently observed, with one receipt per effect and zero additional effects on replay" },
+  { id: "one-shot-concurrent-promotion", title: "Concurrent promotion",
+    given: "two authorised candidates tested against the same base",
+    when: "both request promotion concurrently",
+    then: "only one exact-base promotion wins; the stale candidate is reconciled and reverified against the new base before any promotion, with independent ancestry and effect receipts" },
+  { id: "one-shot-ci-exhaustion", title: "Execution capacity exhausted",
+    given: "a bounded admission budget and a saturated CI execution pool",
+    when: "additional work arrives including critical and normal obligations",
+    then: "admitted work is conserved, capacity is never exceeded, priority is enforced and deferred work resumes when capacity returns; queue and effect receipts expose any loss" },
+  { id: "one-shot-deploy-failure", title: "Deployment failure",
+    given: "a promoted candidate and an independently verified last-known-good deployment",
+    when: "production deployment or its health proof fails",
+    then: "bounded automated rollback or recovery restores a verified operational state, or freezes with an explicit unresolved receipt; no failed deployment is certified" },
+  { id: "one-shot-false-success", title: "Executor claims false success",
+    given: "an executor claim without the corresponding independent production effect",
+    when: "the claim is submitted as completion, including stale or forged evidence",
+    then: "certification refuses the claim and records the reason; only independent, exact-artifact, fresh production evidence can settle the obligation" },
+]);
+
 export const ADVERSARIAL_KIND_PREFIX = "adversarial_";
 const WHOLE_TEXT_LIMIT = 4000;
 
@@ -180,6 +226,10 @@ export function compileAdversarialScenarios(verbatimText) {
   const out = [];
   const whole = { quote: text.slice(0, WHOLE_TEXT_LIMIT), start: 0, end: Math.min(text.length, WHOLE_TEXT_LIMIT) };
   for (const c of UNIVERSAL) out.push(scenario(c, `adv-${c.id}`, whole.quote, whole.start, whole.end));
+  const trigger = ONE_SHOT_TRIGGER.exec(text);
+  if (trigger) {
+    for (const c of ONE_SHOT) out.push(scenario(c, `adv-${c.id}`, trigger[0], trigger.index, trigger.index + trigger[0].length));
+  }
   clauses.forEach((cl, i) => {
     for (const c of TRIGGERED) {
       if (c.re.test(cl.quote)) out.push(scenario(c, `adv-${c.id}-${i + 1}`, cl.quote, cl.start_offset, cl.end_offset));
