@@ -154,6 +154,7 @@ if (isCloudLiveStateOrigin(base) && process.env.CERTIFY_DELIVERY !== "0") {
   }
   if (cert.skipped) {
     console.log(`skip    delivery-cert  ${cert.reason}`);
+    acceptance.push({name:"independent-fleet-delivery",ok:false,error:cert.reason});
   } else {
     const c = cert.certification;
     if (!c.certified) acceptance.push({name:"independent-fleet-delivery",ok:false,error:"Synthetic transport checks are not independent runtime certification"});
