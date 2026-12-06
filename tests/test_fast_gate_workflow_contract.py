@@ -9,6 +9,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+import yaml
+
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/fast-gate.yml"
 TOOLS = "      - uses: ./.github/actions/estate-tools\n"
 GATE = "      - name: fast gate (all actors, fail closed)\n"
@@ -89,9 +91,9 @@ class FastGateWiringTests(unittest.TestCase):
 
 
 # Discover actual callers so retired workflows do not break unrelated releases.
-# Retain explicit required callers to fail closed if either loses its gate.
+# Retain explicit required callers to fail closed if any loses its gate.
 CALLER_REFERENCE = "uses: ./.github/workflows/fast-gate.yml"
-REQUIRED_CALLERS = {"ci.yml", "build-multiarch.yml"}
+REQUIRED_CALLERS = {"ci.yml", "build-multiarch.yml", "submit-gate.yml"}
 CALLERS = tuple(
     path for path in sorted(WORKFLOW.parent.glob("*.y*ml"))
     if path.name in REQUIRED_CALLERS or any(
@@ -100,23 +102,24 @@ CALLERS = tuple(
 )
 
 
+def caller_permission_scope(source: str) -> tuple[dict, dict]:
+    """Resolve the effective explicit permissions using GitHub's job override semantics."""
+    workflow = yaml.load(source, Loader=yaml.BaseLoader)
+    assert isinstance(workflow, dict) and isinstance(workflow.get("jobs"), dict)
+    callers = [
+        job for job in workflow["jobs"].values()
+        if isinstance(job, dict) and job.get("uses") == "./.github/workflows/fast-gate.yml"
+    ]
+    assert len(callers) == 1, "expected one fast-gate reusable invocation"
+    job = callers[0]
+    return workflow, job if "permissions" in job else workflow
+
+
 def require_caller_pr_read(source: str) -> None:
     """A reusable workflow cannot elevate the calling job's GITHUB_TOKEN."""
-    lines = source.splitlines()
-    positions = [
-        i
-        for i, line in enumerate(lines)
-        if line == "    uses: ./.github/workflows/fast-gate.yml"
-    ]
-    assert len(positions) == 1, "expected one fast-gate reusable invocation"
-    expected = [
-        "    permissions:",
-        "      contents: read",
-        "      pull-requests: read",
-        "    uses: ./.github/workflows/fast-gate.yml",
-    ]
-    assert lines[positions[0] - 3 : positions[0] + 1] == expected, (
-        "fast-gate caller must explicitly grant contents and pull-requests read"
+    _, scope = caller_permission_scope(source)
+    assert scope.get("permissions") == {"contents": "read", "pull-requests": "read"}, (
+        "fast-gate caller must explicitly grant only contents and pull-requests read"
     )
 
 
@@ -132,22 +135,32 @@ class FastGateCallerPermissionTests(unittest.TestCase):
     def test_all_callers_fail_without_pr_read(self) -> None:
         for path in CALLERS:
             with self.subTest(caller=path.name):
-                source = path.read_text()
+                workflow, scope = caller_permission_scope(path.read_text())
+                del scope["permissions"]["pull-requests"]
                 with self.assertRaises(AssertionError):
-                    require_caller_pr_read(
-                        source.replace("      pull-requests: read", "", 1)
-                    )
+                    require_caller_pr_read(yaml.safe_dump(workflow))
 
     def test_all_callers_fail_if_pr_read_is_write(self) -> None:
         for path in CALLERS:
             with self.subTest(caller=path.name):
-                source = path.read_text()
+                workflow, scope = caller_permission_scope(path.read_text())
+                scope["permissions"]["pull-requests"] = "write"
                 with self.assertRaises(AssertionError):
-                    require_caller_pr_read(
-                        source.replace(
-                            "      pull-requests: read", "      pull-requests: write", 1
-                        )
-                    )
+                    require_caller_pr_read(yaml.safe_dump(workflow))
+
+    def test_job_override_cannot_inherit_missing_permission(self) -> None:
+        source = """
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  gate:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/fast-gate.yml
+"""
+        with self.assertRaises(AssertionError):
+            require_caller_pr_read(source)
 
 
 if __name__ == "__main__":
