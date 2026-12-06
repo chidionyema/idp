@@ -113,7 +113,15 @@ def test_a_main_push_replaces_the_older_multiarch_build():
         "a group per sha queues one 90-minute build per push"
     )
     assert "github.ref" in concurrency["group"]
-    assert "push" in str(concurrency["cancel-in-progress"])
+    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    # Main's active publication is preserved; pending supersession must conserve changes.
+    script = next(s["run"] for s in doc["jobs"]["discover"]["steps"] if s.get("id") == "find")
+    assert "git merge-base --is-ancestor" in script
+    assert 'candidate_blob" = "$workflow_blob"' in script
+    assert '-f status=success' in script
+    assert 'base=""' in script
+    assert 'base="$candidate"' in script
+    assert 'push) base="$CI_BEFORE"' not in script
 
 
 def test_lane_branches_move_only_through_the_door():

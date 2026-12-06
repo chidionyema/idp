@@ -51,6 +51,7 @@ on:
 permissions:
   contents: read
   packages: write
+  actions: read
 env:
   REGISTRY: ghcr.io
 # A newer pull-request push supersedes the older run on the same branch (crew#516: 9 running and
@@ -64,7 +65,9 @@ env:
 # deployed at the newest commit, so a newer main push replaces the older build.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  # Keep the active publisher alive; newer pending pushes may coalesce, but their
+  # discovery starts at the last verified publication rather than the last push.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   fast-gate:   # crew#584 CP-C: lint red never boots this workflow's heavy jobs
     permissions:
@@ -85,15 +88,40 @@ jobs:
           fetch-depth: 0   # bin/dockerfiles --changed-since needs the base commit
       # Build only the images the change reaches: on 2026-08-27 every run built all
       # images on both architectures (six builds) for a one-line YAML edit (crew#516).
-      # A pull request diffs against its base; a push against the commit before it;
-      # an unknown ref (first push, force-push) builds everything.
+      # A push must include outstanding image changes across cancelled or failed runs.
+      # Only a successful ancestral publication under this exact workflow version
+      # is a valid checkpoint. Missing evidence requires a full build.
       - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_EVENT: ${{ github.event_name }}
+          CI_BEFORE: ${{ github.event.before }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_DISPATCH_SINCE: ${{ inputs.since }}
         run: |
-          case "${{ github.event_name }}" in
-            pull_request) base="origin/${{ github.base_ref }}" ;;
-            workflow_dispatch) base="${{ inputs.since }}" ;;   # empty: every image
-            schedule) base="" ;;                                # every image
-            *) base="${{ github.event.before }}" ;;
+          set -euo pipefail
+          case "$CI_EVENT" in
+            pull_request) base="origin/$CI_BASE_REF" ;;
+            workflow_dispatch) base="$CI_DISPATCH_SINCE" ;;
+            schedule) base="" ;;
+            push)
+              base=""
+              workflow_blob=$(git rev-parse HEAD:.github/workflows/build-multiarch.yml)
+              # A successful run of the older, lossy discovery algorithm is not evidence.
+              # Inspect only completed successful main pushes; unknown or absent => full build.
+              if rows=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/build-multiarch.yml/runs" -f branch=main -f event=push -f status=success -F per_page=100 --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha'); then
+                while IFS= read -r candidate; do
+                  [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || continue
+                  [[ "$candidate" != "$(git rev-parse HEAD)" ]] || continue
+                  git merge-base --is-ancestor "$candidate" HEAD 2>/dev/null || continue
+                  candidate_blob=$(git rev-parse "$candidate:.github/workflows/build-multiarch.yml" 2>/dev/null) || continue
+                  [[ "$candidate_blob" = "$workflow_blob" ]] || continue
+                  base="$candidate"
+                  break
+                done <<< "$rows"
+              fi
+              ;;
+            *) base="$CI_BEFORE" ;;
           esac
           list=$(bin/dockerfiles --json --changed-since "$base")
           echo "list=$list" >> "$GITHUB_OUTPUT"; echo "dockerfiles (changed since $base): $list"
