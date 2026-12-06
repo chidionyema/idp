@@ -148,3 +148,20 @@ test("prior denied attempt is visible as unresolved, not silently settled", asyn
   assert.equal(r.tasks[0].detail, "ERR_PRIOR_ATTEMPT_REQUIRES_RECONCILIATION");
   assert.equal(net.calls.length, 0);
 });
+
+
+test("packet digest is the real SHA-256 of exact source bytes", async () => {
+  const { createHash } = await import("node:crypto");
+  const raw = packet({ payload: { text: "revision caf\u00e9" } });
+  assert.equal(await sha256Hex(raw), createHash("sha256").update(raw, "utf8").digest("hex"));
+});
+
+test("an unrelated owner's receipt cannot establish settlement", async () => {
+  const raw = packet();
+  const drive = fakeDrive({ inbox: [item("t1.meridian-task.json"), item("t1.receipt.json", [{ emailAddress: "unrelated@example.com" }])], files: { "t1.meridian-task.json": raw, "t1.receipt.json": JSON.stringify({ schema: "MERIDIAN-TASK-RECEIPT-V1", task_id: "t1", packet_sha256: await sha256Hex(raw), status: "SUBMITTED" }) } });
+  const net = fakeNet();
+  const r = await run(drive, net);
+  assert.equal(r.verdict, "RECOVERY_REQUIRED");
+  assert.equal(r.tasks[0].packet_sha256, await sha256Hex(raw));
+  assert.equal(net.calls.length, 0);
+});
