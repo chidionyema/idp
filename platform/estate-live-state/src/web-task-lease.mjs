@@ -114,11 +114,14 @@ export async function submitLease({ journal, gh, role, repo = "chidionyema/idp",
   const fenced = await journal("POST", "/wtlease/fence", { id: String(leaseId ?? ""), role, repo, grant_id: grantId, session_id:sessionId, at: nowMs });
   if (fenced.error) throw new LeaseError(fenced.error);
   const rec = fenced.record;
-  const write = async (...args) => {
+  const assertGrantCurrent = async () => {
     if (grantId) {
       const rv = await journal("GET", `/revoked?gid=${encodeURIComponent(grantId)}`);
       if (rv?.revoked !== false) throw new LeaseError("LEASE_GRANT_REVOKED_OR_UNKNOWN");
     }
+  };
+  const write = async (...args) => {
+    await assertGrantCurrent();
     return gh.call(...args);
   };
   const finish = (status, extra = {}) => journal("POST", "/wtlease/finish", { id: rec.id, status, ...extra });
@@ -129,6 +132,7 @@ export async function submitLease({ journal, gh, role, repo = "chidionyema/idp",
     if(!exactLeasePaths(paths,LEASE_MAX_FILES)||!assessPathFence(paths).ok)throw new LeaseError("D1_SEAL_REQUIRED");
     // No authenticated dependency evidence exists for a stale source lease yet.
     // Fail before claim, blob, tree or ref effects; do not infer safety from disjoint filenames.
+    await assertGrantCurrent();
     const head=await gh.call(rec.repo,READ,"GET",`/repos/${rec.repo}/git/ref/heads/main`);
     if(head?.object?.sha!==rec.packet.source_sha)throw new LeaseError("SOURCE_ADVANCED_REHYDRATION_REQUIRED");
     const claim = await write(rec.repo, WRITE, "POST", `/repos/${rec.repo}/issues/${rec.issue}/comments`, {
