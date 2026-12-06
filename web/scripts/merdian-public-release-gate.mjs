@@ -26,7 +26,7 @@ function required(file, value) {
 function forbidden(file, value) {
   if (source(file).includes(value)) failures.push(file + ': obsolete/public-invalid ' + value);
 }
-const canon = 'https://meridian-intelligence-uk.vercel.app';
+const canon = 'MERIDIAN_SITE_URL';
 for (const [file, markers] of Object.entries({
   'app/page.tsx': [
     'mi-hero-title', 'mi-hero', 'MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS',
@@ -115,6 +115,7 @@ for (const file of ['app/page.tsx','app/layout.tsx']) {
 }
 for (const file of ['app/layout.tsx','app/robots.ts','app/sitemap.ts']) {
   required(file, canon);
+  forbidden(file, '.vercel.app');
 }
 // A directional external-link glyph on same-origin navigation is misleading.
 for (const file of ['app/page.tsx', 'app/products/page.tsx']) {

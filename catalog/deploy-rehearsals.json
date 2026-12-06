@@ -75,7 +75,9 @@
       "paths": [
         "platform/public-sites-edge/**",
         "bin/idp-rehearse-worker",
-        "platform/public-sites-edge/workflow/public-sites-edge.yml"
+        "platform/public-sites-edge/workflow/public-sites-edge.yml",
+        "web/**",
+        ".github/workflows/merdian-public-release.yml"
       ],
       "needs": [
         "cloudflare"
@@ -86,6 +88,10 @@
         {
           "origin": "edge",
           "path": "/_edge/health"
+        },
+        {
+          "origin": "native",
+          "path": "/"
         }
       ],
       "deadline_s": 180

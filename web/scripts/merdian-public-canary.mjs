@@ -5,14 +5,12 @@
  * The canary reads the visitor-facing origins, not Vercel READY or a source
  * commit. It never submits contact forms or posts customer information.
  */
-const ORIGINS = [
-  'https://merdian-intelligence.vercel.app',
-  'https://meridian-intelligence-uk.vercel.app',
-  'https://merian-intelligence.vercel.app',
-  'https://meridianlabs.cloud',
-  'https://www.meridianlabs.cloud',
-];
-const PRIMARY = ORIGINS[1];
+const ORIGINS = process.env.MERIDIAN_CANARY_ORIGINS
+  ? process.env.MERIDIAN_CANARY_ORIGINS.split(',').map(x=>x.trim()).filter(Boolean)
+  : ['https://meridianlabs.cloud','https://www.meridianlabs.cloud'];
+if (!ORIGINS.length) throw Error('No canary origins');
+const PRIMARY = ORIGINS[0];
+const EXPECTED_SHA = process.env.MERIDIAN_EXPECTED_SHA;
 const failures = [];
 const audit = [];
 const OLD = 'AI infrastructure consulting for companies shipping production LLM systems';
@@ -30,6 +28,8 @@ async function read(url) {
       });
       const html = await response.text();
       if (!response.ok) throw new Error('HTTP ' + response.status);
+      const revision=response.headers.get('x-meridian-revision');
+      if (!revision || !/^[a-f0-9]{40}$/.test(revision) || (EXPECTED_SHA && revision!==EXPECTED_SHA)) throw Error('Native exact-revision readback failed');
       return { html, status: response.status, finalUrl: response.url };
     } catch (error) {
       lastError = error;

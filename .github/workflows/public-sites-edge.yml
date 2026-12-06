@@ -7,8 +7,13 @@ on:
     paths:
       - "platform/public-sites-edge/**"
       - ".github/workflows/public-sites-edge.yml"
+  workflow_call:
+    inputs:
+      release_meridian:
+        type: boolean
+        required: true
   workflow_run:
-    workflows: [argon-guardian-relay, Merdian public release assurance, mumchimp-deploy]
+    workflows: [argon-guardian-relay, mumchimp-deploy]
     types: [completed]
   # The 5-minute tick (idp#9048): GitHub fired argon-guardian-relay's */10 schedule twice on
   # 2026-12-04, so the estate-live-state Worker's own cron sends this every 5 minutes
@@ -25,6 +30,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read
 
 concurrency:
   group: public-sites-edge
@@ -34,7 +40,7 @@ jobs:
   watch-and-heal:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     env:
       BRAND_ZONE: mumchimp.com
     steps:
@@ -137,6 +143,7 @@ jobs:
           WR_NAME: ${{ github.event.workflow_run.name }}
           WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           ORIGINS: ${{ steps.origins.outputs.resolved }}
+          RELEASE_MERIDIAN: ${{ inputs.release_meridian }}
         run: |
           set +e
           node platform/public-sites-edge/scripts/watch-and-heal.mjs --check --json-out /tmp/probe1.json
@@ -144,7 +151,9 @@ jobs:
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           # A green mumchimp-deploy is a new origin pair to roll out, even when every probe passes
           # on the old one (the placeholder answers 200 too).
-          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$WR_NAME" = "mumchimp-deploy" ] \
+          if [ "$RELEASE_MERIDIAN" = "true" ]; then
+            echo "need_heal=yes" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_run" ] && [ "$WR_NAME" = "mumchimp-deploy" ] \
             && [ "$WR_CONCLUSION" = "success" ] && [ "$ORIGINS" = "yes" ]; then
             echo "need_heal=yes" >> "$GITHUB_OUTPUT"
           elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_run" ]; then
@@ -156,6 +165,24 @@ jobs:
           else
             echo "need_heal=yes" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Retrieve exact native application artifact from the verified caller
+        if: inputs.release_meridian == true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: meridian-native-candidate
+          path: ${{ runner.temp }}/meridian-native
+      - name: Restore exact tested build and its locked deployment toolchain
+        if: inputs.release_meridian == true
+        working-directory: web
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/meridian-native"
+          sha256sum -c meridian-native.tgz.sha256
+          tar -xzf meridian-native.tgz -C "$GITHUB_WORKSPACE/web"
+          cd "$GITHUB_WORKSPACE/web"
+          test "$(cat .open-next/meridian-source-sha)" = "$GITHUB_SHA"
+          npm ci --no-audit --no-fund
 
       - name: Mint ephemeral Cloudflare token for edge deploy & DNS/route self-heal
         id: mint
@@ -217,8 +244,67 @@ jobs:
           { echo "id=$id"; echo "token=$value"; } >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  ephemeral edge token minted for $ESTATE_ZONE + $BRAND_ZONE"
 
-      - name: Deploy public-sites-edge Worker and reconcile DNS + Worker Routes
+      - name: Deploy exact tested Meridian Worker (no Vercel origin)
+        if: inputs.release_meridian == true && steps.probe1.outputs.need_heal == 'yes'
+        working-directory: web
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          CONTACT_WEBHOOK_URL: ${{ secrets.CONTACT_WEBHOOK_URL }}
+          CONTACT_WEBHOOK_TOKEN: ${{ secrets.CONTACT_WEBHOOK_TOKEN }}
+          MAILJET_API_KEY: ${{ secrets.MAILJET_API_KEY }}
+          MAILJET_SECRET_KEY: ${{ secrets.MAILJET_SECRET_KEY }}
+          MERDIAN_ENQUIRIES_FROM: ${{ secrets.MERDIAN_ENQUIRIES_FROM }}
+          MERDIAN_ENQUIRIES_TO: ${{ secrets.MERDIAN_ENQUIRIES_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          tree() { gh api "repos/$GITHUB_REPOSITORY/git/trees/$1" --jq '.tree[] | select(.path=="web" and .type=="tree") | .sha'; }
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          expected=$(tree "$GITHUB_SHA")
+          [[ "$expected" =~ ^[a-f0-9]{40}$ && "$expected" = "$(tree "$current")" ]] || { echo "SUPERSEDED: native application candidate is not the current web tree"; exit 1; }
+          umask 077
+          secret_file=$(mktemp); trap 'rm -f "$secret_file"' EXIT
+          node --input-type=module - "$secret_file" <<'JS'
+          import {writeFileSync} from "node:fs";
+          const env=process.env;
+          const sets=[["CONTACT_WEBHOOK_URL","CONTACT_WEBHOOK_TOKEN"],["MAILJET_API_KEY","MAILJET_SECRET_KEY","MERDIAN_ENQUIRIES_FROM","MERDIAN_ENQUIRIES_TO"],["TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID"]];
+          const keys=sets.find(s=>s.every(k=>env[k]?.trim()));
+          if(!keys) throw Error("Commercial destination is not provisioned; refusing public cutover.");
+          if(keys[0]==="CONTACT_WEBHOOK_URL" && new URL(env.CONTACT_WEBHOOK_URL).protocol!=="https:") throw Error("Commercial webhook must use HTTPS");
+          writeFileSync(process.argv[2],JSON.stringify(Object.fromEntries(keys.map(k=>[k,env[k]]))),{mode:0o600});
+          JS
+          npx --no-install wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA" --secrets-file "$secret_file"
+
+      - name: Admit shared edge reconciliation only after verified native cutover
+        id: edge_admission
         if: steps.probe1.outputs.need_heal == 'yes'
+        env:
+          RELEASE_MERIDIAN: ${{ inputs.release_meridian }}
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_MERIDIAN" == true ]]; then
+            echo 'allowed=yes' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The ordinary watchdog must not be the first publisher of a native binding.
+          # Inspect the actual deployed edge configuration, not source or a staged artifact.
+          settings=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/public-sites-edge/settings")
+          jq -e '.success == true and (.result.bindings | type == "array")' <<<"$settings" >/dev/null
+          if jq -e '.result.bindings | any(.type == "service" and .name == "MERIDIAN_WEB" and .service == "meridian-public-web")' <<<"$settings" >/dev/null; then
+            echo 'allowed=yes' >> "$GITHUB_OUTPUT"
+          else
+            echo 'allowed=no' >> "$GITHUB_OUTPUT"
+            echo 'CUTOVER_PENDING: ordinary watchdog cannot install the first native binding; preserving the currently deployed router.'
+          fi
+
+      - name: Deploy public-sites-edge Worker and reconcile DNS + Worker Routes
+        if: steps.edge_admission.outputs.allowed == 'yes'
         env:
           CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}

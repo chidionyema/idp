@@ -2,7 +2,7 @@ import { MetadataRoute } from "next";
 import { site } from "@/content/site";
 import { posts } from "@/content/posts";
 export default function sitemap(): MetadataRoute.Sitemap {
-  const base = process.env.MERIDIAN_SITE_URL ?? process.env.MERDIAN_SITE_URL ?? process.env.MERIAN_SITE_URL ?? "https://meridian-intelligence-uk.vercel.app";
+  const base = process.env.MERIDIAN_SITE_URL ?? process.env.MERDIAN_SITE_URL ?? process.env.MERIAN_SITE_URL ?? "https://example.invalid";
   const staticRoutes: MetadataRoute.Sitemap = [
     { url: base, lastModified: new Date(), changeFrequency: "weekly", priority: 1 },
     { url: `${base}/research`, lastModified: new Date(), changeFrequency: "weekly", priority: 0.9 },

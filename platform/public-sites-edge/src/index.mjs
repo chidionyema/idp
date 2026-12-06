@@ -332,6 +332,18 @@ export async function handleRequest(request, env = {}, fetchImpl = fetch) {
     return jsonResponse({ ok: false, error: "unmapped_host", host }, 404);
   }
 
+  if (route.site === "meridian-web" && (env.MERIDIAN_WEB || env.MERIDIAN_NATIVE_REQUIRED === "true")) {
+    if (!env.MERIDIAN_WEB) return jsonResponse({ ok: false, error: "native_meridian_binding_missing" }, 503);
+    try {
+      // A binding is an account-local capability, not an external hostname.
+      // Preserve original host, query, body and trusted Cloudflare ingress headers.
+      return await env.MERIDIAN_WEB.fetch(request);
+    } catch {
+      // Never fall through to legacy Vercel or replay a contact submission.
+      return jsonResponse({ ok: false, error: "native_meridian_unavailable" }, 503);
+    }
+  }
+
   if (route.site === "meridian-web" && url.pathname === "/api/contact") {
     const contactRes = await handleMeridianContact(request, env, estateZone, fetchImpl);
     if (contactRes) return contactRes;
