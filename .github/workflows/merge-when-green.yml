@@ -202,6 +202,10 @@ jobs:
             fi
             # It can go stale between the read and this line. gh refuses on its own then, and
             # the refusal is reported rather than failing the run: the next tick takes it.
+            if ! node bin/pre-pr-certification.mjs --verify-pr "$GH_REPO" "$1" "$2"; then
+              echo "REFUSED merge-when-green #$1 missing exact-head certification receipt"
+              return 0
+            fi
             if gh pr merge "$1" --squash --delete-branch --match-head-commit "$2"; then
               echo "ok      merge-when-green  landed #$1"
               echo "$1" >> "$RUNNER_TEMP/landed.txt"

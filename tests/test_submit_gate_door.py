@@ -219,9 +219,16 @@ def test_existing_pr_proof_precedes_leased_ref_update():
 def test_certification_is_checked_from_main_before_credentials_and_published():
     steps = _flow()["jobs"]["promote"]["steps"]
     proof = next(s["run"] for s in steps if s.get("id") == "proof")
-    assert "git show origin/main:bin/pre-pr-certification.mjs" in proof
-    assert proof.index("cert=$(node") < proof.index("bash bin/proof-run")
+    cert = next(s["run"] for s in steps if s.get("id") == "certification")
+    assert "git show origin/main:bin/pre-pr-certification.mjs" in cert
+    ids = [s.get("id") for s in steps]
+    assert ids.index("certification") < ids.index("proof") < ids.index("pem")
     assert "certification-plan-sha256: %s" in proof
     assert "production-status: PENDING_INDEPENDENT_EVIDENCE" in proof
     opener = next(s["run"] for s in steps if "pull request" in (s.get("name") or ""))
     assert "missing certification plan" in opener
+
+
+def test_auto_merge_rechecks_certification_before_effect():
+    workflow = (ROOT / ".github/workflows/merge-when-green.yml").read_text()
+    assert workflow.index("node bin/pre-pr-certification.mjs --verify-pr") < workflow.index('gh pr merge "$1"')

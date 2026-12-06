@@ -158,10 +158,26 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      - name: Validate mandatory session certification
+        id: certification
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin main
+          git show origin/main:bin/submit-proof-command > "$RUNNER_TEMP/submit-proof-command"
+          cmd=$(bash "$RUNNER_TEMP/submit-proof-command" "$SHA" origin/main)
+          # Policy comes from current trusted main, not the candidate it judges.
+          git fetch -q origin main
+          git show origin/main:bin/pre-pr-certification.mjs > "$RUNNER_TEMP/pre-pr-certification.mjs" || exit 1
+          cert=$(node "$RUNNER_TEMP/pre-pr-certification.mjs" "$SHA" origin/main "$cmd") || exit 1
+          [[ "$cert" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          echo "digest=$cert" >> "$GITHUB_OUTPUT"
       - name: Run the head's declared proof on this exact commit
         id: proof
         env:
           SHA: ${{ github.sha }}
+          CERTIFICATION_DIGEST: ${{ steps.certification.outputs.digest }}
         run: |
           set -uo pipefail
           # Every promoted head is proven (idp#9260): the head's Proof-Command: trailer, else the lane's newest one
@@ -170,10 +186,7 @@ jobs:
             echo "FAIL    submit-gate  nothing proves $SHA; not promoted (see the repair above)"
             exit 1
           }
-          # Policy comes from current trusted main, not the candidate it judges.
-          git fetch -q origin main
-          git show origin/main:bin/pre-pr-certification.mjs > "$RUNNER_TEMP/pre-pr-certification.mjs" || exit 1
-          cert=$(node "$RUNNER_TEMP/pre-pr-certification.mjs" "$SHA" origin/main "$cmd") || exit 1
+          cert="$CERTIFICATION_DIGEST"
           [[ "$cert" =~ ^[0-9a-f]{64}$ ]] || exit 1
           python -m pip install --quiet -r .github/requirements/proof.txt  # the gate's own toolchain (idp#8925)
           python -m pip install --quiet -r sovereign/requirements-dev.txt

@@ -31,6 +31,37 @@ export function validateCertification(commits,command,exists){
  for(const key of contributors)if(!sessions.has(key))throw Error("CERTIFICATION_PLAN_REQUIRED "+key);
  return [...plans.values()].sort((a,b)=>a.session.localeCompare(b.session)||a.agent.localeCompare(b.agent)||a.claim.localeCompare(b.claim));
 }
+
+// Verify the submission run using GitHub's own workflow and job records, not PR prose.
+export async function verifySubmissionReceipt({repo,head,body,read}){
+ if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^[a-f0-9]{40}$/.test(head))return false;
+ const blocks=[...String(body??"").matchAll(/^BDD-PROOF\r?\n([\s\S]*?)^END-BDD-PROOF\s*$/gm)];
+ if(blocks.length!==1)return false;
+ const block=blocks[0][1],values=k=>block.split(/\r?\n/).filter(x=>x.startsWith(k+": ")).map(x=>x.slice(k.length+2));
+ const heads=values("head"),digests=values("certification-plan-sha256"),producers=values("produced-by");
+ if(heads.length!==1||heads[0]!==head||digests.length!==1||!/^[a-f0-9]{64}$/.test(digests[0])||producers.length!==1)return false;
+ const prefix="submit-gate run https://github.com/"+repo+"/actions/runs/";
+ if(!producers[0].startsWith(prefix))return false;
+ const id=producers[0].slice(prefix.length);
+ if(!/^[1-9]\d{0,19}$/.test(id))return false;
+ const run=await read("/actions/runs/"+id);
+ if(String(run?.id)!==id||run.head_sha!==head||run.event!=="push"||run.status!=="completed"||run.conclusion!=="success"||run.path!==".github/workflows/submit-gate.yml"||!String(run.head_branch??"").startsWith("submit/")||run.head_repository?.full_name!==repo)return false;
+ const jobs=await read("/actions/runs/"+id+"/jobs?filter=latest&per_page=100");
+ if(!Array.isArray(jobs?.jobs)||jobs.total_count!==jobs.jobs.length)return false;
+ const matches=jobs.jobs.filter(j=>j.name==="promote"&&String(j.run_id)===id&&j.head_sha===head&&j.conclusion==="success");
+ if(matches.length!==1||!Array.isArray(matches[0].steps))return false;
+ return ["Validate mandatory session certification","Run the head's declared proof on this exact commit","Publish proof and promote the lane's pull request"].every(name=>matches[0].steps.filter(s=>s.name===name&&s.status==="completed"&&s.conclusion==="success").length===1);
+}
+async function verifyLive(repo,number,head){
+ if(!/^[1-9]\d*$/.test(number??"")||!/^[\w.-]+\/[\w.-]+$/.test(repo??"")||!/^[a-f0-9]{40}$/.test(head??""))throw Error("CERTIFICATION_RECEIPT_INPUT_INVALID");
+ const read=async path=>JSON.parse(execFileSync("gh",["api","repos/"+repo+path],{encoding:"utf8",timeout:20000,maxBuffer:4*1024*1024}));
+ const pr=await read("/pulls/"+number);
+ if(pr.head?.sha!==head||pr.base?.ref!=="main"||pr.state!=="open")throw Error("CERTIFICATION_PR_IDENTITY_MOVED");
+ // GitHub-authenticated dependency bot is not an engineering session.
+ if(pr.user?.login==="dependabot[bot]")return true;
+ return verifySubmissionReceipt({repo,head,body:pr.body,read});
+}
+
 function cli(){
  const [head,base,command]=process.argv.slice(2);
  if(!/^[a-f0-9]{40}$/.test(head??"")||!base||!command)throw Error("CERTIFICATION_INPUT_INVALID");
@@ -43,4 +74,4 @@ function cli(){
  const result={version:1,head,tree:git("rev-parse",head+"^{tree}"),base:git("merge-base",base,head),command_sha256:hash(command),plans,production_status:"PENDING_INDEPENDENT_EVIDENCE"};
  console.log(hash(JSON.stringify(result)));
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){try{cli()}catch(e){console.error(e.message);process.exitCode=1}}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){try{if(process.argv[2]==="--verify-pr"){if(!await verifyLive(process.argv[3],process.argv[4],process.argv[5]))throw Error("CERTIFICATION_RECEIPT_NOT_VERIFIED");console.log("ok exact-head independent submission receipt");}else cli()}catch(e){console.error(e.message);process.exitCode=1}}
