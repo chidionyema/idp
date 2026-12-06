@@ -68,7 +68,7 @@ export async function readSourceFiles(gh, repo, paths) {
   return { sourceSha, baseTreeSha: commit.tree.sha, files };
 }
 
-export async function issueLease({ journal, gh, role, grantId = null, repo = "chidionyema/idp", issue, paths, acceptance, instructionId, ttlMs = LEASE_TTL_MS.default, nowMs }) {
+export async function issueLease({ journal, gh, role, grantId = null, sessionId = null, repo = "chidionyema/idp", issue, paths, acceptance, instructionId, ttlMs = LEASE_TTL_MS.default, nowMs }) {
   const n = Number(issue);
   if (!Number.isInteger(n) || n < 1) throw new LeaseError("INVALID_ISSUE");
   const { sourceSha, baseTreeSha, files } = await readSourceFiles(gh, repo, paths);
@@ -86,12 +86,12 @@ export async function issueLease({ journal, gh, role, grantId = null, repo = "ch
   const expires = nowMs + Math.min(Math.max(Number(ttlMs) || LEASE_TTL_MS.default, LEASE_TTL_MS.min), LEASE_TTL_MS.max);
   await journal("POST", "/wtlease/put", {
     id,
-    record: { id, role, grant_id: grantId, repo, issue: n, base_tree_sha: baseTreeSha, packet, status: "ACTIVE", expires_at_ms: expires, created_at_ms: nowMs },
+    record: { id, role, grant_id: grantId, session_id:sessionId, repo, issue: n, base_tree_sha: baseTreeSha, packet, status: "ACTIVE", expires_at_ms: expires, created_at_ms: nowMs },
   });
   return { lease_id: id, expires_at_ms: expires, task_id: packet.task_id, payload_sha256: packet.payload_sha256, packet };
 }
 
-export async function submitLease({ journal, gh, role, repo = "chidionyema/idp", grantId = null, leaseId, proposal, proofCommand, shipContract, nowMs }) {
+export async function submitLease({ journal, gh, role, repo = "chidionyema/idp", grantId = null, sessionId = null, leaseId, proposal, proofCommand, shipContract, nowMs }) {
   // The contract and proof are checked before the lease is spent: a malformed request costs nothing.
   const proof = line(proofCommand, "PROOF_COMMAND");
   const c = shipContract ?? {};
@@ -101,7 +101,7 @@ export async function submitLease({ journal, gh, role, repo = "chidionyema/idp",
     failureClasses: line(c.failure_classes, "SHIP_CONTRACT_FAILURE_CLASSES", 300),
     debugPack: line(c.debug_pack, "SHIP_CONTRACT_DEBUG_PACK", 40),
   };
-  const fenced = await journal("POST", "/wtlease/fence", { id: String(leaseId ?? ""), role, repo, grant_id: grantId, at: nowMs });
+  const fenced = await journal("POST", "/wtlease/fence", { id: String(leaseId ?? ""), role, repo, grant_id: grantId, session_id:sessionId, at: nowMs });
   if (fenced.error) throw new LeaseError(fenced.error);
   const rec = fenced.record;
   const write = async (...args) => {

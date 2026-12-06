@@ -17,6 +17,7 @@ const MAX_EVENTS = 500;
 const ALLOWED_AUTHORITIES = new Set(["read-only", "supervised", "autonomous-bounded"]);
 const TERMINAL = new Set(["COMPLETED", "FAILED"]);
 const GRANT_SESSION_RE=/^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const WORKFLOW_SESSION_RE=/^gha-[1-9][0-9]{0,19}-(?:0|[1-9][0-9]{0,9})-[a-f0-9]{16}$/;
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -70,10 +71,16 @@ export class AgentSessionDO {
   // A single storage transaction orders admissions against session state.
   async admitCredential(request){
     let b;try{b=await request.json();}catch{return json({error:"invalid JSON"},400);}
-    const sid=b?.session_id,gid=b?.grant_id,principal=b?.principal;
-    if(typeof sid!=="string"||!GRANT_SESSION_RE.test(sid)||sid!=="grant-"+gid||
-      typeof principal!=="string"||!/^grant:[a-z0-9][a-z0-9._:-]{1,63}$/.test(principal)||
-      ![0,1].includes(b.tier))return json({error:"INVALID_CREDENTIAL_SCOPE"},422);
+    const sid=b?.session_id,gid=b?.grant_id,principal=b?.principal,kind=b?.kind??"grant";
+    const grant=kind==="grant"&&typeof sid==="string"&&GRANT_SESSION_RE.test(sid)&&sid==="grant-"+gid&&
+      /^grant:[a-z0-9][a-z0-9._:-]{1,63}$/.test(principal??"");
+    const workflow=kind==="oidc"&&typeof sid==="string"&&WORKFLOW_SESSION_RE.test(sid)&&
+      /^[1-9][0-9]{0,19}$/.test(b?.run_id??"")&&(b.run_attempt===null||/^[1-9][0-9]{0,9}$/.test(b.run_attempt??""))&&
+      sid.startsWith("gha-"+b.run_id+"-"+(b.run_attempt??"0")+"-")&&
+      /^gha:chidionyema\/idp\/\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/.test(principal??"");
+    if((!grant&&!workflow)||![0,1].includes(b.tier))return json({error:"INVALID_CREDENTIAL_SCOPE"},422);
+    const expected=grant?{kind,grant_id:gid,principal,tier:b.tier}:
+      {kind,run_id:b.run_id,run_attempt:b.run_attempt,principal,tier:b.tier};
     // Do not bypass a deployment's stricter QUAD admission policy.
     if(this.env?.REQUIRE_VERIFIED_QUAD==="1")return json({error:"QUAD_IDENTITY_REQUIRED"},403);
     let admitted=null,error=null;
@@ -83,23 +90,24 @@ export class AgentSessionDO {
       if(!meta){
         meta={session_id:sid,agent:principal,model:"UNRESOLVED",mission:"Authenticated gateway execution scope",
           authority:b.tier===0?"read-only":"supervised",quad_id:null,identity_verified:false,
-          credential_binding:{kind:"grant",grant_id:gid,principal,tier:b.tier},
+          credential_binding:expected,
           status:"RUNNING",created_at:now,updated_at:now,runtime:"cloudflare-edge-do"};
         await txn.put(STEER_KEY,[]);
       }
       const binding=meta.credential_binding;
-      if(meta.session_id!==sid||binding?.kind!=="grant"||binding.grant_id!==gid||
-         binding.principal!==principal||binding.tier!==b.tier){error="SESSION_CREDENTIAL_MISMATCH";return;}
+      if(meta.session_id!==sid||!binding||Object.keys(expected).some(k=>binding[k]!==expected[k])){
+        error="SESSION_CREDENTIAL_MISMATCH";return;
+      }
       if(meta.status!=="RUNNING"){error="SESSION_"+meta.status;return;}
       const seq=((await txn.get(SEQ_KEY))??0)+1;
       const event={seq,ts:now,kind:"gateway.admitted",actor:principal,quad_id:null,identity_verified:false,
-        payload:{credential_scope:"grant",grant_id:gid}};
+        payload:{credential_scope:kind,...(grant?{grant_id:gid}:{run_id:b.run_id,run_attempt:b.run_attempt})}};
       meta.updated_at=now;
       await txn.put(META_KEY,meta);
       await txn.put(SEQ_KEY,seq);
       await txn.put(`${EV_PREFIX}${padSeq(seq)}`,event);
       await txn.put(PROJECTION_KEY,this._projection(meta,event));
-      admitted={session_id:sid,event_seq:seq,grant_id:gid,principal,identity_verified:false,event};
+      admitted={session_id:sid,event_seq:seq,...expected,identity_verified:false,event};
     });
     if(!admitted)return json({error:error??"SESSION_ADMISSION_UNKNOWN"},409);
     await this._flushProjection();
@@ -205,7 +213,7 @@ export class AgentSessionDO {
     const sessionId = String(body?.session_id ?? "").trim();
 
     if (!sessionId) return json({ error: "session_id is required" }, 422);
-    if (GRANT_SESSION_RE.test(sessionId)) return json({error:"RESERVED_CREDENTIAL_SESSION"},403);
+    if (GRANT_SESSION_RE.test(sessionId)||WORKFLOW_SESSION_RE.test(sessionId)) return json({error:"RESERVED_CREDENTIAL_SESSION"},403);
     if (!mission) return json({ error: "mission is required" }, 422);
     if (!ALLOWED_AUTHORITIES.has(authority)) {
       return json({ error: `invalid authority '${authority}'`, allowed: [...ALLOWED_AUTHORITIES] }, 422);

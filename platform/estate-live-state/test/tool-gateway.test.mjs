@@ -738,3 +738,34 @@ test("grant execution admission binds receipt and fences interrupted session",as
  delete rig.env.AGENT_SESSIONS;
  assert.match((await invoke("bound-3")).body.error.message,/SESSION_AUTHORITY_UNAVAILABLE/);
 });
+
+test("signed workflow attempts obtain separate sessions and interruption denies only that attempt",async()=>{
+ const rig=await makeRig(),sessions=new Map();
+ rig.env.SESSION_BINDING_REQUIRED="1";
+ rig.env.AGENT_SESSIONS={idFromName:n=>n,get:n=>{
+  if(!sessions.has(n))sessions.set(n,new AgentSessionDO({storage:makeStorage(),getWebSockets:()=>[]},rig.env));
+  return {fetch:r=>sessions.get(n).fetch(r)};
+ }};
+ const one=await rig.kit.token({run_id:"123",run_attempt:"1"});
+ const two=await rig.kit.token({run_id:"123",run_attempt:"2"});
+ const call=(bearer,key)=>rig.rpc("tools/call",{name:"github.issue.comment",arguments:{repo:REPO,issue:5,body:"workflow binding",idempotency_key:key}},{bearer});
+ const a=(await call(one,"workflow-1")).body.result.structuredContent.receipt.execution_provenance;
+ assert.match(a.agent_session_id,/^gha-123-1-[a-f0-9]{16}$/);
+ assert.equal(a.credential_session_bound,true);assert.equal(a.agent_session_verified,false);
+ assert.equal((await rig.http("/sessions/"+a.agent_session_id+"/interrupt",{bearer:INGEST,body:{}})).status,200);
+ assert.match((await call(one,"workflow-2")).body.error.message,/SESSION_INTERRUPTED/);
+ const b=(await call(two,"workflow-2")).body.result.structuredContent.receipt.execution_provenance;
+ assert.match(b.agent_session_id,/^gha-123-2-[a-f0-9]{16}$/);
+ assert.notEqual(a.agent_session_id,b.agent_session_id);
+ const invalid=await rig.kit.token({run_id:""});
+ assert.match((await call(invalid,"workflow-3")).body.error.message,/SIGNED_WORKFLOW_RUN_REQUIRED/);
+});
+test("new work packet lease cannot be spent by a different credential session",async()=>{
+ const gw=new ToolGatewayDO({storage:makeStorage()},{}),j=async(path,body)=>(await gw.fetch(new Request("https://tool-gateway"+path,{method:"POST",body:JSON.stringify(body)}))).json();
+ const record={id:"lease-proof",role:"gha:test",repo:REPO,session_id:"session-original",status:"ACTIVE",expires_at_ms:Date.now()+60000};
+ await j("/wtlease/put",{id:record.id,record});
+ const req={id:record.id,role:record.role,repo:REPO,at:Date.now()};
+ assert.equal((await j("/wtlease/fence",{...req,session_id:"session-other"})).error,"LEASE_SESSION_MISMATCH");
+ assert.equal((await j("/wtlease/fence",{...req,session_id:"session-original"})).record.id,record.id);
+ assert.equal((await j("/wtlease/fence",{...req,session_id:"session-original"})).error,"LEASE_CONSUMING");
+});

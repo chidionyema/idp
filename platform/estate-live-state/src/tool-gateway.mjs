@@ -378,7 +378,7 @@ export const TOOLS = Object.freeze([
     async execute(a, ctx) {
       const repo = needRepo(a);
       try {
-        const l = await issueLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, grantId: ctx.grantId, repo, issue: a.issue, paths: a.paths, acceptance: a.acceptance, ttlMs: a.ttl_ms, nowMs: Date.now() });
+        const l = await issueLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, grantId: ctx.grantId, sessionId:ctx.sessionId, repo, issue: a.issue, paths: a.paths, acceptance: a.acceptance, ttlMs: a.ttl_ms, nowMs: Date.now() });
         return { output: { lease_id: l.lease_id, expires_at_ms: l.expires_at_ms, task_id: l.task_id, payload_sha256: l.payload_sha256, packet: l.packet }, ref: l.lease_id };
       } catch (e) {
         if (e instanceof LeaseError || e?.name === "PacketError") throw new ToolInputError(e.code ?? e.message);
@@ -418,7 +418,7 @@ export const TOOLS = Object.freeze([
     async execute(a, ctx) {
       const repo = needRepo(a);
       try {
-        const r = await submitLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, repo, grantId: ctx.grantId, leaseId: a.lease_id, proposal: a.proposal, proofCommand: a.proof_command, shipContract: a.ship_contract, nowMs: Date.now() });
+        const r = await submitLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, repo, grantId: ctx.grantId, sessionId:ctx.sessionId, leaseId: a.lease_id, proposal: a.proposal, proofCommand: a.proof_command, shipContract: a.ship_contract, nowMs: Date.now() });
         return { output: r, ref: r.submit_ref };
       } catch (e) {
         if (e instanceof LeaseError || e?.name === "PacketError") throw new ToolInputError(e.code ?? e.message);
@@ -519,27 +519,40 @@ export function executionProvenance(caller,admission=null){
  if(caller.kind==="oidc"&&/^[1-9][0-9]{0,19}$/.test(String(caller.run_id??""))){
    const attempt=/^[1-9][0-9]{0,9}$/.test(String(caller.run_attempt??""))?String(caller.run_attempt):null;
    return {...base,scope_kind:attempt?"WORKFLOW_RUN_ATTEMPT":"WORKFLOW_RUN",
-     scope_id:"gha-"+caller.run_id+(attempt?"-"+attempt:""),run_id:String(caller.run_id),run_attempt:attempt};
+     scope_id:"gha-"+caller.run_id+(attempt?"-"+attempt:""),run_id:String(caller.run_id),run_attempt:attempt,
+     ...(validCredentialAdmission(caller,admission)?{agent_session_id:admission.session_id,
+      credential_session_bound:true,session_event_seq:admission.event_seq}:{credential_session_bound:false})};
  }
  return {...base,scope_kind:"PRINCIPAL_ONLY",scope_id:null};
 }
 
 export function validCredentialAdmission(caller,a){
- return caller?.kind==="grant"&&GRANT_ID_RE.test(caller.grant_id??"")&&a?.ok===true&&
-  a.session_id==="grant-"+caller.grant_id&&a.grant_id===caller.grant_id&&a.principal===caller.principal&&
-  Number.isSafeInteger(a.event_seq)&&a.event_seq>0&&a.identity_verified===false;
+ if(a?.ok!==true||a.principal!==caller?.principal||!Number.isSafeInteger(a.event_seq)||a.event_seq<1||a.identity_verified!==false)return false;
+ if(caller.kind==="grant")return GRANT_ID_RE.test(caller.grant_id??"")&&a.session_id==="grant-"+caller.grant_id&&a.grant_id===caller.grant_id;
+ if(caller.kind==="oidc"){
+  const run=String(caller.run_id??""),attempt=/^[1-9][0-9]{0,9}$/.test(String(caller.run_attempt??""))?String(caller.run_attempt):null;
+  return /^[1-9][0-9]{0,19}$/.test(run)&&a.kind==="oidc"&&a.run_id===run&&a.run_attempt===attempt&&
+   typeof a.session_id==="string"&&a.session_id.startsWith("gha-"+run+"-"+(attempt??"0")+"-")&&/^[a-f0-9]{16}$/.test(a.session_id.split("-").at(-1));
+ }
+ return false;
 }
 async function admitGrantSession(caller,env){
- if(caller.kind!=="grant"||env.SESSION_BINDING_REQUIRED!=="1")return {ok:true,admission:null};
+ if(!["grant","oidc"].includes(caller.kind)||env.SESSION_BINDING_REQUIRED!=="1")return {ok:true,admission:null};
  if(!env.AGENT_SESSIONS)return {ok:false,error:"SESSION_AUTHORITY_UNAVAILABLE"};
  try{
-  const sid="grant-"+caller.grant_id;
-  const target=env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sid));
+  let body;
+  if(caller.kind==="grant")body={kind:"grant",session_id:"grant-"+caller.grant_id,grant_id:caller.grant_id,principal:caller.principal,tier:caller.tier};
+  else{
+   const run=String(caller.run_id??""),attempt=/^[1-9][0-9]{0,9}$/.test(String(caller.run_attempt??""))?String(caller.run_attempt):null;
+   if(!/^[1-9][0-9]{0,19}$/.test(run))return {ok:false,error:"SIGNED_WORKFLOW_RUN_REQUIRED"};
+   const digest=(await sha256Hex(caller.principal)).slice(0,16);
+   body={kind:"oidc",session_id:"gha-"+run+"-"+(attempt??"0")+"-"+digest,run_id:run,run_attempt:attempt,principal:caller.principal,tier:1};
+  }
+  const target=env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(body.session_id));
   const res=await target.fetch(new Request("https://agent-session/credential-admit",{method:"POST",
-   headers:{"content-type":"application/json"},body:JSON.stringify({session_id:sid,grant_id:caller.grant_id,
-    principal:caller.principal,tier:caller.tier})}));
+   headers:{"content-type":"application/json"},body:JSON.stringify(body)}));
   const a=await res.json();
-  return res.ok&&validCredentialAdmission(caller,a)?{ok:true,admission:a}:{ok:false,error:a?.error??"SESSION_ADMISSION_REFUSED"};
+  return res.ok&&a.session_id===body.session_id&&validCredentialAdmission(caller,a)?{ok:true,admission:a}:{ok:false,error:a?.error??"SESSION_ADMISSION_REFUSED"};
  }catch{return {ok:false,error:"SESSION_AUTHORITY_UNAVAILABLE"};}
 }
 async function callTool(params, caller, scope, env, request, nowMs) {
@@ -589,7 +602,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   if (begin.state === "replay") return { result: toolResult(begin.receipt, true) };
   if (begin.state !== "acquired") return { error: [-32009, begin.error ?? "journal refused the call"] };
 
-  const ctx = { gh, journal, principal: caller.principal, grantId: caller.grant_id ?? null, key, env };
+  const ctx = { gh, journal, principal: caller.principal, grantId: caller.grant_id ?? null, sessionId:binding.admission?.session_id??null, key, env };
   let done;
   try {
     done = await tool.execute(effective, ctx);
@@ -861,6 +874,7 @@ export class ToolGatewayDO {
       if (rec.role !== body.role) return reply({ error: "LEASE_PRINCIPAL_MISMATCH" });
       if (rec.repo !== body.repo) return reply({ error: "LEASE_RESOURCE_MISMATCH" });
       if ((rec.grant_id ?? null) !== (body.grant_id ?? null)) return reply({ error: "LEASE_GRANT_MISMATCH" });
+      if(rec.session_id!=null&&rec.session_id!==body.session_id)return reply({error:"LEASE_SESSION_MISMATCH"});
       if (body.grant_id && await s.get(`rv:${body.grant_id}`)) return reply({ error: "LEASE_GRANT_REVOKED" });
       if (rec.status !== "ACTIVE") return reply({ error: `LEASE_${rec.status}` });
       if (rec.expires_at_ms <= body.at) {
