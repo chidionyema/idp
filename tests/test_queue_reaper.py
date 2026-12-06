@@ -85,7 +85,11 @@ if __name__ == "__main__":
 def test_reaper_is_not_triggered_by_each_push():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/queue-reaper.yml").read_text()
     trigger = workflow.split("on:\n", 1)[1].split("permissions:", 1)[0]
-    assert "push:" not in trigger
+    import yaml
+    parsed = yaml.safe_load(workflow)
+    push = parsed.get("on", parsed.get(True))["push"]
+    assert push["branches"] == ["main"]
+    assert set(push["paths"]) == {".github/workflows/queue-reaper.yml", "bin/idp-queue-reaper"}
     assert "schedule:" in trigger and "workflow_dispatch:" in trigger
     assert "cancel-in-progress: false" in workflow
 

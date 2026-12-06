@@ -1,11 +1,17 @@
 # Reconcile redundant queued wakes and reclaim failed, exhausted CI; exact-revision obligations remain visible.
-# A push is not a queue emergency. Per-push reaping amplified the very queue it manages.
+# Ordinary pushes never wake the reaper. A policy change requests one reconciliation.
 # Scheduled/manual reconciliation reads the entire live census, independent of trigger payload.
 name: queue-reaper
 on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch: {}
+  # Wake once when the reclamation policy changes, not on ordinary engineering pushes.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/queue-reaper.yml"
+      - "bin/idp-queue-reaper"
 permissions:
   actions: write
   contents: read
