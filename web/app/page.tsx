@@ -1,94 +1,92 @@
 import VisionMap from "../components/VisionMap";
+import { LiveEstateActivity } from "../components/LiveEstateActivity";
+import { MeridianAssistant } from "../components/MeridianAssistant";
+import { resolveHeartbeatHref } from "../lib/public-heartbeat.mjs";
 import Link from "next/link";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Meridian Intelligence · Autonomous Learning Systems",
-  description: "Meridian Intelligence researches and engineers autonomous learning systems designed to transform human intent into independently verified outcomes and cumulative organisational knowledge.",
+  description: "Meridian Intelligence researches and engineers autonomous learning systems that turn human intent into independently verified outcomes and durable organisational knowledge.",
 };
 
 const disciplines = [
-  { n: "02.1", title: "AI strategy & architecture", text: "Architecture and model-economics assessment, risk register, implementation options, and a measurable investment decision.", marker: "ADVISE" },
-  { n: "02.2", title: "AI engineering & delivery", text: "Integration architecture, secure delivery pipelines, observability, test harnesses, and documented operational handover.", marker: "BUILD" },
-  { n: "02.3", title: "Autonomous systems", text: "Agent workflow design with bounded retries, human escalation, execution traces, and verifiable outcome criteria.", marker: "AUTOMATE" },
-  { n: "02.4", title: "Research & experimentation", text: "Baseline-defined model evaluations, adversarial test cases, reproducible runs, and explicit failure reporting.", marker: "DISCOVER" },
+  { key: "advise", title: "AI strategy & architecture", text: "Architecture and model-economics assessment, risk registers, implementation options, and clear investment decisions.", marker: "ADVISE" },
+  { key: "build", title: "AI engineering & delivery", text: "Production integration, hardened delivery pipelines, observability, test harnesses, and clean operational handover.", marker: "BUILD" },
+  { key: "automate", title: "Autonomous systems", text: "Agent workflow design with bounded retries, human escalation, execution traces, and verifiable outcome criteria.", marker: "AUTOMATE" },
+  { key: "discover", title: "Research & experimentation", text: "Baseline-defined model evaluations, adversarial test suites, reproducible runs, and explicit failure reporting.", marker: "DISCOVER" },
 ];
 
-// Deterministic geometric study, not a depiction of live model activity.
-function IntelligenceStudy() {
-  const project = (u: number, v: number) => {
-    const radius = 1.62 + .58 * Math.cos(v);
-    const x = radius * Math.cos(u);
-    const y = radius * Math.sin(u);
-    const z = .58 * Math.sin(v);
-    return [300 + 104 * (.88 * x - .48 * y), 245 + 104 * (.28 * x + .51 * y - .81 * z)];
-  };
-  const curve = (fixed: number, along: boolean) => Array.from({length: 97}, (_, i) => {
-    const t = i * Math.PI * 2 / 96;
-    const [x,y] = along ? project(t,fixed) : project(fixed,t);
-    return (i ? "L" : "M") + x.toFixed(2) + " " + y.toFixed(2);
-  }).join(" ");
-  return <figure className="mi-study" aria-labelledby="mi-study-caption">
-    <div className="mi-study-head"><span>MERIDIAN / FIG. 01</span><span>GEOMETRIC STUDY</span></div>
-    <svg viewBox="0 0 600 490" role="img" aria-label="A mathematical wireframe torus illustrating continuity and interconnected structure">
-      <defs>
-        <linearGradient id="mi-study-metal" x1="0" y1="0" x2="1" y2="1"><stop stopColor="var(--mi-c-098)"/><stop offset=".48" stopColor="var(--mi-c-099)"/><stop offset="1" stopColor="var(--mi-c-100)"/></linearGradient>
-        <radialGradient id="mi-study-halo"><stop stopColor="var(--mi-c-101)" stopOpacity=".75"/><stop offset="1" stopColor="var(--mi-c-102)" stopOpacity="0"/></radialGradient>
-        <pattern id="mi-study-grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="var(--mi-c-103)" strokeOpacity=".08"/></pattern>
-      </defs>
-      <rect x="0" y="0" width="600" height="490" fill="url(#mi-study-grid)"/>
-      <ellipse cx="300" cy="245" rx="285" ry="220" fill="url(#mi-study-halo)"/>
-      <g fill="none" stroke="var(--mi-c-104)" strokeOpacity=".23"><circle cx="300" cy="245" r="214" strokeDasharray="2 7"/><path d="M42 245H558M300 22V468"/><ellipse cx="300" cy="245" rx="263" ry="151" transform="rotate(-18 300 245)"/></g>
-      <g fill="none" stroke="url(#mi-study-metal)" strokeWidth=".95">
-        {Array.from({length:24},(_,i)=><path key={"u"+i} d={curve(i*Math.PI/12,true)} opacity={i%4===0?.85:.43}/>)}
-        {Array.from({length:44},(_,i)=><path key={"v"+i} d={curve(i*Math.PI/22,false)} opacity={i%11===0?.9:.40}/>)}
-      </g>
-      <g fill="var(--mi-c-001)">{[0,1.6,3.2,4.8].map((u,i)=>{const [x,y]=project(u,0);return <g key={i}><circle cx={x} cy={y} r="4"/><circle cx={x} cy={y} r="10" fill="none" stroke="var(--mi-c-001)" opacity=".5"/></g>;})}</g>
-      <g stroke="var(--mi-c-105)" strokeWidth="1" fill="none"><path d="M93 138H45V88M507 352H555V402"/></g>
-      <g className="mi-study-annotation"><text x="45" y="77">STRUCTURE</text><text x="555" y="423" textAnchor="end">CONTINUITY</text><text x="300" y="466" textAnchor="middle">u / v</text></g>
-    </svg>
-    <figcaption id="mi-study-caption"><span>CONTINUITY / COMPOSITION / TRANSFORMATION</span><span>Conceptual illustration</span></figcaption>
-  </figure>;
-}
+const frontiers = [
+  "Multidimensional reasoning",
+  "Living knowledge",
+  "Behavioural twins",
+  "Adaptive intelligence",
+  "Verified autonomy",
+  "Mathematical synthesis",
+];
+
+const learningProducts = [
+  { title: "Meridian IDE", stage: "Architecture preview", text: "A developer environment built around portable learning and your own model credentials." },
+  { title: "Meridian One Brain", stage: "In development", text: "Shared organisational memory across engineering tools, teams, and autonomous agents." },
+  { title: "Meridian Assurance", stage: "Design partners", text: "Governed execution, independent evaluation, and cryptographic verification." },
+];
 
 export default function HomePage() {
+  const heartbeatHref = resolveHeartbeatHref(process.env);
   return (
     <>
       <section className="mi-hero mi-editorial-hero" aria-labelledby="mi-hero-title">
         <div className="mi-shell">
-          <div className="mi-editorial-kicker"><span>MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS</span><span>UNITED KINGDOM / GLOBAL</span></div>
+          <div className="mi-editorial-kicker">
+            <span>MERIDIAN INTELLIGENCE · AUTONOMOUS LEARNING SYSTEMS</span>
+            {heartbeatHref ? (
+              <a
+                href={heartbeatHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mi-kicker-pulse"
+              >
+                <i className="mi-live-dot" aria-hidden="true" />
+                Estate Heartbeat <span aria-hidden="true">↗</span>
+              </a>
+            ) : (
+              <span>UNITED KINGDOM · GLOBAL</span>
+            )}
+          </div>
           <div className="mi-editorial-grid">
             <div className="mi-editorial-copy">
-              <p className="mi-editorial-overline">RESEARCH. ENGINEERING. VENTURES.</p>
+              <p className="mi-editorial-overline">RESEARCH · ENGINEERING · VENTURES</p>
               <h1 id="mi-hero-title" className="mi-hero-title" style={{fontSize:"clamp(2rem, 4.2vw, 4.5rem)",lineHeight:1.06,whiteSpace:"normal",overflowWrap:"break-word",letterSpacing:"-.035em",wordSpacing:"normal"}}>Intelligence that learns.<br/>Intelligence that acts.<br/><em>Intelligence that proves.</em></h1>
-              <p className="mi-editorial-intro">We investigate the foundations of intelligence and engineer autonomous learning systems designed to turn human intent into independently verified outcomes and cumulative organisational knowledge.</p>
-              <p className="mi-editorial-intro" style={{fontSize:"0.9rem",marginTop:"1rem"}}>BYOK developer preview — bring your own model credentials. Request access; installation availability is not yet verified.</p>
+              <p className="mi-editorial-intro">We investigate the foundations of intelligence and engineer autonomous learning systems that turn human intent into verified outcomes and lasting organisational knowledge.</p>
+              <p className="mi-editorial-preview">BYOK developer preview. Bring your own model credentials and request early access.</p>
               <div className="mi-hero-actions">
                 <Link href="/contact" className="mi-button mi-button-gold">Request Developer Access <span aria-hidden="true">→</span></Link>
                 <Link href="/research#playground" className="mi-button mi-button-outline">Explore the scientific playground <span aria-hidden="true">→</span></Link>
                 <Link href="/consulting" className="mi-button mi-button-outline">Work with us <span aria-hidden="true">→</span></Link>
               </div>
             </div>
-            <IntelligenceStudy />
+            <LiveEstateActivity initialHeartbeatHref={heartbeatHref} />
           </div>
-          <div className="mi-editorial-footer"><span>INQUIRY / EXPERIMENT / EVIDENCE</span><a href="#mi-manifesto-title">Discover our approach <span aria-hidden="true">&darr;</span></a></div>
+          <div className="mi-editorial-footer"><span>INQUIRY · EXPERIMENT · EVIDENCE</span><a href="#mi-manifesto-title">Discover our approach <span aria-hidden="true">&darr;</span></a></div>
         </div>
       </section>
+
       <section className="mi-frontiers" aria-label="Current research">
         <div className="mi-shell mi-frontiers-inner">
-          <div><span className="mi-eyebrow">THE LABORATORY / CURRENT AGENDA</span><h2>Six frontiers.<br/>One scientific method.</h2><Link href="/research#programmes" className="mi-text-action">Explore all research <span aria-hidden="true">→</span></Link></div>
+          <div><span className="mi-eyebrow">THE LABORATORY · CURRENT AGENDA</span><h2>Six frontiers.<br/>One scientific method.</h2><Link href="/research#programmes" className="mi-text-action">Explore all research <span aria-hidden="true">→</span></Link></div>
           <div className="mi-frontiers-links">
-            {["Multidimensional reasoning","Living knowledge","Behavioural twins","Adaptive intelligence","Verified autonomy","Mathematical synthesis"].map((name,i)=><Link key={name} href="/research#programmes"><span>0{i+1}</span>{name}<span aria-hidden="true">→</span></Link>)}
+            {frontiers.map((name)=><Link key={name} href="/research#programmes"><span aria-hidden="true">·</span>{name}<span aria-hidden="true">→</span></Link>)}
           </div>
         </div>
       </section>
 
       <section className="mi-manifesto" aria-labelledby="mi-manifesto-title">
         <div className="mi-shell mi-manifesto-grid">
-          <p className="mi-eyebrow">01 / MANIFESTO</p>
+          <p className="mi-eyebrow">MANIFESTO</p>
           <div>
             <h2 id="mi-manifesto-title">Intelligence as a discipline.<br/><em>Science with purpose.</em></h2>
-            <p>Meridian exists at the intersection of science and commerce. We experiment continuously, build for real-world constraints and develop our own companies. The laboratory creates the advantage. Consulting brings it to clients. Products take it into new markets.</p>
+            <p>Meridian works where deep research meets commercial engineering. We test ideas under real constraints and build companies from what holds up. The laboratory creates the edge. Consulting brings it to clients. Ventures take it into new markets.</p>
           </div>
           <div className="mi-manifesto-symbol" aria-hidden="true">M</div>
         </div>
@@ -98,11 +96,11 @@ export default function HomePage() {
 
       <section className="mi-services mi-section" aria-labelledby="mi-services-heading">
         <div className="mi-shell">
-          <div className="mi-section-intro"><span className="mi-eyebrow">02 / CONSULTANCY</span><p>FOR ORGANISATIONS BUILDING WITH AI</p></div>
-          <div className="mi-split-heading"><h2 id="mi-services-heading">Serious ambition.<br/><span>Serious engineering.</span></h2><div><p>From boardroom decisions to production architecture. We define acceptance criteria before delivery: architecture, cost and latency budgets, security boundaries, automated evaluation, and operational ownership.</p><Link className="mi-text-action" href="/consulting">Explore our consultancy <span aria-hidden="true">→</span></Link></div></div>
+          <div className="mi-section-intro"><span className="mi-eyebrow">CONSULTANCY</span><p>FOR ORGANISATIONS BUILDING WITH AI</p></div>
+          <div className="mi-split-heading"><h2 id="mi-services-heading">Serious ambition.<br/><span>Serious engineering.</span></h2><div><p>From executive decisions to production systems. We set clear acceptance criteria before writing code: architecture, cost and latency budgets, security boundaries, automated evaluation, and full operational handover.</p><Link className="mi-text-action" href="/consulting">Explore our consultancy <span aria-hidden="true">→</span></Link></div></div>
           <div className="mi-services-grid">
-            {disciplines.map(d => <Link key={d.n} href="/consulting" className="mi-service-card">
-              <div className="mi-service-top"><span>{d.n} / {d.marker}</span><span aria-hidden="true">→</span></div>
+            {disciplines.map(d => <Link key={d.key} href="/consulting" className="mi-service-card">
+              <div className="mi-service-top"><span>{d.marker}</span><span aria-hidden="true">→</span></div>
               <div><h3>{d.title}</h3><p>{d.text}</p></div>
               <div className="mi-service-rule"/>
             </Link>)}
@@ -113,37 +111,47 @@ export default function HomePage() {
       <section className="mi-lab mi-section" aria-labelledby="mi-lab-heading">
         <div className="mi-shell mi-lab-layout">
           <div className="mi-lab-copy">
-            <span className="mi-eyebrow">03 / THE LABORATORY</span>
+            <span className="mi-eyebrow">THE LABORATORY</span>
             <h2 id="mi-lab-heading">Curiosity<br/>is an <em>operating</em><br/>principle.</h2>
-            <p>Our laboratory investigates multidimensional reasoning, collective learning, behavioural simulation and the mathematics of dependable autonomy. Experiments are measured against explicit baselines; negative findings are part of the record.</p>
+            <p>Our laboratory investigates multidimensional reasoning, collective learning, behavioural simulation, and the mathematics of dependable autonomy. Every experiment runs against an explicit baseline, and negative results stay in the record.</p>
             <Link href="/research" className="mi-button mi-button-gold">Explore research <span aria-hidden="true">→</span></Link>
           </div>
           <div className="mi-lab-board">
-            <div className="mi-lab-board-head"><span><i className="mi-live-dot"/> RESEARCH PROGRAMMES</span><span>MERIDIAN / LAB</span></div>
-            <div className="mi-lab-programme"><span>03.1</span><div><h3>Autonomous intelligence</h3><p>Supervisory control, bounded recovery, and verified effects</p></div></div>
-            <div className="mi-lab-programme"><span>03.2</span><div><h3>AI systems & evaluation</h3><p>Multidimensional reasoning, specialist models, and matched-budget evaluation</p></div></div>
-            <div className="mi-lab-programme"><span>03.3</span><div><h3>Collective learning</h3><p>Living knowledge, behavioural twins, and cross-agent transfer</p></div></div>
-            <div className="mi-lab-board-foot"><span>METHOD / HYPOTHESIS → EXPERIMENT → EVIDENCE</span></div>
+            <div className="mi-lab-board-head"><span><i className="mi-live-dot"/> RESEARCH PROGRAMMES</span><span>MERIDIAN LAB</span></div>
+            <div className="mi-lab-programme"><span>CONTROL</span><div><h3>Autonomous intelligence</h3><p>Supervisory control, bounded recovery, and verified effects</p></div></div>
+            <div className="mi-lab-programme"><span>RIGOUR</span><div><h3>AI systems & evaluation</h3><p>Multidimensional reasoning, specialist models, and matched-budget evaluation</p></div></div>
+            <div className="mi-lab-programme"><span>MEMORY</span><div><h3>Collective learning</h3><p>Living knowledge, behavioural twins, and cross-agent transfer</p></div></div>
+            <div className="mi-lab-board-foot"><span>METHOD · HYPOTHESIS → EXPERIMENT → EVIDENCE</span></div>
           </div>
         </div>
       </section>
 
       <section className="mi-ventures mi-section" aria-labelledby="mi-ventures-heading">
         <div className="mi-shell">
-          <div className="mi-section-intro"><span className="mi-eyebrow">04 / VENTURES + PRODUCTS</span><p>FROM THE LABORATORY TO THE MARKET</p></div>
-          <div className="mi-split-heading"><h2 id="mi-ventures-heading">We don&apos;t only advise.<br/><span>We build businesses.</span></h2><div><p>Meridian connects research, client delivery, and venture development through the same evaluate–engineer–verify method. Each initiative is identified by its actual maturity.</p><Link className="mi-text-action" href="/products">Discover the portfolio <span aria-hidden="true">→</span></Link></div></div>
+          <div className="mi-section-intro"><span className="mi-eyebrow">VENTURES & PRODUCTS</span><p>FROM THE LABORATORY TO THE MARKET</p></div>
+          <div className="mi-split-heading"><h2 id="mi-ventures-heading">We don&apos;t stop at advice.<br/><span>We build businesses.</span></h2><div><p>Meridian connects research, client delivery, and venture building under one evaluate, engineer, and verify discipline. Every initiative states its true stage clearly.</p><Link className="mi-text-action" href="/products">Discover the portfolio <span aria-hidden="true">→</span></Link></div></div>
           <div className="mi-venture-grid">
-            <article className="mi-venture mi-venture-mumchimp"><div className="mi-venture-top"><span>GROUP COMPANY / COMMERCE</span><span>04.1</span></div><div><div className="mi-venture-mark">m<span>.</span></div><h3>Mumchimp</h3><p>Research-backed business opportunities, built for people ready to act.</p></div><a href="https://mumchimp.com" target="_blank" rel="noopener noreferrer">Visit Mumchimp <span aria-hidden="true">↗</span></a></article>
-            <article className="mi-venture mi-venture-genesis"><div className="mi-venture-top"><span>LABORATORY PRODUCT / AUTONOMY</span><span>04.2</span></div><div><div className="mi-venture-mark mi-genesis-mark">G<span>•</span></div><h3>Genesis</h3><p>The Autonomous Estate: an experimental operating system for coordinated AI agents and work.</p></div><Link href="/products">Explore the vision <span aria-hidden="true">→</span></Link></article>
-            
+            <article className="mi-venture mi-venture-mumchimp"><div className="mi-venture-top"><span>GROUP COMPANY</span><span>COMMERCE</span></div><div><div className="mi-venture-mark">m<span>.</span></div><h3>Mumchimp</h3><p>Research-backed business opportunities, built for people ready to act.</p></div><a href="https://mumchimp.com" target="_blank" rel="noopener noreferrer">Visit Mumchimp <span aria-hidden="true">↗</span></a></article>
+            <article className="mi-venture mi-venture-genesis"><div className="mi-venture-top"><span>LABORATORY PRODUCT</span><span>AUTONOMY</span></div><div><div className="mi-venture-mark mi-genesis-mark">G<span>•</span></div><h3>Genesis</h3><p>The Autonomous Estate: an operating system for coordinated AI agents and verified engineering work.</p></div><Link href="/products">Explore the vision <span aria-hidden="true">→</span></Link></article>
           </div>
         </div>
       </section>
 
-      <section className="mi-services mi-section" aria-labelledby="mi-learning-products"><div className="mi-shell"><div className="mi-section-intro"><span className="mi-eyebrow">05 / AUTONOMOUS LEARNING SYSTEMS</span><p>THREE PRODUCT DIRECTIONS / ONE RESEARCH CORE</p></div><div className="mi-split-heading"><h2 id="mi-learning-products">Intelligence that compounds.</h2><p>Proposed product directions. Availability and operational capability require separate verification.</p></div><div className="mi-services-grid">{[{title:"Meridian IDE",stage:"Architecture preview",text:"A developer environment designed around portable learning and user-provided model credentials."},{title:"Meridian One Brain",stage:"In development",text:"Shared organisational knowledge across engineering tools and agents."},{title:"Meridian Assurance",stage:"Design partner discussions",text:"Governed execution, independent evaluation and verification."}].map(p=><Link className="mi-service-card" href="/contact" key={p.title}><div className="mi-service-top"><span>{p.stage}</span><span aria-hidden="true">→</span></div><div><h3>{p.title}</h3><p>{p.text}</p></div><div className="mi-service-rule"/></Link>)}</div><p><Link className="mi-text-action" href="/research#deep-learning">Explore the shared intelligence research programme <span aria-hidden="true">→</span></Link></p></div></section>
-      <section className="mi-close" aria-labelledby="mi-close-heading">
-        <div className="mi-shell mi-close-inner"><span className="mi-eyebrow">NEXT / WORK WITH MERIDIAN</span><h2 id="mi-close-heading">THE NEXT<br/>MOVE IS <em>YOURS.</em></h2><div className="mi-close-bottom"><p>Have an AI problem worth solving, a platform worth building or an idea worth testing? Bring it to Meridian.</p><Link href="/contact" className="mi-button mi-button-gold">Start a conversation <span aria-hidden="true">→</span></Link></div></div>
+      <section className="mi-services mi-section" aria-labelledby="mi-learning-products">
+        <div className="mi-shell">
+          <div className="mi-section-intro"><span className="mi-eyebrow">AUTONOMOUS LEARNING SYSTEMS</span><p>THREE PRODUCT DIRECTIONS · ONE RESEARCH CORE</p></div>
+          <div className="mi-split-heading"><h2 id="mi-learning-products">Intelligence that compounds.</h2><div><p>Three product directions shaped by our core laboratory research, developed alongside design partners.</p></div></div>
+          <div className="mi-services-grid mi-services-grid-three">
+            {learningProducts.map(p=><Link className="mi-service-card" href="/contact" key={p.title}><div className="mi-service-top"><span>{p.stage}</span><span aria-hidden="true">→</span></div><div><h3>{p.title}</h3><p>{p.text}</p></div><div className="mi-service-rule"/></Link>)}
+          </div>
+          <p><Link className="mi-text-action" href="/research#deep-learning">Explore the shared intelligence research programme <span aria-hidden="true">→</span></Link></p>
+        </div>
       </section>
+
+      <section className="mi-close" aria-labelledby="mi-close-heading">
+        <div className="mi-shell mi-close-inner"><span className="mi-eyebrow">WORK WITH MERIDIAN</span><h2 id="mi-close-heading">THE NEXT<br/>MOVE IS <em>YOURS.</em></h2><div className="mi-close-bottom"><p>Have an AI problem worth solving, a platform worth building, or an idea worth testing? Bring it to Meridian.</p><Link href="/contact" className="mi-button mi-button-gold">Start a conversation <span aria-hidden="true">→</span></Link></div></div>
+      </section>
+      <MeridianAssistant initialHeartbeatHref={heartbeatHref} />
     </>
   );
 }

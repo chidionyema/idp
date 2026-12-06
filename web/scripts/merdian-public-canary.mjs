@@ -61,8 +61,8 @@ async function checkHome(origin) {
     assert(!html.includes('Blabka'), origin + ': unsubstantiated placeholder venture shown to visitors');
     assert(!html.includes('MERDIAN INTELLIGENCE'), origin + ': uppercase legacy spelling survived');
     assert(!html.includes('More information will be shared'), origin + ': content-debt promise published');
-    assert(html.includes('01 / MANIFESTO') && html.includes('02 / CONSULTANCY') &&
-      html.includes('03 / THE LABORATORY') && html.includes('04 / VENTURES + PRODUCTS'),
+    assert(html.includes('MANIFESTO') && html.includes('CONSULTANCY') &&
+      html.includes('THE LABORATORY') && html.includes('VENTURES'),
       origin + ': information architecture drifted from canonical hierarchy');
     assert(!html.includes('http://localhost:3000'), origin + ': localhost leaked into SEO metadata');
     assert(!html.includes('https://meridian.ai'), origin + ': unowned domain leaked into public metadata');

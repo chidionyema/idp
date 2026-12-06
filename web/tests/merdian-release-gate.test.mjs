@@ -11,7 +11,10 @@ const script = join(root, 'scripts', 'merdian-public-release-gate.mjs');
 const sources = [
   'app/page.tsx', 'app/layout.tsx', 'app/merian.css', 'app/globals.css',
   'app/manifest.ts', 'app/opengraph-image.tsx',
+  'app/api/heartbeat/route.ts', 'app/api/assistant/route.ts',
+  'lib/public-heartbeat.mjs', 'lib/public-assistant.mjs',
   'components/Logo.tsx', 'components/Nav.tsx', 'components/Footer.tsx',
+  'components/LiveEstateActivity.tsx', 'components/MeridianAssistant.tsx',
   'content/site.ts', 'app/products/page.tsx', 'app/research/page.tsx',
   'app/consulting/page.tsx', 'app/contact/page.tsx', 'app/contact/layout.tsx',
   'app/case-studies/page.tsx', 'app/tooling/page.tsx', 'app/writing/page.tsx',
@@ -90,12 +93,19 @@ test('a same-origin CTA with an external-link affordance is rejected', () => wit
   assert.match(result.stderr, /same-origin link uses external-link arrow/);
 }));
 
-test('nested information architecture is a production contract', () => withFixture(dir => {
+test('clean information architecture and live estate activity are a production contract', () => withFixture(dir => {
   const page = join(dir, 'app/page.tsx');
-  writeFileSync(page, readFileSync(page, 'utf8').replace('02 / CONSULTANCY', '01 / CONSULTANCY'));
-  const result = run(dir);
+  const original = readFileSync(page, 'utf8');
+  writeFileSync(page, original.replace('Estate Heartbeat', 'Static Link'));
+  let result = run(dir);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /02 \/ CONSULTANCY/);
+  assert.match(result.stderr, /Estate Heartbeat/);
+
+  writeFileSync(page, original + '\n// MERIDIAN / FIG. 01 Conceptual illustration 02.1');
+  result = run(dir);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Conceptual illustration/);
+  assert.match(result.stderr, /MERIDIAN \/ FIG\. 01/);
 }));
 
 test('an old name in a sibling customer page blocks the release', () => withFixture(dir => {
