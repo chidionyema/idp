@@ -143,7 +143,7 @@ class Bridge:
         self.require_session_metadata = require_session_metadata
         self.secret = None
         self.plan = None
-        self.tool_grant = None  # the tool gateway's grant, read once on first need
+        self.tool_grant = None  # missing or refused grants must be recoverable
         self.gateway_names: "set | None" = None
         # THIS SESSION'S IDENTITY. The bridge is one process per runtime session, so it is the
         # natural place to bind a session to a ledger: the plan it holds is that session's plan
@@ -287,7 +287,7 @@ class Bridge:
 
     def gateway(self, msg: dict) -> dict:
         """One JSON-RPC message to the fleet tool gateway with this runtime's grant."""
-        if self.tool_grant is None:
+        if not self.tool_grant:
             self.tool_grant = tool_grant()
         mid = msg.get("id")
         if not self.tool_grant:
@@ -308,6 +308,10 @@ class Bridge:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:  # noqa: S310 -- fixed https origin
                 return json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                # Refresh on the next request; never replay a consequential call.
+                self.tool_grant = None
+                self.gateway_names = None
             try:
                 return json.loads(e.read() or b"{}")
             except ValueError:
@@ -364,7 +368,7 @@ class Bridge:
                 )
             return self.plan_call(mid, params["name"], params.get("arguments") or {})
         if method == "tools/call" and params.get("name") not in TOOLS:
-            if self.gateway_names is None:
+            if not self.gateway_names or not self.tool_grant:
                 self.gateway_tools()
             if params.get("name") in (self.gateway_names or set()):
                 return self.gateway(msg)

@@ -79,11 +79,17 @@ def save(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def mcp_entry(shape: str, root: Path) -> dict:
+def mcp_entry(shape: str, root: Path, runtime: str) -> dict:
     bridge = str(root / MANIFEST["bridge"])
+    identity = {"ESTATE_RUNTIME": runtime}
     if shape == "opencode":
-        return {"type": "local", "command": ["python3", bridge], "enabled": True}
-    return {"command": "python3", "args": [bridge]}
+        return {
+            "type": "local",
+            "command": ["python3", bridge],
+            "enabled": True,
+            "environment": identity,
+        }
+    return {"command": "python3", "args": [bridge], "env": identity}
 
 
 def brief_command(root: Path) -> str:
@@ -282,7 +288,7 @@ def plan(name: str, rt: dict, root: Path) -> list[tuple[str, Path, object]]:
 
                 changes.append(("mcp", mcp_file, drop_mcp))
         else:
-            want = mcp_entry(mcp["shape"], root)
+            want = mcp_entry(mcp["shape"], root, name)
             if cfg.get(mcp["key"], {}).get(MANIFEST["server"]) != want:
 
                 def put_mcp(path=mcp_file, key=mcp["key"], want=want):

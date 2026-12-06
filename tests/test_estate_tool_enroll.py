@@ -44,6 +44,8 @@ class Gateway:
         self.decision = "PENDING"
         self.calls = []
         self.revoked = set()
+        self.omit = set()
+        self.swap = {}
         gw = self
 
         class H(BaseHTTPRequestHandler):
@@ -82,8 +84,11 @@ class Gateway:
                             {
                                 "status": "APPROVED",
                                 "grants": {
-                                    a["principal"]: {"grant": grant_for(a["principal"])}
+                                    a["principal"]: {
+                                        "grant": grant_for(gw.swap.get(a["principal"], a["principal"]))
+                                    }
                                     for a in agents
+                                    if a["principal"] not in gw.omit
                                 },
                             },
                         )
@@ -313,3 +318,45 @@ def test_runtime_grant_never_falls_back_to_another_identity(monkeypatch):
     for runtime, expected in [("gemini", held["fleet-console-05"]), ("codex", ""), ("unknown", ""), ("local", held["fleet-local"])]:
         monkeypatch.setenv("ESTATE_RUNTIME", runtime)
         assert bridge.tool_grant() == expected
+
+
+def test_partial_or_wrong_principal_approval_never_reports_success(tmp_path):
+    gw = Gateway()
+    try:
+        assert run_enroll(tmp_path, gw).returncode == 3
+        gw.omit.add("fleet-pi")
+        gw.decision = "APPROVED"
+        partial = run_enroll(tmp_path, gw)
+        assert partial.returncode == 1 and "does not cover" in partial.stdout
+        vault = tmp_path / "cloud" / "secrets" / "ESTATE_TOOL_GRANTS"
+        assert not vault.exists()
+        gw.omit.clear()
+        gw.decision = "PENDING"
+        assert run_enroll(tmp_path, gw).returncode == 3
+        gw.swap["fleet-pi"] = "fleet-local"
+        gw.decision = "APPROVED"
+        wrong = run_enroll(tmp_path, gw)
+        assert wrong.returncode == 1 and "invalid or inactive" in wrong.stdout
+        assert not vault.exists()
+    finally:
+        gw.close()
+
+
+def test_already_running_bridge_recovers_after_enrollment(monkeypatch):
+    gw = Gateway()
+    try:
+        mod = load_bridge()
+        monkeypatch.setattr(mod, "TOOLS_URL", f"{gw.origin}/v1/mcp")
+        held = {"grant": ""}
+        monkeypatch.setattr(mod, "tool_grant", lambda: held["grant"])
+        b = mod.Bridge()
+        assert b.gateway_tools() == []
+        held["grant"] = grant_for("fleet-pi")
+        response = b.handle({
+            "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": {"name": "github.repo.read", "arguments": {"repo": "chidionyema/idp"}},
+        })
+        assert response["result"]["content"][0]["text"] == "VERIFIED"
+        assert gw.calls[-1][0] == f"Bearer {held['grant']}"
+    finally:
+        gw.close()

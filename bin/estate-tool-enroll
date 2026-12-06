@@ -185,7 +185,8 @@ def enroll() -> int:
             state = json.loads(STATE.read_text())
         except ValueError:
             state = {}
-    if not state or state.get("expires_at", 0) < time.time():
+    expected = set(fleet())
+    if not isinstance(state, dict) or not state or state.get("expires_at", 0) < time.time():
         agents = [
             {
                 "principal": p,
@@ -225,8 +226,21 @@ def enroll() -> int:
     while True:
         status, r = http("/v1/mcp/enroll/poll", {"device_code": state["device_code"]})
         if status == 200 and r.get("status") == "APPROVED":
+            grants = r.get("grants")
+            if not isinstance(grants, dict) or set(grants) != expected:
+                STATE.unlink(missing_ok=True)
+                print("REFUSED estate-tool-enroll  approval does not cover the current fleet")
+                return 1
+            verified = {}
+            for principal, record in grants.items():
+                grant = record.get("grant") if isinstance(record, dict) else None
+                if not isinstance(grant, str) or not live_grant(principal, grant)[0]:
+                    STATE.unlink(missing_ok=True)
+                    print("REFUSED estate-tool-enroll  approval contains an invalid or inactive grant")
+                    return 1
+                verified[principal] = grant
             held = vault_get()
-            held.update({p: g["grant"] for p, g in r["grants"].items()})
+            held.update(verified)
             if not vault_put(held):
                 # The grants exist only in this process now. Keep them out of every log; say so.
                 print(

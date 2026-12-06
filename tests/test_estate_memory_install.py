@@ -62,6 +62,7 @@ def test_install_writes_every_present_runtime_and_keeps_every_other_key(home):
     assert cursor["estate-memory"] == {
         "command": "python3",
         "args": [installed(home, "bin/estate-memory-mcp")],
+        "env": {"ESTATE_RUNTIME": "cursor"},
     }
     settings = json.loads(
         (home / ".estate" / "harness" / "cc" / "settings.json").read_text()
@@ -291,6 +292,7 @@ def test_opencode_gets_its_own_shape(home):
         "type": "local",
         "command": ["python3", installed(home, "bin/estate-memory-mcp")],
         "enabled": True,
+        "environment": {"ESTATE_RUNTIME": "opencode"},
     }
 
 
@@ -445,6 +447,7 @@ def test_antigravity_runtime_installs_mcp_config_and_reports_unlocked(
     assert cfg["mcpServers"]["estate-memory"] == {
         "command": "python3",
         "args": [installed(home, "bin/estate-memory-mcp")],
+        "env": {"ESTATE_RUNTIME": "antigravity"},
     }
     assert (
         run(home, "--runtime", "antigravity", env={"PATH": "/usr/bin:/bin"}).returncode
@@ -533,3 +536,15 @@ def test_the_import_walk_refuses_a_home_missing_a_module_it_needs():
     missing = unshipped_local_imports(without)
     assert "platform/estate/memory/session_end.py" in missing
     assert missing["platform/estate/memory/session_end.py"]
+
+
+def test_each_mcp_launcher_selects_its_manifest_runtime():
+    from pathlib import Path
+
+    installer = _script("estate-memory-install")
+    for name, runtime in installer.MANIFEST["runtimes"].items():
+        mcp = runtime.get("mcp")
+        if not mcp or mcp.get("reads") is False:
+            continue
+        entry = installer.mcp_entry(mcp["shape"], Path("/estate"), name)
+        assert entry.get("environment", entry.get("env")) == {"ESTATE_RUNTIME": name}
