@@ -15,9 +15,21 @@ const token = process.env.APP_TOKEN ?? "";
 const base = process.env.LIVE_STATE_URL ?? "https://live.meridianlabs.cloud";
 const entity = SYNC_ENTITIES.find((e) => e.entity_id === "sync:aistudio-app-custody");
 const run = (args, env) => new Promise((resolve) => {
-  const p = spawn("git", args, { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "ignore"] });
+  const p = spawn("git", args, { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "pipe"] });
+  // Keep bounded stderr only in memory; emit a fixed category, never raw output or credentials.
+  let diagnostic = "";
+  p.stderr.on("data", chunk => { diagnostic = (diagnostic + String(chunk)).slice(-8192); });
   const t = setTimeout(() => p.kill("SIGKILL"), 90_000);
-  p.on("close", (code) => { clearTimeout(t); resolve({ code: code ?? 1 }); });
+  p.on("close", (code) => {
+    clearTimeout(t);
+    const reason = /workflow.*(?:permission|refus|scope)|(?:permission|refus).*workflow/i.test(diagnostic) ? "WORKFLOW_PERMISSION" :
+      /protected branch|repository rule|GH013|GH006/i.test(diagnostic) ? "PROTECTED_REF" :
+      /authentication failed|permission denied|403|not authorized/i.test(diagnostic) ? "AUTHORITY_REFUSED" :
+      /large file|exceeds.*limit|GH001/i.test(diagnostic) ? "OBJECT_SIZE" :
+      /non-fast-forward|stale info/i.test(diagnostic) ? "STALE_REF" :
+      /timed out|connection|could not resolve/i.test(diagnostic) ? "TRANSPORT" : "UNCLASSIFIED";
+    resolve({ code: code ?? 1, reason });
+  });
   p.on("error", () => { clearTimeout(t); resolve({ code: 1 }); });
 });
 

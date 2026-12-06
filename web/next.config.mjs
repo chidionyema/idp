@@ -27,6 +27,12 @@ const securityHeaders = [
 
 const nextConfig = {
   poweredByHeader: false,
+  // OpenNext's generated runtime may not retain the build process environment.
+  // Inline the non-secret canonical origin from the existing estate zone at build time.
+  // No hostname literal and no runtime-dependent SEO configuration.
+  ...(process.env.MERIDIAN_SITE_URL ? {
+    env: { MERIDIAN_SITE_URL: process.env.MERIDIAN_SITE_URL },
+  } : {}),
   // What web/meridian.Dockerfile copies: Next traces the modules the server imports and
   // emits .next/standalone/server.js, so the image carries no node_modules and no toolchain.
   output: "standalone",

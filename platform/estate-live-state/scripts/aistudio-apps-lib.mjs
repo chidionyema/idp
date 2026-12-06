@@ -188,7 +188,8 @@ export async function archiveApp({ run, token, app, previous, history, tmp }) {
   if (!app.supplemental && app.head !== previous) push.push(`--force-with-lease=refs/heads/aistudio/${app.id}:${previous || ""}`);
   push.push(dest,...missing.map(sha=>`${sha}:refs/heads/${HISTORY_PREFIX}${historyKey(app.id,sha)}`));
   if (!app.supplemental && app.head !== previous) push.push(`${app.head}:refs/heads/aistudio/${app.id}`);
-  if ((await run(push,env)).code !== 0) return {ok:false,reason:"atomic history/canonical push refused"};
+  const result = await run(push,env);
+  if (result.code !== 0) return {ok:false,reason:"atomic history/canonical push refused (" + (result.reason ? result.reason + ")" : "UNCLASSIFIED)")};
   return {ok:true};
 }
 export function gradeCoverage({apps, supplemental, custody, history, failures, discovered, unparsed, publicCount, missingKnown}) {
