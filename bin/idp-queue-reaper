@@ -4,6 +4,7 @@
 Age, retirement, and same branch are not cancellation evidence. A fresh run and
 job read is necessary before cancellation; GitHub has no conditional cancel API.
 """
+
 from __future__ import annotations
 
 import json
@@ -67,16 +68,25 @@ def can_cancel(run: dict, jobs: dict, newer: dict) -> bool:
 def can_cancel_landed_submit(run, jobs, ancestry):
     """Only redundant delivery admission; never cancel failed or running verification."""
     head = run.get("head_sha")
-    if (run.get("name") != "submit-gate" or run.get("path") != ".github/workflows/submit-gate.yml"
-            or run.get("event") != "push" or run.get("status") != "queued"
-            or not str(run.get("head_branch", "")).startswith("submit/")
-            or not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head)
-            or ancestry.get("status") not in {"ahead", "identical"}
-            or ancestry.get("merge_base_commit", {}).get("sha") != head
-            or ancestry.get("base_commit", {}).get("sha") != head):
+    if (
+        run.get("name") != "submit-gate"
+        or run.get("path") != ".github/workflows/submit-gate.yml"
+        or run.get("event") != "push"
+        or run.get("status") != "queued"
+        or not str(run.get("head_branch", "")).startswith("submit/")
+        or not isinstance(head, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", head)
+        or ancestry.get("status") not in {"ahead", "identical"}
+        or ancestry.get("merge_base_commit", {}).get("sha") != head
+        or ancestry.get("base_commit", {}).get("sha") != head
+    ):
         return False
     batch = jobs.get("jobs")
-    if not isinstance(batch, list) or not batch or jobs.get("total_count") != len(batch):
+    if (
+        not isinstance(batch, list)
+        or not batch
+        or jobs.get("total_count") != len(batch)
+    ):
         return False
     read_only = {"identity", "breaker", "parity", "gate / fast-gate", "rehearse / plan"}
     queued = False
@@ -85,9 +95,13 @@ def can_cancel_landed_submit(run, jobs, ancestry):
             return False
         if job.get("status") == "completed" and job.get("conclusion") == "success":
             continue
-        if (job.get("status") != "queued" or job.get("conclusion") is not None
-                or job.get("completed_at") is not None or job.get("runner_id") != 0
-                or job.get("steps") != []):
+        if (
+            job.get("status") != "queued"
+            or job.get("conclusion") is not None
+            or job.get("completed_at") is not None
+            or job.get("runner_id") != 0
+            or job.get("steps") != []
+        ):
             return False
         queued = True
     return queued
@@ -111,8 +125,16 @@ def landed_submit_candidates(repo, runs):
             jobs = json.loads(_gh(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100"))
             if can_cancel_landed_submit(fresh, jobs, ancestry):
                 yield fresh, main
-        except (subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
-            print(f"left submit run {row.get('id')} (ancestry or job evidence unreadable)")
+        except (
+            subprocess.SubprocessError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ):
+            print(
+                f"left submit run {row.get('id')} (ancestry or job evidence unreadable)"
+            )
 
 
 def _gh(*args: str) -> str:  # pragma: no cover - network
@@ -139,7 +161,12 @@ def queued_runs(repo: str) -> list[dict]:  # pragma: no cover - network
                 expected = count
             if count != expected or len(batch) > 100:
                 break
-            if any(not isinstance(r, dict) or type(r.get("id")) is not int or r.get("status") != "queued" for r in batch):
+            if any(
+                not isinstance(r, dict)
+                or type(r.get("id")) is not int
+                or r.get("status") != "queued"
+                for r in batch
+            ):
                 break
             runs.extend(batch)
             if len({r["id"] for r in runs}) != len(runs) or len(runs) > expected:
@@ -151,15 +178,21 @@ def queued_runs(repo: str) -> list[dict]:  # pragma: no cover - network
     raise ValueError("incomplete or unstable queue census after 3 attempts")
 
 
-
 # A run-level cancellation is allowed only when all still-running work is
 # explicitly read-only, security and other independent checks have completed,
 # and a failed required check makes the old main revision impossible to certify.
 # It is a failed/unfinished obligation, never a successful replacement.
-READ_ONLY_CI = {"bdd-suites (tests, 1/3)", "bdd-suites (tests, 2/3)", "bdd-suites (tests, 3/3)",
-                "bdd-suites (acceptance, render)",
-                "bdd-suites (acceptance, 1/2)", "bdd-suites (acceptance, 2/2)",
-                "offline-gate", "bdd", "ci-success"}
+READ_ONLY_CI = {
+    "bdd-suites (tests, 1/3)",
+    "bdd-suites (tests, 2/3)",
+    "bdd-suites (tests, 3/3)",
+    "bdd-suites (acceptance, render)",
+    "bdd-suites (acceptance, 1/2)",
+    "bdd-suites (acceptance, 2/2)",
+    "offline-gate",
+    "bdd",
+    "ci-success",
+}
 BUDGET_SECONDS = 30 * 60
 FAILED = {"failure", "timed_out", "action_required", "startup_failure"}
 
@@ -173,35 +206,59 @@ def elapsed(value, now):
 
 def exhausted_ci(run, jobs, ancestry, main, now):
     head = run.get("head_sha")
-    if (run.get("name") != "ci" or run.get("path") != ".github/workflows/ci.yml"
-            or run.get("event") != "push" or run.get("head_branch") != "main"
-            or run.get("status") != "in_progress"
-            or not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head)
-            or not isinstance(main, str) or not re.fullmatch(r"[0-9a-f]{40}", main)
-            or head == main
-            or ancestry.get("status") != "ahead"
-            or ancestry.get("base_commit", {}).get("sha") != head
-            or ancestry.get("merge_base_commit", {}).get("sha") != head):
+    if (
+        run.get("name") != "ci"
+        or run.get("path") != ".github/workflows/ci.yml"
+        or run.get("event") != "push"
+        or run.get("head_branch") != "main"
+        or run.get("status") != "in_progress"
+        or not isinstance(head, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", head)
+        or not isinstance(main, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", main)
+        or head == main
+        or ancestry.get("status") != "ahead"
+        or ancestry.get("base_commit", {}).get("sha") != head
+        or ancestry.get("merge_base_commit", {}).get("sha") != head
+    ):
         return False
     batch = jobs.get("jobs")
-    if not isinstance(batch, list) or not batch or jobs.get("total_count") != len(batch):
+    if (
+        not isinstance(batch, list)
+        or not batch
+        or jobs.get("total_count") != len(batch)
+    ):
         return False
     if any(not isinstance(j, dict) or j.get("head_sha") != head for j in batch):
         return False
     # Security may be RED, but cannot be waiting, skipped, or cancelled.
     security = [j for j in batch if j.get("name") == "security-scan"]
-    if len(security) != 1 or security[0].get("status") != "completed" or security[0].get("conclusion") not in FAILED | {"success"}:
+    if (
+        len(security) != 1
+        or security[0].get("status") != "completed"
+        or security[0].get("conclusion") not in FAILED | {"success"}
+    ):
         return False
-    if not any(j.get("status") == "completed" and j.get("conclusion") in FAILED for j in batch):
+    if not any(
+        j.get("status") == "completed" and j.get("conclusion") in FAILED for j in batch
+    ):
         return False
     active = [j for j in batch if j.get("status") != "completed"]
-    if not active or any(j.get("name") not in READ_ONLY_CI or j.get("status") not in {"queued", "in_progress"} for j in active):
+    if not active or any(
+        j.get("name") not in READ_ONLY_CI
+        or j.get("status") not in {"queued", "in_progress"}
+        for j in active
+    ):
         return False
     # A decisive security failure cannot be repaired by more tests on this immutable SHA.
     # Preserve every independent job and the red scan above; only the allowlisted remainder is reclaimed.
     if security[0].get("conclusion") in FAILED:
         return True
-    return any(j.get("status") == "in_progress" and elapsed(j.get("started_at"), now) >= BUDGET_SECONDS for j in active)
+    return any(
+        j.get("status") == "in_progress"
+        and elapsed(j.get("started_at"), now) >= BUDGET_SECONDS
+        for j in active
+    )
 
 
 def reap_exhausted_ci(repo, dry, cap):
@@ -225,14 +282,34 @@ def reap_exhausted_ci(repo, dry, cap):
             jobs = json.loads(_gh(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100"))
             if not exhausted_ci(run, jobs, ancestry, main, time.time()):
                 continue
-            print(json.dumps({"kind": "CI_BUDGET_EXHAUSTED", "run": rid, "head": head,
-                              "main": main, "settlement": "NOT_CERTIFIED",
-                              "dry_run": dry, "failed_jobs": [j["name"] for j in jobs["jobs"]
-                              if j.get("conclusion") in FAILED]}), flush=True)
+            print(
+                json.dumps(
+                    {
+                        "kind": "CI_BUDGET_EXHAUSTED",
+                        "run": rid,
+                        "head": head,
+                        "main": main,
+                        "settlement": "NOT_CERTIFIED",
+                        "dry_run": dry,
+                        "failed_jobs": [
+                            j["name"]
+                            for j in jobs["jobs"]
+                            if j.get("conclusion") in FAILED
+                        ],
+                    }
+                ),
+                flush=True,
+            )
             if not dry:
                 _gh("-X", "POST", f"repos/{repo}/actions/runs/{rid}/cancel")
             done += 1
-        except (subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        except (
+            subprocess.SubprocessError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ):
             print(f"left CI {row.get('id')} (budget evidence or cancellation refused)")
     return done
 
@@ -240,30 +317,50 @@ def reap_exhausted_ci(repo, dry, cap):
 def failed_aggregation_only(run, jobs, ancestry, main):
     """Reclaim only the final aggregator of an older, conclusively failed main run."""
     head = run.get("head_sha")
-    if (run.get("name") != "ci" or run.get("path") != ".github/workflows/ci.yml"
-            or run.get("event") != "push" or run.get("head_branch") != "main"
-            or run.get("status") != "queued"
-            or not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head)
-            or not isinstance(main, str) or not re.fullmatch(r"[0-9a-f]{40}", main)
-            or head == main or ancestry.get("status") != "ahead"
-            or ancestry.get("base_commit", {}).get("sha") != head
-            or ancestry.get("merge_base_commit", {}).get("sha") != head):
+    if (
+        run.get("name") != "ci"
+        or run.get("path") != ".github/workflows/ci.yml"
+        or run.get("event") != "push"
+        or run.get("head_branch") != "main"
+        or run.get("status") != "queued"
+        or not isinstance(head, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", head)
+        or not isinstance(main, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", main)
+        or head == main
+        or ancestry.get("status") != "ahead"
+        or ancestry.get("base_commit", {}).get("sha") != head
+        or ancestry.get("merge_base_commit", {}).get("sha") != head
+    ):
         return False
     batch = jobs.get("jobs")
-    if not isinstance(batch, list) or not batch or jobs.get("total_count") != len(batch):
+    if (
+        not isinstance(batch, list)
+        or not batch
+        or jobs.get("total_count") != len(batch)
+    ):
         return False
     if any(not isinstance(j, dict) or j.get("head_sha") != head for j in batch):
         return False
     security = [j for j in batch if j.get("name") == "security-scan"]
-    if len(security) != 1 or security[0].get("status") != "completed" or security[0].get("conclusion") not in FAILED:
+    if (
+        len(security) != 1
+        or security[0].get("status") != "completed"
+        or security[0].get("conclusion") not in FAILED
+    ):
         return False
     active = [j for j in batch if j.get("status") != "completed"]
     if len(active) != 1:
         return False
     j = active[0]
-    return (j.get("name") == "ci-success" and j.get("status") == "queued"
-            and j.get("runner_id") == 0 and j.get("steps") == []
-            and j.get("conclusion") is None and j.get("completed_at") is None)
+    return (
+        j.get("name") == "ci-success"
+        and j.get("status") == "queued"
+        and j.get("runner_id") == 0
+        and j.get("steps") == []
+        and j.get("conclusion") is None
+        and j.get("completed_at") is None
+    )
 
 
 def reap_failed_aggregators(repo, runs, dry, cap):
@@ -278,18 +375,38 @@ def reap_failed_aggregators(repo, runs, dry, cap):
             if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
                 continue
             main = json.loads(_gh(f"repos/{repo}/git/ref/heads/main"))["object"]["sha"]
-            ancestry = json.loads(_gh(f"repos/{repo}/compare/{head}...{main}?per_page=1"))
+            ancestry = json.loads(
+                _gh(f"repos/{repo}/compare/{head}...{main}?per_page=1")
+            )
             jobs = json.loads(_gh(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100"))
             if not failed_aggregation_only(run, jobs, ancestry, main):
                 continue
-            print(json.dumps({"kind": "FAILED_AGGREGATION_RECLAIMED", "run": rid,
-                              "head": head, "main": main, "settlement": "NOT_CERTIFIED",
-                              "dry_run": dry}), flush=True)
+            print(
+                json.dumps(
+                    {
+                        "kind": "FAILED_AGGREGATION_RECLAIMED",
+                        "run": rid,
+                        "head": head,
+                        "main": main,
+                        "settlement": "NOT_CERTIFIED",
+                        "dry_run": dry,
+                    }
+                ),
+                flush=True,
+            )
             if not dry:
                 _gh("-X", "POST", f"repos/{repo}/actions/runs/{rid}/cancel")
             done += 1
-        except (subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
-            print(f"left CI {row.get('id')} (aggregation evidence or cancellation refused)")
+        except (
+            subprocess.SubprocessError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ):
+            print(
+                f"left CI {row.get('id')} (aggregation evidence or cancellation refused)"
+            )
     return done
 
 
@@ -300,8 +417,10 @@ def main(argv: list[str]) -> int:  # pragma: no cover - network
     # Runtime reclamation precedes queue coalescing, even when queued pagination is unstable.
     exhausted = reap_exhausted_ci(repo, dry, min(cap, 20))
     runs = queued_runs(repo)
-    aggregators = reap_failed_aggregators(repo, runs, dry, min(max(0, cap - exhausted), 20))
-    decisions = decide(runs, time.time())[:max(0, cap - exhausted - aggregators)]
+    aggregators = reap_failed_aggregators(
+        repo, runs, dry, min(max(0, cap - exhausted), 20)
+    )
+    decisions = decide(runs, time.time())[: max(0, cap - exhausted - aggregators)]
     done = 0
     for run, reason in decisions:
         line = f"{run['id']} {run.get('name')} {run.get('head_branch')}: {reason}"
@@ -312,7 +431,9 @@ def main(argv: list[str]) -> int:  # pragma: no cover - network
             replacement = int(reason.rsplit(" ", 1)[-1])
             fresh = json.loads(_gh(f"repos/{repo}/actions/runs/{run['id']}"))
             newer = json.loads(_gh(f"repos/{repo}/actions/runs/{replacement}"))
-            jobs = json.loads(_gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100"))
+            jobs = json.loads(
+                _gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
+            )
             if not can_cancel(fresh, jobs, newer):
                 print(f"left {line} (preflight refused)")
                 continue
@@ -337,7 +458,9 @@ def main(argv: list[str]) -> int:  # pragma: no cover - network
                 print(f"cancelled {line}")
             except (subprocess.SubprocessError, ValueError, KeyError, TypeError):
                 print(f"left {line} (cancellation refused)")
-    print(f"queued={len(runs)} decided={len(decisions) + landed} cancelled={done} exhausted_ci={exhausted} failed_aggregators={aggregators} dry_run={dry}")
+    print(
+        f"queued={len(runs)} decided={len(decisions) + landed} cancelled={done} exhausted_ci={exhausted} failed_aggregators={aggregators} dry_run={dry}"
+    )
     return 0
 
 
