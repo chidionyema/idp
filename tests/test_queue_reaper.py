@@ -80,3 +80,11 @@ if __name__ == "__main__":
 
     if "--optimus" in sys.argv:
         print(f"optimus.delivery.queue_reaper_wrong_verdicts={_wrong()}")
+
+
+def test_reaper_is_not_triggered_by_each_push():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/queue-reaper.yml").read_text()
+    trigger = workflow.split("on:\n", 1)[1].split("permissions:", 1)[0]
+    assert "push:" not in trigger
+    assert "schedule:" in trigger and "workflow_dispatch:" in trigger
+    assert "cancel-in-progress: false" in workflow

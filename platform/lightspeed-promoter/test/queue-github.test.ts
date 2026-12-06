@@ -334,3 +334,39 @@ test("candidate admission refuses saturated or malformed counts", () => {
   assert.equal(candidateCapacity([23,0,0]), true);
   assert.equal(candidateCapacity([0,0,0]), true);
 });
+
+
+test("concurrent HTTP and alarm wakes share one queue flight across GitHub awaits", async () => {
+  const { gh, lane } = world();
+  lane("one", { one: "1" });
+  const original = gh.request.bind(gh);
+  let release!: () => void;
+  let entered!: () => void;
+  const pause = new Promise<void>(resolve => { release = resolve; });
+  const observed = new Promise<void>(resolve => { entered = resolve; });
+  let laneReads = 0;
+  gh.request = async (path, init) => {
+    if (path.startsWith("/git/matching-refs/heads/")) {
+      laneReads++;
+      if (laneReads === 1) { entered(); await pause; }
+    }
+    return original(path, init);
+  };
+  const { call, dos } = rig(gh);
+  const first = call("/v1/queue/tick");
+  await observed;
+  const second = call("/v1/queue/tick");
+  // Deliver a second HTTP wake while the first still holds the GitHub read.
+  await new Promise<void>(resolve => setImmediate(resolve));
+  release();
+  const results = await Promise.all([first, second]);
+  const key = `${REPO}:lightspeed-canary`;
+  const bodies = await Promise.all(results.map(r => r.json()));
+  assert.deepEqual(bodies[0], bodies[1]);
+  assert.equal(laneReads, 1);
+  assert.equal(gh.createdRefs.filter(r => r.startsWith("heads/queue/")).length, 1);
+  // A registered alarm and simultaneous HTTP requests also share one flight.
+  await Promise.all([dos.get(key)!.alarm(), call("/v1/queue/tick"), call("/v1/queue/tick")]);
+  assert.equal(laneReads, 2);
+  assert.equal(gh.advances.length, 1);
+});

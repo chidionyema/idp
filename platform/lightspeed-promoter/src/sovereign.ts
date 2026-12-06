@@ -442,6 +442,8 @@ export class LightspeedBranchDO {
   private readonly now: () => number;
   private readonly ctx: DoStateLike;
   private readonly env: SovereignEnv;
+  // Durable Objects can interleave requests across external I/O awaits.
+  private readonly queueFlights = new Map<string, Promise<Record<string, unknown>>>();
 
   constructor(ctx: DoStateLike, env: SovereignEnv) {
     this.ctx = ctx;
@@ -503,7 +505,19 @@ export class LightspeedBranchDO {
   }
 
   /** One queue tick for `key` (owner/repo:branch). State is written only after a whole tick. */
-  private async queueTick(key: string): Promise<Record<string, unknown>> {
+  private queueTick(key: string): Promise<Record<string, unknown>> {
+    const existing = this.queueFlights.get(key);
+    if (existing) return existing;
+    // Install the flight before the first external read. Alarm and HTTP wakes share
+    // the same result rather than reading and mutating the same persisted state twice.
+    const flight = Promise.resolve().then(() => this.runQueueTick(key)).finally(() => {
+      if (this.queueFlights.get(key) === flight) this.queueFlights.delete(key);
+    });
+    this.queueFlights.set(key, flight);
+    return flight;
+  }
+
+  private async runQueueTick(key: string): Promise<Record<string, unknown>> {
     const target = parseQueueTargets(this.env.QUEUE_TARGETS, this.env.QUEUE_REQUIRED_CHECKS).find((t) => `${t.repo}:${t.branch}` === key);
     if (!target) return { ok: false, error: "QUEUE_TARGET_NOT_CONFIGURED", key };
     const gh = this.queueGh(target.repo);
