@@ -54,7 +54,8 @@ test("The visible Meridian identity is consistent across all customer surfaces",
     const source = read(path);
     assert.ok(!source.includes("Merdian"), "legacy spelling in " + path);
   }
-  assert.ok(read("app/layout.tsx").includes("https://meridian-intelligence-uk.vercel.app"));
+  assert.ok(read("app/layout.tsx").includes("MERIDIAN_SITE_URL"));
+  assert.ok(!read("app/layout.tsx").includes(".vercel.app"));
 });
 
 import { posterior, trajectory, admission } from "../lib/scientific-playground.mjs";

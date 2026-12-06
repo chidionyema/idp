@@ -30,6 +30,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read
 
 concurrency:
   group: public-sites-edge
@@ -165,29 +166,23 @@ jobs:
             echo "need_heal=yes" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build and test native Meridian application before obtaining deployment credentials
+      - name: Retrieve exact native application artifact from the verified caller
+        if: inputs.release_meridian == true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: meridian-native-candidate
+          path: ${{ runner.temp }}/meridian-native
+      - name: Restore exact tested build and its locked deployment toolchain
         if: inputs.release_meridian == true
         working-directory: web
-        env:
-          MERIDIAN_SITE_URL: https://${{ steps.cfg.outputs.estate_zone }}
-          MERIDIAN_EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          cd "$RUNNER_TEMP/meridian-native"
+          sha256sum -c meridian-native.tgz.sha256
+          tar -xzf meridian-native.tgz -C "$GITHUB_WORKSPACE/web"
+          cd "$GITHUB_WORKSPACE/web"
+          test "$(cat .open-next/meridian-source-sha)" = "$GITHUB_SHA"
           npm ci --no-audit --no-fund
-          npm install --no-save --package-lock=false --no-audit --no-fund @opennextjs/cloudflare@1.20.20 wrangler@4.131.0
-          git diff --exit-code -- package.json package-lock.json
-          npm test
-          node --test tests/cloudflare-ingress.test.mjs
-          printf '%s\n' 'import { defineCloudflareConfig } from "@opennextjs/cloudflare";' 'export default defineCloudflareConfig();' > open-next.config.ts
-          npx --no-install opennextjs-cloudflare build
-          npx --no-install wrangler dev --local --port 8792 --var "COMMIT_SHA:$MERIDIAN_EXPECTED_SHA" --var CONTACT_WEBHOOK_URL:https://example.invalid > "$RUNNER_TEMP/meridian-worker-preview.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; tail -80 "$RUNNER_TEMP/meridian-worker-preview.log"' EXIT
-          for i in $(seq 1 40); do
-            if curl -fsS --max-time 2 http://127.0.0.1:8792/ -o /dev/null; then break; fi
-            sleep 2
-          done
-          MERIDIAN_CANARY_ORIGINS=http://127.0.0.1:8792 node scripts/merdian-public-canary.mjs
 
       - name: Mint ephemeral Cloudflare token for edge deploy & DNS/route self-heal
         id: mint
