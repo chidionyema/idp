@@ -22,8 +22,6 @@ jobs:
   collect:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    env:
-      OUTPUT: ${{ runner.temp }}/forge-ci-observations/ci-flake-triage.jsonl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 1, persist-credentials: false }
@@ -44,6 +42,7 @@ jobs:
         id: collect
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OUTPUT: ${{ runner.temp }}/forge-ci-observations/ci-flake-triage.jsonl
           SINCE: ${{ inputs.since }}
           UNTIL: ${{ inputs.until }}
         run: |
@@ -81,6 +80,7 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.custody-app.outputs.token }}
           GH_TOKEN: ${{ steps.custody-app.outputs.token }}
+          OUTPUT: ${{ runner.temp }}/forge-ci-observations/ci-flake-triage.jsonl
         run: |
           set -euo pipefail
           gh api repos/chidionyema/gemini-sync --jq '.private' | grep -qx true
