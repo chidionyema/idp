@@ -8,7 +8,7 @@
 name: lightspeed-land
 on:
   workflow_run:
-    workflows: [ci, portal-app]
+    workflows: [ci]
     types: [completed]
     # Main and batch/scratch checks cannot change the evidence of an open PR.
     # The legacy deploy tick remains the backstop; manual/dispatch recovery is unchanged.

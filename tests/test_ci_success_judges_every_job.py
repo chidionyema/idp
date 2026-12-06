@@ -42,3 +42,16 @@ def test_the_loop_judges_needs_not_a_second_list():
     assert "keys[]" in script, (
         "ci-success must iterate the keys of needs, not a hand-written list"
     )
+
+
+def test_portal_uses_same_ci_gate_without_duplicate_push_workflow():
+    all_jobs = jobs()
+    for name in ("portal-build", "portal-phone"):
+        assert set(all_jobs[name]["needs"]) == {"fast-gate", "verifier"}
+    assert set(all_jobs["portal-app"]["needs"]) == {"portal-build", "portal-phone"}
+    assert {"portal-build", "portal-phone", "portal-app"} <= set(all_jobs["ci-success"]["needs"])
+    assert not CI.with_name("portal-app.yml").exists()
+    runner = "\n".join(s.get("run", "") for s in all_jobs["portal-app"]["steps"])
+    assert 'case "$build" in success)' in runner
+    verdict = "\n".join(s.get("run", "") for s in all_jobs["ci-success"]["steps"])
+    assert 'portal-phone' in verdict and 'portal-app' in verdict and 'portal-build' in verdict
