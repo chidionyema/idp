@@ -63,6 +63,15 @@ export const INSTRUCTIONS_PAGE = `<!doctype html>
     <div class="card"><div class="k">Without Action / Action Unmerged</div><div class="v" id="kAct">0 / 0</div></div>
     <div class="card"><div class="k">Adversarial Scenarios Missing Or Altered</div><div class="v" id="kAdv">-</div></div>
     <div class="card"><div class="k">Decisions Without Memory</div><div class="v" id="kDec">0 of 0</div></div>
+    <div class="card"><div class="k">First-Shot Success (#9230)</div><div class="v" id="kFirstShot">-</div></div>
+    <div class="card"><div class="k">Mean Shots / Verified</div><div class="v" id="kMeanShots">-</div></div>
+    <div class="card"><div class="k">Unchanged Retries Blocked</div><div class="v" id="kUnchangedBlk">-</div></div>
+    <div class="card"><div class="k">Over-10 Seal Blocks</div><div class="v" id="kOver10Blk">-</div></div>
+  </section>
+  <section class="card">
+    <div class="k">9-Stage Instruction-to-Yield Lifecycle (#9172 / #8415) &amp; Minimum-Shot Law (#9230)</div>
+    <div id="lifecycleFunnel" class="mono" style="margin-top:8px">Loading 9-stage lifecycle funnel...</div>
+    <div id="shotExceptions" class="mono" style="margin-top:6px;color:var(--mut)">Loading optimisation exceptions &amp; pending Founder Seals...</div>
   </section>
   <section class="card">
     <div class="k">Cross-Surface &amp; Third-Party Provider Enforcement Coverage (Unenforced Surfaces Never Hidden)</div>
@@ -108,6 +117,15 @@ async function loadCustody() {
     $('kAct').textContent = (c.requirements_without_action || 0) + ' / ' + (c.requirements_action_unmerged || 0);
     $('kAdv').textContent = String(c.requirements_adversarial_gap || 0);
     $('kDec').textContent = (c.decisions_without_memory || 0) + ' of ' + (c.decisions_total || 0);
+    const sl = d.shot_law || {};
+    $('kFirstShot').textContent = sl.first_shot_success_rate != null ? Math.round(sl.first_shot_success_rate * 100) + '%' : '-';
+    $('kMeanShots').textContent = sl.mean_shots_per_verified != null ? String(sl.mean_shots_per_verified) : '-';
+    $('kUnchangedBlk').textContent = String(sl.unchanged_retries_blocked || 0);
+    $('kOver10Blk').textContent = String(sl.unauthorised_over_10_blocked || 0);
+    const lf = d.lifecycle_funnel || {};
+    const stages = ['CAPTURED','UNDERSTOOD','PLANNED','ASSIGNED','EXECUTING','DELIVERED','VERIFIED','YIELD_MEASURED','SETTLED'];
+    $('lifecycleFunnel').textContent = stages.map((st) => st + ': ' + String(lf[st] || 0)).join(' | ');
+    $('shotExceptions').textContent = 'Optimisation exceptions (>10 shots): ' + String((d.optimisation_exceptions || []).length) + ' | Pending Founder Seals (#9504): ' + String((d.pending_founder_seals || []).length);
 
     $('surfBody').innerHTML = (d.surfaces || []).map((s) =>
       '<tr><td class="mono">' + esc(s.surface_id) + '</td><td>' + esc(s.provider) + '</td><td>' + esc(s.kind) + '</td>' +
