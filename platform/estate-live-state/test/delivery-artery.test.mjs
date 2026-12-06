@@ -105,6 +105,21 @@ test("auth fails closed on all /api/delivery/* routes", async () => {
   assert.equal((await unprov.call("/api/delivery/obligations", { method: "POST", body: {} })).status, 503);
 });
 
+test("fresh legacy green receipt cannot certify independently authenticated fleet execution", async () => {
+  const { call, st } = rig();
+  const now = Date.now();
+  await st.storage.put(`dlv:cert:${String(now).padStart(15, "0")}:legacy-green`, {
+    run_id: "legacy-green", recorded_at_ms: now, certified: true,
+    verdict: "CERTIFIED", passed_count: 7, total_count: 7,
+  });
+  const response = await call("/api/delivery/summary", { token: "r-secret" });
+  assert.equal(response.status, 200);
+  const summary = await response.json();
+  assert.equal(summary.cert_fresh, true);
+  assert.equal(summary.certified, false);
+  assert.equal(summary.verdict, "UNCERTIFIED");
+});
+
 test("fresh Delivery Artery honestly reports UNCERTIFIED before any live 7-test run", async () => {
   const { call } = rig();
   const r = await call("/api/delivery/summary", { token: "r-secret" });
@@ -116,7 +131,7 @@ test("fresh Delivery Artery honestly reports UNCERTIFIED before any live 7-test 
   assert.equal(body.obligations_total, 0);
 });
 
-test("compulsory 7-test acceptance certification passes 7/7 with zero founder intervention and mirrors into snapshot", async () => {
+test("7 transport tests pass but cannot certify independent fleet execution", async () => {
   const { call, fetchImpl } = rig();
   const res = await runDeliveryCertification({
     base: "https://live.meridianlabs.cloud",
@@ -126,8 +141,9 @@ test("compulsory 7-test acceptance certification passes 7/7 with zero founder in
     fetchImpl,
   });
   assert.equal(res.ok, true, res.error);
-  assert.equal(res.certification.certified, true);
-  assert.equal(res.certification.verdict, "CERTIFIED");
+  assert.equal(res.certification.synthetic_passed, true);
+  assert.equal(res.certification.certified, false);
+  assert.equal(res.certification.verdict, "UNCERTIFIED");
   assert.equal(res.certification.passed_count, 7);
   assert.equal(res.certification.total_count, 7);
   assert.equal(res.certification.founder_interventions, 0);
@@ -142,8 +158,8 @@ test("compulsory 7-test acceptance certification passes 7/7 with zero founder in
   // Verify live-state snapshot mirrors delivery:artery truthfully
   const snap = await (await call("/snapshot", { token: "r-secret" })).json();
   assert.equal(snap.subjects["delivery:artery"].status, "DIRECT");
-  assert.equal(snap.subjects["delivery:artery"].value.verdict, "CERTIFIED");
-  assert.equal(snap.subjects["delivery:artery"].value.certified, true);
+  assert.equal(snap.subjects["delivery:artery"].value.verdict, "UNCERTIFIED");
+  assert.equal(snap.subjects["delivery:artery"].value.certified, false);
 });
 
 test("9-mutation kill suite: every safety boundary rejects adversarial/mutated inputs", async () => {
@@ -375,6 +391,20 @@ test("9-mutation kill suite: every safety boundary rejects adversarial/mutated i
   });
   assert.equal(m9b.status, 201);
   assert.equal((await m9b.json()).certification.verdict, "UNCERTIFIED");
+  // An ingest principal can fabricate all seven flags and three apparent actors.
+  // Even a well-shaped digest is not evidence of independent execution.
+  const forged = await call("/api/delivery/certifications", {
+    method: "POST", token: "i-secret",
+    body: { run_id: "one-principal-forged", founder_interventions: 0, tests: all7,
+      providers_tested: ["provider:a", "provider:b", "provider:c"], transport_mode: "independent",
+      certified: true, independent_witnesses: ["a", "b", "c"] },
+  });
+  assert.equal(forged.status, 201);
+  const receipt = (await forged.json()).certification;
+  assert.equal(receipt.synthetic_passed, true);
+  assert.equal(receipt.certified, false);
+  const summary = await (await call("/api/delivery/summary", { token: "r-secret" })).json();
+  assert.equal(summary.certified, false);
   assert.equal(canonicalJson({ b: 1, a: 2 }), '{"a":2,"b":1}');
 });
 

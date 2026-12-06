@@ -36,7 +36,7 @@ export async function runDeliveryCertification({
   ingestToken = process.env.LIVE_STATE_INGEST_TOKEN ?? "",
   readToken = process.env.LIVE_STATE_READ_TOKEN ?? "",
   runId = process.env.GITHUB_RUN_ID ? `gha-${process.env.GITHUB_RUN_ID}` : `cert-${Date.now()}`,
-  transportMode = "live-edge-do-authenticated-providers",
+  transportMode = "single-principal-transport-diagnostic",
   fetchImpl = globalThis.fetch,
   allowNotDeployed = false,
 } = {}) {
@@ -635,18 +635,18 @@ export async function runDeliveryCertification({
     },
   });
   assert(
-    recorded.status === 201 && recorded.json?.certification?.certified === true,
+    recorded.status === 201 && recorded.json?.certification?.synthetic_passed === true && recorded.json?.certification?.certified === false,
     `POST /api/delivery/certifications failed: ${recorded.status} ${recorded.text}`,
   );
 
-  // Read summary back to prove the live surface now truthfully reports CERTIFIED (7/7)
+  // The transport exercise does not certify independently authenticated providers.
   const summary = await req("/api/delivery/summary", {
     method: "GET",
     token: readToken || ingestToken,
   });
   assert(
-    summary.status === 200 && summary.json?.certified === true && summary.json?.verdict === "CERTIFIED",
-    `GET /api/delivery/summary did not report CERTIFIED: ${summary.text}`,
+    summary.status === 200 && summary.json?.certified === false && summary.json?.verdict === "UNCERTIFIED",
+    `GET /api/delivery/summary did not preserve independent-proof boundary: ${summary.text}`,
   );
 
   return {
@@ -682,6 +682,7 @@ async function main() {
       `run=${c.run_id} sha256=${c.receipt_sha256.slice(0, 16)}`,
   );
   console.log(JSON.stringify(result, null, 2));
+  if (!c.certified) process.exitCode = 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

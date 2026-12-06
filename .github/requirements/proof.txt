@@ -6,4 +6,4 @@
 ruff==0.15.18
 pyyaml
 yamllint==1.37.1
-pytest==8.4.2
+pytest==9.0.3
