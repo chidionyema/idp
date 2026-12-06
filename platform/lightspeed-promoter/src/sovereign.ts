@@ -609,6 +609,7 @@ export class LightspeedBranchDO {
       updatedMs: row.updated_ms,
       lastError: row.last_error || null,
       ...this.queueSummary(s,key),
+      causal_isolation_obligations:Object.values(s.isolation??{}),
       learning_observations: {schema:"meridian.lightspeed.queue-observations.v1",target:key,clock_minutes:this.now()/60000,history:s.history.slice(-200),pressure:s.pressureHistory?.slice(-60)??[],active:s.batch},
       lanes_detail: Object.values(s.lanes).map((l) => ({ name: l.name, head: l.head, status: l.status, reason: l.reason })),
     };

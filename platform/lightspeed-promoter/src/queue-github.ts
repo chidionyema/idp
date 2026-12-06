@@ -126,6 +126,7 @@ const STATE: Record<Status, string> = {
   landed: "success",
   red: "failure",
   conflict: "failure",
+  isolation_held: "pending",
 };
 
 export class GithubQueueBackend implements Backend {

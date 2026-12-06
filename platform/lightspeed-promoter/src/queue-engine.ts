@@ -28,7 +28,8 @@ export const TESTING = "testing";
 export const LANDED = "landed";
 export const RED = "red";
 export const CONFLICT = "conflict";
-export type Status = typeof PENDING | typeof TESTING | typeof LANDED | typeof RED | typeof CONFLICT;
+export const ISOLATION_HELD = "isolation_held";
+export type Status = typeof PENDING | typeof TESTING | typeof LANDED | typeof RED | typeof CONFLICT | typeof ISOLATION_HELD;
 
 export const DEFAULT_BATCH = 8;
 export const DEFAULT_RETRIES = 2;
@@ -71,6 +72,8 @@ export interface State {
   retired: Record<string, string>;
   history: { batch: string; outcome: string; action: string; size: number; observation?: ReturnType<typeof observation>; checks?: CheckObservation[] }[];
   pressureHistory?: { at: number; counts: number[] }[];
+  // Unresolved causal obligations are separate from the rolling training sample.
+  isolation?: Record<string,{batch:Batch;reason:string;state:"DEPENDENCY_EVIDENCE_REQUIRED";observedAt:number}>;
 }
 
 export const emptyState = (): State => ({
@@ -336,6 +339,21 @@ export class Engine {
       this.log.push(`batch ${b.id}: landed ${b.members.length} lane(s) -> main ${b.tip}`);
       this.record(b, "landed");
       this.s.batch = null;
+      return;
+    }
+    if(b.members.length>1&&this.b.candidateFence){
+      // Legacy in-flight multi-patch candidate: do not infer causality from a
+      // red composition. Preserve the immutable obligation and do not strike.
+      this.s.isolation??={};
+      this.s.isolation[b.id]={batch:b,reason,state:"DEPENDENCY_EVIDENCE_REQUIRED",observedAt:this.b.now()};
+      for(const [name,head] of b.members){
+        const lane=this.s.lanes[name];
+        lane.status=ISOLATION_HELD;
+        lane.reason="CAUSAL_ISOLATION_REQUIRED: "+b.id;
+        await this.b.report(name,head,ISOLATION_HELD,lane.reason);
+      }
+      this.record(b,"isolation-required","held",reason);
+      this.s.batch=null;
       return;
     }
     if (b.members.length === 1) {

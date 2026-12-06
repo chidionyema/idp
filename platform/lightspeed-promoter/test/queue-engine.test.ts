@@ -398,3 +398,17 @@ test("Ring 1 assembly ignores historical models and retains capacity and verific
   assert.deepEqual(w.violations,[]);
   assert.ok(w.landedNames.size>=1);
 });
+
+test("production legacy red composition is held without strikes or unsupported bisection",async()=>{
+ const w=new World(3,0);
+ w.sim.set("a",{name:"a",good:true,slot:"a",head:"ha"});
+ w.sim.set("b",{name:"b",good:false,slot:"b",head:"hb"});
+ const e=new Engine(w,emptyState());await e.tick();
+ assert.equal(e.s.batch?.members.length,2);
+ const id=e.s.batch!.id;
+ Object.assign(w,{candidateFence:()=>({ok:true,reason:"",paths:[]})});
+ for(let i=0;i<10;i++){w.clock+=3;await e.tick();}
+ assert.equal(e.s.isolation?.[id]?.state,"DEPENDENCY_EVIDENCE_REQUIRED");
+ for(const n of ["a","b"]){assert.equal(e.s.lanes[n].attempts,0);assert.equal(e.s.lanes[n].status,"isolation_held");}
+ assert.equal(e.s.queued.length,0);assert.equal(w.candidatesRun,1);
+});
