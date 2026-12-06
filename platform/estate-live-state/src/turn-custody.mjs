@@ -1,27 +1,54 @@
-// TurnCustodyDO -- every AI Studio and Gemini Web turn lands in private custody (idp#9260).
+// TurnCustodyDO -- universal lossless turn custody across all authorised agent surfaces (idp#9260).
 //
-// The founder's rule: AI Studio and Gemini Web turns hold private estate architecture, so their
-// raw text never enters the public idp repository. The lifeboat edge receives each turn from the
-// browser and hands it here; this object writes it, content-addressed, into the PRIVATE
-// chidionyema/gemini-sync repository under custody/streams/<surface>/, and only then is the turn
-// called kept.
+// The founder's rule: agent turns hold private estate architecture, so their raw text never enters
+// the public idp repository. Every authorised surface (AI Studio, Gemini Web, DeepSeek Web,
+// ChatGPT Web, Claude Web, Kimi Web, Z.ai Web, AGY, OpenCode, Codex, Claude Code, Legion, and
+// Meridian Browser Plane) hands envelopes here under one canonical MERIDIAN-TURN-V1 contract.
 //
-//   accept   the envelope is validated and written to durable storage BEFORE it is acknowledged,
-//            so a GitHub outage queues a turn and never loses one
-//   commit   the turn is written with the estate's GitHub App (contents: write on gemini-sync);
-//            a path that already exists is the same turn again (content-addressed), not an error
+// Conservation invariant:
+//   accepted_unique === committed + deduped_at_writer + queued
+//   silent_drops === 0
+//
+//   accept   validated and written to durable DO storage BEFORE acknowledgement (WAL), returning
+//            explicit client_action guidance (ACK_DELETE_FROM_OUTBOX | QUARANTINE_NEVER_DROP)
+//   commit   written content-addressed into PRIVATE chidionyema/gemini-sync under
+//            custody/streams/<surface>/ via GitHub App
 //   recover  the edge's one-minute clock retries anything still queued
-//   witness  every change posts the sync:turn-custody heartbeat, so the founder surface shows
-//            committed / queued / failed in real time
-//
-// Idempotency: key = SHA-256(surface | thread_id | turn_idx | part | payload_sha). The same turn
-// sent twice -- by a retry, a second tab, or the DOM observer and the fetch tee together -- is
-// one record and one file.
+//   witness  every change posts sync:turn-custody heartbeat with per-surface and conservation stats
 
 import { signGithubAppJwt } from "../../lightspeed-promoter/src/github.ts";
 
 export const TURN_SCHEMA = "MERIDIAN-TURN-V1";
-export const SURFACES = Object.freeze(["aistudio", "gemini-web"]);
+export const SURFACES = Object.freeze([
+  "aistudio",
+  "gemini-web",
+  "deepseek-web",
+  "chatgpt-web",
+  "claude-web",
+  "kimi-web",
+  "zai-web",
+  "agy",
+  "opencode",
+  "codex",
+  "claude-code",
+  "legion",
+  "browser-plane",
+]);
+export const SURFACE_CONTRACTS = Object.freeze({
+  aistudio: { access_mode: "browser-extension", provider: "google" },
+  "gemini-web": { access_mode: "browser-extension", provider: "google" },
+  "deepseek-web": { access_mode: "browser-extension", provider: "deepseek" },
+  "chatgpt-web": { access_mode: "export-or-capture", provider: "openai" },
+  "claude-web": { access_mode: "export-or-capture", provider: "anthropic" },
+  "kimi-web": { access_mode: "export-or-capture", provider: "moonshot" },
+  "zai-web": { access_mode: "export-or-capture", provider: "zai" },
+  agy: { access_mode: "native-harness", provider: "meridian" },
+  opencode: { access_mode: "native-harness", provider: "meridian" },
+  codex: { access_mode: "native-harness", provider: "openai" },
+  "claude-code": { access_mode: "native-harness", provider: "anthropic" },
+  legion: { access_mode: "native-harness", provider: "meridian" },
+  "browser-plane": { access_mode: "browser-plane", provider: "meridian" },
+});
 export const CUSTODY_REPO_DEFAULT = "chidionyema/gemini-sync";
 export const CUSTODY_ROOT = "custody/streams";
 export const MAX_TEXT_BYTES = 1_000_000;
@@ -32,7 +59,6 @@ const PENDING = "turn:pending:";
 const DONE = "turn:done:";
 const STATS = "turn:stats";
 const API = "https://api.github.com";
-const HEX64 = /^[0-9a-f]{64}$/;
 const THREAD_RE = /^[A-Za-z0-9._-]{1,96}$/;
 
 const json = (body, status = 200) =>
@@ -61,7 +87,16 @@ export async function idempotencyKey({ surface, thread_id, turn_idx, part = 0, p
   return sha256Hex(`${surface}|${thread_id}|${turn_idx}|${part}|${payload_sha}`);
 }
 
-/** Validates a browser-relayed turn. Returns {ok, turn} or {ok:false, error}; never throws. */
+function normalizeTrainingProvenance(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const eligible = raw.eligible === true;
+  const consent_basis = typeof raw.consent_basis === "string" ? raw.consent_basis.trim().slice(0, 80) : null;
+  const pii_scrubbed = raw.pii_scrubbed === true;
+  const wave_target = Number.isInteger(raw.wave_target) && raw.wave_target >= 1 && raw.wave_target <= 6 ? raw.wave_target : null;
+  return { eligible, consent_basis, pii_scrubbed, wave_target };
+}
+
+/** Validates a turn envelope from any registered surface. Returns {ok, turn} or {ok:false, error}; never throws. */
 export async function normalizeTurn(raw, nowMs = Date.now()) {
   if (!raw || typeof raw !== "object") return { ok: false, error: "TURN_NOT_OBJECT" };
   if (raw.schema !== TURN_SCHEMA) return { ok: false, error: "TURN_SCHEMA" };
@@ -96,9 +131,11 @@ export async function normalizeTurn(raw, nowMs = Date.now()) {
   const key = await idempotencyKey({ surface: raw.surface, thread_id: thread, turn_idx: turnIdx, part, payload_sha: payloadSha });
   if (raw.idempotency_key !== undefined && raw.idempotency_key !== key) return { ok: false, error: "TURN_IDEMPOTENCY_KEY" };
   const captured = Date.parse(raw.captured_at ?? "");
+  const training = normalizeTrainingProvenance(raw.training_provenance);
   const turn = {
     schema: TURN_SCHEMA,
     surface: raw.surface,
+    access_mode: SURFACE_CONTRACTS[raw.surface]?.access_mode ?? "unknown",
     thread_id: thread,
     turn_idx: turnIdx,
     part,
@@ -110,6 +147,7 @@ export async function normalizeTurn(raw, nowMs = Date.now()) {
     page_url: typeof raw.page_url === "string" ? raw.page_url.slice(0, 400) : null,
     text,
     files: keptFiles,
+    ...(training ? { training_provenance: training } : {}),
   };
   if (JSON.stringify(turn).length > MAX_ENVELOPE_BYTES) return { ok: false, error: "TURN_TOO_LARGE" };
   return { ok: true, turn };
@@ -171,7 +209,19 @@ export function githubContentsWriter({ repo, appId, privateKeyPem, fetchImpl = (
 }
 
 function emptyStats() {
-  return { committed: 0, deduped: 0, queued: 0, failed_attempts: 0, by_surface: {}, last_committed_at: null, last_path: null, last_error: null, last_error_at: null };
+  return {
+    accepted_unique: 0,
+    committed: 0,
+    deduped: 0,
+    queued: 0,
+    rejected_invalid: 0,
+    failed_attempts: 0,
+    by_surface: {},
+    last_committed_at: null,
+    last_path: null,
+    last_error: null,
+    last_error_at: null,
+  };
 }
 
 export class TurnCustodyDO {
@@ -193,35 +243,75 @@ export class TurnCustodyDO {
       if (pathname === "/tick" && request.method === "POST") return json(await this.tick());
       if (pathname === "/stats" && request.method === "GET") return json(await this.stats());
     } catch (e) {
-      return json({ error: `bad request: ${e.message}` }, 400);
+      return json({ ok: false, error: `bad request: ${e.message}`, client_action: "QUARANTINE_NEVER_DROP" }, 400);
     }
     return json({ error: "not found" }, 404);
   }
 
   async stats() {
-    const s = (await this.state.storage.get(STATS)) ?? emptyStats();
+    const s = { ...emptyStats(), ...((await this.state.storage.get(STATS)) ?? {}) };
     const pending = await this.state.storage.list({ prefix: PENDING });
-    return { ...s, queued: pending.size, repo: this.env.TURN_CUSTODY_REPO || CUSTODY_REPO_DEFAULT, writer: this.writer ? "PROVISIONED" : "UNPROVISIONED" };
+    const queued = pending.size;
+    const conserved = s.accepted_unique === s.committed + s.deduped + queued;
+    return {
+      ...s,
+      queued,
+      conservation_ok: conserved,
+      supported_surfaces: SURFACES,
+      repo: this.env.TURN_CUSTODY_REPO || CUSTODY_REPO_DEFAULT,
+      writer: this.writer ? "PROVISIONED" : "UNPROVISIONED",
+    };
   }
 
   async accept(raw) {
     const res = await normalizeTurn(raw, this.now());
-    if (!res.ok) return json({ ok: false, error: res.error }, 422);
+    if (!res.ok) {
+      const s = { ...emptyStats(), ...((await this.state.storage.get(STATS)) ?? {}) };
+      s.rejected_invalid += 1;
+      await this.state.storage.put(STATS, s);
+      return json({ ok: false, error: res.error, client_action: "QUARANTINE_NEVER_DROP" }, 422);
+    }
     const turn = res.turn;
     const path = custodyPath(turn);
     const done = await this.state.storage.get(DONE + turn.idempotency_key);
-    if (done) return json({ ok: true, custody: "KEPT", deduped: true, path: done.path, idempotency_key: turn.idempotency_key });
-    // Durable before acknowledgement: from here on the turn survives a GitHub outage or an eviction.
-    await this.state.storage.put(PENDING + turn.idempotency_key, { path, turn, attempts: 0, first_seen: this.now() });
+    if (done) {
+      return json({
+        ok: true,
+        custody: "KEPT",
+        deduped: true,
+        path: done.path,
+        idempotency_key: turn.idempotency_key,
+        client_action: "ACK_DELETE_FROM_OUTBOX",
+      });
+    }
+    const existingPending = await this.state.storage.get(PENDING + turn.idempotency_key);
+    if (!existingPending) {
+      // Durable Write-Ahead Log before acknowledgement: survives GitHub outage or eviction.
+      await this.state.storage.put(PENDING + turn.idempotency_key, { path, turn, attempts: 0, first_seen: this.now() });
+      const s = { ...emptyStats(), ...((await this.state.storage.get(STATS)) ?? {}) };
+      s.accepted_unique += 1;
+      await this.state.storage.put(STATS, s);
+    }
     const outcome = await this.commitOne(turn.idempotency_key);
     await this.beat();
-    return json({ ok: true, custody: outcome.state, deduped: outcome.state === "KEPT" && outcome.existed === true, path, idempotency_key: turn.idempotency_key, error: outcome.error ?? null }, outcome.state === "KEPT" ? 200 : 202);
+    return json(
+      {
+        ok: true,
+        custody: outcome.state,
+        deduped: outcome.state === "KEPT" && outcome.existed === true,
+        path,
+        idempotency_key: turn.idempotency_key,
+        client_action: "ACK_DELETE_FROM_OUTBOX",
+        error: outcome.error ?? null,
+      },
+      outcome.state === "KEPT" ? 200 : 202,
+    );
   }
 
   async commitOne(key) {
     const rec = await this.state.storage.get(PENDING + key);
     if (!rec) return { state: "KEPT" };
-    const s = (await this.state.storage.get(STATS)) ?? emptyStats();
+    const s = { ...emptyStats(), ...((await this.state.storage.get(STATS)) ?? {}) };
     if (!this.writer) {
       s.last_error = "WRITER_UNPROVISIONED: FLEET_GH_APP_ID / FLEET_GH_APP_PEM absent";
       s.last_error_at = new Date(this.now()).toISOString();
@@ -267,12 +357,12 @@ export class TurnCustodyDO {
     return { kept, still_queued: still + Math.max(0, pending.size - TICK_BATCH) };
   }
 
-  /** sync:turn-custody on the founder surface: committed, queued, last error -- in real time. */
+  /** sync:turn-custody on the founder surface: committed, queued, conservation, last error -- in real time. */
   async beat() {
     const live = this.env.LIVE_STATE;
     if (!live) return;
     const s = await this.stats();
-    const healthy = s.writer === "PROVISIONED" && s.queued === 0;
+    const healthy = s.writer === "PROVISIONED" && s.queued === 0 && s.conservation_ok;
     const hb = {
       entity_id: "sync:turn-custody",
       tempo_kind: healthy ? "heartbeat" : "anomaly",
@@ -282,9 +372,18 @@ export class TurnCustodyDO {
       device_ts: this.now(),
       interval_s: 300,
       metrics: {
-        committed: s.committed, deduped: s.deduped, queued: s.queued, failed_attempts: s.failed_attempts,
-        by_surface: s.by_surface, last_committed_at: s.last_committed_at, last_path: s.last_path,
-        last_error: s.last_error, last_error_at: s.last_error_at, repo: s.repo,
+        accepted_unique: s.accepted_unique,
+        committed: s.committed,
+        deduped: s.deduped,
+        queued: s.queued,
+        conservation_ok: s.conservation_ok,
+        failed_attempts: s.failed_attempts,
+        by_surface: s.by_surface,
+        last_committed_at: s.last_committed_at,
+        last_path: s.last_path,
+        last_error: s.last_error,
+        last_error_at: s.last_error_at,
+        repo: s.repo,
       },
     };
     try {

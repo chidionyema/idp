@@ -110,3 +110,29 @@ test("forged digests, unknown surfaces and empty turns are refused", async () =>
   assert.equal(ok.ok, true);
   assert.equal(custodyPath(ok.turn).split("/")[2], "aistudio");
 });
+
+test("idp#9260 universal surfaces (deepseek-web, agy, claude-web, browser-plane) conserve every turn and guide client quarantine on 422", async () => {
+  const { obj, w } = doWith();
+  for (const surface of ["deepseek-web", "chatgpt-web", "claude-web", "kimi-web", "zai-web", "agy", "browser-plane"]) {
+    const r = await post(obj, turn({
+      surface,
+      thread_id: `t-${surface}`,
+      training_provenance: { eligible: true, consent_basis: "founder-owned", pii_scrubbed: true, wave_target: 1 },
+    }));
+    assert.equal(r.status, 200, `${surface} must be accepted`);
+    const body = await r.json();
+    assert.equal(body.custody, "KEPT");
+    assert.equal(body.client_action, "ACK_DELETE_FROM_OUTBOX");
+  }
+  const stats = await (await obj.fetch(new Request("https://turn-custody/stats"))).json();
+  assert.equal(stats.committed, 7);
+  assert.equal(stats.accepted_unique, 7);
+  assert.equal(stats.conservation_ok, true);
+  assert.equal(stats.by_surface["deepseek-web"], 1);
+  assert.equal(w.files.size, 7);
+
+  const bad = await post(obj, turn({ surface: "unregistered-vendor" }));
+  assert.equal(bad.status, 422);
+  const badBody = await bad.json();
+  assert.equal(badBody.client_action, "QUARANTINE_NEVER_DROP");
+});
