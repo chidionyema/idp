@@ -15,7 +15,7 @@ function run({ breakList = false, files, startCursor = '2026-11-19T00:00:00.000Z
   const committed = {}; const commits = []; let clock = nowMs; const states = [];
   const folders = {};
   const mkFolder = (id, name, parent) => (folders[id] = { id, name, parents: parent ? [parent] : ['root'] });
-  mkFolder('f1', 'agy-20261130'); mkFolder('f2', 'quarantine'); mkFolder('f3', 'node_modules'); mkFolder('mac', 'My MacBook Pro');
+  mkFolder('f1', 'agy-20261130'); mkFolder('f2', 'quarantine'); mkFolder('f3', 'node_modules'); mkFolder('mac', 'My MacBook Pro'); mkFolder('offload', 'estate-offload'); mkFolder('outbox', 'Meridian-Submit-Outbox');
   const resp = (code, body) => ({ getResponseCode: () => code, getContentText: () => (typeof body === 'string' ? body : JSON.stringify(body)), getContent: () => Buffer.from(typeof body === 'string' ? body : 'c') });
   const byId = Object.fromEntries(files.map((f) => [f.id, f]));
   const fetches = [];
@@ -29,7 +29,7 @@ function run({ breakList = false, files, startCursor = '2026-11-19T00:00:00.000Z
     if (q.includes("mimeType = 'application/vnd.google-apps.folder'")) return resp(200, { files: Object.values(folders).map((f) => ({ id: f.id, name: f.name, parents: f.parents })) });
     const ge = /modifiedTime >= '([^']+)'/.exec(q)[1], lt = /modifiedTime < '([^']+)'/.exec(q)[1];
     let hit = files.filter((f) => f.ms >= Date.parse(ge) && f.ms < Date.parse(lt)).sort((a, b) => a.ms - b.ms);
-    if (q.includes("mimeType = 'application/zip'")) hit = hit.filter((f) => ['application/zip', 'application/vnd.google-apps.document', 'text/markdown'].includes(f.mime || 'text/markdown') || (f.mime || '').includes('makersuite') || f.name.endsWith('.zip'));
+    if (q.includes("mimeType = 'application/zip'")) hit = hit.filter((f) => ['application/zip', 'application/vnd.google-apps.document', 'application/vnd.google-apps.spreadsheet', 'text/markdown', 'application/json'].includes(f.mime || 'text/markdown') || (f.mime || '').includes('makersuite') || f.name.endsWith('.zip'));
     clock += scanCost + perItemMs * hit.length;
     const start = Number(u.searchParams.get('pageToken') || 0), page = 300;
     const rows = hit.slice(start, start + page).map((f) => ({ id: f.id, name: f.name, mimeType: f.mime || 'text/markdown', size: String(f.size || 10), modifiedTime: new Date(f.ms).toISOString(), parents: f.parent ? [f.parent] : ['root'] }));
@@ -196,4 +196,31 @@ test("AI Studio prompts saved before the bulk sync's start date are captured by 
   const files = [{ id: "p1", name: "Project Crescendo: Operational Orchestration", mime: "application/vnd.google-makersuite.prompt", ms: Date.parse("2026-11-16T10:00:00Z") }];
   const r = run({ files, nowMs: now, maxRuns: 6 });
   assert.equal(Object.keys(r.committed).filter((k) => k.includes("Project_Crescendo")).length, 1, JSON.stringify(Object.keys(r.committed)));
+});
+
+test("Google Sheets master ledgers export to .xlsx and land via work lane", () => {
+  const now = D + 20 * 86400000;
+  const files = [{ id: "sh1", name: "Meridian Master Instruction Ledger (2026-12-05)", mime: "application/vnd.google-apps.spreadsheet", ms: D + 2 * 86400000 }];
+  const r = run({ files, nowMs: now, maxRuns: 6 });
+  const hit = Object.keys(r.committed).filter((k) => k.endsWith(".xlsx"));
+  assert.equal(hit.length, 1, JSON.stringify(Object.keys(r.committed)));
+});
+
+test("priority custody folders (Meridian-Submit-Outbox JSON) drain ahead of _root clutter and estate-offload is skipped from work", () => {
+  const now = D + 20 * 86400000;
+  const files = [
+    ...mk(80, (i) => ({ id: "off" + i, name: "ptr" + i + ".json", mime: "application/json", ms: D + 1000 + i * 1000, parent: "offload" })),
+    ...mk(80, (i) => ({ id: "root" + i, name: "noise" + i + ".md", mime: "text/markdown", ms: D + 2000 + i * 1000 })),
+    { id: "pkt1", name: "PACKET_20261130_2110Z_BRAIN_HUB_WORKER_DOORS.json", mime: "application/json", ms: D + 500000, parent: "outbox" },
+  ];
+  const r = run({ files, nowMs: now, maxRuns: 5 });
+  assert.equal(r.committed["drive-custody/Meridian-Submit-Outbox/PACKET_20261130_2110Z_BRAIN_HUB_WORKER_DOORS.json"], 1);
+  const st = r.states.find((s) => s.work && s.work.committed > 0);
+  assert.ok(st && st.work.excluded_in_window >= 80, "estate-offload files were excluded from the work lane");
+  const workCommit = r.commits.find((c) => c.some((p) => String(p).includes("PACKET_20261130_2110Z")));
+  assert.ok(workCommit && String(workCommit[0]).includes("Meridian-Submit-Outbox/PACKET_20261130_2110Z"), "Outbox packet ranked before _root noise");
+});
+
+test("Standing Order #1 negative falsifier: drive-custody-sync.gs carries zero GCP WIF or gcloud dependencies", () => {
+  assert.equal(/gcloud|workload_identity|GCP_WORKLOAD_IDENTITY/i.test(code), false);
 });
