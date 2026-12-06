@@ -607,6 +607,110 @@ export function learnHeartbeat(atoms, nowMs, chainValid) {
   };
 }
 
+
+// Infrastructure learning on the existing bounded heartbeat ring. HTTP transport
+// results are not application correctness; resource metrics must be explicit.
+// No model grants authority, suppresses incidents or changes deterministic floors.
+export function learnInfrastructure(atoms,now,chainValid) {
+  const unknown=reason=>({state:"unknown",reason,authority:"advisory_only"});
+  if(!chainValid||!Array.isArray(atoms)||!Number.isFinite(now))return unknown("unverified history");
+  const last=atoms.at(-1), interval=last?.time?.interval_s;
+  if(!last||!Number.isFinite(interval)||interval<=0||!Number.isFinite(last.time.ts)||
+     last.time.ts>now||now-last.time.ts>2*interval*1000)return unknown("no fresh observations");
+  const id=last.identity?.entity_id,source=last.identity?.source,contract=last.capability?.contract;
+  if(!id||!source||source==="unknown-source"||!contract)return unknown("unresolved producer");
+  const rows=[];
+  for(const x of atoms.slice(-32).reverse()){
+    if(x?.identity?.entity_id!==id||x.identity.source!==source||x.capability?.contract!==contract||
+       x.state?.commit_sha!==last.state?.commit_sha||x.time?.interval_s!==interval||
+       x.time.low_time_confidence!==false||x.state?.declared_silence||
+       !Number.isFinite(x.time.ts)||x.time.ts<=0||x.time.ts>now||
+       (rows.length&&x.time.ts>=rows[0].time.ts))break;
+    rows.unshift(x);
+  }
+  const average=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
+  const median=xs=>{const s=[...xs].sort((a,b)=>a-b);return s.length%2?s[(s.length-1)/2]:(s[s.length/2-1]+s[s.length/2])/2;};
+  // Consecutive probe outcomes, including actual transport failures. An expected
+  // access refusal is evidence of reachability only, never a successful health label.
+  const label=x=>{
+    const status=x.capability?.http_status,verdict=x.capability?.verdict;
+    if(x.tempo_kind==="observation"||!Number.isInteger(status))return null;
+    if(status===401||status===403)return null;
+    if(x.tempo_kind==="heartbeat"&&status>=200&&status<300&&verdict==="OK")return 0;
+    if(x.tempo_kind==="anomaly"&&(status===0||status>=400)&&verdict==="ANOMALY")return 1;
+    return null;
+  };
+  let transport=unknown("not a compatible HTTP probe");
+  if(contract==="tempo.http-probe.v1"){
+    const pairs=[];
+    for(let i=1;i<rows.length;i++){
+      const prev=label(rows[i-1]),next=label(rows[i]);
+      if(prev!==null&&next!==null&&rows[i].time.ts-rows[i-1].time.ts<=3*interval*1000)pairs.push([prev,next]);
+    }
+    transport=unknown("insufficient labelled transitions");
+    if(pairs.length>=20){
+      const train=pairs.slice(0,-6),hold=pairs.slice(-6);
+      const base=(train.reduce((s,r)=>s+r[1],0)+1)/(train.length+2);
+      const fit=prior=>{const g=train.filter(x=>x[0]===prior);return {n:g.length,p:(g.reduce((s,r)=>s+r[1],0)+4*base)/(g.length+4)};};
+      const groups=[fit(0),fit(1)];
+      const brier=average(hold.map(([x,y])=>(groups[x].p-y)**2));
+      const baseline=average(hold.map(([,y])=>(base-y)**2));
+      const current=label(last);
+      const accepted=groups.every(g=>g.n>=4)&&brier+1e-9<baseline;
+      transport={state:accepted?"validated_transition_model":"baseline_retained",training:train.length,holdout:hold.length,
+        brier,baselineBrier:baseline,nextProbeFailureProbability:current===null?null:accepted?groups[current].p:base,
+        currentProbeLabel:current,scope:"next_observed_transport_probe_not_service_availability",authority:"advisory_only"};
+    }
+  }
+  // Explicitly typed resource signals only. Missing data never becomes zero.
+  // Robust slope regression is fitted on past samples and compared to persistence
+  // on a final untouched window. Forecasts are limited to one hour and no longer
+  // than the measured training span. Thresholds are producer-supplied policy,
+  // not ML-created permissions; no claim of safety is made above a floor.
+  const resources={};
+  const fields=[["disk_free_mb","disk_floor_mb","lower"],["memory_available_mb","memory_floor_mb","lower"],
+    ["swap_used_mb","swap_ceiling_mb","upper"],["cpu_utilisation_pct","cpu_ceiling_pct","upper"],
+    ["inode_free_pct","inode_floor_pct","lower"],["connection_utilisation_pct","connection_ceiling_pct","upper"],
+    ["quota_remaining","quota_floor","lower"]];
+  const lastMetrics=last.state?.metrics;
+  for(const [key,limitKey,direction] of fields){
+    const threshold=lastMetrics?.[limitKey], current=lastMetrics?.[key];
+    const percentage=key.endsWith("_pct");
+    const valid=x=>typeof x==="number"&&Number.isFinite(x)&&x>=0&&(!percentage||x<=100);
+    if(!valid(current)||!valid(threshold)){resources[key]=unknown("metric or declared threshold absent");continue;}
+    const actualBreach=direction==="lower"?current<=threshold:current>=threshold;
+    const baseInfo={current,threshold,direction,actualThresholdBreach:actualBreach};
+    const series=[];
+    // Resource identity must name the exact measured pool/volume/host.
+    const resourceId=lastMetrics?.resource_id;
+    if(typeof resourceId!=="string"||!resourceId||resourceId.length>160){resources[key]={...unknown("resource identity absent"),...baseInfo};continue;}
+    for(const x of [...rows].reverse()){
+      const m=x.state?.metrics;
+      if(m?.resource_id!==resourceId||m?.[limitKey]!==threshold||!valid(m[key])||
+         (series.length&&series[0].t-x.time.ts>3*interval*1000))break;
+      series.unshift({t:x.time.ts,v:m[key]});
+    }
+    if(series.length<16){resources[key]={...unknown("insufficient compatible resource history"),...baseInfo,n:series.length};continue;}
+    const train=series.slice(0,-4),hold=series.slice(-4);
+    const rate=median(train.slice(1).map((x,i)=>(x.v-train[i].v)/((x.t-train[i].t)/60000)));
+    const errors=hold.map((x,i)=>{
+      const prev=i?hold[i-1]:train.at(-1);
+      return Math.abs(x.v-Math.max(0,Math.min(percentage?100:Infinity,prev.v+rate*(x.t-prev.t)/60000)));
+    });
+    const baseline=hold.map((x,i)=>Math.abs(x.v-(i?hold[i-1]:train.at(-1)).v));
+    const mae=average(errors),baselineMae=average(baseline);
+    const accepted=mae+1e-9<baselineMae;
+    const adverse=direction==="lower"?rate<0:rate>0;
+    const horizon=Math.min(60,(train.at(-1).t-train[0].t)/60000);
+    const eta=actualBreach?0:accepted&&adverse?(threshold-current)/rate:null;
+    resources[key]={state:accepted?"validated_trend":"baseline_retained",...baseInfo,n:series.length,
+      ratePerMinute:accepted?rate:null,holdoutMae:mae,baselineMae,horizonMinutes:horizon,
+      minutesToThreshold:eta!==null&&eta>=0&&eta<=horizon?eta:null,
+      scope:"measured_resource_only",authority:"advisory_only"};
+  }
+  return {state:"evaluated",transport,resources,observations:rows.length,authority:"advisory_only"};
+}
+
 export async function evaluateHeartbeats(
   historyByEntity = {},
   nowMs = Date.now(),
@@ -678,6 +782,7 @@ export async function evaluateHeartbeats(
       atom_count: atoms.length,
       chain_valid: chainCheck.valid,
       learning: learnHeartbeat(atoms, nowMs, chainCheck.valid),
+      infrastructure_learning: learnInfrastructure(atoms, nowMs, chainCheck.valid),
       ed25519_verified: Boolean(latest?.authority?.ed25519_verified),
       receipt_sha256: latest?.authority?.receipt_sha256 || null,
       receipt_resolution,
@@ -704,6 +809,7 @@ export async function evaluateHeartbeats(
     illumination: illuminationCounts,
     authority: authorityCounts,
     blind_entities: blindEntities,
+    infrastructure_learning_coverage: { total: entities.length, probeModels: entities.filter(e=>e.infrastructure_learning.transport?.state === "validated_transition_model").length, resourceModels: entities.reduce((n,e)=>n+Object.values(e.infrastructure_learning.resources??{}).filter(r=>r.state === "validated_trend").length,0), predictedBreaches: entities.reduce((n,e)=>n+Object.values(e.infrastructure_learning.resources??{}).filter(r=>r.minutesToThreshold!==null&&r.minutesToThreshold!==undefined).length,0), authority:"advisory_only" },
     learning_coverage: { total: entities.length, evaluated: entities.filter(e => e.learning.state !== "unknown").length, validated: entities.filter(e => e.learning.state === "validated_cadence_model").length, anomalous: entities.filter(e => e.learning.robust_gap_anomaly === true).length, authority: "advisory_only" },
     entities,
   };

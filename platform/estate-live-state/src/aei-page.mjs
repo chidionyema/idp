@@ -648,7 +648,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
         <span class="pill red mono" id="hbAnomPill">0 ANOMALY</span>
         <span class="pill blind mono" id="hbBlindPill">0 BLIND</span>
         <span class="pill good mono" id="hbChainPill">chain: checking</span>
-        <span class="pill need mono" id="hbLearningPill">ML evidence: unknown</span>
+        <span class="pill need mono" id="hbLearningPill">ML evidence: unknown</span><span class="pill need mono" id="hbInfraLearningPill">Infrastructure ML: unknown</span>
         <button class="dock-btn" id="hbRefreshBtn" type="button">Refresh Beats</button>
       </div>
       <div class="tbl-wrap">
@@ -1691,6 +1691,8 @@ function renderHeartbeats(hb) {
   if (!hb || !$('hbBody')) return;
   const il = hb.illumination || {};
   const lc=hb.learning_coverage;
+  const infra=hb.infrastructure_learning_coverage;
+  $('hbInfraLearningPill').textContent=infra?infra.probeModels+' validated probe models; '+infra.resourceModels+' validated resource models; '+infra.predictedBreaches+' threshold forecasts/breaches':'Infrastructure ML: unknown';
   $('hbLearningPill').textContent=lc?lc.evaluated+'/'+lc.total+' cadence evaluated; '+lc.validated+' validated; '+lc.anomalous+' gap anomalies':'ML evidence: unknown';
   $('hbIllumPill').textContent = (il.ILLUMINATED || 0) + ' ILLUMINATED';
   $('hbProvPill').textContent = (il.PROVISIONAL || 0) + ' PROVISIONAL';
