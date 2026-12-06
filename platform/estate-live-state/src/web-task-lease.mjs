@@ -68,7 +68,7 @@ export async function readSourceFiles(gh, repo, paths) {
   return { sourceSha, baseTreeSha: commit.tree.sha, files };
 }
 
-export async function issueLease({ journal, gh, role, repo = "chidionyema/idp", issue, paths, acceptance, instructionId, ttlMs = LEASE_TTL_MS.default, nowMs }) {
+export async function issueLease({ journal, gh, role, grantId = null, repo = "chidionyema/idp", issue, paths, acceptance, instructionId, ttlMs = LEASE_TTL_MS.default, nowMs }) {
   const n = Number(issue);
   if (!Number.isInteger(n) || n < 1) throw new LeaseError("INVALID_ISSUE");
   const { sourceSha, baseTreeSha, files } = await readSourceFiles(gh, repo, paths);
@@ -86,12 +86,12 @@ export async function issueLease({ journal, gh, role, repo = "chidionyema/idp", 
   const expires = nowMs + Math.min(Math.max(Number(ttlMs) || LEASE_TTL_MS.default, LEASE_TTL_MS.min), LEASE_TTL_MS.max);
   await journal("POST", "/wtlease/put", {
     id,
-    record: { id, role, repo, issue: n, base_tree_sha: baseTreeSha, packet, status: "ACTIVE", expires_at_ms: expires, created_at_ms: nowMs },
+    record: { id, role, grant_id: grantId, repo, issue: n, base_tree_sha: baseTreeSha, packet, status: "ACTIVE", expires_at_ms: expires, created_at_ms: nowMs },
   });
   return { lease_id: id, expires_at_ms: expires, task_id: packet.task_id, payload_sha256: packet.payload_sha256, packet };
 }
 
-export async function submitLease({ journal, gh, role, leaseId, proposal, proofCommand, shipContract, nowMs }) {
+export async function submitLease({ journal, gh, role, repo = "chidionyema/idp", grantId = null, leaseId, proposal, proofCommand, shipContract, nowMs }) {
   // The contract and proof are checked before the lease is spent: a malformed request costs nothing.
   const proof = line(proofCommand, "PROOF_COMMAND");
   const c = shipContract ?? {};
@@ -101,15 +101,22 @@ export async function submitLease({ journal, gh, role, leaseId, proposal, proofC
     failureClasses: line(c.failure_classes, "SHIP_CONTRACT_FAILURE_CLASSES", 300),
     debugPack: line(c.debug_pack, "SHIP_CONTRACT_DEBUG_PACK", 40),
   };
-  const fenced = await journal("POST", "/wtlease/fence", { id: String(leaseId ?? ""), role, at: nowMs });
+  const fenced = await journal("POST", "/wtlease/fence", { id: String(leaseId ?? ""), role, repo, grant_id: grantId, at: nowMs });
   if (fenced.error) throw new LeaseError(fenced.error);
   const rec = fenced.record;
+  const write = async (...args) => {
+    if (grantId) {
+      const rv = await journal("GET", `/revoked?gid=${encodeURIComponent(grantId)}`);
+      if (rv?.revoked !== false) throw new LeaseError("LEASE_GRANT_REVOKED_OR_UNKNOWN");
+    }
+    return gh.call(...args);
+  };
   const finish = (status, extra = {}) => journal("POST", "/wtlease/finish", { id: rec.id, status, ...extra });
   try {
     const verdict = await validateProposal(rec.packet, proposal);
     if (verdict.status !== "PROPOSED_UNTRUSTED") throw new LeaseError("PROPOSAL_VALIDATION_FAILED");
     const paths = proposal.files.map((f) => f.path);
-    const claim = await gh.call(rec.repo, WRITE, "POST", `/repos/${rec.repo}/issues/${rec.issue}/comments`, {
+    const claim = await write(rec.repo, WRITE, "POST", `/repos/${rec.repo}/issues/${rec.issue}/comments`, {
       body: [
         `CLAIM agent=${role} paths=${paths.join(",")} heartbeat=${new Date(nowMs).toISOString()}`,
         "",
@@ -122,17 +129,17 @@ export async function submitLease({ journal, gh, role, leaseId, proposal, proofC
     });
     const tree = [];
     for (const f of proposal.files) {
-      const blob = await gh.call(rec.repo, WRITE, "POST", `/repos/${rec.repo}/git/blobs`, { content: f.content, encoding: "utf-8" });
+      const blob = await write(rec.repo, WRITE, "POST", `/repos/${rec.repo}/git/blobs`, { content: f.content, encoding: "utf-8" });
       tree.push({ path: f.path, mode: f.mode, type: "blob", sha: blob.sha });
     }
-    const made = await gh.call(rec.repo, WRITE, "POST", `/repos/${rec.repo}/git/trees`, { base_tree: rec.base_tree_sha, tree });
-    const commit = await gh.call(rec.repo, WRITE, "POST", `/repos/${rec.repo}/git/commits`, {
+    const made = await write(rec.repo, WRITE, "POST", `/repos/${rec.repo}/git/trees`, { base_tree: rec.base_tree_sha, tree });
+    const commit = await write(rec.repo, WRITE, "POST", `/repos/${rec.repo}/git/commits`, {
       message: [`feat(web-task): ${rec.packet.task_id}`, "", `Claim: ${rec.repo}#${rec.issue}`, `Agent: ${role}`, `Proof-Command: ${proof}`].join("\n"),
       tree: made.sha,
       parents: [rec.packet.source_sha],
     });
     const submitRef = `submit/wt-${rec.issue}-${commit.sha.slice(0, 8)}`;
-    await gh.call(rec.repo, WRITE, "POST", `/repos/${rec.repo}/git/refs`, { ref: `refs/heads/${submitRef}`, sha: commit.sha });
+    await write(rec.repo, WRITE, "POST", `/repos/${rec.repo}/git/refs`, { ref: `refs/heads/${submitRef}`, sha: commit.sha });
     await finish("SUBMITTED", { submit_ref: submitRef, commit_sha: commit.sha });
     return { submit_ref: submitRef, commit_sha: commit.sha, claim_comment_id: claim.id, task_id: rec.packet.task_id };
   } catch (err) {

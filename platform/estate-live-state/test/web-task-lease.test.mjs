@@ -149,3 +149,30 @@ test("a request without a proof command or a contract is refused before the leas
   await assert.rejects(submitLease({ journal, gh, role: "estate-forge", leaseId: lease.lease_id, proposal: proposal(lease), proofCommand: "p", shipContract: { ...CONTRACT, accept: "" }, nowMs: NOW }), { code: "INVALID_SHIP_CONTRACT_ACCEPT" });
   assert.equal(store.get(`wtl:${lease.lease_id}`).status, "ACTIVE");
 });
+
+test("a lease cannot cross a repository or a grant boundary, including revocation", async () => {
+  const grantId = "11111111-1111-4111-8111-111111111111";
+  const a = await leased({grantId});
+  const args = {journal:a.journal,gh:a.gh,role:"estate-forge",grantId,leaseId:a.lease.lease_id,
+    proposal:proposal(a.lease),proofCommand:"p",shipContract:CONTRACT,nowMs:NOW+1};
+  const before=a.gh.log.length;
+  await assert.rejects(submitLease({...args,repo:"chidionyema/other"}),{code:"LEASE_RESOURCE_MISMATCH"});
+  await assert.rejects(submitLease({...args,grantId:null}),{code:"LEASE_GRANT_MISMATCH"});
+  await assert.rejects(submitLease({...args,grantId:"22222222-2222-4222-8222-222222222222"}),{code:"LEASE_GRANT_MISMATCH"});
+  assert.equal(a.store.get("wtl:"+a.lease.lease_id).status,"ACTIVE");
+  await a.journal("POST","/revoke",{gid:grantId,at:NOW,by:"founder",reason:"fixture"});
+  await assert.rejects(submitLease(args),{code:"LEASE_GRANT_REVOKED"});
+  assert.equal(a.gh.log.length,before);
+});
+
+test("revocation between fence and first write denies the effect",async()=>{
+  const grantId="33333333-3333-4333-8333-333333333333";
+  const a=await leased({grantId});
+  const journal=async(method,path,body)=>{
+    if(path.startsWith("/revoked?")) return {revoked:true};
+    return a.journal(method,path,body);
+  };
+  const before=a.gh.log.length;
+  await assert.rejects(submitLease({journal,gh:a.gh,role:"estate-forge",grantId,leaseId:a.lease.lease_id,proposal:proposal(a.lease),proofCommand:"p",shipContract:CONTRACT,nowMs:NOW+1}),{code:"LEASE_GRANT_REVOKED_OR_UNKNOWN"});
+  assert.equal(a.gh.log.length,before);
+});

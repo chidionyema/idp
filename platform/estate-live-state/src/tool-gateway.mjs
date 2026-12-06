@@ -378,7 +378,7 @@ export const TOOLS = Object.freeze([
     async execute(a, ctx) {
       const repo = needRepo(a);
       try {
-        const l = await issueLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, repo, issue: a.issue, paths: a.paths, acceptance: a.acceptance, ttlMs: a.ttl_ms, nowMs: Date.now() });
+        const l = await issueLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, grantId: ctx.grantId, repo, issue: a.issue, paths: a.paths, acceptance: a.acceptance, ttlMs: a.ttl_ms, nowMs: Date.now() });
         return { output: { lease_id: l.lease_id, expires_at_ms: l.expires_at_ms, task_id: l.task_id, payload_sha256: l.payload_sha256, packet: l.packet }, ref: l.lease_id };
       } catch (e) {
         if (e instanceof LeaseError || e?.name === "PacketError") throw new ToolInputError(e.code ?? e.message);
@@ -416,9 +416,9 @@ export const TOOLS = Object.freeze([
     },
     target: (a) => needRepo(a),
     async execute(a, ctx) {
-      needRepo(a);
+      const repo = needRepo(a);
       try {
-        const r = await submitLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, leaseId: a.lease_id, proposal: a.proposal, proofCommand: a.proof_command, shipContract: a.ship_contract, nowMs: Date.now() });
+        const r = await submitLease({ journal: ctx.journal, gh: ctx.gh, role: ctx.principal, repo, grantId: ctx.grantId, leaseId: a.lease_id, proposal: a.proposal, proofCommand: a.proof_command, shipContract: a.ship_contract, nowMs: Date.now() });
         return { output: r, ref: r.submit_ref };
       } catch (e) {
         if (e instanceof LeaseError || e?.name === "PacketError") throw new ToolInputError(e.code ?? e.message);
@@ -540,7 +540,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   if (begin.state === "replay") return { result: toolResult(begin.receipt, true) };
   if (begin.state !== "acquired") return { error: [-32009, begin.error ?? "journal refused the call"] };
 
-  const ctx = { gh, journal, principal: caller.principal, key, env };
+  const ctx = { gh, journal, principal: caller.principal, grantId: caller.grant_id ?? null, key, env };
   let done;
   try {
     done = await tool.execute(effective, ctx);
@@ -807,6 +807,9 @@ export class ToolGatewayDO {
       const rec = await s.get(k);
       if (!rec) return reply({ error: "LEASE_NOT_FOUND" });
       if (rec.role !== body.role) return reply({ error: "LEASE_PRINCIPAL_MISMATCH" });
+      if (rec.repo !== body.repo) return reply({ error: "LEASE_RESOURCE_MISMATCH" });
+      if ((rec.grant_id ?? null) !== (body.grant_id ?? null)) return reply({ error: "LEASE_GRANT_MISMATCH" });
+      if (body.grant_id && await s.get(`rv:${body.grant_id}`)) return reply({ error: "LEASE_GRANT_REVOKED" });
       if (rec.status !== "ACTIVE") return reply({ error: `LEASE_${rec.status}` });
       if (rec.expires_at_ms <= body.at) {
         await s.put(k, { ...rec, status: "EXPIRED" });
