@@ -42,6 +42,7 @@ import { conservationSummary } from "./conservation-trace.mjs";
 
 import { traceEventProblem, conscienceProblem, stampEvent, meaningOf, foldTrace, lineage, canonicalView } from "./trace-spine.mjs";
 import { githubReader, prEvents, replayStep, olderStep } from "./trace-github.mjs";
+import { recoverCancelledRelease } from "./release-recovery.mjs";
 import {
   tick as generaliserTick,
   recordExecution,
@@ -104,6 +105,11 @@ export class EstateLiveStateDO {
 
   async fetch(request) {
     const { pathname } = new URL(request.url);
+    if(pathname==="/release-recovery/tick"&&request.method==="POST"){
+      if(this.env.DEPLOYMENT_RING==="staging")return json({state:"REFUSED",reason:"staging cannot dispatch"},403);
+      const gh=githubReader({repo:this.env.FLEET_REPO??"chidionyema/idp",appId:this.env.FLEET_GH_APP_ID,privateKeyPem:this.env.FLEET_GH_APP_PEM});
+      return json(await recoverCancelledRelease({gh,storage:this.state.storage,deployed:this.env.COMMIT_SHA,now:Date.now()}));
+    }
     if (pathname === "/append" && request.method === "POST") return this.append(request);
     if (pathname === "/session-projection" && request.method === "POST") return this.append(request,true);
     if (pathname === "/snapshot" && request.method === "GET") return json(await this.snapshot());

@@ -50,7 +50,7 @@ export function dueNow(crons, nowMs) {
  * One minute of the edge clock. gh is githubReader(...) or null. Returns { results, beat }: results name every
  * workflow acted on or refused; beat is the /syncs heartbeat for this minute (REFUSED when anything refused).
  */
-export async function runEdgeCrons({ gh, nowMs, files }) {
+export async function runEdgeCrons({ gh, nowMs, files, recoverRelease }) {
   const results = [];
   const list = files ?? [];
   const refuse = (file, error) => results.push({ name: file, ok: false, error });
@@ -64,6 +64,15 @@ export async function runEdgeCrons({ gh, nowMs, files }) {
     const due = dueNow(crons, nowMs);
     if (due === null) { refuse(file, `cron not readable exactly: ${crons.join(" | ")}`); continue; }
     if (!due) continue;
+    // This existing workflow's clock is a bounded cancellation-recovery wake,
+    // not unconditional dispatch. No new cadence or runner is introduced.
+    if(file==="estate-live-state-release.yml"){
+      if(typeof recoverRelease!=="function"){refuse(file,"release recovery custody unavailable");continue;}
+      const r=await recoverRelease();
+      const ok=!["UNKNOWN","REFUSED","DISPATCH_UNCONFIRMED","RECOVERY_REQUIRES_CAUSAL_REPAIR","RECOVERY_REQUIRES_EFFECT_RECONCILIATION"].includes(r?.state);
+      results.push({name:file,ok,dispatched:r?.dispatched===true,state:r?.state??"UNKNOWN",...(ok?{}:{error:r?.reason??r?.state??"UNKNOWN"})});
+      continue;
+    }
     const perms = await gh.tokenPermissions();
     if (!perms.ok) { refuse(file, perms.error); continue; }
     if (perms.data?.actions !== "write") { refuse(file, `installation token lacks actions:write (actions: ${perms.data?.actions ?? "none"})`); continue; }
@@ -71,7 +80,7 @@ export async function runEdgeCrons({ gh, nowMs, files }) {
     if (d.ok) results.push({ name: file, ok: true }); else refuse(file, d.error);
   }
   const refused = results.filter((r) => !r.ok).length;
-  const dispatched = results.filter((r) => r.ok).length;
+  const dispatched = results.filter((r) => r.ok && r.dispatched !== false).length;
   const beat = {
     entity_id: "sync:edge-clock",
     tempo_kind: refused ? "anomaly" : "heartbeat",
@@ -80,7 +89,7 @@ export async function runEdgeCrons({ gh, nowMs, files }) {
     source: "edge-clock",
     device_ts: nowMs,
     interval_s: 60,
-    metrics: { clocked: list.length, dispatched_this_minute: dispatched, refused_this_minute: refused, refusals: results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.error}`).slice(0, 5) },
+    metrics: { clocked: list.length, dispatched_this_minute: dispatched, refused_this_minute: refused, refusals: results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.error}`).slice(0, 5), release_recovery: results.find(r=>r.name==="estate-live-state-release.yml")?.state??null },
   };
   return { results, beat };
 }

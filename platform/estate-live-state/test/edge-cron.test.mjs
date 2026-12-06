@@ -63,3 +63,10 @@ test("only plain workflow file names are admitted", async () => {
   const { results } = await runEdgeCrons({ gh: ghWith(), nowMs: 0, files: ["../x.yml"] });
   assert.match(results[0].error, /not a workflow file name/);
 });
+
+test("release clock wakes custody without unconditional workflow dispatch",async()=>{
+ const gh=ghWith(),file="estate-live-state-release.yml";
+ const a=await runEdgeCrons({gh,nowMs:at("2026-12-05T17:30:00Z"),files:[file],recoverRelease:async()=>({state:"EXISTING_RELEASE_ACTIVE",dispatched:false})});
+ assert.equal(a.beat.metrics.dispatched_this_minute,0);assert.equal(a.beat.metrics.release_recovery,"EXISTING_RELEASE_ACTIVE");assert.deepEqual(gh.calls,[]);
+ const b=await runEdgeCrons({gh,nowMs:at("2026-12-05T17:30:00Z"),files:[file]});assert.equal(b.beat.verdict,"REFUSED");assert.deepEqual(gh.calls,[]);
+});

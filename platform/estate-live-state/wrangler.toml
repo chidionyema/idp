@@ -12,7 +12,7 @@ keep_names = false
 
 [vars]
 # Workflows the edge clock keeps (src/edge-cron.mjs). Their cadence is the on.schedule cron each declares.
-EDGE_CLOCKED = "aistudio-apps-sync.yml"
+EDGE_CLOCKED = "aistudio-apps-sync.yml,estate-live-state-release.yml"
 COMMIT_SHA = "dev-local"
 DEPLOYMENT_ZONE = "zone-b-cloudflare-edge"
 # Grant calls and external-surface introspection require canonical session admission.

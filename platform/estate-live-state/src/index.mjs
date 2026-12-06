@@ -1162,7 +1162,11 @@ export default {
     // a refusal is logged by name and the minute's beat goes to /syncs so the founder sees the clock alive or dead.
     ctx.waitUntil((async () => {
       const gh = githubReader({ repo: env.FLEET_REPO ?? "chidionyema/idp", appId: env.FLEET_GH_APP_ID, privateKeyPem: env.FLEET_GH_APP_PEM });
-      const { results, beat } = await runEdgeCrons({ gh, nowMs: Date.now(), files: clockedFiles(env.EDGE_CLOCKED) });
+      const { results, beat } = await runEdgeCrons({ gh, nowMs: Date.now(), files: clockedFiles(env.EDGE_CLOCKED), recoverRelease:async()=>{
+        if(!env.LIVE_STATE)return {state:"UNKNOWN",reason:"live-state custody unavailable"};
+        const r=await env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate")).fetch(new Request("https://live-state/release-recovery/tick",{method:"POST"}));
+        return r.ok?await r.json():{state:"UNKNOWN",reason:"release recovery HTTP "+r.status};
+      } });
       for (const r of results) if (!r.ok) console.error(`FAIL edge-cron ${r.name}: ${r.error}`);
       if (env.LIVE_STATE) await env.LIVE_STATE.get(env.LIVE_STATE.idFromName("estate")).fetch(new Request("https://live-state/heartbeats", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([beat]) }));
     })().catch((e) => console.error(`FAIL edge-cron: ${String(e?.message ?? e).slice(0, 160)}`)));
