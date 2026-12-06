@@ -5,11 +5,15 @@ on:
     paths:
       - "web/**"
       - ".github/workflows/merdian-public-release.yml"
+      - ".github/workflows/public-sites-edge.yml"
+      - "platform/public-sites-edge/**"
   push:
     branches: [main]
     paths:
       - "web/**"
       - ".github/workflows/merdian-public-release.yml"
+      - ".github/workflows/public-sites-edge.yml"
+      - "platform/public-sites-edge/**"
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
