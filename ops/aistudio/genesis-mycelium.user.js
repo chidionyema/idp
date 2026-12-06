@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         genesis-mycelium
-// @namespace    https://genesis-founder-surface.pages.dev
-// @version      2.0.0
+// @namespace    https://live.meridianlabs.cloud
+// @version      2.1.0
 // @description  I-8096-REV2 channel 1: tee AI Studio and Gemini Web model turns to private custody
 // @match        https://aistudio.google.com/*
 // @match        https://gemini.google.com/*
@@ -22,7 +22,7 @@
 (function () {
   "use strict";
 
-  const DEFAULT_ENDPOINT = "https://genesis-founder-surface.pages.dev";
+  const DEFAULT_ENDPOINT = "https://live.meridianlabs.cloud";
   const TOKEN_KEY = "genesis.ingest.token";
   const URL_KEY = "genesis.ingest.url";
   const QUEUE_KEY = "genesis.ingest.queue";
@@ -243,6 +243,6 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { extractArtifacts, sha256Hex, pathFromHeader, envelopesFor, threadOf, surfaceOf };
+    module.exports = { DEFAULT_ENDPOINT, extractArtifacts, sha256Hex, pathFromHeader, envelopesFor, threadOf, surfaceOf };
   }
 })();

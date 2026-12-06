@@ -91,3 +91,9 @@ test("idp#9260: no envelope leaves a page that is not AI Studio or Gemini Web", 
   const { envelopesFor } = sandbox.module.exports;
   assert.equal((await envelopesFor("hello", 0, { hostname: "evil.example", pathname: "/", href: "https://evil.example/" })).length, 0);
 });
+
+test("idp#9260: default endpoint targets live.meridianlabs.cloud and never retired pages.dev 404", () => {
+  const { DEFAULT_ENDPOINT } = sandbox.module.exports;
+  assert.equal(DEFAULT_ENDPOINT, "https://live.meridianlabs.cloud");
+  assert.equal(source.includes("genesis-founder-surface.pages.dev"), false);
+});

@@ -161,15 +161,18 @@ function syncDriveToGitHub() {
   }
 }
 
+const PRIORITY_WORK_TOPS = ['Meridian-Submit-Outbox', 'Meridian-Direct-Inbox', 'Google_AI_Studio', 'Meridian-Deliverables-2026-11-22', 'root-specs'];
+
 const LANES = {
   head: { name: 'head', cursorKey: 'HEAD_CURSOR', windowKey: 'HEAD_WINDOW_HOURS', isHead: true, defaultWindow: 48 },
-  // Bundles and documents only (zips, Docs, markdown): the founder's work products, swept across the
-  // whole backlog ahead of the bulk files, so no bundle waits behind thousands of small ones.
+  // Bundles, packets, specs, and spreadsheets: the founder's high-signal work products, swept
+  // ahead of bulk files, with priority custody folders ordered ahead of _root repo clutter.
   work: { name: 'work', cursorKey: 'WORK_CURSOR', windowKey: 'WORK_WINDOW_HOURS', isHead: false, defaultWindow: MAX_WINDOW_HOURS,
-    extraQ: " and (mimeType = 'application/zip' or mimeType = 'application/x-zip-compressed' or mimeType = 'application/vnd.google-apps.document' or mimeType = 'text/markdown' or mimeType contains 'makersuite' or name contains '.zip')",
-    // A computer backup holds copies of repository worktrees (2036 of 2092 work candidates on
-    // 4 Dec): those are already in git, so this lane leaves them to the bulk backlog.
-    skipTops: ['My_MacBook_Pro'] },
+    extraQ: " and (mimeType = 'application/zip' or mimeType = 'application/x-zip-compressed' or mimeType = 'application/vnd.google-apps.document' or mimeType = 'application/vnd.google-apps.spreadsheet' or mimeType = 'text/markdown' or mimeType = 'application/json' or mimeType contains 'makersuite' or name contains '.zip')",
+    // Computer backup worktrees and estate-offload pointers belong in bulk backfill, not work.
+    skipTops: ['My_MacBook_Pro', 'estate-offload'],
+    priorityTops: PRIORITY_WORK_TOPS,
+    jsonOnlyInPriority: true },
   back: { name: 'back', cursorKey: 'LAST_SYNC_ISO', windowKey: 'WINDOW_HOURS', isHead: false, defaultWindow: 24 }
 };
 
@@ -221,13 +224,19 @@ function scanLane_(ctx, lane, capMs) {
         if (!route.include) { r.excluded++; continue; }
         const top = route.destPath.split('/')[1];
         if (lane.skipTops && lane.skipTops.indexOf(top) !== -1) { r.excluded++; continue; }
+        const inPriority = Boolean(lane.priorityTops && lane.priorityTops.indexOf(top) !== -1);
+        if (lane.jsonOnlyInPriority && (f.mimeType || '') === 'application/json' && !inPriority) { r.excluded++; continue; }
         r.topDirs[top] = (r.topDirs[top] || 0) + 1;
         const updatedMs = Date.parse(f.modifiedTime);
         const prevSyncedMs = Number(props.getProperty('FILE_TS_' + f.id) || '0');
         if (updatedMs <= prevSyncedMs) continue;
-        r.candidates.push({ file: f, updatedIso: f.modifiedTime, updatedMs: updatedMs, destPath: route.destPath });
+        const priorityRank = inPriority ? 0 : 1;
+        r.candidates.push({ file: f, updatedIso: f.modifiedTime, updatedMs: updatedMs, destPath: route.destPath, priorityRank: priorityRank });
       }
-      r.candidates.sort(function(a, b) { return a.updatedMs - b.updatedMs; });
+      r.candidates.sort(function(a, b) {
+        if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank;
+        return a.updatedMs - b.updatedMs;
+      });
     }
   } catch (e) {
     r.error = String(e && e.message || e).slice(0, 300);
@@ -461,8 +470,23 @@ function extractFilePayload_(f, baseDestPath, driveToken) {
     return { finalPath: finalPath, base64Content: Utilities.base64Encode(res.getContent()) };
   }
 
+  if (mime === 'application/vnd.google-apps.spreadsheet') {
+    let res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '/export?mimeType=' + encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), auth);
+    let ext = '.xlsx';
+    if (res.getResponseCode() !== 200) {
+      res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '/export?mimeType=text/csv', auth);
+      ext = '.csv';
+    }
+    if (res.getResponseCode() !== 200) {
+      Logger.log('Skipping unexportable Google Sheet: ' + f.name);
+      return null;
+    }
+    const finalPath = baseDestPath.endsWith(ext) ? baseDestPath : baseDestPath + ext;
+    return { finalPath: finalPath, base64Content: Utilities.base64Encode(res.getContent()) };
+  }
+
   if (mime.indexOf('application/vnd.google-apps.') === 0) {
-    // Skip Sheets/Slides/Forms unless needed
+    // Skip Slides/Forms/Drawings unless needed
     return null;
   }
 
