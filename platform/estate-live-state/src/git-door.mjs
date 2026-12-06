@@ -13,12 +13,9 @@
 //                    refusal names the leg, so no tokens or engineering are spent on a dead route.
 // custody.import     takes an EXISTING candidate (any ref or sha) and re-authors its exact tree as
 //                    one commit by the estate's GitHub App on a fresh submit/<name> branch. GitHub
-//                    signs App commits made through its API (web-flow), so the candidate reaches the
-//                    signed path with no model call and no local hook. The parent is the candidate's
-//                    own merge base with main, so its diff is unchanged; the readback requires the
-//                    same tree, GitHub's own `verification.verified`, and every changed path inside
-//                    the lease. Measured 2026-12-05: two built candidates (521ddb2f, c115413) were
-//                    refused only because a connector authored them unsigned.
+//                    may sign App commits created without custom identity or signature data. Never
+//                    assume it did: verify exact immutable commit before publishing a ref. Parent
+//                    must equal the leased main, and every changed path must remain inside the lease.
 
 import { importManifest, assessPathFence } from "../../lightspeed-promoter/src/path-fence.mjs";
 const enc = new TextEncoder();
@@ -165,6 +162,25 @@ export async function probeRoute(gh, repo, paths) {
   return { legs, mainSha };
 }
 
+// A GitHub REST readback must prove the exact immutable object, not a caller's
+// trailer or committer email. The App creates it without custom author/committer.
+export function verifyCreatedCommit(c, expected) {
+  const v = c?.commit?.verification;
+  return SHA_RE.test(expected.sha ?? "") && c?.sha === expected.sha &&
+    c?.commit?.tree?.sha === expected.tree &&
+    Array.isArray(c?.parents) && c.parents.length === 1 &&
+    c.parents[0]?.sha === expected.base &&
+    c?.commit?.message === expected.message &&
+    v?.verified === true && v.reason === "valid" &&
+    typeof v.signature === "string" && v.signature.length > 0 &&
+    typeof v.payload === "string" && v.payload.length > 0;
+}
+
+const messageDigest = async (message) => Array.from(
+  new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(message))),
+  b => b.toString(16).padStart(2, "0"),
+).join("");
+
 export const DOOR_TOOLS = Object.freeze([
   {
     name: "session.bootstrap",
@@ -249,9 +265,21 @@ export const DOOR_TOOLS = Object.freeze([
       const door = `\n\nX-Estate-Door: custody.import principal=${ctx.principal} lease=${v.claims.lid} source=${head.sha}`;
       const current=await ctx.gh.call(repo,READ_REPO,"GET",`/repos/${repo}/branches/main`);
       if(current?.commit?.sha!==base)throw new DoorInputError("SOURCE_ADVANCED_REHYDRATION_REQUIRED");
-      const made = await ctx.gh.call(repo, WRITE_CONTENTS, "POST", `/repos/${repo}/git/commits`, { message: message + door, tree, parents: [base] });
+      const exactMessage = message + door;
+      const made = await ctx.gh.call(repo, WRITE_CONTENTS, "POST", `/repos/${repo}/git/commits`, { message: exactMessage, tree, parents: [base] });
+      // Creating an immutable object is not publication. No branch may refer to
+      // this object until an independent GET proves the exact signed commit.
+      if (!SHA_RE.test(made?.sha ?? "")) throw new DoorInputError("COMMIT_IDENTITY_UNVERIFIED");
+      const signedCommit = await ctx.gh.call(repo, READ_REPO, "GET", `/repos/${repo}/commits/${made.sha}`);
+      if (!verifyCreatedCommit(signedCommit, { sha: made.sha, tree, base, message: exactMessage })) {
+        throw new DoorInputError("COMMIT_PROVENANCE_UNVERIFIED");
+      }
+      const beforePublish = await ctx.gh.call(repo, READ_REPO, "GET", `/repos/${repo}/branches/main`);
+      if (beforePublish?.commit?.sha !== base) throw new DoorInputError("SOURCE_ADVANCED_REHYDRATION_REQUIRED");
+      if (v.claims.exp <= (ctx.nowMs ?? Date.now())) throw new DoorInputError("lease expired before publication");
+      const message_sha256 = await messageDigest(exactMessage);
       await ctx.gh.call(repo, WRITE_CONTENTS, "POST", `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: made.sha });
-      return { output: { branch, commit: made.sha, tree, base, source_head: head.sha, files: files.length }, ref: `https://github.com/${repo}/tree/${branch}` };
+      return { output: { branch, commit: made.sha, tree, base, source_head: head.sha, files: files.length, message_sha256 }, ref: `https://github.com/${repo}/tree/${branch}` };
     },
     async readback(a, out, ctx) {
       const repo = String(a.repo);
@@ -259,11 +287,13 @@ export const DOOR_TOOLS = Object.freeze([
       const c = await ctx.gh.call(repo, READ_REPO, "GET", `/repos/${repo}/commits/${out.commit}`);
       const onRef = ref?.object?.sha === out.commit;
       const sameTree = c?.commit?.tree?.sha === out.tree;
-      const signed = c?.commit?.verification?.verified === true;
+      const message = c?.commit?.message;
+      const sameMessage = typeof message === "string" && await messageDigest(message) === out.message_sha256;
+      const signed = sameMessage && verifyCreatedCommit(c, { sha: out.commit, tree: out.tree, base: out.base, message });
       return {
         verified: onRef && sameTree && signed,
-        state: { ref: ref?.object?.sha, tree: c?.commit?.tree?.sha, verification: c?.commit?.verification?.reason ?? null },
-        summary: `ref ${onRef ? "points at" : "does not point at"} the commit; tree ${sameTree ? "identical" : "differs"}; GitHub signature ${signed ? "verified" : "NOT verified"}`,
+        state: { ref: ref?.object?.sha, tree: c?.commit?.tree?.sha, verification: c?.commit?.verification?.reason ?? null, same_message: sameMessage, parent: c?.parents?.[0]?.sha ?? null },
+        summary: `ref ${onRef ? "points at" : "does not point at"} the commit; tree ${sameTree ? "identical" : "differs"}; GitHub signature and exact commit ${signed ? "verified" : "NOT verified"}`,
       };
     },
   },

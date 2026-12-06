@@ -29,7 +29,23 @@ function fakeGh(over = {}) {
     [/git\/commits$/, (b) => { state.commits.set(MADE, b); return { sha: MADE }; }],
     [/git\/refs$/, (b) => { state.refs.set(b.ref, b.sha); return { ref: b.ref }; }],
     [/git\/ref\/heads\//, (_b, p) => ({ object: { sha: state.refs.get("refs/heads/" + p.split("/git/ref/heads/")[1]) } })],
-    [/commits\/e{40}$/, () => ({ commit: { tree: { sha: state.commits.get(MADE)?.tree }, verification: { verified: state.signed, reason: state.signed ? "valid" : "unsigned" } } })],
+    [/commits\/e{40}$/, () => {
+      const made = state.commits.get(MADE);
+      if (state.advanceAfterSign) state.main = BASE;
+      return {
+        sha: state.returnSha ?? MADE,
+        parents: (state.returnParents ?? made?.parents ?? []).map(sha => ({ sha })),
+        commit: {
+          tree: { sha: state.returnTree ?? made?.tree },
+          message: state.returnMessage ?? made?.message,
+          verification: state.verification ?? {
+            verified: state.signed, reason: state.signed ? "valid" : "unsigned",
+            signature: state.signed ? "fixture-signature" : null,
+            payload: state.signed ? "fixture-payload" : null,
+          },
+        },
+      };
+    }],
   ];
   return {
     calls,
@@ -135,4 +151,39 @@ test("import rejects stale main and guarded rename sources without writing",asyn
  gh.state.main=MAIN;gh.state.files=[{filename:"platform/estate-live-state/src/a.mjs",previous_filename:".github/workflows/x.yml",status:"renamed"}];
  await assert.rejects(imp.execute(a,ctx(gh)),/outside the lease/);
  assert.equal(gh.state.commits.size,0);
+});
+
+
+test("no ref is published until the exact candidate has independently verified provenance", async () => {
+  const imp = tool("custody.import");
+  for (const [over, reason] of [
+    [{ signed: false }, /COMMIT_PROVENANCE_UNVERIFIED/],
+    [{ verification: { verified: true, reason: "valid" } }, /COMMIT_PROVENANCE_UNVERIFIED/],
+    [{ verification: { verified: true, reason: "unknown_key", signature: "s", payload: "p" } }, /COMMIT_PROVENANCE_UNVERIFIED/],
+    [{ returnSha: HEAD }, /COMMIT_PROVENANCE_UNVERIFIED/],
+    [{ returnTree: BASE }, /COMMIT_PROVENANCE_UNVERIFIED/],
+    [{ returnParents: [BASE] }, /COMMIT_PROVENANCE_UNVERIFIED/],
+    [{ returnParents: [MAIN, BASE] }, /COMMIT_PROVENANCE_UNVERIFIED/],
+    [{ returnMessage: "changed message" }, /COMMIT_PROVENANCE_UNVERIFIED/],
+    [{ advanceAfterSign: true }, /SOURCE_ADVANCED_REHYDRATION_REQUIRED/],
+  ]) {
+    const gh = fakeGh(over);
+    const { output: b } = await boot(gh);
+    const a = { repo: REPO, lease: b.lease, source: "submit/x", branch: "submit/x-door",
+      message: "m\n\nClaim: chidionyema/idp#7770\nAgent: scout-agent" };
+    await assert.rejects(imp.execute(a, ctx(gh)), reason);
+    assert.equal(gh.state.refs.size, 0, JSON.stringify(over));
+    assert.ok(!gh.calls.some(([method, path]) => method === "POST" && path.endsWith("/git/refs")));
+  }
+  const gh = fakeGh();
+  const { output: b } = await boot(gh);
+  const a = { repo: REPO, lease: b.lease, source: "submit/x", branch: "submit/x-door",
+    message: "m\n\nClaim: chidionyema/idp#7770\nAgent: scout-agent" };
+  const done = await imp.execute(a, ctx(gh));
+  const read = gh.calls.findIndex(([method, path]) => method === "GET" && path.endsWith("/commits/" + MADE));
+  const publish = gh.calls.findIndex(([method, path]) => method === "POST" && path.endsWith("/git/refs"));
+  assert.ok(read >= 0 && publish > read, "independent signed commit proof precedes publication");
+  assert.equal((await imp.readback(a, done.output, ctx(gh))).verified, true);
+  gh.state.returnParents = [BASE];
+  assert.equal((await imp.readback(a, done.output, ctx(gh))).verified, false);
 });
