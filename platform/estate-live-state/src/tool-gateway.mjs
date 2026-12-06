@@ -435,6 +435,10 @@ export const TOOLS = Object.freeze([
 
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
+/** Tools other estate surfaces decide with this grant (#8925, #9315): they are not served by /v1/mcp, so a
+ *  grant may name them without the gateway registering them, and Solomon scopes them by name. */
+export const SURFACE_TOOLS = new Set(["lightspeed.submit", "lightspeed.custody", "browser.act"]);
+
 // ---------------------------------------------------------------------------------------------
 // Callers
 
@@ -686,7 +690,7 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
       return json({ ok: false, error: "body must be JSON" }, 400);
     }
     const tools = Array.isArray(body?.tools) ? body.tools.map(String) : ["*"];
-    const unknown = tools.filter((t) => t !== "*" && !TOOL_BY_NAME.has(t));
+    const unknown = tools.filter((t) => t !== "*" && !TOOL_BY_NAME.has(t) && !SURFACE_TOOLS.has(t));
     if (unknown.length) return json({ ok: false, error: `unknown tools: ${unknown.join(", ")}` }, 422);
     const m = await mintGrant(env, { sub: String(body?.principal ?? ""), tools, prefix: body?.prefix ?? DEFAULT_PREFIX, tier: body?.tier ?? TIER.READ, ttlDays: body?.ttl_days ?? 7 }, nowMs);
     if (!m.ok) return json({ ok: false, error: m.error }, m.status);

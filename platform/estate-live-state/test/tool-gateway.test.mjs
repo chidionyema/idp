@@ -662,3 +662,12 @@ test("#8925 introspection answers Solomon's decision for the asker's tool and ta
   assert.ok(vr.status === 401 || vd.solomon?.allow === false, `a vendor-named principal is never allowed: ${JSON.stringify(vd)}`);
   assert.notEqual(vd.solomon?.allow, true);
 });
+
+test("#8925 a grant may name the tools other surfaces decide with it, and still refuses a name nobody serves", async () => {
+  const rig = await makeRig();
+  const mint = (tools) => rig.http("/v1/mcp/grants", { body: { principal: "solomon-drill", tools, prefix: "chidionyema/idp", tier: 1 }, bearer: INGEST });
+  assert.equal((await mint(["lightspeed.submit", "lightspeed.custody", "browser.act"])).status, 201);
+  const bad = await mint(["lightspeed.nothing"]);
+  assert.equal(bad.status, 422);
+  assert.match((await bad.json()).error, /unknown tools: lightspeed\.nothing/);
+});
