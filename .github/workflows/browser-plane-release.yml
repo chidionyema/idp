@@ -17,6 +17,7 @@ on:
     paths:
       - "platform/browser-plane/**"
       - ".github/workflows/browser-plane-release.yml"
+      - "platform/lightspeed-promoter/scripts/release-batch.mjs"
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -38,10 +39,56 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      - name: Select consolidated release revision
+        id: batch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOW: .github/workflows/browser-plane-release.yml
+          RELEASE_HEALTH: https://browser-plane.meridianlabs.cloud/healthz
+          RELEASE_HEALTH_SHA: commit
+        run: |
+          set -euo pipefail
+          sha=$(node platform/lightspeed-promoter/scripts/release-batch.mjs)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "release batch: trigger=$GITHUB_SHA selected=$sha" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.batch.outputs.sha }}
+          persist-credentials: false
+      - name: Pin selected source identity
+        env:
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+
       - name: Falsifiers before anything touches Cloudflare
         working-directory: platform/browser-plane
         run: npm test
+      - name: Recheck release ordering before mutation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOW: .github/workflows/browser-plane-release.yml
+          RELEASE_HEALTH: https://browser-plane.meridianlabs.cloud/healthz
+          RELEASE_HEALTH_SHA: commit
+          RELEASE_PHASE: predeploy
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+        run: node platform/lightspeed-promoter/scripts/release-batch.mjs
+      - name: Coalesce an already healthy exact revision
+        id: deployed
+        working-directory: platform/browser-plane
+        env:
+          EXPECT_SHA: ${{ steps.batch.outputs.sha }}
+          PLANE_URL: https://browser-plane.meridianlabs.cloud
+        run: |
+          set -euo pipefail
+          if npm run --silent probe; then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+            echo "exact revision already healthy; no duplicate deployment" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Mint the ephemeral Workers + D1 token (R52 - one root, code mints the rest)
+        if: steps.deployed.outputs.reuse != 'true'
         id: mint
         env:
           ACCOUNT: ${{ secrets.SEED_R2_ACCOUNT_ID }}
@@ -81,9 +128,11 @@ jobs:
           echo "id=$(jq -r .result.id <<<"$out")" >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  token minted (Scripts+D1@account, ZoneRead/Routes@$ZONE_NAME), expires $expires"
       - name: Resolve D1, apply migrations, deploy the exact main commit
+        if: steps.deployed.outputs.reuse != 'true'
         working-directory: platform/browser-plane
         env:
           CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
           SEED_CLOUDFLARE_ROOT_TOKEN: ${{ secrets.SEED_CLOUDFLARE_ROOT_TOKEN }}
         run: |
@@ -101,7 +150,7 @@ jobs:
           sed -i "s/REPLACE_AT_PROVISIONING/$id/" wrangler.toml
           grep -q "database_id = \"$id\"" wrangler.toml || { echo "FAIL    d1  database_id not written"; exit 1; }
           $W d1 migrations apply "$DB_NAME" --remote
-          $W deploy --var "COMMIT_SHA:$GITHUB_SHA"
+          $W deploy --var "COMMIT_SHA:$RELEASE_SHA"
           node scripts/derive-receipt-jwk.mjs | $W secret put RECEIPT_SIGNING_PRIVATE_JWK
           # The live-state read token, derived from the same root exactly as estate-live-state-release
           # and the control-primitive freeze derive it, so the plane can read the founder's public
@@ -112,7 +161,7 @@ jobs:
         working-directory: platform/browser-plane
         env:
           PLANE_URL: https://browser-plane.meridianlabs.cloud
-          EXPECT_SHA: ${{ github.sha }}
+          EXPECT_SHA: ${{ steps.batch.outputs.sha }}
         run: |
           set -euo pipefail
           # The probe's own lines are the proof either way: capture them, print them, then exit with the

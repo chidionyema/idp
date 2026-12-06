@@ -22,6 +22,7 @@ on:
     paths:
       - "platform/lightspeed-promoter/**"
       - ".github/workflows/lightspeed-promoter-release.yml"
+      - "platform/lightspeed-promoter/scripts/release-batch.mjs"
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -42,6 +43,28 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      - name: Select consolidated release revision
+        id: batch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOW: .github/workflows/lightspeed-promoter-release.yml
+          RELEASE_HEALTH: https://lightspeed.meridianlabs.cloud/health
+          RELEASE_HEALTH_SHA: commit_sha
+        run: |
+          set -euo pipefail
+          sha=$(node platform/lightspeed-promoter/scripts/release-batch.mjs)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "release batch: trigger=$GITHUB_SHA selected=$sha" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.batch.outputs.sha }}
+          persist-credentials: false
+      - name: Pin selected source identity
+        env:
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+
       - name: Falsifiers before anything touches Cloudflare
         working-directory: platform/lightspeed-promoter
         run: npm test
@@ -55,7 +78,34 @@ jobs:
             v=$(derive "$n"); echo "::add-mask::$v"; echo "$n=$v" >> "$GITHUB_OUTPUT"
           done
           echo "ok      secrets  derived verifier, webhook, admit, promote, ingress and bus secrets (values not printed)"
+      - name: Recheck release ordering before mutation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOW: .github/workflows/lightspeed-promoter-release.yml
+          RELEASE_HEALTH: https://lightspeed.meridianlabs.cloud/health
+          RELEASE_HEALTH_SHA: commit_sha
+          RELEASE_PHASE: predeploy
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+        run: node platform/lightspeed-promoter/scripts/release-batch.mjs
+      - name: Coalesce an already healthy exact revision
+        id: deployed
+        working-directory: platform/lightspeed-promoter
+        env:
+          EXPECT_SHA: ${{ steps.batch.outputs.sha }}
+          EXPECT_MODE: production
+          EXPECT_TARGET_BRANCH: main
+          EXPECT_GITHUB_AUTH: app
+          EXPECT_V1_READY: "1"
+        run: |
+          set -euo pipefail
+          if npm run --silent probe; then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+            echo "exact revision already healthy; no duplicate deployment" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Mint the ephemeral Workers token (R52 - one root, code mints the rest)
+        if: steps.deployed.outputs.reuse != 'true'
         id: mint
         env:
           ACCOUNT: ${{ secrets.SEED_R2_ACCOUNT_ID }}
@@ -98,9 +148,11 @@ jobs:
           echo "token=$value" >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  Workers token minted (Scripts@account + ZoneRead/Routes@$ZONE_NAME), expires $expires"
       - name: Deploy the exact main commit as LightSpeed production authority
+        if: steps.deployed.outputs.reuse != 'true'
         working-directory: platform/lightspeed-promoter
         env:
           CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
           VERIFIER_T: ${{ steps.tokens.outputs.verifier }}
           WEBHOOK_T: ${{ steps.tokens.outputs.webhook }}
@@ -117,7 +169,7 @@ jobs:
           set -euo pipefail
           npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
           ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
-          ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA" --var "MODE:production" --var "TARGET_BRANCH:main"
+          ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$RELEASE_SHA" --var "MODE:production" --var "TARGET_BRANCH:main"
           printf '%s' "$VERIFIER_T" | ./node_modules/.bin/wrangler secret put VERIFIER_KEY
           printf '%s' "$WEBHOOK_T" | ./node_modules/.bin/wrangler secret put WEBHOOK_SECRET
           printf '%s' "$ADMIT_T" | ./node_modules/.bin/wrangler secret put ADMIT_TOKEN
@@ -141,7 +193,7 @@ jobs:
         working-directory: platform/lightspeed-promoter
         env:
           PROMOTER_URL: https://lightspeed.meridianlabs.cloud
-          EXPECT_SHA: ${{ github.sha }}
+          EXPECT_SHA: ${{ steps.batch.outputs.sha }}
           EXPECT_MODE: production
           EXPECT_TARGET_BRANCH: main
           EXPECT_GITHUB_AUTH: app
