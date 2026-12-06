@@ -196,6 +196,30 @@ test("export then restore into an empty home rebuilds the identical view", async
   assert.equal((await b.call("/api/trace/restore", { method: "POST", token: "r-secret", body: exp })).status, 401);
 });
 
+test("pinned export excludes concurrent later batches and rebuilds its original view", async () => {
+  const a = rig([{ send() {} }]);
+  const append = events => a.call("/api/trace/append", { method: "POST", token: "i-secret", body: events });
+  await append([e1, { ...e1, id: "aei:obs:2", entity: "pr:2" }]);
+  const at = NOW + 60000;
+  const first = await (await a.call(`/api/trace/export?limit=1&snapshot_at=${at}`, { token: "r-secret" })).json();
+  assert.equal(first.snapshot.record_count, 2);
+  assert.equal(first.records.length, 1);
+  // This ID sorts between the original pages; without the batch fence it is exported too.
+  await append([{ ...e1, id: "aei:obs:1a", entity: "pr:3" }]);
+  const next = await (await a.call(`/api/trace/export?limit=1&snapshot_at=${at}&snapshot_head=${first.head}&after=${encodeURIComponent(first.next)}`, { token: "r-secret" })).json();
+  assert.equal(next.head, first.head);
+  assert.equal(next.next, null);
+  assert.equal(next.records[0].id, "aei:obs:2");
+  const b = rig();
+  const restored = await (await b.call("/api/trace/restore", { method: "POST", token: "i-secret", body: { records: [...first.records, ...next.records], batches: first.batches } })).json();
+  assert.equal(restored.restored, 2);
+  const view = await (await b.call(`/api/trace?at=${at}`, { token: "r-secret" })).json();
+  assert.equal(view.view_sha256, first.snapshot.view_sha256);
+  const live = await (await a.call(`/api/trace?at=${at}`, { token: "r-secret" })).json();
+  assert.notEqual(live.view_sha256, first.snapshot.view_sha256);
+  assert.equal((await a.call(`/api/trace/export?snapshot_at=${at}&after=x`, { token: "r-secret" })).status, 400);
+});
+
 test("Conscience: a source cannot retract another's claim; a hypothesis cannot move work", async () => {
   const { call } = rig();
   const w = (body) => call("/api/trace/append", { method: "POST", token: "i-secret", body }).then(async (r) => ({ status: r.status, body: await r.json() }));
