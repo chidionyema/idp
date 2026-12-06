@@ -223,3 +223,29 @@ def test_already_landed_submission_reaps_only_redundant_read_only_admission():
     assert not decide(run, changed, ancestry)
     assert not decide(run, dict(jobs, total_count=3), ancestry)
     assert not decide(run, dict(total_count=0, jobs=[]), ancestry)
+
+def test_exhausted_ci_reclaims_only_failed_ancestral_read_only_work():
+    from copy import deepcopy
+    head, main = "a" * 40, "b" * 40
+    run = dict(name="ci", path=".github/workflows/ci.yml", event="push",
+               head_branch="main", status="in_progress", head_sha=head)
+    ancestry = dict(status="ahead", base_commit={"sha": head}, merge_base_commit={"sha": head})
+    jobs = dict(total_count=2, jobs=[
+        dict(name="security-scan", status="completed", conclusion="failure", head_sha=head),
+        dict(name="bdd-suites (tests, all)", status="in_progress",
+             started_at="2026-12-06T00:00:00Z", head_sha=head),
+    ])
+    now = reaper.datetime.fromisoformat("2026-12-06T00:31:00+00:00").timestamp()
+    assert reaper.exhausted_ci(run, jobs, ancestry, main, now)
+    assert not reaper.exhausted_ci(run, jobs, ancestry, head, now)
+    assert not reaper.exhausted_ci(run, jobs, ancestry, main, now - 120)
+    for key, value in [("name", "estate-live-state-release"), ("event", "pull_request"), ("status", "queued")]:
+        assert not reaper.exhausted_ci(dict(run, **{key: value}), jobs, ancestry, main, now)
+    for key, value in [("name", "estate-graph-sync"), ("head_sha", main)]:
+        bad = deepcopy(jobs)
+        bad["jobs"][1][key] = value
+        assert not reaper.exhausted_ci(run, bad, ancestry, main, now)
+    bad = deepcopy(jobs)
+    bad["jobs"][0]["conclusion"] = "success"
+    assert not reaper.exhausted_ci(run, bad, ancestry, main, now)
+    assert not reaper.exhausted_ci(run, dict(jobs, total_count=3), ancestry, main, now)

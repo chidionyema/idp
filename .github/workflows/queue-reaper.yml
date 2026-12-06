@@ -1,4 +1,4 @@
-# Reconcile redundant queued wakes only; exact-revision obligations are conserved.
+# Reconcile redundant queued wakes and reclaim failed, exhausted CI; exact-revision obligations remain visible.
 # A push is not a queue emergency. Per-push reaping amplified the very queue it manages.
 # Scheduled/manual reconciliation reads the entire live census, independent of trigger payload.
 name: queue-reaper
@@ -25,4 +25,6 @@ jobs:
       - name: Reap redundant reconciliation wakes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 bin/idp-queue-reaper | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -o pipefail
+          python3 bin/idp-queue-reaper | tee -a "$GITHUB_STEP_SUMMARY"

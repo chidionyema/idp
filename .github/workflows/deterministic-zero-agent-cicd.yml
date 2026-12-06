@@ -20,6 +20,7 @@ jobs:
   control-primitive-freeze:
     name: deterministic-gate / control-primitive-freeze
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # actions: write is the one addition over the workflow's own grant: it lets this job send the
     # founder the Face ID button its own verdict asks for (founder-faceid.yml, workflow_dispatch).
     permissions:
@@ -94,7 +95,7 @@ jobs:
   rust-and-bdd-verify:
     name: deterministic-gate / rust-and-bdd-verify
     runs-on: ubuntu-latest
-    needs: [control-primitive-freeze]
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -115,6 +116,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [control-primitive-freeze, rust-and-bdd-verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

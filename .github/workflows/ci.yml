@@ -177,8 +177,8 @@ jobs:
   # founder machine; this job only installs its tools. Pinned by checksum, the
   # way conftest above is pinned by version (bin/actions-pinned covers uses:).
   security-scan:
+    # Independent evidence must not queue behind unrelated test gates.
     if: github.event_name != 'pull_request'
-    needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # idp#6606: a Greenlane candidate's gitleaks walk covers the commits it adds to main; every
