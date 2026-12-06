@@ -71,6 +71,7 @@ jobs:
           # turned the first main run into a usage error (idp#9144).
           python -m pip install --quiet pytest pytest-xdist 'modal==1.5.5'
           PYTHONPATH=prospector/store_platform/deploy/modal pytest -v prospector/store_platform/deploy/modal/test_modal_deploy.py
+          python3 platform/prospector/test/test_prove_live_prices.py
 
       - name: Verify Modal root credentials answer
         run: |
@@ -176,3 +177,10 @@ jobs:
           print(f"MUMCHIMP_API_ORIGIN={api_url.rstrip('/')}")
           print(f"MUMCHIMP_SHOP_ORIGIN={web_url.rstrip('/')}")
           PY
+
+      - name: Read-only commercial price proof for every listed pack
+        if: ${{ inputs.dry_run != true }}
+        env:
+          OCI_CLI_AUTH: security_token
+          OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
+        run: python3 platform/prospector/modal/prove_live_prices.py
