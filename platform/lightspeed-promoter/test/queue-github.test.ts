@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { LightspeedBranchDO, handleSovereign, type SovereignEnv } from "../src/sovereign.ts";
-import { GithubQueueBackend, parseQueueTargets, readRequiredChecks } from "../src/queue-github.ts";
+import { GithubQueueBackend, parseQueueTargets, readRequiredChecks, candidateCapacity } from "../src/queue-github.ts";
 import type { Gh } from "../src/github.ts";
 
 const BUS = "bus-token-0123456789";
@@ -78,6 +78,7 @@ class FakeGitHub implements Gh {
     const body = init.body ? JSON.parse(String(init.body)) : {};
     const ok = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status });
     let m: RegExpMatchArray | null;
+    if (method === "GET" && path.startsWith("/actions/runs?")) return ok({ total_count: 0 });
     if (method === "GET" && (m = path.match(/^\/git\/matching-refs\/heads\/(.*)$/))) {
       return ok([...this.refs].filter(([r]) => r.startsWith(`heads/${m![1]}`)).map(([r, s]) => ({ ref: `refs/${r}`, object: { sha: s } })));
     }
@@ -324,4 +325,12 @@ test("required checks use the complete exact-head census and only explicit succe
   assert.equal((await readRequiredChecks(async () => ({ total_count: 2, check_runs: [check(1), check(1)] }), ["ci-success"]))[0], "pending");
   assert.equal((await readRequiredChecks(async () => { throw Error("API unavailable"); }, ["ci-success"]))[0], "pending");
   assert.equal((await readRequiredChecks(async () => ({ total_count: 1, check_runs: [check(1)] }), ["ci-success"]))[0], "green");
+});
+
+test("candidate admission refuses saturated or malformed counts", () => {
+  for (const counts of [[111,11,12], [22,1,1], [0,-1,0], [0,NaN,0], [0,"1",0], [0,0], [0,0,0,0], [0,0,0.1]]) {
+    assert.equal(candidateCapacity(counts), false);
+  }
+  assert.equal(candidateCapacity([23,0,0]), true);
+  assert.equal(candidateCapacity([0,0,0]), true);
 });

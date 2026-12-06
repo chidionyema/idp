@@ -49,6 +49,7 @@ class World implements Backend {
   flakedSolo = new Map<string, number>(); // lane -> solo runs lost to a flake
   landedNames = new Map<string, number>(); // lane -> candidates run when it landed
   candidatesRun = 0;
+  candidateCapacity = () => true;
   r: () => number;
   flake: number;
   constructor(seed: number, flake = 0.05) {
@@ -347,4 +348,26 @@ test("an unexplained singleton failure is never retried unchanged", async () => 
   assert.equal(e.s.lanes.a.status, RED);
   assert.match(e.s.lanes.a.reason, /recovery hold/);
   assert.ok(w.sim.has("a"));
+});
+
+test("capacity hold conserves admitted lanes and bisection work, then resumes", async () => {
+  const w = new World(1, 0);
+  w.sim.set("a", { name: "a", good: true, slot: "a", head: "ha" });
+  w.candidateCapacity = () => false;
+  const e = new Engine(w, emptyState());
+  await e.observeLanes();
+  e.s.queued = [["a"]];
+  await e.tick();
+  assert.equal(w.candidatesRun, 0);
+  assert.deepEqual(e.s.queued, [["a"]]);
+  assert.equal(e.s.lanes.a.status, "pending");
+  w.candidateCapacity = () => true;
+  await e.tick();
+  assert.equal(w.candidatesRun, 1);
+  w.candidateCapacity = () => false;
+  for (let i = 0; i < 30; i++) {
+    w.clock += 3;
+    await e.tick();
+  }
+  assert.equal(w.landedNames.has("a"), true, "existing candidate drains during saturation");
 });

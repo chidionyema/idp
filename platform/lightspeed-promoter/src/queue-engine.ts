@@ -122,6 +122,7 @@ export interface Backend {
   main(): Maybe<string>;
   lanes(): Maybe<Record<string, string>>; // lane name -> head sha
   rebase(head: string, onto: string, lane: string): Maybe<string | null>; // null: does not apply
+  candidateCapacity?(): Maybe<boolean>; // production admission; never blocks existing verdicts
   pushCandidate(id: string, tip: string): Maybe<void>; // the candidate ref CI grades
   checks(tip: string): Maybe<[Verdict, string]>;
   recoveryEvidence?(batch: Batch, reason: string): Maybe<RetryEvidence | null>;
@@ -363,6 +364,17 @@ export class Engine {
   }
 
   async startBatch(): Promise<void> {
+    // A saturation hold must precede dequeuing bisection work or creating scratch refs.
+    // Existing candidates are still judged by tick(), so completed work can drain.
+    if (!Object.values(this.s.lanes).some(l => l.status === PENDING)) return;
+    if (this.b.candidateCapacity) {
+      let allowed = false;
+      try { allowed = await this.b.candidateCapacity(); } catch { /* blind capacity is not permission */ }
+      if (!allowed) {
+        this.log.push("candidate admission held: saturated or unobserved Actions capacity");
+        return;
+      }
+    }
     const base = await this.b.main();
     let names: string[] = [];
     if (this.s.queued.length) {

@@ -27,6 +27,7 @@ export const QUEUE_PERMISSIONS = {
   statuses: "write",
   pull_requests: "write",
   checks: "read",
+  actions: "read", // observe queue pressure; no Actions mutation authority
 };
 
 /** "owner/name:branch" entries, comma separated. The canary carries its own prefixes. */
@@ -49,6 +50,11 @@ export function parseQueueTargets(spec: string | undefined, required: string | u
         closeForeignPrs: !main, // at cutover this turns on for main, in the sealed cutover commit
       };
     });
+}
+
+// Reuse the existing delivery pressure ceiling, not another capacity policy.
+export function candidateCapacity(counts: unknown[]): boolean {
+  return counts.length === 3 && counts.every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0) && (counts as number[]).reduce((sum, n) => sum + n, 0) < 24;
 }
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -189,6 +195,18 @@ export class GithubQueueBackend implements Backend {
       return sha;
     } finally {
       await this.api(`/git/refs/heads/${scratch}`, { method: "DELETE" }).catch(() => null);
+    }
+  }
+
+  async candidateCapacity(): Promise<boolean> {
+    try {
+      const counts = await Promise.all(["queued", "pending", "in_progress"].map(async status => {
+        const r = await this.json<{ total_count: number }>(`/actions/runs?status=${status}&per_page=1`);
+        return r.total_count;
+      }));
+      return candidateCapacity(counts);
+    } catch {
+      return false;
     }
   }
 
