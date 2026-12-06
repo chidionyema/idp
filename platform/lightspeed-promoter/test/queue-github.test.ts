@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { LightspeedBranchDO, handleSovereign, type SovereignEnv } from "../src/sovereign.ts";
-import { GithubQueueBackend, parseQueueTargets } from "../src/queue-github.ts";
+import { GithubQueueBackend, parseQueueTargets, readRequiredChecks } from "../src/queue-github.ts";
 import type { Gh } from "../src/github.ts";
 
 const BUS = "bus-token-0123456789";
@@ -116,7 +116,7 @@ class FakeGitHub implements Gh {
     }
     if (method === "GET" && (m = path.match(/^\/commits\/([0-9a-f]{40})\/check-runs/))) {
       const g = this.green(m[1]);
-      return ok({ check_runs: [{ name: "ci-success", status: "completed", conclusion: g ? "success" : "failure", completed_at: "2026-12-04T00:00:00Z" }] });
+      return ok({ total_count: 1, check_runs: [{ id: 1, name: "ci-success", status: "completed", conclusion: g ? "success" : "failure", completed_at: "2026-12-04T00:00:00Z" }] });
     }
     if (method === "POST" && (m = path.match(/^\/statuses\/([0-9a-f]{40})$/))) {
       this.statuses.push({ sha: m[1], state: body.state, description: body.description });
@@ -306,4 +306,22 @@ test("an App not granted every queue scope still mints a token at its own instal
   const gh = githubAppClient({ repo: REPO, appId: "1", privateKeyPem: pem, fetchImpl: f, permissions: { contents: "write", checks: "read" } });
   assert.equal(await gh.getRef("main"), "a".repeat(40));
   assert.deepEqual(asked, [{ contents: "write", checks: "read" }, null]);
+});
+
+
+test("required checks use the complete exact-head census and only explicit success", async () => {
+  const check = (id: number, conclusion: string | null = "success", status = "completed", name = "ci-success") => ({ id, name, status, conclusion });
+  const many = Array.from({ length: 100 }, (_, i) => check(i + 1, "success", "completed", "other" + i));
+  const first = { total_count: 101, check_runs: [check(1), ...many.slice(1)] };
+  const second = { total_count: 101, check_runs: [check(101, "failure")] };
+  assert.equal((await readRequiredChecks(async p => p === 1 ? first : second, ["ci-success"]))[0], "red");
+  assert.equal((await readRequiredChecks(async p => p === 1 ? first : { total_count: 100, check_runs: [] }, ["ci-success"]))[0], "pending");
+  for (const conclusion of ["skipped", "neutral", "cancelled"]) {
+    assert.equal((await readRequiredChecks(async () => ({ total_count: 1, check_runs: [check(1, conclusion)] }), ["ci-success"]))[0], "red");
+  }
+  assert.equal((await readRequiredChecks(async () => ({ total_count: 2, check_runs: [check(1), check(2, null, "in_progress")] }), ["ci-success"]))[0], "pending");
+  assert.equal((await readRequiredChecks(async () => ({ total_count: 2, check_runs: [check(1)] }), ["ci-success"]))[0], "pending");
+  assert.equal((await readRequiredChecks(async () => ({ total_count: 2, check_runs: [check(1), check(1)] }), ["ci-success"]))[0], "pending");
+  assert.equal((await readRequiredChecks(async () => { throw Error("API unavailable"); }, ["ci-success"]))[0], "pending");
+  assert.equal((await readRequiredChecks(async () => ({ total_count: 1, check_runs: [check(1)] }), ["ci-success"]))[0], "green");
 });
