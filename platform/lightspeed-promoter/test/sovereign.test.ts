@@ -343,3 +343,25 @@ test("causal evidence is dual signed, exact-batch bound and append-only, never a
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM queue_causal_evidence").get()!.n,1);
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM receipt_outbox").get()!.n,2);
 });
+
+test("POST /v1/grants/introspect fails closed (401/503) and delegates valid mtg1_ grants to LIVE_STATE_HTTP", async () => {
+  const { env } = rig();
+  assert.equal((await call(env, "/v1/grants/introspect", { method: "POST" })).status, 401);
+  assert.equal((await call(env, "/v1/grants/introspect", { method: "POST", headers: { authorization: "Bearer not-a-grant" } })).status, 401);
+  assert.equal((await call(env, "/v1/grants/introspect", { method: "POST", headers: { authorization: "Bearer mtg1_testtoken" } })).status, 503);
+  const wired = {
+    ...env,
+    LIVE_STATE_HTTP: {
+      fetch: async (req: Request) => {
+        assert.ok(req.url.includes("/v1/mcp/grants/introspect?tool=lightspeed.submit"));
+        return new Response(JSON.stringify({ ok: true, active: true, principal: "role:coder" }), { status: 200 });
+      },
+    },
+  };
+  const okRes = await call(wired, "/v1/grants/introspect?tool=lightspeed.submit&target=chidionyema/idp", {
+    method: "POST",
+    headers: { authorization: "Bearer mtg1_testtoken" },
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(((await okRes.json()) as { active: boolean }).active, true);
+});
