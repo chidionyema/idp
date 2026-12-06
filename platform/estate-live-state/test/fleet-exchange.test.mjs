@@ -349,7 +349,7 @@ test("AC-X12 Home is the default lens: four founder questions, an Ask action wit
   assert.match(AEI_PAGE, /<button class="lens-btn active" data-lens="home">/, "Home is the first, active lens");
   assert.doesNotMatch(AEI_PAGE, /class="lens-btn active" data-lens="universe"/);
   for (const id of ["homeNeeds", "homeLanded", "homeBroken", "homeFleet", "homeAsk", "homeAskNote", "homeFresh"]) assert.match(AEI_PAGE, new RegExp(`id="${id}"`), id);
-  assert.match(AEI_PAGE, /setLens\('home'\);\nfetchSnapshot\(\)/, "the page opens on Home");
+  assert.match(AEI_PAGE, /setLens\('home'\);[^]{0,1200}?fetchSnapshot\(\)\.then/, "the page opens on Home, then loads the snapshot");
   assert.match(AEI_PAGE, /freshAll \? 'Nothing needs you\.'/, "'Nothing needs you' is said only when every feed is fresh");
   assert.match(AEI_PAGE, /fetch\('\/exchange\/ask'/, "Ask goes to the signed exchange route");
   assert.match(AEI_PAGE, /\.home\{[^}]*pointer-events:auto/, "Home takes taps although the workspace ignores pointer events");

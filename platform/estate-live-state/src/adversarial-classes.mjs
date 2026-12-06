@@ -30,7 +30,7 @@ export const UNIVERSAL = Object.freeze([
     given: "a dependency the requirement relies on is unreadable, slow, empty or returns an error",
     when: "the requirement is exercised",
     then: "the system refuses and reports the named cause; it never reports success, never substitutes a default and never proceeds on a partial read",
-    estate: /fail(s)?[- ]open|fail-closed|sentinel|unreadable|defaulted|absent|missing|blind|no deadline|no owner|unbounded|never revoked|vanish|unset|nothing (checked|consulted|stopped|measured|observed|proved)|without (a|its|an)/i,
+    estate: /fail(s)?[- ]open|fail-closed|sentinel|unreadable|defaulted|absent|missing|blind|no deadline|no owner|unbounded|never revoked|vanish|unset|nothing (checked|consulted|stopped|measured|observed|proved|exercised|tested)|without (a|its|an)/i,
   },
   {
     id: "self-judgement",
