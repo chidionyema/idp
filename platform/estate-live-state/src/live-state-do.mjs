@@ -207,6 +207,39 @@ export class EstateLiveStateDO {
     if (pathname === "/trace/export" && request.method === "GET") {
       const after = url.searchParams.get("after") ?? "";
       const limit = Math.min(2000, Math.max(1, Number(url.searchParams.get("limit") ?? 1000) || 1000));
+      // Snapshot mode binds the proof to a ledger revision rather than a moving live view.
+      // The first page reads the events, batch projections and head in one storage transaction.
+      // Later pages are constrained to that head; late restores or projection inconsistencies
+      // cannot certify because the independently reconstructed view digest must still match.
+      if (url.searchParams.has("snapshot_at")) {
+        const atText = url.searchParams.get("snapshot_at");
+        const headText = url.searchParams.get("snapshot_head");
+        const at = Number(atText);
+        const requestedHead = headText === null ? null : Number(headText);
+        if (!/^\d+$/.test(atText) || !Number.isSafeInteger(at) ||
+            (headText !== null && (!/^\d+$/.test(headText) || !Number.isSafeInteger(requestedHead))) ||
+            (after !== "" && requestedHead === null) || (after === "" && requestedHead !== null)) {
+          return json({ error: "invalid snapshot cursor" }, 400);
+        }
+        const snap = await this.state.storage.transaction(async txn => {
+          const liveHead = (await txn.get(TRACE_HEAD)) ?? 0;
+          const head = requestedHead ?? liveHead;
+          if (head > liveHead) return null;
+          const entries = [...(await txn.list({ prefix: TRACE_EV })).entries()].filter(([, v]) => Number.isSafeInteger(v.batch) && v.batch <= head);
+          const batches = after === "" ? Object.fromEntries([...(await txn.list({ prefix: TRACE_BATCH }))].filter(([k]) => Number(k.slice(TRACE_BATCH.length)) <= head).map(([k, v]) => [k.slice(TRACE_BATCH.length), v])) : undefined;
+          return { head, entries, batches };
+        });
+        if (!snap) return json({ error: "snapshot head unavailable" }, 409);
+        const remaining = snap.entries.filter(([k]) => k > `${TRACE_EV}${after}`);
+        const page = remaining.slice(0, limit).map(([, v]) => v);
+        let snapshot;
+        if (after === "") {
+          const projections = Object.fromEntries(Object.entries(snap.batches).filter(([, v]) => typeof v?.projected === "number").map(([k, v]) => [Number(k), v.projected]));
+          const view = foldTrace(snap.entries.map(([, v]) => v), at, { projections });
+          snapshot = { head: snap.head, at, record_count: snap.entries.length, view_sha256: await sha256(canonicalView(view)) };
+        }
+        return json({ records: page, next: remaining.length > limit ? page[page.length - 1].id : null, batches: snap.batches, head: snap.head, snapshot });
+      }
       const all = [...(await this.state.storage.list({ prefix: TRACE_EV })).entries()].filter(([k]) => k > `${TRACE_EV}${after}`);
       const page = all.slice(0, limit).map(([, v]) => v);
       const batches = after === "" ? Object.fromEntries([...(await this.state.storage.list({ prefix: TRACE_BATCH }))].map(([k, v]) => [k.slice(TRACE_BATCH.length), v])) : undefined;
