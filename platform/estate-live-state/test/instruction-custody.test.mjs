@@ -715,3 +715,46 @@ test("the instructions page is live: it opens the socket, shows a live stamp, an
   assert.doesNotMatch(INSTRUCTIONS_PAGE, /<div class="v" id="k\w+">0<\/div>/);
   assert.equal([...INSTRUCTIONS_PAGE].every((c) => c.charCodeAt(0) < 128), true, "7-bit ASCII only");
 });
+
+
+test("Telegram issuance: replay is one instruction, a genuinely new update with identical words is another", async () => {
+  const { intakeInstruction } = await import("../src/instruction-custody.mjs");
+  const { storage } = memoryState();
+  const body = { prompt: "Verify the operational endpoint.", surface: "surface:telegram",
+    provider: "telegram", actor: "edge:telegram-door", attested_actor: true, session_id: "telegram-100-5" };
+  const first = await intakeInstruction(storage, body, 1000);
+  assert.equal(first.status, 201);
+  const replay = await intakeInstruction(storage, body, 2000);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.instruction.instruction_id, first.body.instruction.instruction_id);
+  const repeat = await intakeInstruction(storage, { ...body, session_id: "telegram-101-6" }, 3000);
+  assert.equal(repeat.status, 201);
+  assert.notEqual(repeat.body.instruction.instruction_id, first.body.instruction.instruction_id);
+  assert.equal(repeat.body.instruction.verbatim_sha256, first.body.instruction.verbatim_sha256);
+  for (const changed of [{ ...body, prompt: "Different words." }, { ...body, session_id: "telegram-100-7" }]) {
+    const refused = await intakeInstruction(storage, changed, 4000);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error, "ISSUANCE_PAYLOAD_CONFLICT");
+  }
+  assert.equal((await intakeInstruction(storage, { ...body, session_id: "telegram-undefined-5" }, 5000)).status, 422);
+  assert.equal((await storage.list({ prefix: "inst:rec:" })).size, 2);
+});
+
+test("Telegram issuance migration replays the exact legacy event without creating a second instruction", async () => {
+  const { intakeInstruction } = await import("../src/instruction-custody.mjs");
+  const { storage } = memoryState();
+  const body = { prompt: "Verify the operational endpoint.", surface: "surface:telegram",
+    provider: "telegram", actor: "edge:telegram-door", session_id: "telegram-200-8" };
+  const legacy = await intakeInstruction(storage, body, 1000);
+  const old = { ...legacy.body.instruction, actor_attested: true };
+  await storage.put("inst:rec:" + old.instruction_id, old);
+  const authenticated = { ...body, attested_actor: true };
+  const replay = await intakeInstruction(storage, authenticated, 2000);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.instruction.instruction_id, old.instruction_id);
+  assert.equal((await intakeInstruction(storage, { ...authenticated, prompt: "Different words." }, 3000)).status, 409);
+  const repeat = await intakeInstruction(storage, { ...authenticated, session_id: "telegram-201-9" }, 4000);
+  assert.equal(repeat.status, 201);
+  assert.notEqual(repeat.body.instruction.instruction_id, old.instruction_id);
+  assert.equal((await storage.list({ prefix: "inst:rec:" })).size, 2);
+});

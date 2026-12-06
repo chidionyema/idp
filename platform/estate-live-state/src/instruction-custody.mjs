@@ -405,11 +405,46 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
   }
 
   const verbatim_sha256 = await sha256Hex(verbatim_text);
-  const instruction_id = `inst-${verbatim_sha256.slice(0, 16)}`;
+  // Only the authenticated founder Telegram door can assert a Telegram issuance.
+  // Other surfaces retain content-addressed legacy custody until they have a stable source event.
+  const telegramDoor = actor_attested && !attestedIdentity && actor === "edge:telegram-door" && surface === "surface:telegram";
+  const telegramEvent = telegramDoor ? /^telegram-(0|[1-9]\d*)-([1-9]\d*)$/.exec(session_id) : null;
+  if (telegramDoor && !telegramEvent) return { status: 422, body: { error: "TELEGRAM_ISSUANCE_ID_REQUIRED" } };
+  const issuance_key = telegramEvent ? await sha256Hex(canonicalJson({ schema: "meridian.instruction-issuance.v1", surface, update_id: telegramEvent[1] })) : null;
+  const proposed_id = `inst-${(issuance_key ?? verbatim_sha256).slice(0, 16)}`;
 
   let outcome;
   await storage.transaction(async (txn) => {
-    const existing = await txn.get(`${INST_PREFIX}${instruction_id}`);
+    const aliasKey = issuance_key ? `inst:issuance:${issuance_key}` : null;
+    const alias = aliasKey ? await txn.get(aliasKey) : null;
+    let instruction_id = alias ?? proposed_id;
+    let existing = await txn.get(`${INST_PREFIX}${instruction_id}`);
+    let allMap;
+    if (alias && !existing) {
+      outcome = { status: 409, body: { error: "ISSUANCE_INDEX_INCONSISTENT" } };
+      return;
+    }
+    // Recover legacy Telegram records before admitting a new event. Their old IDs remain stable.
+    if (issuance_key && !existing) {
+      allMap = await txn.list({ prefix: INST_PREFIX });
+      const old = [...allMap.values()].filter((r) => r.actor_attested === true && r.actor === "edge:telegram-door" &&
+        r.surface === surface && String(r.session_id ?? "").startsWith(`telegram-${telegramEvent[1]}-`));
+      if (old.length > 1 || (old.length === 1 && (old[0].session_id !== session_id || old[0].verbatim_sha256 !== verbatim_sha256))) {
+        outcome = { status: 409, body: { error: "ISSUANCE_PAYLOAD_CONFLICT" } };
+        return;
+      }
+      if (old.length === 1) {
+        existing = { ...old[0], issuance_key, issuance_kind: "telegram-update" };
+        instruction_id = existing.instruction_id;
+        await txn.put(`${INST_PREFIX}${instruction_id}`, existing);
+        await txn.put(aliasKey, instruction_id);
+      }
+    }
+    if (existing && (existing.verbatim_sha256 !== verbatim_sha256 ||
+        (issuance_key && (existing.issuance_key !== issuance_key || existing.session_id !== session_id)))) {
+      outcome = { status: 409, body: { error: "ISSUANCE_PAYLOAD_CONFLICT" } };
+      return;
+    }
     if (existing) {
       // The same words said again on another issue are still one instruction; remember every issue it was said on, so a
       // claim there binds to it.
@@ -429,7 +464,7 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
       return;
     }
 
-    const allMap = await txn.list({ prefix: INST_PREFIX });
+    allMap ??= await txn.list({ prefix: INST_PREFIX });
     const existingList = [...allMap.values()];
     const amb = detectAmbiguity(verbatim_text, existingList);
 
@@ -470,6 +505,7 @@ export async function intakeInstruction(storage, body, nowMs = Date.now()) {
       instruction_id,
       verbatim_text,
       verbatim_sha256,
+      ...(issuance_key ? { issuance_key, issuance_kind: "telegram-update" } : {}),
       issuer,
       actor,
       actor_attested,
