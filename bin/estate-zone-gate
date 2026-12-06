@@ -21,7 +21,9 @@ Exempt, and why (the only list; bin/pr-report and name-drift.yml reuse it by cal
   clusters/                 where the value lives
   platform/oci/             the compute provisioner records the host it measured
   platform/ai/              the AI Act register is data read by ai-act-gate, never substituted
-  tests/, test_*            a fixture pins what it grades
+  tests/, test/, __tests__/, test_*, *.test.*, *.spec.*, tests.rs
+                            a fixture pins what it grades (the platform packages keep theirs in
+                            test/ and *.test.mjs|ts: d278826 read 320 of 597 hits there)
   docs/, *.md               prose and decision records
   *.zone                    the DNS record the drift drill copies from the live zone
   science/verdicts.json, *_receipts.json, .dependencies.json
@@ -88,7 +90,15 @@ EXEMPT_PREFIX = (
     "eval/founder-agent/reports/",
     "packages/estate-ui-kit/",
 )
-EXEMPT_PART = ("/tests/", "/.git/", "/node_modules/", "/.claude/worktrees/", "/docs/")
+EXEMPT_PART = (
+    "/tests/",
+    "/test/",
+    "/__tests__/",
+    "/.git/",
+    "/node_modules/",
+    "/.claude/worktrees/",
+    "/docs/",
+)
 EXEMPT_SUFFIX = (
     ".md",
     ".zone",
@@ -128,7 +138,13 @@ def exempt_path(rel: str) -> bool:
     parts = rel.split("/")
     if any(p.startswith(".wt-") for p in parts):
         return True
-    return parts[-1].startswith("test_")
+    name = parts[-1]
+    return (
+        name.startswith("test_")
+        or ".test." in name
+        or ".spec." in name
+        or name == "tests.rs"
+    )
 
 
 def scannable(rel: str) -> bool:
