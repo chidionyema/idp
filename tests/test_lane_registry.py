@@ -556,3 +556,31 @@ def test_a_200_that_says_zero_left_condemns_until_the_vendor_reset(mod):
     reg.observe_success(dep, 120.0, hdrs)
     assert reg.state(dep) == "exhausted"
     assert reg._lanes[dep]["reset_at"] > __import__("time").time() + 86000
+
+
+def test_request_quota_learning_is_wired_to_passive_observations(mod, monkeypatch):
+    reg = _registry(mod)
+    dep = "groq/llama-3.3-70b-versatile"
+    clock = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: clock[0])
+    for i in range(13):
+        clock[0] = 1000.0 + i * 5
+        reg.observe_success(dep, 120, {
+            "x-ratelimit-remaining-requests": str(100 - 2 * i),
+            "x-ratelimit-reset-requests": str(2000 - clock[0]),
+        })
+    lane = reg._lanes[dep]
+    assert lane["request_quota_prediction"]["state"] == "validated_trend"
+    assert lane["request_quota_prediction"]["exhausts_at"] == 1250
+    assert reg.state(dep) == mod.READY
+    clock[0] += 5
+    reg.observe_success(dep, 120, {"x-ratelimit-remaining-tokens": "500"})
+    assert lane["request_quota_prediction"]["state"] == "unknown"
+
+
+def test_request_quota_model_abstains_on_refill_reset_invalid_or_flat_data(mod):
+    samples = [[i * 5, 100 - i * 2, 1000] for i in range(12)]
+    for remaining, reset in [(100, 1000), (76, 2000), (float("nan"), 1000), (76, 50)]:
+        assert mod.learn_request_quota(samples, 60, remaining, reset)[1]["state"] == "unknown"
+    flat = [[i * 5, 100, 1000] for i in range(12)]
+    assert mod.learn_request_quota(flat, 60, 100, 1000)[1]["state"] == "unknown"

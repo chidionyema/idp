@@ -42,8 +42,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
+import statistics
 import time
 from typing import Any, Optional
 
@@ -317,6 +319,59 @@ def _blank(deployment: str) -> dict[str, Any]:
     }
 
 
+def learn_request_quota(history, now, remaining, reset):
+    """Bounded, same-window request-quota model; no admission authority."""
+    def finite(value):
+        return type(value) in (float, int) and math.isfinite(value)
+
+    unknown = {"state": "unknown", "exhausts_at": None}
+    if not all(finite(v) for v in (now, remaining, reset)):
+        return [], unknown
+    if remaining < 0 or reset <= now:
+        return [], unknown
+    rows = []
+    for row in history[-31:] if isinstance(history, list) else []:
+        if not isinstance(row, list) or len(row) != 3 or not all(finite(v) for v in row):
+            return [], unknown
+        if abs(row[2] - reset) > 2 or row[0] >= now or row[1] < remaining:
+            rows = []
+            break
+        if rows and (row[0] <= rows[-1][0] or row[1] > rows[-1][1]):
+            rows = []
+            break
+        rows.append(row)
+    rows.append([now, remaining, reset])
+    if len(rows) < 12 or rows[-1][0] - rows[0][0] < 30:
+        return rows, unknown
+
+    def rate(samples):
+        return statistics.median(
+            (a[1] - b[1]) / (b[0] - a[0])
+            for a, b in zip(samples, samples[1:])
+        )
+
+    errors = []
+    baseline = []
+    for i in range(len(rows) - 4, len(rows)):
+        previous, actual = rows[i - 1], rows[i]
+        prediction = max(0, previous[1] - rate(rows[:i]) * (actual[0] - previous[0]))
+        errors.append(abs(prediction - actual[1]))
+        baseline.append(abs(previous[1] - actual[1]))
+    speed = rate(rows)
+    mae = statistics.mean(errors)
+    if speed <= 0 or mae >= statistics.mean(baseline):
+        return rows, unknown
+    exhaustion = now + remaining / speed
+    return rows, {
+        "state": "validated_trend",
+        "observations": len(rows),
+        "requests_per_second": speed,
+        "holdout_mae_requests": mae,
+        "exhausts_at": exhaustion if exhaustion < reset else None,
+        "reset_at": reset,
+    }
+
+
 class LaneRegistry(CustomLogger):
     """One instance lives in the router process; hooks feed it, probes heal it."""
 
@@ -509,6 +564,22 @@ class LaneRegistry(CustomLogger):
                 and lane["remaining_requests"] < 5
             ):
                 self._transition(lane, DRAINING, "quota")
+            # Learn only from explicitly request-denominated counters and reset headers.
+            # Never mix token, request, or untyped vendor counters into the same model.
+            request_headers = {
+                k: v for k, v in hdrs.items()
+                if k in ("x-ratelimit-requests-reset", "x-ratelimit-reset-requests")
+            }
+            request_reset = _reset_epoch(request_headers, now)
+            try:
+                request_remaining = float(hdrs["x-ratelimit-remaining-requests"])
+            except (KeyError, TypeError, ValueError):
+                request_remaining = None
+            quota_history, quota_prediction = learn_request_quota(
+                lane.get("request_quota_history", []), now, request_remaining, request_reset
+            )
+            lane["request_quota_history"] = quota_history
+            lane["request_quota_prediction"] = quota_prediction
             lane["forecast_exhausts_at"] = self._forecast(lane)
             self._persist(
                 "observe",
