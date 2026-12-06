@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -60,6 +61,57 @@ def can_cancel(run: dict, jobs: dict, newer: dict) -> bool:
     ):
         return False
     return any(r["id"] == run.get("id") for r, _ in decide([run, newer], 0))
+
+
+def can_cancel_landed_submit(run, jobs, ancestry):
+    """Only redundant delivery admission; never cancel failed or running verification."""
+    head = run.get("head_sha")
+    if (run.get("name") != "submit-gate" or run.get("path") != ".github/workflows/submit-gate.yml"
+            or run.get("event") != "push" or run.get("status") != "queued"
+            or not str(run.get("head_branch", "")).startswith("submit/")
+            or not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head)
+            or ancestry.get("status") not in {"ahead", "identical"}
+            or ancestry.get("merge_base_commit", {}).get("sha") != head
+            or ancestry.get("base_commit", {}).get("sha") != head):
+        return False
+    batch = jobs.get("jobs")
+    if not isinstance(batch, list) or not batch or jobs.get("total_count") != len(batch):
+        return False
+    read_only = {"identity", "breaker", "parity", "gate / fast-gate", "rehearse / plan"}
+    queued = False
+    for job in batch:
+        if not isinstance(job, dict) or job.get("name") not in read_only:
+            return False
+        if job.get("status") == "completed" and job.get("conclusion") == "success":
+            continue
+        if (job.get("status") != "queued" or job.get("conclusion") is not None
+                or job.get("completed_at") is not None or job.get("runner_id") != 0
+                or job.get("steps") != []):
+            return False
+        queued = True
+    return queued
+
+
+def landed_submit_candidates(repo, runs):
+    """Read immutable ancestry and fresh jobs before considering a cancellation."""
+    for row in runs:
+        if row.get("name") != "submit-gate" or row.get("status") != "queued":
+            continue
+        try:
+            rid = row["id"]
+            fresh = json.loads(_gh(f"repos/{repo}/actions/runs/{rid}"))
+            head = fresh.get("head_sha", "")
+            if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+                continue
+            main = json.loads(_gh(f"repos/{repo}/git/ref/heads/main"))["object"]["sha"]
+            if not isinstance(main, str) or not re.fullmatch(r"[0-9a-f]{40}", main):
+                continue
+            ancestry = json.loads(_gh(f"repos/{repo}/compare/{head}...{main}"))
+            jobs = json.loads(_gh(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100"))
+            if can_cancel_landed_submit(fresh, jobs, ancestry):
+                yield fresh, main
+        except (subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+            print(f"left submit run {row.get('id')} (ancestry or job evidence unreadable)")
 
 
 def _gh(*args: str) -> str:  # pragma: no cover - network
@@ -123,7 +175,23 @@ def main(argv: list[str]) -> int:  # pragma: no cover - network
             print(f"cancelled {line}")
         except (subprocess.SubprocessError, ValueError, KeyError, TypeError):
             print(f"left {line} (fresh observation or cancellation refused)")
-    print(f"queued={len(runs)} decided={len(decisions)} cancelled={done} dry_run={dry}")
+    landed = 0
+    if len(decisions) < cap:
+        for run, main_sha in landed_submit_candidates(repo, runs):
+            if len(decisions) + landed >= cap:
+                break
+            landed += 1
+            line = f"{run['id']} submit-gate: exact head {run['head_sha']} already in main {main_sha}"
+            if dry:
+                print(f"would cancel {line}")
+                continue
+            try:
+                _gh("-X", "POST", f"repos/{repo}/actions/runs/{run['id']}/cancel")
+                done += 1
+                print(f"cancelled {line}")
+            except (subprocess.SubprocessError, ValueError, KeyError, TypeError):
+                print(f"left {line} (cancellation refused)")
+    print(f"queued={len(runs)} decided={len(decisions) + landed} cancelled={done} dry_run={dry}")
     return 0
 
 

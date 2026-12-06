@@ -184,3 +184,42 @@ def test_queue_census_accepts_complete_or_empty_observation(monkeypatch):
     monkeypatch.setattr(reaper, "_gh", lambda *_: json.dumps(next(replies)))
     assert reaper.queued_runs("fixture/repo") == rows
     assert reaper.queued_runs("fixture/repo") == []
+
+
+def test_already_landed_submission_reaps_only_redundant_read_only_admission():
+    from copy import deepcopy
+
+    head = "a" * 40
+    run = dict(name="submit-gate", path=".github/workflows/submit-gate.yml",
+               event="push", status="queued", head_branch="submit/x", head_sha=head)
+    ancestry = dict(status="ahead", merge_base_commit={"sha": head}, base_commit={"sha": head})
+    jobs = dict(total_count=2, jobs=[
+        dict(name="identity", status="completed", conclusion="success"),
+        dict(name="parity", status="queued", conclusion=None, completed_at=None,
+             runner_id=0, steps=[], started_at="2026-12-06T00:00:00Z"),
+    ])
+    decide = reaper.can_cancel_landed_submit
+    assert decide(run, jobs, ancestry)
+    for key, value in [
+        ("status", "in_progress"), ("name", "ci"), ("event", "pull_request"),
+        ("head_branch", "main"), ("path", "other"), ("head_sha", "b" * 40),
+    ]:
+        assert not decide(dict(run, **{key: value}), jobs, ancestry)
+    for key, value in [
+        ("status", "diverged"), ("merge_base_commit", {"sha": "b" * 40}),
+        ("base_commit", {"sha": "b" * 40}),
+    ]:
+        assert not decide(run, jobs, dict(ancestry, **{key: value}))
+    for key, value in [
+        ("status", "in_progress"), ("runner_id", 123),
+        ("steps", [{"status": "completed"}]), ("name", "promote"),
+        ("conclusion", "failure"), ("completed_at", "now"),
+    ]:
+        changed = deepcopy(jobs)
+        changed["jobs"][1][key] = value
+        assert not decide(run, changed, ancestry)
+    changed = deepcopy(jobs)
+    changed["jobs"][0]["conclusion"] = "failure"
+    assert not decide(run, changed, ancestry)
+    assert not decide(run, dict(jobs, total_count=3), ancestry)
+    assert not decide(run, dict(total_count=0, jobs=[]), ancestry)
