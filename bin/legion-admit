@@ -665,6 +665,43 @@ LAUNCH_CONTEXT_CAP = 32768
 LAUNCH_MAX_TOKENS = 4096
 
 
+QUARANTINE = HERE.parent / "catalog" / "legion-quarantine.json"
+
+
+def quarantined(
+    provider: str, model: str, now: float, path: Path | None = None
+) -> str | None:
+    """Measured mission failures override a shallow FIT probe until expiry."""
+    try:
+        data = json.loads((path or QUARANTINE).read_text())
+        if not isinstance(data, dict) or data.get("schema") != "estate.legion-quarantine.v1":
+            return "CATALOG_INVALID"
+        entries = data["entries"]
+        if not isinstance(entries, list):
+            return "CATALOG_INVALID"
+        held = None
+        for entry in entries:
+            if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(k), str) and entry[k].strip()
+                for k in ("provider", "model", "class", "measured_at", "expires_at")
+            ):
+                return "CATALOG_INVALID"
+            evidence = entry.get("evidence")
+            if not isinstance(evidence, list) or not evidence or not all(
+                isinstance(x, str) and x.strip() for x in evidence
+            ):
+                return "CATALOG_INVALID"
+            measured = calendar.timegm(time.strptime(entry["measured_at"], "%Y-%m-%dT%H:%M:%SZ"))
+            until = calendar.timegm(time.strptime(entry["expires_at"], "%Y-%m-%dT%H:%M:%SZ"))
+            if not 0 < until - measured <= 30 * 86400:
+                return "CATALOG_INVALID"
+            if entry["provider"] == provider and entry["model"] == model and until > now:
+                held = entry["class"]
+        return held
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return "CATALOG_INVALID"
+
+
 def fitness_filter(
     routes: list[dict], ledger: Path | None, now: float
 ) -> tuple[list[dict], list[dict]]:
@@ -686,7 +723,8 @@ def fitness_filter(
                 except (OSError, ValueError):
                     continue
                 if (
-                    d.get("schema") == "estate.lane-fitness.v1"
+                    isinstance(d, dict)
+                    and d.get("schema") == "estate.lane-fitness.v1"
                     and d.get("provider") == r["provider"]
                     and d.get("model") == r["model"]
                 ):
@@ -711,6 +749,10 @@ def fitness_filter(
                 why = "fitness-expired"
             elif rec.get("verdict") != "FIT":
                 why = f"unfit:{rec.get('reason', 'unknown')}"
+        if why is None:
+            held = quarantined(r["provider"], r["model"], now)
+            if held:
+                why = f"quarantined:{held}"
         if why is None:
             kept.append(r)
         else:
@@ -866,6 +908,7 @@ LAUNCH_REFUSALS = (
     ("provider admission mismatch", "ADMISSION_MISMATCH"),
     ("provider not admitted", "PROVIDER_NOT_ADMITTED"),
     ("record has no route", "RECORD_UNROUTED"),
+    ("REFUSED: ROUTE_QUARANTINED", "ROUTE_QUARANTINED"),
     ("provider registry identity mismatch", "REGISTRY_IDENTITY_MISMATCH"),
 )
 
@@ -964,6 +1007,9 @@ def _launch_one_route(
         != subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     ):
         raise ValueError("provider admission base mismatch")
+    # Re-check measured failure exclusion at egress, not just admission.
+    if quarantined(selected["provider"], selected["model"], time.time()):
+        raise ValueError("REFUSED: ROUTE_QUARANTINED")
     # Only the selected credential reaches the untrusted harness.
     child = {
         k: v
@@ -1042,7 +1088,11 @@ def _launch_one_route(
 # hand the mission to the second admitted route. A worker that exits 0 with an empty patch
 # (run 47055835238: 444 s, 66 transcript lines, no files) is the same dead end as a timeout;
 # scope escape is never eligible, since those edits must not reach a second provider.
-FALLBACK_ELIGIBLE_REFUSALS = ("REFUSED: AGENT_TIMEOUT", "REFUSED: AGENT_EMPTY_PATCH")
+FALLBACK_ELIGIBLE_REFUSALS = (
+    "REFUSED: AGENT_TIMEOUT",
+    "REFUSED: AGENT_EMPTY_PATCH",
+    "REFUSED: ROUTE_QUARANTINED",
+)
 
 
 def auto_launch(

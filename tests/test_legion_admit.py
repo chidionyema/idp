@@ -1171,6 +1171,8 @@ def test_pi_minimax_402_falls_back_to_fit_route_when_fitness_dir_has_one(
             else (None, [])
         ),
     )
+    # This synthetic routing test is independent of the real quarantine ledger.
+    monkeypatch.setattr(mod, "quarantined", lambda *_args: None)
     chosen, fb_probes, fb_unfit = mod.pi_fitness_fallback(
         mod.REGISTRY,
         {"OPENROUTER_API_KEY": "k"},
@@ -1664,3 +1666,17 @@ if __name__ == "__main__":
     if "--optimus" in sys.argv[1:]:
         raise SystemExit(_optimus_empty_patch_failover())
     raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))
+
+
+def test_quarantine_is_rechecked_at_egress_and_uses_only_admitted_backup(tmp_path, monkeypatch):
+    mod, reg, rec, env, primary, backup, tried = _two_route_launch(
+        tmp_path, monkeypatch
+    )
+    monkeypatch.setattr(
+        mod, "quarantined",
+        lambda provider, model, _now: "AGENT_EMPTY_PATCH"
+        if (provider, model) == (primary["provider"], primary["model"]) else None,
+    )
+    _scope_verdicts(mod, monkeypatch, [None])
+    assert mod.auto_launch(reg, rec, "do task", tmp_path / "sess", env) == 0
+    assert tried == [backup["model"]]

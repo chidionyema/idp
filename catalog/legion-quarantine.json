@@ -1,0 +1,20 @@
+{
+  "schema": "estate.legion-quarantine.v1",
+  "why": "Measured real-mission failure excludes the exact provider/model at admission and launch until bounded expiry. A readiness response is not operational yield. Re-entry still requires fresh fitness and independent end-to-end acceptance.",
+  "entries": [
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-lightning:free",
+      "class": "AGENT_EMPTY_PATCH",
+      "evidence": [
+        "https://github.com/chidionyema/idp/actions/runs/46650842383 (2026-12-01, #8976: FIT, admitted, harness exit 2, launcher_refusals=1, files_changed=0, 15 s)",
+        "bin/legion-admit fitness_filter docstring: measured 2026-11-27, passed every capacity probe and failed every real mission with an empty patch",
+        "https://github.com/chidionyema/idp/actions/runs/47573600393 (5 Dec: exact OpenRouter model, no fallback, launcher refusal, 0 files, 124s)",
+        "https://github.com/chidionyema/idp/actions/runs/47573837430 (5 Dec: same route, no fallback, launcher refusal, 0 files, 90s)",
+        "https://github.com/chidionyema/idp/actions/runs/47573827232 (5 Dec: same route, no fallback, launcher refusal, 0 files, 38s)"
+      ],
+      "measured_at": "2026-12-01T12:56:12Z",
+      "expires_at": "2026-12-15T00:00:00Z"
+    }
+  ]
+}

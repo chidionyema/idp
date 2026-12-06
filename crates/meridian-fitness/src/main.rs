@@ -41,7 +41,8 @@ const READINESS_TOOL: &str = "legion_ready";
 /// Reads the provider registry and answers one JSON object per line. Kept here, not in a
 /// dependency, so the writer shares the bare-python contract the gate's own measure uses.
 const REGISTRY_READER: &str = r##"
-import glob, json, os, sys
+import glob, json, math, os, re, sys
+from urllib.parse import urlsplit
 
 # The interpreter is not ours to choose: the runner may have 3.9 (no tomllib) or 3.12.
 # A writer whose admission depends on the patch version of python3 is the same class of
@@ -110,11 +111,13 @@ for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.toml"))):
     if spec.get("id") != stem:
         print(json.dumps({"note": f"{stem}: provider id {spec.get('id')!r} does not match the file name"}))
         continue
+    if stem in os.environ.get("LEGION_DISABLED_PROVIDERS", "").split(","):
+        continue
     if spec.get("dialect") != "openai":
         continue
     auth = spec.get("auth") or {}
     key_env = auth.get("key_env", "")
-    if auth.get("kind") != "bearer" or not key_env.endswith("_API_KEY"):
+    if auth.get("kind") != "bearer" or not re.fullmatch(r"[A-Z][A-Z0-9_]*_API_KEY", key_env):
         continue
     base_url = (spec.get("base_url") or "").rstrip("/")
     request_path = spec.get("request_path") or ""
@@ -126,9 +129,12 @@ for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.toml"))):
     loopback_ok = os.environ.get("MERIDIAN_FITNESS_ALLOW_LOOPBACK") == "1" and (
         base_url.startswith("http://127.0.0.1:") or base_url.startswith("http://localhost:")
     )
-    if "@" in base_url or not (base_url.startswith("https://") or loopback_ok):
-        continue
     base = base_url + request_path[: -len("/chat/completions")]
+    parsed = urlsplit(base)
+    if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or not (parsed.scheme == "https" or (loopback_ok and parsed.hostname in ("127.0.0.1", "localhost")))):
+        continue
+    billing = (spec.get("billing") or {}).get("kind", "metered")
     for model in spec.get("models") or []:
         cls = model.get("class")
         if cls not in ("free", "paid"):
@@ -142,7 +148,9 @@ for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.toml"))):
             continue
         if cls == "free" and (price_in != 0 or price_out != 0):
             continue
-        if cls == "paid" and (price_in < 0 or price_out < 0):
+        if not all(math.isfinite(x) and x >= 0 for x in (price_in, price_out)):
+            continue
+        if cls == "paid" and billing != "subscription":
             continue
         print(json.dumps({
             "provider": spec["id"], "model": model["id"], "base": base,
@@ -164,8 +172,11 @@ req = urllib.request.Request(
 started = time.time()
 def answer(code, reply):
     print(json.dumps({"http": code, "reply": reply, "latency_ms": int((time.time() - started) * 1000)}))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 try:
-    with urllib.request.urlopen(req, timeout=float(req_spec["timeout"])) as resp:
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=float(req_spec["timeout"])) as resp:
         answer(resp.status, json.loads(resp.read(1024 * 1024) or b"{}"))
 except urllib.error.HTTPError as exc:
     answer(exc.code, None)
