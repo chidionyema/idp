@@ -163,7 +163,8 @@ jobs:
           # requests, no workflows. Same incantation as ticket-verification.yml:59, which posts to
           # crew#102 from this same OIDC session. No `|| true`: a page that cannot page must be red,
           # not green, which is how the refusal stayed invisible until now.
-          tok=$(bin/idp-github-app token ticket-verifier 2>&1) || { echo "BLIND   page  no App token: ${tok:0:160}"; exit 2; }
+          tok=$(bin/idp-github-app token ticket-verifier 2>"$RUNNER_TEMP/app-token.err") || { echo "BLIND   page  no App token: $(head -c 160 "$RUNNER_TEMP/app-token.err")"; exit 2; }
+          [[ "$tok" =~ ^[A-Za-z0-9_]+$ ]] || { echo "BLIND   page  App token is not a single token line (${#tok} chars): $(head -c 160 "$RUNNER_TEMP/app-token.err")"; exit 2; }
           echo "::add-mask::$tok"
           GH_TOKEN="$tok" gh issue comment 1019 --repo chidionyema/crew --body "$body"
       - name: the job is red when the battery is not PASS

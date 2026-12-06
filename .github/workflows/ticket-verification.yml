@@ -55,7 +55,12 @@ jobs:
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
           set -o pipefail
-          tok=$(bin/idp-github-app token ticket-verifier 2>&1) || { echo "BLIND   ticket-verify  no App token: ${tok:0:160}"; exit 2; }
+          # stdout is the token and nothing else: stderr (OCI session notices, diagnostics) is kept
+          # apart, never merged into it. Run 47633313285: `2>&1` put a second line into $tok and
+          # `echo "tok=$tok" >> $GITHUB_OUTPUT` died "Invalid format '***'" with the verifier's
+          # Authorization header invalid. A value that is not one line of token characters is BLIND.
+          tok=$(bin/idp-github-app token ticket-verifier 2>"$RUNNER_TEMP/app-token.err") || { echo "BLIND   ticket-verify  no App token: $(head -c 160 "$RUNNER_TEMP/app-token.err")"; exit 2; }
+          [[ "$tok" =~ ^[A-Za-z0-9_]+$ ]] || { echo "BLIND   ticket-verify  App token is not a single token line (${#tok} chars): $(head -c 160 "$RUNNER_TEMP/app-token.err")"; exit 2; }
           echo "::add-mask::$tok"
           echo "tok=$tok" >> "$GITHUB_OUTPUT"
           apply=--apply
