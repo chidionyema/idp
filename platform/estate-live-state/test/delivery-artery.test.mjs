@@ -105,6 +105,21 @@ test("auth fails closed on all /api/delivery/* routes", async () => {
   assert.equal((await unprov.call("/api/delivery/obligations", { method: "POST", body: {} })).status, 503);
 });
 
+test("fresh legacy green receipt cannot certify independently authenticated fleet execution", async () => {
+  const { call, st } = rig();
+  const now = Date.now();
+  await st.storage.put(`dlv:cert:${String(now).padStart(15, "0")}:legacy-green`, {
+    run_id: "legacy-green", recorded_at_ms: now, certified: true,
+    verdict: "CERTIFIED", passed_count: 7, total_count: 7,
+  });
+  const response = await call("/api/delivery/summary", { token: "r-secret" });
+  assert.equal(response.status, 200);
+  const summary = await response.json();
+  assert.equal(summary.cert_fresh, true);
+  assert.equal(summary.certified, false);
+  assert.equal(summary.verdict, "UNCERTIFIED");
+});
+
 test("fresh Delivery Artery honestly reports UNCERTIFIED before any live 7-test run", async () => {
   const { call } = rig();
   const r = await call("/api/delivery/summary", { token: "r-secret" });
