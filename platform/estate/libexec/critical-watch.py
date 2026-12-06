@@ -39,9 +39,12 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import hashlib
+import math
 import json
 import os
 import socket
+import statistics
 import subprocess
 import sys
 import time
@@ -700,6 +703,88 @@ def write_heartbeat(summary: dict) -> None:
         pass
 
 
+def learn_margin(history, now, margin):
+    """Learn numeric headroom, without changing the underlying verdict."""
+    def finite(x):
+        return type(x) in (int, float) and math.isfinite(x)
+
+    unknown = {"state": "unknown", "authority": "advisory_only"}
+    if not finite(now) or not finite(margin):
+        return [], unknown
+    rows = []
+    for row in history[-31:] if isinstance(history, list) else []:
+        if (not isinstance(row, list) or len(row) != 2 or not all(finite(x) for x in row)
+                or row[0] >= now or (rows and row[0] <= rows[-1][0])):
+            rows = []
+            break
+        rows.append(row)
+    rows.append([now, margin])
+    if len(rows) < 12 or now - rows[0][0] < 60:
+        return rows, unknown
+    gaps = [b[0] - a[0] for a, b in zip(rows, rows[1:])]
+    cadence = statistics.median(gaps)
+    if cadence <= 0 or max(gaps) > 3 * cadence or cadence > 3600:
+        return [rows[-1]], unknown
+
+    def slope(xs):
+        return statistics.median((b[1] - a[1]) / (b[0] - a[0]) for a, b in zip(xs, xs[1:]))
+
+    errors, baseline = [], []
+    for i in range(len(rows) - 4, len(rows)):
+        a, b = rows[i - 1], rows[i]
+        errors.append(abs(a[1] + slope(rows[:i]) * (b[0] - a[0]) - b[1]))
+        baseline.append(abs(a[1] - b[1]))
+    speed = slope(rows[:-4])
+    mae = statistics.mean(errors)
+    if not math.isfinite(speed) or not math.isfinite(mae) or mae >= statistics.mean(baseline):
+        return rows, unknown
+    crossing = margin / -speed if speed < 0 and margin > 0 else None
+    horizon = min(3600, 4 * cadence)
+    return rows, {"state": "validated_trend", "authority": "advisory_only",
+                  "observations": len(rows), "margin_per_second": speed,
+                  "holdout_mae": mae, "baseline_mae": statistics.mean(baseline),
+                  "horizon_s": horizon,
+                  "predicted_crossing_s": crossing if crossing is not None and crossing <= horizon else None}
+
+
+def forecast_resources(entries, results, now, previous):
+    """Reuse the existing heartbeat; never promote a probe or wake an agent from a forecast."""
+    old = previous if isinstance(previous, dict) else {}
+    retained = {}
+    forecasts = {}
+    for (kind, fn), row in zip(entries, results):
+        key = kind + ":" + str(row["id"])
+        # Bind source and threshold configuration. Changed budgets or sources reset learning.
+        for axis in ("liveness", "goal"):
+            probe = row[axis]
+            evidence = probe["evidence"]
+            typ = evidence.get("type")
+            pair = {
+                "free_space_mb": ("free_mb", "min_mb"),
+                "parallel_agent_capacity": ("capacity_agents", "min_agents"),
+                "heartbeat_field_min": ("value", "min"),
+                "heartbeat_file": ("max_age_s", "age_s"),
+                "worktree_count": ("max", "count"),
+            }.get(typ)
+            if pair is None:
+                continue
+            identity = key + ":" + axis
+            cohort = hashlib.sha256(json.dumps(fn.get(axis), sort_keys=True).encode()).hexdigest()
+            record = old.get(identity, {})
+            if not isinstance(record, dict):
+                record = {}
+            history = record.get("rows", []) if record.get("cohort") == cohort else []
+            values = [evidence.get(field) for field in pair]
+            if (probe["verdict"] not in (PASS, FAIL) or
+                    not all(type(x) in (int, float) and math.isfinite(x) for x in values)):
+                values = [None, None]
+            margin = values[0] - values[1] if values[0] is not None else None
+            rows, prediction = learn_margin(history, now, margin)
+            retained[identity] = {"cohort": cohort, "rows": rows}
+            forecasts[identity] = {"type": typ, **prediction}
+    return retained, forecasts
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="critical-watch", description=__doc__.split("\n")[0]
@@ -777,8 +862,20 @@ def main(argv: list[str] | None = None) -> int:
     if not a.dry_run:
         save_backoff(state)
 
+    # Existing persisted heartbeat is the bounded training store. Partial scans
+    # and dry runs do not overwrite the learned history of the complete census.
+    try:
+        prior_learning = json.loads(HEARTBEAT.read_text()).get("learning_history", {})
+    except (OSError, ValueError, AttributeError):
+        prior_learning = {}
+    learned_history, forecasts = forecast_resources(
+        entries, results, wall_now().timestamp(), prior_learning
+    )
+    if a.dry_run or a.only:
+        learned_history = prior_learning
     verdicts = [r["verdict"] for r in results]
     summary = {
+        "learning": forecasts,
         "at": now_iso(),
         "registry": str(reg_path),
         "functions": [r for r in results if r["kind"] == "function"],
@@ -791,6 +888,8 @@ def main(argv: list[str] | None = None) -> int:
             "state": "ok" if FAIL not in verdicts else "failing",
             "counts": summary["counts"],
             "registry": str(reg_path),
+            "learning_history": learned_history,
+            "learning": forecasts,
         }
     )
     if a.json:

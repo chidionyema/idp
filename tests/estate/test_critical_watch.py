@@ -263,3 +263,35 @@ def test_the_spine_writes_its_own_heartbeat(tmp_path):
     hb = json.loads((state / "heartbeats" / "critical-watch.json").read_text())
     assert hb["state"] == "ok"
     assert hb["counts"]["PASS"] == 1
+
+
+def test_critical_watcher_learning_numeric_headroom():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("critical_watch_learning", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    history = []
+    for i in range(16):
+        history, result = module.learn_margin(history, 1000 + 60 * i, 160 - 10 * i)
+    assert result["state"] == "validated_trend"
+    assert result["predicted_crossing_s"] == 60
+    assert result["holdout_mae"] == 0
+    assert module.learn_margin(history, 3000, 1)[1]["state"] == "unknown"
+    assert module.learn_margin(history, 2000, float("nan"))[1]["state"] == "unknown"
+    assert module.learn_margin([[i * 60, 10] for i in range(15)], 900, 10)[1]["state"] == "unknown"
+    assert module.learn_margin(history, 1900, 1)[1]["state"] == "unknown"
+    assert module.learn_margin(history, 1960, -10)[1]["predicted_crossing_s"] is None
+
+
+def test_critical_watcher_exposes_learning_without_changing_verdict(tmp_path):
+    state = _state(tmp_path)
+    (state / "heartbeats" / "thing.json").write_text(json.dumps({"at": _iso(), "count": 2}))
+    reg = _registry(tmp_path, {"functions": [_function()]})
+    result = _run(state, reg, None, "--json")
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["functions"][0]["verdict"] == "PASS"
+    assert payload["learning"]["function:thing:goal"]["state"] == "unknown"
+    stored = json.loads((state / "heartbeats" / "critical-watch.json").read_text())
+    assert len(stored["learning_history"]["function:thing:goal"]["rows"]) == 1
