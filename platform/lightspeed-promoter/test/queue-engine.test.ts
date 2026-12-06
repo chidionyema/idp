@@ -6,6 +6,9 @@ import assert from "node:assert/strict";
 import {
   Engine,
   emptyState,
+  eligibleRetry,
+  type Batch,
+  type RetryEvidence,
   CONFLICT,
   LANDED,
   RED,
@@ -97,6 +100,23 @@ class World implements Backend {
     if (this.clock < v.at) return ["pending", ""];
     if (v.v === "green") this.greenTips.add(tip);
     return [v.v, v.v === "red" ? "test failed" : ""];
+  }
+  recoveryEvidence(batch: Batch, reason: string): RetryEvidence | null {
+    // The simulator alone has ground truth: a red run with every participating
+    // source good represents an injected infrastructure flake. A production
+    // backend must read actual independently verified recovery evidence.
+    const c = this.contents.get(batch.tip);
+    if (!c || ![...c.lanes].every((n) => this.sim.get(n)?.good ?? true)) return null;
+    return {
+      kind: "transient-recovered",
+      batch: batch.id,
+      base: batch.base,
+      tip: batch.tip,
+      head: batch.members[0][1],
+      failure: reason,
+      receipt: "simulated-restored-" + batch.id,
+      recoveredAt: this.clock,
+    };
   }
   land(members: Member[], tip: string) {
     // I1 is judged by the world, not by the engine: the tip's own checks must have passed.
@@ -241,12 +261,13 @@ test("a conflict with main is CONFLICT and parked after REJUDGE_LIMIT mains; a b
   assert.ok(lanes.some((l) => l.status === CONFLICT), "the simulation must exercise CONFLICT");
 });
 
-test("a red lane is retried, then parked RED with its reason; its branch is never deleted", async () => {
+test("a deterministic red lane is held without blind retry; its branch is never deleted", async () => {
   const res = await run(5, 120);
   const red = Object.values(res.engine.s.lanes).filter((l) => l.status === RED);
   assert.ok(red.length > 0);
   for (const l of red) {
-    assert.ok(l.attempts > 2 && l.reason.length > 0);
+    assert.ok(l.attempts >= 1 && l.reason.includes("recovery hold"));
+    if (res.world.sim.get(l.name)?.good === false) assert.equal(l.attempts, 1);
     assert.ok(res.world.sim.has(l.name), `${l.name}'s branch must be kept (I4)`);
   }
 });
@@ -301,4 +322,29 @@ test("batch assembly never computes the first merge twice", async () => {
   assert.equal(seen.filter((key) => key === "a:m0").length, 1);
   assert.equal(seen.length, 3);
   assert.equal(engine.s.batch?.members.length, 2);
+});
+
+
+test("retry evidence binds batch, source, base, tip, failure and fresh receipt", () => {
+  const b: Batch = { id: "b1", base: "main1", tip: "tip1", started: 10, members: [["lane", "head1", "tip1"]] };
+  const p: RetryEvidence = { kind: "transient-recovered", batch: b.id, base: b.base, tip: b.tip, head: "head1", failure: "red", receipt: "probe-1", recoveredAt: 11 };
+  assert.equal(eligibleRetry(p, b, "head1", "red", 12), true);
+  for (const v of [null, { ...p, batch: "old" }, { ...p, base: "old" }, { ...p, tip: "old" }, { ...p, head: "old" }, { ...p, failure: "other" }, { ...p, receipt: " " }, { ...p, recoveredAt: 9 }, { ...p, recoveredAt: 13 }, { ...p, recoveredAt: NaN }]) {
+    assert.equal(eligibleRetry(v, b, "head1", "red", 12), false);
+  }
+  assert.equal(eligibleRetry(p, b, "head1", "red", 12, p.receipt), false);
+});
+
+test("an unexplained singleton failure is never retried unchanged", async () => {
+  const w = new World(1, 0);
+  w.sim.set("a", { name: "a", good: false, slot: "a", head: "ha" });
+  const e = new Engine(w, emptyState(), { retries: 2 });
+  for (let i = 0; i < 200; i++) {
+    w.clock += 3;
+    await e.tick();
+  }
+  assert.equal(w.candidatesRun, 1);
+  assert.equal(e.s.lanes.a.status, RED);
+  assert.match(e.s.lanes.a.reason, /recovery hold/);
+  assert.ok(w.sim.has("a"));
 });

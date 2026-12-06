@@ -45,6 +45,7 @@ export interface Lane {
   judgedOn: string; // main sha a verdict is void against once main moves; "" = final
   rejudged: number;
   arrived: number;
+  retryReceipt?: string; // last consumed recovery witness, durable across ticks
 }
 
 export type Member = [lane: string, head: string, rebased: string];
@@ -86,6 +87,36 @@ export type Verdict = "green" | "red" | "pending";
 type Maybe<T> = T | Promise<T>;
 
 // Every call may be async: the Durable Object's backend is the GitHub API; the simulation is not.
+// Recovery evidence comes only from the trusted backend, never from a model score or
+// from the failed actor. A missing evidence reader deliberately means no blind retry.
+// Retain the existing Greenlane learning contract (#7940); model predictions are advice.
+export interface RetryEvidence {
+  kind: "transient-recovered";
+  batch: string;
+  base: string;
+  tip: string;
+  head: string;
+  failure: string;
+  receipt: string;
+  recoveredAt: number; // same trusted minutes clock as Batch.started
+}
+
+export function eligibleRetry(proof: RetryEvidence | null | undefined, batch: Batch, head: string, reason: string, now: number, previous?: string): boolean{
+  return !!proof &&
+    proof.kind === "transient-recovered" &&
+    proof.batch === batch.id &&
+    proof.base === batch.base &&
+    proof.tip === batch.tip &&
+    proof.head === head &&
+    proof.failure === reason &&
+    typeof proof.receipt === "string" &&
+    proof.receipt.trim().length > 0 &&
+    proof.receipt !== previous &&
+    Number.isFinite(proof.recoveredAt) &&
+    proof.recoveredAt >= batch.started &&
+    proof.recoveredAt <= now;
+}
+
 export interface Backend {
   now(): number; // minutes
   main(): Maybe<string>;
@@ -93,6 +124,7 @@ export interface Backend {
   rebase(head: string, onto: string, lane: string): Maybe<string | null>; // null: does not apply
   pushCandidate(id: string, tip: string): Maybe<void>; // the candidate ref CI grades
   checks(tip: string): Maybe<[Verdict, string]>;
+  recoveryEvidence?(batch: Batch, reason: string): Maybe<RetryEvidence | null>;
   land(members: Member[], tip: string, base: string): Maybe<void>; // CAS main base -> tip; throws if refused
   report(lane: string, head: string, status: Status, reason: string): Maybe<void>;
   mainRed(sha: string): Maybe<boolean>;
@@ -284,7 +316,18 @@ export class Engine {
       const [name, head] = b.members[0];
       const lane = this.s.lanes[name];
       lane.attempts += 1;
-      if (lane.attempts <= this.retries) {
+      // A retry consumes a new, exact, independently observed recovery receipt.
+      // Timeout, failed promotion, bare red and an ML guess cannot supply it.
+      let proof: RetryEvidence | null = null;
+      if (outcome === "red" && lane.attempts <= this.retries && this.b.recoveryEvidence) {
+        try {
+          proof = await this.b.recoveryEvidence(b, reason);
+        } catch {
+          proof = null; // BLIND is a hold, not a retry or an authority grant
+        }
+      }
+      if (proof && eligibleRetry(proof, b, head, reason, this.b.now(), lane.retryReceipt)) {
+        lane.retryReceipt = proof.receipt;
         // A retry goes to the back of the line (engine.py, measured 2026-11-06).
         this.s.seq = Math.max(this.s.seq, ...Object.values(this.s.lanes).map((l) => l.seq)) + 1;
         lane.seq = this.s.seq;
@@ -294,7 +337,7 @@ export class Engine {
         this.record(b, outcome, "retried");
       } else {
         lane.status = RED;
-        lane.reason = reason;
+        lane.reason = `recovery hold: ${reason}; new causal evidence or corrected source required`;
         if (await this.b.mainRed(b.base)) lane.judgedOn = b.base; // re-judged on a green main (#5618)
         await this.b.report(name, head, RED, lane.reason);
         this.record(b, outcome, "parked");
