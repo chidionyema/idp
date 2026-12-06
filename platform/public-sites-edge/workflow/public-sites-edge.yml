@@ -31,6 +31,7 @@ permissions:
   contents: read
   issues: write
   actions: read
+  id-token: write # existing OCI vault identity; only exchanged for native commercial release
 
 concurrency:
   group: public-sites-edge
@@ -184,6 +185,41 @@ jobs:
           test "$(cat .open-next/meridian-source-sha)" = "$GITHUB_SHA"
           npm ci --no-audit --no-fund
 
+      - name: Determine whether the existing commercial vault authority is required
+        id: contact_authority
+        if: inputs.release_meridian == true
+        env:
+          CONTACT_WEBHOOK_URL: ${{ secrets.CONTACT_WEBHOOK_URL }}
+          CONTACT_WEBHOOK_TOKEN: ${{ secrets.CONTACT_WEBHOOK_TOKEN }}
+          MAILJET_API_KEY: ${{ secrets.MAILJET_API_KEY }}
+          MAILJET_SECRET_KEY: ${{ secrets.MAILJET_SECRET_KEY }}
+          MERDIAN_ENQUIRIES_FROM: ${{ secrets.MERDIAN_ENQUIRIES_FROM }}
+          MERDIAN_ENQUIRIES_TO: ${{ secrets.MERDIAN_ENQUIRIES_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${CONTACT_WEBHOOK_URL:-}" && -n "${CONTACT_WEBHOOK_TOKEN:-}" ]] ||
+             [[ -n "${MAILJET_API_KEY:-}" && -n "${MAILJET_SECRET_KEY:-}" && -n "${MERDIAN_ENQUIRIES_FROM:-}" && -n "${MERDIAN_ENQUIRIES_TO:-}" ]] ||
+             [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
+            echo 'vault=no' >> "$GITHUB_OUTPUT"
+          else
+            echo 'vault=yes' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install existing OCI vault reader toolchain
+        if: inputs.release_meridian == true && steps.contact_authority.outputs.vault == 'yes'
+        run: python3 -m pip install --quiet -r .github/requirements/oci-cli.txt
+
+      - name: Exchange release OIDC identity for OCI vault access
+        if: inputs.release_meridian == true && steps.contact_authority.outputs.vault == 'yes'
+        uses: gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40 # v2
+        with:
+          oidc_client_identifier: ${{ secrets.OIDC_CLIENT_IDENTIFIER }}
+          domain_base_url: ${{ vars.DOMAIN_BASE_URL }}
+          oci_tenancy: ${{ secrets.OCI_TENANCY_OCID }}
+          oci_region: ${{ vars.OCI_REGION }}
+
       - name: Mint ephemeral Cloudflare token for edge deploy & DNS/route self-heal
         id: mint
         if: steps.probe1.outputs.need_heal == 'yes'
@@ -259,6 +295,9 @@ jobs:
           MERDIAN_ENQUIRIES_TO: ${{ secrets.MERDIAN_ENQUIRIES_TO }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CONTACT_VAULT_REQUIRED: ${{ steps.contact_authority.outputs.vault }}
+          OCI_CLI_AUTH: security_token
+          OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
         run: |
           set -euo pipefail
           tree() { gh api "repos/$GITHUB_REPOSITORY/git/trees/$1" --jq '.tree[] | select(.path=="web" and .type=="tree") | .sha'; }
@@ -269,9 +308,27 @@ jobs:
           secret_file=$(mktemp); trap 'rm -f "$secret_file"' EXIT
           node --input-type=module - "$secret_file" <<'JS'
           import {writeFileSync} from "node:fs";
+          import {execFileSync} from "node:child_process";
           const env=process.env;
           const sets=[["CONTACT_WEBHOOK_URL","CONTACT_WEBHOOK_TOKEN"],["MAILJET_API_KEY","MAILJET_SECRET_KEY","MERDIAN_ENQUIRIES_FROM","MERDIAN_ENQUIRIES_TO"],["TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID"]];
-          const keys=sets.find(s=>s.every(k=>env[k]?.trim()));
+          let keys=sets.find(s=>s.every(k=>env[k]?.trim()));
+          if(!keys && env.CONTACT_VAULT_REQUIRED==="yes"){
+            // Preserve the existing meridian-contact ExternalSecret's exact approved destination.
+            // Only these two properties are consumed; raw output/errors never reach the log.
+            function read(entry,property){
+              try{
+                const raw=execFileSync("../bin/idp-cloud",["secret","get",entry],{encoding:"utf8",timeout:60000,stdio:["ignore","pipe","pipe"]});
+                const value=JSON.parse(raw)?.[property];
+                if(typeof value!=="string"||!value.trim())throw Error("missing property");
+                return value.trim();
+              }catch{throw Error("Commercial vault authority unavailable: "+entry+"/"+property);}
+            }
+            env.TELEGRAM_BOT_TOKEN=read("otto-staging-telegram","token");
+            env.TELEGRAM_CHAT_ID=read("notify-apprise-founder-telegram","chat");
+            if(!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(env.TELEGRAM_BOT_TOKEN)||!(/^-?\d+$|^@[A-Za-z0-9_]{5,}$/.test(env.TELEGRAM_CHAT_ID)))throw Error("Commercial vault destination has invalid shape");
+            keys=sets[2];
+            console.log("ok commercial destination resolved from existing vault authority (values withheld)");
+          }
           if(!keys) throw Error("Commercial destination is not provisioned; refusing public cutover.");
           if(keys[0]==="CONTACT_WEBHOOK_URL" && new URL(env.CONTACT_WEBHOOK_URL).protocol!=="https:") throw Error("Commercial webhook must use HTTPS");
           writeFileSync(process.argv[2],JSON.stringify(Object.fromEntries(keys.map(k=>[k,env[k]]))),{mode:0o600});

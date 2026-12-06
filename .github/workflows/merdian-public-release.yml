@@ -115,6 +115,7 @@ jobs:
       contents: read
       issues: write
       actions: read
+      id-token: write # callee may exchange its identity for the existing commercial vault
     uses: ./.github/workflows/public-sites-edge.yml
     with:
       release_meridian: true
