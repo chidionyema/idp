@@ -58,6 +58,7 @@ import { solomonDecide } from "./solomon.mjs";
 import { tickFailures, tickSilence, historicalFailureBacklog } from "./failure-lifecycle.mjs";
 import { certify } from "./certify.mjs";
 import { tickIssueAudit, issueAuditReport, intelligenceEvent } from "./issue-audit.mjs";
+import { readCmsState, readPublicCms, publishCmsRevision, rollbackCmsRevision } from "./cms-content.mjs";
 import SURFACES from "../../../catalog/failure-surfaces.json" with { type: "json" };
 
 const TRACE_EV = "trace:ev:";
@@ -144,6 +145,37 @@ export class EstateLiveStateDO {
       finally{this.issueAuditRunning=false;}
     }
     if (pathname.startsWith("/trace/")) return this.handleTrace(request);
+    if (pathname.startsWith("/cms/")) {
+      const res = await this.handleCms(request);
+      if (request.method === "POST" && res.status < 300) this.pushLight("cms");
+      return res;
+    }
+    return json({ error: "not found" }, 404);
+  }
+
+  async handleCms(request) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (pathname === "/cms/public" && request.method === "GET") {
+      const out = await readPublicCms(this.state.storage, url.searchParams.get("site"));
+      return out ? json(out) : json({ error: "unknown site" }, 404);
+    }
+    if (pathname === "/cms/state" && request.method === "GET") {
+      const out = await readCmsState(this.state.storage, url.searchParams.get("site"));
+      return out ? json(out) : json({ error: "unknown site" }, 404);
+    }
+    if (pathname === "/cms/publish" && request.method === "POST") {
+      let body;
+      try { body = await request.json(); } catch { return json({ error: "body is not JSON" }, 400); }
+      const out = await publishCmsRevision(this.state.storage, body, Date.now());
+      return json(out.ok ? { ok: true, revision: out.revision } : { ok: false, errors: out.errors }, out.status);
+    }
+    if (pathname === "/cms/rollback" && request.method === "POST") {
+      let body;
+      try { body = await request.json(); } catch { return json({ error: "body is not JSON" }, 400); }
+      const out = await rollbackCmsRevision(this.state.storage, body, Date.now());
+      return json(out.ok ? { ok: true, revision: out.revision } : { ok: false, errors: out.errors }, out.status);
+    }
     return json({ error: "not found" }, 404);
   }
 

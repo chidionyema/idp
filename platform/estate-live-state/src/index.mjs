@@ -4,6 +4,7 @@ import { handleStaging } from "./staging-ring.mjs";
 import { AgentSessionDO } from "./agent-session-do.mjs";
 import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
+import { CMS_PAGE } from "./cms-page.mjs";
 import { INSTRUCTIONS_PAGE } from "./instructions-page.mjs";
 import { TRACE_PAGE } from "./trace-page.mjs";
 import { ISSUE_AUDIT_PAGE } from "./issue-audit-page.mjs";
@@ -28,7 +29,7 @@ import { FleetExchangeDO } from "./fleet-exchange-do.mjs";
 import { ToolGatewayDO, handleToolGateway, runInstructionIntake } from "./tool-gateway.mjs";
 import { PresenceDO } from "./presence.mjs";
 import { jwksCache, verifyGithubOidc } from "./oidc.mjs";
-import { projectAtlasCatalog, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
+import { projectAtlasCatalog, projectAtlasAtom, projectSpecialistSurfaces } from "./atlas-catalog.mjs";
 import { projectFleetReactor } from "./fleet-reactor.mjs";
 import { projectGreaterBeast } from "./greater-beast.mjs";
 import {
@@ -754,6 +755,59 @@ export default {
         );
       }
       return json({ error: "method not allowed" }, 405);
+    }
+
+    if (pathname === "/api/atlas/atom" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const id = url.searchParams.get("id") ?? "";
+      if (!id) return json({ error: "id is required" }, 400);
+      const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
+      const atom = projectAtlasAtom(snap, id, Date.now());
+      return atom ? json(atom, 200, { "cache-control": "no-store" }) : json({ error: "capability not found" }, 404);
+    }
+
+    if (pathname === "/cms" && request.method === "GET") {
+      return new Response(CMS_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
+    if (pathname === "/api/cms/public" && request.method === "GET") {
+      const site = url.searchParams.get("site") ?? "";
+      const res = await stub.fetch(new Request(`https://live-state/cms/public?site=${encodeURIComponent(site)}`));
+      return new Response(res.body, {
+        status: res.status,
+        headers: {
+          "content-type": "application/json",
+          "cache-control": res.ok ? "public, max-age=15, stale-while-revalidate=60" : "no-store",
+          "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+    if (pathname === "/api/cms/state" && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const site = url.searchParams.get("site") ?? "";
+      const res = await stub.fetch(new Request(`https://live-state/cms/state?site=${encodeURIComponent(site)}`));
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    if ((pathname === "/api/cms/publish" || pathname === "/api/cms/rollback") && request.method === "POST") {
+      const auth = await authorize(request, env.LIVE_STATE_INGEST_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const inner = pathname === "/api/cms/publish" ? "/cms/publish" : "/cms/rollback";
+      const res = await stub.fetch(new Request(`https://live-state${inner}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: await request.text(),
+      }));
+      return new Response(res.body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
 
     if (pathname === "/registry.json" && request.method === "GET") {
