@@ -56,6 +56,7 @@
   "runtime_enforce": "How a runtime reaches the write-side gates (the enforce bin above) when it has no hooks of its own. pi has no hook mechanism, so it gets an extension that renders pi's session into the transcript the binary reads and turns the binary's answer into pi's two refusals: the rules stay in the binary, so one rule decides for every runtime (#7006). A list, like 'tools'.",
   "runtimes": {
     "antigravity": {
+      "gateway_principal": "fleet-console-01",
       "mcp": {
         "file": "~/.gemini/config/mcp_config.json",
         "key": "mcpServers",
@@ -67,6 +68,7 @@
       "estate_door": true
     },
     "claude-code": {
+      "gateway_principal": "fleet-console-02",
       "mcp": {
         "file": "$CLAUDE_CONFIG_DIR/.claude.json",
         "default_dir": "~/.claude",
@@ -83,11 +85,13 @@
       "estate_door": true
     },
     "codex": {
+      "gateway_principal": "fleet-console-03",
       "command": "codex",
       "plan_lock": null,
       "owner": "#7518"
     },
     "cursor": {
+      "gateway_principal": "fleet-console-04",
       "mcp": {
         "file": "~/.cursor/mcp.json",
         "key": "mcpServers",
@@ -99,6 +103,7 @@
       "estate_door": true
     },
     "gemini": {
+      "gateway_principal": "fleet-console-05",
       "mcp": {
         "file": "~/.gemini/settings.json",
         "key": "mcpServers",
@@ -110,6 +115,7 @@
       "estate_door": true
     },
     "opencode": {
+      "gateway_principal": "fleet-opencode",
       "mcp": {
         "file": "~/.config/opencode/opencode.jsonc",
         "key": "mcp",
@@ -125,6 +131,7 @@
       "estate_door": true
     },
     "pi": {
+      "gateway_principal": "fleet-pi",
       "mcp": {
         "file": "~/.pi/mcp.json",
         "key": "mcpServers",

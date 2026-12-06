@@ -82,7 +82,13 @@ def tool_grant() -> str:
     if not isinstance(held, dict):
         return ""
     runtime = (os.environ.get("ESTATE_RUNTIME") or "local").strip()
-    return str(held.get(f"fleet-{runtime}") or held.get("fleet-local") or "")
+    principal = (
+        "fleet-local" if runtime == "local"
+        else door.MANIFEST.get("runtimes", {}).get(runtime, {}).get("gateway_principal")
+    )
+    # Never borrow another runtime's identity. Missing enrollment is a refusal.
+    grant = held.get(principal) if principal else None
+    return grant if isinstance(grant, str) else ""
 
 
 # A bridge is one process per session and lives for hours, so a module imported once at start is

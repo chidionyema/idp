@@ -182,9 +182,13 @@ def test_ac_e1_e2_one_request_one_link_resume_then_vault(tmp_path):
         assert len(gw.requests) == 1
         principals = [a["principal"] for a in gw.requests[0]["agents"]]
         assert "fleet-pi" in principals and "fleet-local" in principals
-        assert not any("claude" in p for p in principals), (
-            "vendor-named runtimes are not estate identities"
-        )
+        manifest = json.loads((ROOT / "platform/estate/memory/runtimes.json").read_text())
+        expected = {r["gateway_principal"] for r in manifest["runtimes"].values()} | {"fleet-local"}
+        assert set(principals) == expected and len(principals) == len(expected)
+        assert not any(
+            token in p.split("-")
+            for p in principals for token in ("claude", "codex", "cursor", "gemini")
+        ), "vendor-named runtimes must use distinct estate identities"
         assert (tmp_path / "sent").read_text().count(
             "https://live.example/v1/mcp/enroll/r1"
         ) == 1
@@ -297,3 +301,15 @@ def test_ac_e4_the_bridge_serves_gateway_tools_with_the_runtime_grant(
         assert "estate-tool-enroll" in json.dumps(refused)
     finally:
         gw.close()
+
+
+def test_runtime_grant_never_falls_back_to_another_identity(monkeypatch):
+    from types import SimpleNamespace
+
+    bridge = load_bridge()
+    monkeypatch.delenv("ESTATE_TOOL_GRANT", raising=False)
+    held = {"fleet-local": grant_for("fleet-local"), "fleet-console-05": grant_for("fleet-console-05")}
+    monkeypatch.setattr(bridge.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps(held)))
+    for runtime, expected in [("gemini", held["fleet-console-05"]), ("codex", ""), ("unknown", ""), ("local", held["fleet-local"])]:
+        monkeypatch.setenv("ESTATE_RUNTIME", runtime)
+        assert bridge.tool_grant() == expected

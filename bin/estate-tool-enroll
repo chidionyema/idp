@@ -49,12 +49,12 @@ POLL_EVERY_S = float(os.environ.get("ESTATE_TOOL_ENROLL_EVERY_S", "5"))
 
 def fleet() -> list[str]:
     manifest = json.loads((IDP / "platform/estate/memory/runtimes.json").read_text())
-    # Estate identities are vendor-neutral (founder 2026-12-04): a runtime named after a vendor's
-    # product is not enrolled under that name.
-    names = sorted(
-        n for n in manifest.get("runtimes", {}) if not n.startswith("claude")
-    )
-    return [f"fleet-{n}" for n in names] + ["fleet-local"]
+    # Enrollment and the runtime bridge use the same explicit estate identity.
+    principals = [record["gateway_principal"] for _, record in sorted(manifest["runtimes"].items())]
+    principals.append("fleet-local")
+    if len(principals) != len(set(principals)):
+        raise ValueError("runtime manifest contains duplicate gateway principals")
+    return principals
 
 
 def http(path: str, body: dict, *, bearer: str = "") -> tuple[int, dict]:
