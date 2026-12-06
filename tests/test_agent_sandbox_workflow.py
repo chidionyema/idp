@@ -8,6 +8,7 @@ real git repository.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -86,7 +87,7 @@ def test_the_work_lands_through_the_greenlane_not_a_pull_request():
     text = _text("submit-lane")
     assert "gh pr create" not in text
     commit = _step("submit-lane", "Commit through the estate's own hooks")["run"]
-    assert 'branch="lane/agent-${HARNESS}-${GITHUB_RUN_ID}"' in commit
+    assert 'branch="submit/agent-${HARNESS}-${GITHUB_RUN_ID}"' in commit
     assert (
         "core.hooksPath .githooks" in commit
     )  # the stamp comes from the estate's hook
@@ -422,6 +423,13 @@ def _submit(tmp_path: Path, issue: str):
     for line in out.read_text().splitlines():
         k, v = line.split("=", 1)
         env[k.upper()] = v
+    env["CERT_PLAN"] = json.dumps(
+        {
+            "agent": env["AGENT"],
+            "claim": "#" + env["NUM"],
+            "proof_command": "python3 -m pytest -q tests/test_capabilities_are_conserved.py",
+        }
+    )
     commit = _step("submit-lane", "Commit through the estate's own hooks")["run"]
     p2 = subprocess.run(
         ["bash", "-c", commit], cwd=r, env=env, capture_output=True, text=True
@@ -450,7 +458,7 @@ def test_the_lane_carries_a_claim_the_gate_accepts_and_the_hooks_stamp(tmp_path,
             "log",
             "-1",
             "--format=%B",
-            "lane/agent-gemini-4242",
+            "submit/agent-gemini-4242",
         ],
         capture_output=True,
         text=True,
@@ -458,6 +466,8 @@ def test_the_lane_carries_a_claim_the_gate_accepts_and_the_hooks_stamp(tmp_path,
     ).stdout
     assert f"Claim: #{num}" in msg and "Agent: gemini" in msg
     assert "X-Idp-Signed: " in msg
+    assert "Proof-Command: python3 -m pytest" in msg
+    assert "Certification-Plan: " in msg
     assert msg.splitlines()[0] == "agent-sandbox (gemini): fix the router"
 
 
@@ -746,5 +756,41 @@ def test_named_provider_uses_existing_admission_and_only_manual_input():
     assert "workflow_dispatch" in step["env"]["LEGION_PROVIDER"]
     assert "named provider requires harness=auto" in step["run"]
     assert "named model requires an explicit provider" in step["run"]
-    assert 'python3 bin/legion-admit --out "$out" --fitness-dir "$fitness"' in step["run"]
+    assert '--require-ship-contract --out "$out" --fitness-dir "$fitness"' in step["run"]
     assert "python3 bin/legion-admit --launch-admitted" in _step("agent", "Run the agent")["run"]
+
+
+def test_certification_precedes_fitness_and_write_credentials():
+    names = [s.get("name", "") for s in _steps("admit")]
+    assert names.index("Plan certified delivery before inference") < names.index(
+        "Measure lane fitness before admission"
+    )
+    names = [s.get("name", "") for s in _steps("submit-lane")]
+    assert names.index(
+        "Require the admission-time certification plan before write credentials"
+    ) < names.index("Decode the App key")
+
+
+def test_sandbox_plan_refuses_untrusted_code_scope():
+    node = shutil.which("node")
+    assert node, "Node is required for the certification validator"
+    script = """import {sandboxPlan,validateCertification} from './bin/pre-pr-certification.mjs';
+const s={base:'a'.repeat(40),policy_sha256:'b'.repeat(64),paths:['catalog/capability-retirements.json','catalog/estate-capability-registry.json']};
+const p=sandboxPlan(s,'c'.repeat(64),'auto','9140','123');
+validateCertification([{sha:s.base,message:'Agent: auto\\nClaim: #9140\\nCertification-Plan: '+JSON.stringify(p)}],p.proof_command,()=>true);
+for(const paths of [['bin/evil'],[s.paths[0],'docs/scheduling/CLOCKS.md'],[s.paths[0],s.paths[0]]]) {
+  let refused=false;
+  try{sandboxPlan({...s,paths},'c'.repeat(64),'auto','9140','123')}catch{refused=true}
+  if(!refused)throw Error('unsafe scope accepted');
+}
+console.log(JSON.stringify(p));"""
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    plan = json.loads(result.stdout)
+    assert plan["claim"] == "#9140"
+    assert plan["proof_command"].endswith("bin/registry-gate")

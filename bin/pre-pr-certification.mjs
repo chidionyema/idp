@@ -1,10 +1,22 @@
 // Mandatory pre-PR certification contract. Runs from trusted main before any write credential.
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 const hash=s=>createHash("sha256").update(s).digest("hex");
 const nonempty=s=>typeof s==="string"&&s.trim().length>=8&&s.length<=1000;
 const pathOK=p=>typeof p==="string"&&/^[a-zA-Z0-9_.\/-]+$/.test(p)&&!p.startsWith("/")&&!p.split("/").some(x=>!x||x==="."||x==="..");
+// Trusted data-only proof profiles; no model-selected shell or test code in the publisher.
+export function sandboxPlan(scope, scopeDigest, agent, issue, run) {
+  if (!scope || !/^[a-f0-9]{40}$/.test(scope.base) || !/^[a-f0-9]{64}$/.test(scopeDigest) || !/^[a-f0-9]{64}$/.test(scope.policy_sha256) || !Array.isArray(scope.paths) || !scope.paths.length || new Set(scope.paths).size !== scope.paths.length || !["auto","gemini","pi","claude-code"].includes(agent) || !/^[1-9]\d*$/.test(issue) || !/^[1-9]\d*$/.test(run)) throw Error("SANDBOX_CERTIFICATION_INPUT_INVALID");
+  const profiles = [
+    { paths: ["catalog/capability-retirements.json","catalog/estate-capability-registry.json"], test: "tests/test_capabilities_are_conserved.py", extra: " && bin/registry-gate", requirement: "Every removed capability has an honest append-only record and a live successor for consolidation; the registry equals its generator.", negative: "An unrecorded removed capability, missing successor or stale registry must fail.", production: "Independently read the landed registry and its exact revision; check the registry gate and live registry projection." },
+    { paths: ["docs/scheduling/CLOCKS.md"], test: "tests/test_estate_clocks.py", extra: "", requirement: "The committed clocks page exactly equals the canonical generator output.", negative: "A stale clock page or missing clock must fail.", production: "Read the landed clocks page at its exact revision and compare it to the canonical generator." }
+  ];
+  const p = profiles.find(x => scope.paths.every(path => x.paths.includes(path)));
+  if (!p) throw Error("SANDBOX_CERTIFICATION_PROFILE_UNAVAILABLE");
+  return {version:1,agent,claim:`#${issue}`,session:`sandbox-${run}`,scope_sha256:scopeDigest,source_base:scope.base,proof_command:`python3 -m pytest -q -o addopts= ${p.test}${p.extra}`,verifier:"Optimus",incremental_cost_pence:0,acceptance:[{id:"data-conservation",requirement:p.requirement,test_file:p.test,negative_case:p.negative,production_observation:p.production}],recovery:"Retain the sealed patch and admission receipt; reconcile against current main and rerun the exact trusted proof."};
+}
 export function validateCertification(commits,command,exists){
  if(!Array.isArray(commits)||!commits.length||commits.length>512||!nonempty(command))throw Error("CERTIFICATION_SCOPE_OR_COMMAND_INVALID");
  const contributors=new Set(),plans=new Map(),sessions=new Set();
@@ -80,4 +92,4 @@ function cli(){
  const result={version:1,head,tree:git("rev-parse",head+"^{tree}"),base:git("merge-base",base,head),command_sha256:hash(command),plans,production_status:"PENDING_INDEPENDENT_EVIDENCE"};
  console.log(hash(JSON.stringify(result)));
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){try{if(process.argv[2]==="--verify-pr"){if(!await verifyLive(process.argv[3],process.argv[4],process.argv[5]))throw Error("CERTIFICATION_RECEIPT_NOT_VERIFIED");console.log("ok exact-head independent submission receipt");}else cli()}catch(e){console.error(e.message);process.exitCode=1}}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){try{if(process.argv[2]==="--sandbox-plan"){const raw=readFileSync(process.argv[3]);const scope=JSON.parse(raw);const p=sandboxPlan(scope,hash(raw),process.argv[4],process.argv[5],process.argv[6]);validateCertification([{sha:scope.base,message:`Agent: ${p.agent}\nClaim: ${p.claim}\nCertification-Plan: ${JSON.stringify(p)}`}],p.proof_command,f=>{try{return execFileSync("git",["cat-file","-t",scope.base+":"+f],{encoding:"utf8"}).trim()==="blob"}catch{return false}});console.log(JSON.stringify(p));}else if(process.argv[2]==="--verify-pr"){if(!await verifyLive(process.argv[3],process.argv[4],process.argv[5]))throw Error("CERTIFICATION_RECEIPT_NOT_VERIFIED");console.log("ok exact-head independent submission receipt");}else cli()}catch(e){console.error(e.message);process.exitCode=1}}

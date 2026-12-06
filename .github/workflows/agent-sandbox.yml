@@ -16,7 +16,7 @@
 #             or .githooks/, claims the work on an issue (bin/claim-gate's exact CLAIM comment,
 #             paths = every file touched, both sides of a rename), commits through the estate's own
 #             .githooks (so X-Idp-Signed is stamped the way every agent machine stamps it, not
-#             bypassed), and pushes lane/agent-<harness>-<run> as the estate App. The Greenlane
+#             bypassed), and pushes submit/agent-<harness>-<run> as the estate App. The Greenlane
 #             lands it when green (AGENTS.md section 2: agents push lanes, they do not open PRs).
 #             Pushed as the App so the lander's push trigger fires; its 15-minute schedule is the
 #             backstop.
@@ -93,6 +93,7 @@ jobs:
       base: ${{ steps.admission.outputs.base }}
       scope_json: ${{ steps.admission.outputs.scope_json }}
       scope_sha256: ${{ steps.admission.outputs.scope_sha256 }}
+      certification_plan: ${{ steps.certificate.outputs.plan }}
       provider: ${{ steps.admission.outputs.provider }}
       model: ${{ steps.admission.outputs.model }}
       key_env: ${{ steps.admission.outputs.key_env }}
@@ -107,6 +108,18 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Plan certified delivery before inference
+        id: certificate
+        env:
+          HARNESS: ${{ github.event_name == 'issues' && (github.event.label.name == 'claude-native' && 'claude-code' || 'auto') || inputs.harness }}
+          TASK: ${{ github.event_name == 'issues' && format('{0}{1}{2}', github.event.issue.title, fromJSON('"\n"'), github.event.issue.body) || inputs.task }}
+          ISSUE: ${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/certification"
+          env -u GITHUB_OUTPUT python3 bin/legion-admit --skip-capacity --require-ship-contract --out "$out"
+          plan=$(node bin/pre-pr-certification.mjs --sandbox-plan "$out/scope.json" "$HARNESS" "$ISSUE" "$GITHUB_RUN_ID")
+          printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
       # The admission gate reads a fresh `estate.lane-fitness.v1` record per route and refuses
       # `NO_FIT_LANE before inference` without one (#8659). Nothing wrote that ledger from a
       # caller, so every `--harness auto` run was dead on arrival even with the writer on main
@@ -176,7 +189,8 @@ jobs:
           # escalation, not an admission failure); a route with no usable record stays unfit
           # and is refused by name, which is the honest verdict.
           fitness="$RUNNER_TEMP/fitness"
-          python3 bin/legion-admit --out "$out" --fitness-dir "$fitness"
+          python3 bin/legion-admit --require-ship-contract --out "$out" --fitness-dir "$fitness"
+          cmp "$out/scope.json" "$RUNNER_TEMP/certification/scope.json"
           printf 'base=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           provider=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("provider",""))' "$out/admission.json")
           fallback=0
@@ -486,6 +500,14 @@ jobs:
               ([.jobs[] | select(.name == "admit" or .name == "agent" or .name == "firewall") |
                 select(.conclusion == "success")] | length) == 3
             '
+      - name: Require the admission-time certification plan before write credentials
+        env:
+          CERT_PLAN: ${{ needs.admit.outputs.certification_plan }}
+          SCOPE_SHA256: ${{ needs.admit.outputs.scope_sha256 }}
+        run: |
+          set -euo pipefail
+          : "${CERT_PLAN:?certified admission required; preserve legacy replay artifact}"
+          jq -e --arg scope "$SCOPE_SHA256" --arg run "sandbox-$GITHUB_RUN_ID" '.scope_sha256 == $scope and .session == $run' <<<"$CERT_PLAN" >/dev/null
       - name: Decode the App key
         id: pem
         env:
@@ -559,6 +581,10 @@ jobs:
             echo "::error::an agent patch may not change CI or hooks:"; echo "$refused"; exit 1
           fi
 
+      - name: Refuse nonregular data patch before proof
+        run: |
+          set -euo pipefail
+          git diff --cached --raw --no-renames HEAD | python3 -c 'import sys; lines=sys.stdin.read().splitlines(); sys.exit(0 if lines and all(x.startswith(":100644 100644 ") and x.split("\t",1)[0].endswith(" M") for x in lines) else 2)'
       # Match ci.yml and fast-gate.yml: the hook invokes python3, not the pip
       # executable found on an otherwise unconfigured ubuntu runner.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -580,7 +606,7 @@ jobs:
       - name: Install and execute the exact estate push-readiness dependencies
         run: |
           set -euo pipefail
-          python3 -m pip install -q ruff==0.15.18 yamllint==1.37.1 pytest==8.4.2 pydantic==2.12.4
+          python3 -m pip install -q -r .github/requirements/proof.txt pydantic==2.12.4
           sudo apt-get install -y -qq shellcheck
           command -v kubeconform
           python3 -c 'import pydantic; assert pydantic.__version__ == "2.12.4"'
@@ -621,17 +647,20 @@ jobs:
           NUM: ${{ steps.claim.outputs.num }}
           AGENT: ${{ steps.claim.outputs.agent }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CERT_PLAN: ${{ needs.admit.outputs.certification_plan }}
         run: |
           set -euo pipefail
-          branch="lane/agent-${HARNESS}-${GITHUB_RUN_ID}"
+          branch="submit/agent-${HARNESS}-${GITHUB_RUN_ID}"
           git config user.name "estate-agent-sandbox"
           git config user.email "estate-agent-sandbox@users.noreply.github.com"
           git config core.hooksPath .githooks
           git checkout -q -b "$branch"
           subject="agent-sandbox (${HARNESS}): $(printf '%s' "$TASK" | head -1 | cut -c1-72)"
           printf '%s\n\nRun: %s\n\nClaim: #%s\nAgent: %s\n' "$subject" "$RUN_URL" "$NUM" "$AGENT" > "$RUNNER_TEMP/msg"
+          proof=$(jq -er --arg agent "$AGENT" --arg claim "#$NUM" '. | select(.agent == $agent and .claim == $claim) | .proof_command' <<<"$CERT_PLAN")
+          printf 'Proof-Command: %s\nCertification-Plan: %s\n' "$proof" "$CERT_PLAN" >> "$RUNNER_TEMP/msg"
           git commit -q -F "$RUNNER_TEMP/msg"
           git log -1 --format=%B | grep -q '^X-Idp-Signed: ' || { echo "::error::the commit-msg hook did not stamp the commit"; exit 1; }
           git push -q origin "$branch"
-          gh issue comment "$NUM" --body "Submitted \`${branch}\` (harness ${HARNESS}). The Greenlane lands it when it is green. Run: ${RUN_URL}"
+          gh issue comment "$NUM" --body "Submitted \`${branch}\` (harness ${HARNESS}). The submit gate verifies and promotes the exact head. Run: ${RUN_URL}"
           echo "submitted $branch for claim #$NUM"
