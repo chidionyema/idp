@@ -8,7 +8,7 @@ import { certify, CAPTURE_IMPLEMENTED } from "../src/certify.mjs";
 import { selfTest, judge, recordVerification, tick, VERIFIER, DOF_KEY, DOF_AUTHORITY } from "../src/generaliser.mjs";
 import { SOLOMON_RULES, solomonDecide } from "../src/solomon.mjs";
 import { foldTrace, stampEvent } from "../src/trace-spine.mjs";
-import { censusFailures, pendingFailovers, parseFailover, failoverEvents, FAILOVER_MARK, RECONCILED_MARK } from "../scripts/trace-proof.mjs";
+import { censusFailures, reconcileMissingFailures, pendingFailovers, parseFailover, failoverEvents, FAILOVER_MARK, RECONCILED_MARK } from "../scripts/trace-proof.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 
 const REGISTER = JSON.parse(readFileSync(new URL("../../../catalog/failure-surfaces.json", import.meta.url), "utf8"));
@@ -145,3 +145,24 @@ test("sampled or malformed coverage cannot produce a green coverage predicate", 
 });
 
 test("exact missing observation is measured without confusing it with a transport refusal",async()=>{const run={id:101,run_attempt:2,updated_at:new Date(NOW-660000).toISOString()};const read=async p=>({ok:true,data:{total_count:p.includes("status=failure")?1:0,workflow_runs:p.includes("status=failure")?[run]:[]}});const v=await censusFailures(read,async(id,attempt)=>{assert.equal(id,101);assert.equal(attempt,2);return {ok:false,status:404,data:{error:"failure observation not found"}}},"fixture/repo",NOW);assert.equal(v.complete,true);assert.deepEqual(v.missing,[101]);const blind=await censusFailures(read,async()=>({ok:false,status:503}),"fixture/repo",NOW);assert.equal(blind.complete,false);});
+
+
+test("coverage repair captures exact failure attempts and refuses blind or mismatched evidence", async () => {
+  const head = "a".repeat(40);
+  const run = {id:101, run_attempt:2, status:"completed", conclusion:"failure", head_sha:head,
+    updated_at:new Date(NOW-660000).toISOString(), path:".github/workflows/ci.yml", head_branch:"main"};
+  const census = {complete:true, missing:[101], missing_attempts:[[101,2]]};
+  const jobs = [{name:"test", id:4, conclusion:"failure", steps:[{name:"pytest",conclusion:"failure"}]}];
+  const read = async path => ({ok:true,data:path.includes("/jobs?") ? {total_count:1,jobs} :
+    path.includes("/commits/") ? {sha:head,commit:{message:"Claim: #8415\\nAgent: verifier"}} : run});
+  const rows = [];
+  const append = async events => { rows.push(...events); return {ok:true,data:{accepted:1}}; };
+  assert.deepEqual(await reconcileMissingFailures(census,read,append,"fixture/repo",NOW,REGISTER.surfaces),[101]);
+  assert.equal(rows[0].id,"gh:run:101:2:failed");
+  assert.equal(rows[0].value.failed.step,"pytest");
+  for (const changed of [{...census,complete:false},{...census,missing_attempts:[[101,3]]}]) {
+    assert.deepEqual(await reconcileMissingFailures(changed,read,append,"fixture/repo",NOW,REGISTER.surfaces),[]);
+  }
+  assert.deepEqual(await reconcileMissingFailures(census,async()=>({ok:false}),append,"fixture/repo",NOW,REGISTER.surfaces),[]);
+  assert.equal(rows.length,1);
+});

@@ -96,6 +96,7 @@ export async function censusFailures(readGithub, readEntity, repo, nowMs, maxPag
   const range=encodeURIComponent(since+".."+new Date(nowMs).toISOString());
   const due = new Map();
   const missing = [];
+  const missingAttempts = new Map();
   const blind = (reason) => ({ complete: false, reason, window_start_ms: nowMs - 2 * 3600_000, window_end_ms: nowMs, github_failed: [...due.keys()], missing });
   for (const conclusion of ["failure", "timed_out", "startup_failure"]) {
     let expected = null;
@@ -120,11 +121,37 @@ export async function censusFailures(readGithub, readEntity, repo, nowMs, maxPag
   }
   for (const [id, attempt] of due) {
     const result = await readEntity(id,attempt);
-    if(result?.status===404&&result?.data?.error==="failure observation not found"){missing.push(id);continue;}
+    if(result?.status===404&&result?.data?.error==="failure observation not found"){missing.push(id);missingAttempts.set(id,attempt);continue;}
     if (!result?.ok || !Array.isArray(result?.data?.steps)) return blind("unreadable spine entity: " + id+" HTTP "+(result?.status??"unknown"));
-    if (!result.data.steps.some((s) => s.kind === "workflow.failed" && s.entity === `run:${id}` && s.id === `gh:run:${id}:${attempt}:failed`)) missing.push(id);
+    if (!result.data.steps.some((s) => s.kind === "workflow.failed" && s.entity === `run:${id}` && s.id === `gh:run:${id}:${attempt}:failed`)) { missing.push(id); missingAttempts.set(id,attempt); }
   }
-  return { complete: true, window_start_ms: nowMs - 2 * 3600_000, window_end_ms: nowMs, github_failed: [...due.keys()], missing };
+  return { complete: true, window_start_ms: nowMs - 2 * 3600_000, window_end_ms: nowMs, github_failed: [...due.keys()], missing, missing_attempts: [...missingAttempts] };
+}
+
+// Repair only exact, independently observed failure attempts; never infer a cause or a pass.
+// Reuse the same immutable observation identity as the primary's lifecycle. A raced append
+// is not trusted: the caller repeats the entire independent census before attesting.
+export async function reconcileMissingFailures(census, readGithub, append, repo, nowMs, surfaces, cap = 20) {
+  if (!census.complete || !Array.isArray(census.missing_attempts)) return [];
+  const { lifecycle } = await import("../src/failure-lifecycle.mjs");
+  const repaired = [];
+  for (const [id, attempt] of census.missing_attempts.slice(0, cap)) {
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(attempt) || attempt < 1 || !census.missing.includes(id)) continue;
+    const r = await readGithub(`/repos/${repo}/actions/runs/${id}/attempts/${attempt}`);
+    const run = r?.data;
+    if (!r?.ok || run?.id !== id || run.run_attempt !== attempt || run.status !== "completed" ||
+        !["failure", "timed_out", "startup_failure"].includes(run.conclusion) ||
+        !/^[0-9a-f]{40}$/.test(run.head_sha ?? "") || !Number.isFinite(Date.parse(run.updated_at)) ||
+        Date.parse(run.updated_at) > nowMs) continue;
+    const j = await readGithub(`/repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`);
+    if (!j?.ok || !Array.isArray(j.data?.jobs) || j.data.total_count !== j.data.jobs.length) continue;
+    const c = await readGithub(`/repos/${repo}/commits/${run.head_sha}`);
+    if (!c?.ok || c.data?.sha !== run.head_sha) continue;
+    const event = lifecycle(run, j.data.jobs, c.data, null, nowMs, surfaces).failure;
+    const receipt = await append([event]);
+    if (receipt?.ok && (receipt.data?.accepted === 1 || receipt.data?.duplicates === 1)) repaired.push(id);
+  }
+  return repaired;
 }
 
 // ------------------------------------------------------------------------------------ offline
@@ -313,10 +340,18 @@ async function gha() {
   const coverageAt = Date.now();
   let census;
   try {
-    census = await censusFailures(github, (id,attempt) => edge(`/api/trace/entity?id=${encodeURIComponent(`run:${id}`)}&failure_attempt=${attempt}`, { token: read }), REPO, coverageAt);
+    const readEntity = (id,attempt) => edge(`/api/trace/entity?id=${encodeURIComponent(`run:${id}`)}&failure_attempt=${attempt}`, { token: read });
+    census = await censusFailures(github, readEntity, REPO, coverageAt);
+    if (census.complete && census.missing.length) {
+      const surfaces = JSON.parse((await import("node:fs")).readFileSync("catalog/failure-surfaces.json", "utf8")).surfaces;
+      const repaired = await reconcileMissingFailures(census, github, events => edge("/api/trace/append", { token: ingest, method: "POST", body: events }), REPO, coverageAt, surfaces);
+      console.log(`coverage reconciliation: ${repaired.length} exact observations appended; independent readback required`);
+      census = await censusFailures(github, readEntity, REPO, coverageAt);
+    }
   } catch (e) {
     census = { complete: false, reason: String(e?.message ?? e).slice(0, 160), window_start_ms: coverageAt - 2 * 3600_000, window_end_ms: coverageAt, github_failed: [], missing: [] };
   }
+  delete census.missing_attempts; // internal repair input, not part of the certificate schema
   const cov = await attest({ type: "observation", events: [{ id: `wd:gha:coverage:${coverageAt}`, kind: "coverage.check", entity: "watchdog:gha", t: { occurred: coverageAt, observed: Date.now() }, value: census }] });
   console.log(`coverage ${census.github_failed.length} due run(s), ${census.missing.length} missing; complete=${census.complete} -> ${cov.code === 0 ? "attested" : "refused"}`);
   if (!census.complete || census.missing.length || cov.code !== 0) fails.push(`coverage failed: ${census.reason ?? census.missing.join(",")}`);
