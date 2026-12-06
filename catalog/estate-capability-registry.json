@@ -21126,6 +21126,7 @@
         "cap:layer/platform-llm-zeroedge_gateway",
         "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-receipts",
         "cap:layer/platform-oci-recovery-run-command",
+        "cap:layer/platform-prospector-modal-prove_live_prices",
         "cap:layer/platform-research-engine-objective-adapter",
         "cap:layer/platform-router-events-publisher",
         "cap:layer/platform-staging-canary-canary-scheduler",
@@ -23368,6 +23369,59 @@
       "rung": null,
       "writer": "repo",
       "path": "platform/prospector/modal/mumchimp_store.py",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
+      "id": "cap:layer/platform-prospector-modal-prove_live_prices",
+      "schema_version": 1,
+      "kind": "layer",
+      "summary": "Read-only live catalogue-to-Stripe price witness. No checkout, purchase or refund.",
+      "contract": {
+        "inputs": [],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive",
+        "depends_on": [
+          {
+            "id": "cap:layer/platform-meridian-core-engines-crates-mitp-consolidationd-src-json",
+            "edge": "imports"
+          }
+        ]
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:platform"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "platform/prospector/modal/prove_live_prices.py",
       "depends_on": [],
       "metrics": [],
       "blind": [
@@ -34547,6 +34601,58 @@
       "mirrors": []
     },
     {
+      "id": "cap:tool/aistudio-argon-intake.mjs",
+      "schema_version": 1,
+      "kind": "tool",
+      "summary": "!/usr/bin/env node",
+      "contract": {
+        "inputs": [
+          "--argon",
+          "--custody",
+          "--verify",
+          "--write"
+        ],
+        "outputs": [
+          "stdout",
+          "exit code"
+        ],
+        "errors": [
+          "non-zero exit"
+        ],
+        "cost_class": "cheap",
+        "latency_class": "interactive"
+      },
+      "owner": "@chidionyema",
+      "plane": "idp",
+      "health": {
+        "state": "declared",
+        "observed_at": null,
+        "source": "idp:bin"
+      },
+      "proof": {
+        "receipt": null,
+        "proven_at": null,
+        "window_s": 2592000
+      },
+      "consumers": [],
+      "cost": {
+        "estimate": null,
+        "unit": "usd"
+      },
+      "rung": null,
+      "writer": "repo",
+      "path": "bin/aistudio-argon-intake.mjs",
+      "depends_on": [],
+      "metrics": [],
+      "blind": [
+        "health",
+        "proof",
+        "metrics"
+      ],
+      "known_issues": [],
+      "mirrors": []
+    },
+    {
       "id": "cap:tool/aistudio-drive-bootstrap",
       "schema_version": 1,
       "kind": "tool",
@@ -40109,6 +40215,10 @@
         },
         {
           "id": "cap:tool/estate-plan",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-cloud",
           "edge": "invokes"
         },
         {
@@ -46837,6 +46947,7 @@
       },
       "consumers": [
         "cap:tool/idp-ci-touched",
+        "cap:workflow/gha-ci",
         "cap:workflow/gha-guarded-paths",
         "cap:workflow/gha-verifier"
       ],
@@ -46893,6 +47004,7 @@
         "cap:tool/pr-parity",
         "cap:tool/verify_three_proofs.py",
         "cap:tool/web_agent_bridge.py",
+        "cap:workflow/gha-ci",
         "cap:workflow/gha-guarded-paths",
         "cap:workflow/gha-submit-gate"
       ],
@@ -47026,8 +47138,7 @@
         "window_s": 2592000
       },
       "consumers": [
-        "cap:workflow/gha-ci",
-        "cap:workflow/gha-portal-app"
+        "cap:workflow/gha-ci"
       ],
       "cost": {
         "estimate": null,
@@ -47367,6 +47478,7 @@
       "consumers": [
         "cap:tool/estate-bws-check",
         "cap:tool/estate-bws-sync",
+        "cap:tool/estate-memory-install",
         "cap:tool/estate-memory-mcp",
         "cap:tool/estate-progress",
         "cap:tool/estate-tool-enroll",
@@ -56524,6 +56636,10 @@
         {
           "id": "cap:tool/claim-gate",
           "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/start",
+          "edge": "invokes"
         }
       ],
       "metrics": [],
@@ -57473,7 +57589,7 @@
       "id": "cap:tool/idp-queue-reaper",
       "schema_version": 1,
       "kind": "tool",
-      "summary": "idp-queue-reaper -- the queue batches itself (founder, 2026-12-04 07:16: \"175 queued runs need to",
+      "summary": "Coalesce only queued, redundant reconciliation wakes; preserve exact-work obligations.",
       "contract": {
         "inputs": [
           "--dry-run",
@@ -57511,7 +57627,12 @@
       "rung": null,
       "writer": "repo",
       "path": "bin/idp-queue-reaper",
-      "depends_on": [],
+      "depends_on": [
+        {
+          "id": "cap:tool/start",
+          "edge": "invokes"
+        }
+      ],
       "metrics": [],
       "blind": [
         "health",
@@ -57952,6 +58073,10 @@
       "summary": "Rehearse a Cloudflare Worker release at this checkout, under a rehearsal name (idp#9242).",
       "contract": {
         "inputs": [
+          "--no-audit",
+          "--no-fund",
+          "--no-install",
+          "--save-exact",
           "--var",
           "--yes"
         ],
@@ -62659,7 +62784,15 @@
           "edge": "invokes"
         },
         {
+          "id": "cap:tool/pre-pr-certification.mjs",
+          "edge": "invokes"
+        },
+        {
           "id": "cap:tool/proof-run",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/submit-proof-command",
           "edge": "invokes"
         },
         {
@@ -67456,8 +67589,10 @@
         "cap:tool/idp-pipeverdict",
         "cap:tool/idp-portal",
         "cap:tool/idp-pr-age",
+        "cap:tool/idp-pr-landable",
         "cap:tool/idp-prepush-verify",
         "cap:tool/idp-prm",
+        "cap:tool/idp-queue-reaper",
         "cap:tool/idp-read-shunt",
         "cap:tool/idp-reasoning-gateway-hook",
         "cap:tool/idp-research-tunnel",
@@ -67609,6 +67744,7 @@
         "window_s": 2592000
       },
       "consumers": [
+        "cap:tool/lane-preflight",
         "cap:tool/proof-run",
         "cap:workflow/gha-submit-gate"
       ],
@@ -69414,6 +69550,7 @@
       "summary": "aistudio-apps-sync -- the GitHub Actions workflow aistudio-apps-sync.yml.",
       "contract": {
         "inputs": [
+          "push",
           "schedule",
           "workflow_dispatch"
         ],
@@ -69471,6 +69608,7 @@
       "summary": "aistudio-argon-intake -- the GitHub Actions workflow aistudio-argon-intake.yml.",
       "contract": {
         "inputs": [
+          "push",
           "schedule",
           "workflow_run",
           "workflow_dispatch"
@@ -69529,6 +69667,7 @@
       "summary": "aistudio-drive-sync -- the GitHub Actions workflow aistudio-drive-sync.yml.",
       "contract": {
         "inputs": [
+          "push",
           "schedule",
           "workflow_dispatch"
         ],
@@ -69957,7 +70096,7 @@
           "docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc",
           "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
           "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
-          "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532"
+          "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"
         ]
       },
       "owner": "@chidionyema",
@@ -70210,12 +70349,14 @@
           "./.github/workflows/verifier.yml",
           "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "actions/checkout@v7",
           "actions/github-script@v9",
           "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
           "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
           "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
           "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
           "actions/upload-artifact@v7.0.2",
+          "astral-sh/ruff-action@v3",
           "azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e"
         ]
       },
@@ -70250,6 +70391,14 @@
         },
         {
           "id": "cap:tool/idp-ci",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-ci-base",
+          "edge": "invokes"
+        },
+        {
+          "id": "cap:tool/idp-ci-guarded-paths",
           "edge": "invokes"
         },
         {
@@ -70394,7 +70543,7 @@
           "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
           "fluxcd/flux2/action@ed8c5f2c24d57715d08423d3c1a7b0554ceb030e",
           "imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b",
-          "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532"
+          "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"
         ]
       },
       "owner": "@chidionyema",
@@ -70927,7 +71076,7 @@
         "cost_class": "free",
         "latency_class": "batch",
         "uses": [
-          "sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da"
+          "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"
         ]
       },
       "owner": "@chidionyema",
@@ -71446,7 +71595,7 @@
           "gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40",
           "imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b",
           "opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4",
-          "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532"
+          "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"
         ]
       },
       "owner": "@chidionyema",
@@ -71755,7 +71904,7 @@
           "fluxcd/flux2/action@ed8c5f2c24d57715d08423d3c1a7b0554ceb030e",
           "gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40",
           "imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b",
-          "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532"
+          "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"
         ]
       },
       "owner": "@chidionyema",
@@ -72031,7 +72180,6 @@
       "consumers": [
         "cap:workflow/gha-build-multiarch",
         "cap:workflow/gha-ci",
-        "cap:workflow/gha-portal-app",
         "cap:workflow/gha-submit-gate"
       ],
       "cost": {
@@ -72419,8 +72567,8 @@
         "uses": [
           "./.github/actions/github-app-token",
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-          "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+          "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
         ]
       },
       "owner": "@chidionyema",
@@ -73084,9 +73232,7 @@
       "summary": "guarded-paths -- the GitHub Actions workflow guarded-paths.yml.",
       "contract": {
         "inputs": [
-          "pull_request",
-          "merge_group",
-          "push"
+          "workflow_dispatch"
         ],
         "outputs": [
           "job verdicts",
@@ -73972,6 +74118,7 @@
         "cost_class": "free",
         "latency_class": "batch",
         "uses": [
+          "./.github/workflows/public-sites-edge.yml",
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
           "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
@@ -73997,13 +74144,17 @@
       "rung": null,
       "writer": "repo",
       "path": ".github/workflows/merdian-public-release.yml",
-      "depends_on": [],
+      "depends_on": [
+        {
+          "id": "cap:workflow/gha-public-sites-edge",
+          "edge": "calls"
+        }
+      ],
       "metrics": [],
       "blind": [
         "health",
         "proof",
-        "metrics",
-        "dependencies"
+        "metrics"
       ],
       "known_issues": [],
       "mirrors": []
@@ -74367,8 +74518,8 @@
       "summary": "no-harness-folders -- the GitHub Actions workflow no-harness-folders.yml.",
       "contract": {
         "inputs": [
-          "pull_request",
-          "push"
+          "push",
+          "workflow_dispatch"
         ],
         "outputs": [
           "job verdicts",
@@ -74951,80 +75102,6 @@
       "mirrors": []
     },
     {
-      "id": "cap:workflow/gha-portal-app",
-      "schema_version": 1,
-      "kind": "workflow",
-      "summary": "portal-app -- the GitHub Actions workflow portal-app.yml.",
-      "contract": {
-        "inputs": [
-          "pull_request",
-          "merge_group",
-          "push"
-        ],
-        "outputs": [
-          "job verdicts",
-          "artifacts"
-        ],
-        "errors": [
-          "non-zero exit",
-          "a required check that never reports"
-        ],
-        "cost_class": "free",
-        "latency_class": "batch",
-        "uses": [
-          "./.github/workflows/fast-gate.yml",
-          "./.github/workflows/verifier.yml",
-          "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
-          "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
-          "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-          "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        ]
-      },
-      "owner": "@chidionyema",
-      "plane": "idp",
-      "health": {
-        "state": "declared",
-        "observed_at": null,
-        "source": "idp:.github/workflows"
-      },
-      "proof": {
-        "receipt": null,
-        "proven_at": null,
-        "window_s": 2592000
-      },
-      "consumers": [],
-      "cost": {
-        "estimate": null,
-        "unit": "usd"
-      },
-      "rung": null,
-      "writer": "repo",
-      "path": ".github/workflows/portal-app.yml",
-      "depends_on": [
-        {
-          "id": "cap:tool/idp-ci-touched",
-          "edge": "invokes"
-        },
-        {
-          "id": "cap:workflow/gha-fast-gate",
-          "edge": "calls"
-        },
-        {
-          "id": "cap:workflow/gha-verifier",
-          "edge": "calls"
-        }
-      ],
-      "metrics": [],
-      "blind": [
-        "health",
-        "proof",
-        "metrics"
-      ],
-      "known_issues": [],
-      "mirrors": []
-    },
-    {
       "id": "cap:workflow/gha-pr-age",
       "schema_version": 1,
       "kind": "workflow",
@@ -75153,6 +75230,7 @@
       "contract": {
         "inputs": [
           "push",
+          "workflow_call",
           "workflow_run",
           "repository_dispatch",
           "workflow_dispatch"
@@ -75169,7 +75247,9 @@
         "latency_class": "batch",
         "uses": [
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+          "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "gtrevorrow/oci-token-exchange-action@e8b0200e63131e48bc425ea4abf99135201b1e40"
         ]
       },
       "owner": "@chidionyema",
@@ -75184,7 +75264,9 @@
         "proven_at": null,
         "window_s": 2592000
       },
-      "consumers": [],
+      "consumers": [
+        "cap:workflow/gha-merdian-public-release"
+      ],
       "cost": {
         "estimate": null,
         "unit": "usd"
@@ -75264,9 +75346,9 @@
       "summary": "queue-reaper -- the GitHub Actions workflow queue-reaper.yml.",
       "contract": {
         "inputs": [
-          "push",
           "schedule",
-          "workflow_dispatch"
+          "workflow_dispatch",
+          "push"
         ],
         "outputs": [
           "job verdicts",
@@ -75799,8 +75881,7 @@
       "summary": "ruff-required -- the GitHub Actions workflow ruff-required.yml.",
       "contract": {
         "inputs": [
-          "pull_request",
-          "push"
+          "workflow_dispatch"
         ],
         "outputs": [
           "job verdicts",
@@ -75911,8 +75992,7 @@
       "contract": {
         "inputs": [
           "branch_protection_rule",
-          "schedule",
-          "push"
+          "schedule"
         ],
         "outputs": [
           "job verdicts",
@@ -75927,7 +76007,7 @@
         "uses": [
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
           "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-          "github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea",
+          "github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934",
           "ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5"
         ]
       },
@@ -76172,7 +76252,7 @@
           "./.github/workflows/deploy-rehearsal.yml",
           "./.github/workflows/fast-gate.yml",
           "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+          "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
           "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
           "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
         ]
@@ -77098,8 +77178,7 @@
       },
       "consumers": [
         "cap:workflow/gha-build-multiarch",
-        "cap:workflow/gha-ci",
-        "cap:workflow/gha-portal-app"
+        "cap:workflow/gha-ci"
       ],
       "cost": {
         "estimate": null,
