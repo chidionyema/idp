@@ -1856,9 +1856,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && document.activeElement !== $('cmdInput') && document.activeElement?.tagName !== 'INPUT' && !e.repeat) { e.preventDefault(); startVoice(); }
 });
 
-setLens('home');
 function fitFounderHome(){const h=document.querySelector('.hud-top'),d=document.querySelector('.voice-stage');if(!h||!d)return;const top=Math.ceil(h.getBoundingClientRect().bottom+8),bottom=Math.ceil(innerHeight-d.getBoundingClientRect().top+8);document.documentElement.style.setProperty('--home-top',top+'px');document.documentElement.style.setProperty('--home-bottom',bottom+'px');}
-const founderResize=new ResizeObserver(fitFounderHome);founderResize.observe(document.querySelector('.hud-top'));founderResize.observe(document.querySelector('.voice-stage'));addEventListener('resize',fitFounderHome);fitFounderHome();
+const founderResize=new ResizeObserver(fitFounderHome);founderResize.observe(document.querySelector('.hud-top'));founderResize.observe(document.querySelector('.voice-stage'));addEventListener('resize',fitFounderHome);
+setLens('home');fitFounderHome();
 fetchSnapshot().then((ok) => { if (ok) connectWS(); });
 requestAnimationFrame(renderUniverse);
 </script>

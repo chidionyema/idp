@@ -100,10 +100,15 @@ export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = nul
   const events = [];
   const report = { class: CLASS_G2, failures: 0, obligations: 0, unchanged_retries: 0, orphans: 0, unmapped: 0, refusals: [] };
   if (!gh) return { events, report };
-  const r = await gh.failedRuns(new Date(sinceMs).toISOString());
+  let r = await gh.failedRuns(new Date(sinceMs).toISOString());
   if (!r.ok) {
     report.refusals.push({ by: "observer", reason: `failed runs: ${r.error}` });
-    return { events, report };
+    // A large historical backlog must not blind the two-hour independent census.
+    // Historical refusal remains visible; this never claims historical completeness.
+    if(!capture||sinceMs>=nowMs-2*3600000)return {events,report};
+    r=await gh.failedRuns(new Date(nowMs-2*3600000).toISOString());
+    if(!r.ok){report.refusals.push({by:"recent-observer",reason:r.error});return {events,report};}
+    report.recent_only=true;
   }
   const runs=r.data?.workflow_runs??[];
   report.observed_candidates=runs.length;

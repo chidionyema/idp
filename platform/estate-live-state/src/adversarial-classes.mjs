@@ -150,6 +150,15 @@ export const TRIGGERED = Object.freeze([
     estate: /negat|quantity|limit|exact|count|number|floor|cap|threshold|only|strike|breaker|fingerprint|identical/i,
   },
   {
+    id: "toolchain-isolation",
+    re: /\b(exporter|converter|trainer|training|interpreter|toolchain|venv|tokenizer|gguf|dependency pin)\b/i,
+    title: "Independent toolchain and real preflight",
+    given: "a downstream converter or exporter and an upstream trainer with incompatible dependency constraints",
+    when: "a dependency pin changes or the exporter is launched with the trainer interpreter, and the real converter runs on the preflight fixture",
+    then: "the shared interpreter or incompatible pin is refused before paid compute is admitted; isolated pinned toolchains pass the real export and produce a reloadable artifact with a receipt",
+    estate: /exporter|converter|trainer|interpreter|toolchain|venv|tokenizer|gguf|dependency pin/i,
+  },
+  {
     id: "duplicate-layer",
     re: /\b(build\w*|new|creat\w*|add\w*|implement\w*|introduc\w*|engine|gateway|registry|layer)\b/i,
     title: "Prove nothing equivalent exists before building",

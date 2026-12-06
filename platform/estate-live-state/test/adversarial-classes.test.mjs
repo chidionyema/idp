@@ -126,3 +126,5 @@ test("estate failure classes: every class the catalog records is routed to at le
   assert.deepEqual(c.unrouted, [], `no probe family for: ${c.unrouted.join(", ")}`);
   assert.deepEqual(estateCoverage([{ class: "zzz-unrelated", gap: "qqq" }]).unrouted, ["zzz-unrelated"], "an unroutable class is reported, not hidden");
 });
+
+test("incompatible trainer/exporter interpreters route to a falsifiable toolchain isolation scenario",()=>{assert.deepEqual(estateCoverage([{class:"exporter-shares-trainer-interpreter",gap:"incompatible upstream and downstream pins"}]).unrouted,[]);const s=compileAdversarialScenarios("Export the trained model using a separate exporter interpreter.").find(x=>x.kind==="adversarial_toolchain_isolation");assert.ok(s);assert.match(s.then,/refused before paid compute/);assert.ok(acceptanceCanFail(s.then));});

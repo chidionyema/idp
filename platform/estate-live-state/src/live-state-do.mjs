@@ -393,7 +393,7 @@ export class EstateLiveStateDO {
     // captured rich legacy records are immutable and remain valid observations.
     for(let i=0;i<events.length;i+=64){
       const batch=events.slice(i,i+64);
-      const prior=await this.state.storage.get(batch.map(e=>TRACE_EV+e.id));
+      const prior=new Map(await Promise.all(batch.map(async e=>[TRACE_EV+e.id,await this.state.storage.get(TRACE_EV+e.id)])));
       const fresh=[];
       for(const e of batch){
         const p=prior.get(TRACE_EV+e.id);
