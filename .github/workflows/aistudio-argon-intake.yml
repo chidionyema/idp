@@ -109,7 +109,17 @@ jobs:
             git -C "$T/argon" fetch --quiet origin main
             git -C "$T/argon" checkout --quiet --detach FETCH_HEAD
             node "$GITHUB_WORKSPACE/bin/aistudio-argon-intake.mjs" --custody "$T/custody" --argon "$T/argon" --verify | tee "$T/remote-verify.txt"
-            summary=$(grep -E '^summary  apps=[0-9]+ verified=[0-9]+ empty=[0-9]+ mismatched=0            echo "ok      aistudio-argon-intake  remote argon main holds every captured app"
+            summary=$(grep -E '^summary  apps=[0-9]+ verified=[0-9]+ empty=[0-9]+ mismatched=0$' "$T/remote-verify.txt")
+            read -r _ app_count verified_count empty_count _ <<<"$summary"
+            apps=${app_count#apps=}; verified=${verified_count#verified=}; empty=${empty_count#empty=}
+            (( verified > 0 && verified + empty == apps ))
+            { echo "apps=$apps"; echo "verified=$verified"; echo "empty=$empty"; } >> "$GITHUB_OUTPUT"
+            { echo "### Remote Argon intake receipt"; echo "- Captured apps: $apps"; echo "- Byte-verified populated apps: $verified"; echo "- Empty custody entries (not certified applications): $empty"; echo "- Observed Argon revision: $(git -C "$T/argon" rev-parse HEAD)"; } >> "$GITHUB_STEP_SUMMARY"
+          }
+          cd "$T/argon"
+          if [ -z "$(git status --porcelain -- src/aistudio)" ]; then
+            verify_remote
+            echo "ok      aistudio-argon-intake  remote argon main holds every captured app"
             exit 0
           fi
           branch="aistudio-intake/${GITHUB_RUN_ID}"
@@ -143,50 +153,5 @@ jobs:
             const body = [{ entity_id: "sync:aistudio-argon-intake", tempo_kind: ok ? "heartbeat" : "anomaly", verdict: ok ? "INTEGRATED" : "FAILED", exit_code: ok ? 0 : 1,
               source: "aistudio-argon-intake", device_ts: Date.now(), interval_s: 1800,
               metrics: { integrated: Number(process.env.INTEGRATED || 0), apps: Number(process.env.APPS || 0), verified: Number(process.env.VERIFIED || 0), empty: Number(process.env.EMPTY || 0), conclusion: process.env.OUTCOME, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` } }];
-            fetch("https://live.meridianlabs.cloud/api/heartbeats", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${process.env.LIVE_STATE_INGEST_TOKEN}` }, body: JSON.stringify(body) })
-              .then(async (r) => { console.log(`beat  sync:aistudio-argon-intake  ${body[0].verdict}  HTTP ${r.status}`); if (!r.ok) console.error(`telemetry refused: ${String(await r.text()).slice(0, 300)}`); process.exit(r.ok ? 0 : 1); });'
- "$T/remote-verify.txt")
-            read -r _ app_count verified_count empty_count _ <<<"$summary"
-            apps=${app_count#apps=}; verified=${verified_count#verified=}; empty=${empty_count#empty=}
-            (( verified > 0 && verified + empty == apps ))
-            { echo "apps=$apps"; echo "verified=$verified"; echo "empty=$empty"; } >> "$GITHUB_OUTPUT"
-            { echo "### Remote Argon intake receipt"; echo "- Captured apps: $apps"; echo "- Byte-verified populated apps: $verified"; echo "- Empty custody entries (not certified applications): $empty"; echo "- Observed Argon revision: $(git -C "$T/argon" rev-parse HEAD)"; } >> "$GITHUB_STEP_SUMMARY"
-          }
-          cd "$T/argon"
-          if [ -z "$(git status --porcelain -- src/aistudio)" ]; then
-            verify_remote
-            echo "ok      aistudio-argon-intake  remote argon main holds every captured app"
-            exit 0
-          fi
-          branch="aistudio-intake/${GITHUB_RUN_ID}"
-          git checkout --quiet -b "$branch"
-          git add -A src/aistudio
-          git -c user.name="estate-agents[bot]" -c user.email="estate-agents[bot]@users.noreply.github.com" commit --quiet -m "feat(aistudio): integrate $n AI Studio app update(s) from private custody" -m "Verified byte for byte against chidionyema/gemini-sync aistudio/* heads by bin/aistudio-argon-intake.mjs --verify (idp#9317)."
-          git push --quiet origin "$branch"
-          pr=$(gh api repos/chidionyema/argon/pulls -f title="AI Studio: integrate $n app update(s) from custody" -f head="$branch" -f base=main -f body="Machine intake from private custody, verified byte for byte (idp#9317)." --jq .number)
-          head=$(git rev-parse HEAD)
-          result=$(gh api -X PUT "repos/chidionyema/argon/pulls/$pr/merge" -f merge_method=squash -f sha="$head")
-          jq -e '.merged == true and (.sha | test("^[a-f0-9]{40}$"))' <<<"$result" >/dev/null
-          jq -r '"merged=\(.merged) \(.sha[0:9])"' <<<"$result"
-          merged_sha=$(jq -r .sha <<<"$result")
-          git fetch --quiet origin main
-          git checkout --quiet --detach FETCH_HEAD
-          node "$GITHUB_WORKSPACE/bin/aistudio-argon-intake.mjs" --custody "$T/custody" --argon "$T/argon" --verify
-          echo "ok      aistudio-argon-intake  remote main verified; merged=$merged_sha observed=$(git rev-parse HEAD)"
-          gh api -X DELETE "repos/chidionyema/argon/git/refs/heads/$branch" >/dev/null || true
-          echo "ok      aistudio-argon-intake  argon#$pr merged with $n app update(s)"
-      - name: Beat the verdict on the founder surface
-        if: always()
-        env:
-          LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
-          OUTCOME: ${{ steps.intake.outcome }}
-          INTEGRATED: ${{ steps.intake.outputs.integrated }}
-        run: |
-          set -euo pipefail
-          node -e '
-            const ok = process.env.OUTCOME === "success";
-            const body = [{ entity_id: "sync:aistudio-argon-intake", tempo_kind: ok ? "heartbeat" : "anomaly", verdict: ok ? "INTEGRATED" : "FAILED", exit_code: ok ? 0 : 1,
-              source: "aistudio-argon-intake", device_ts: Date.now(), interval_s: 1800,
-              metrics: { integrated: Number(process.env.INTEGRATED || 0), conclusion: process.env.OUTCOME, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` } }];
             fetch("https://live.meridianlabs.cloud/api/heartbeats", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${process.env.LIVE_STATE_INGEST_TOKEN}` }, body: JSON.stringify(body) })
               .then(async (r) => { console.log(`beat  sync:aistudio-argon-intake  ${body[0].verdict}  HTTP ${r.status}`); if (!r.ok) console.error(`telemetry refused: ${String(await r.text()).slice(0, 300)}`); process.exit(r.ok ? 0 : 1); });'
