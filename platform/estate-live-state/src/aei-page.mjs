@@ -431,6 +431,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
 .command-kicker{font:700 var(--ui-type-xs) var(--ui-font-mono);letter-spacing:.11em;text-transform:uppercase;color:var(--ui-text-muted);margin-bottom:var(--ui-space-2)}
 .command-2300{display:grid;gap:var(--ui-space-4);padding:var(--ui-space-6);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);background:var(--ui-surface-1);min-width:0}
 .command-2300 h1{font:700 clamp(1.6rem,4vw,2.6rem)/1.12 var(--ui-font-display);letter-spacing:-.04em;margin:0;overflow-wrap:anywhere}
+.command-2300 .command-status{overflow-wrap:anywhere}
 .command-2300 p{margin:0;color:var(--ui-text-2);font-size:var(--ui-type-sm)}
 .command-axes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-space-2)}
 .command-axis{display:grid;gap:6px;text-align:left;min-width:0;min-height:84px;padding:var(--ui-space-3);border:1px solid var(--ui-border);border-radius:var(--ui-radius-md);background:var(--ui-surface-2);color:var(--ui-text);cursor:pointer}
@@ -530,6 +531,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
     </div>
     <section class="command-2300" aria-label="AEI-2300 command intelligence">
       <div class="command-kicker">AEI-2300 / Sovereign operating environment</div>
+      <div class="command-status mono">Serving revision: <span id="homeDeployedRevision" title="Exact deployed source identity">__AEI_RELEASE_IDENTITY__</span></div>
       <h1>One estate. One command.</h1>
       <p id="home2300Status">UNKNOWN / awaiting authenticated evidence. Certification not established.</p>
       <div class="command-actions"><button class="home-ask" id="home2300Voice" type="button">Speak to Otto</button><button class="home-ask" id="home2300Brief" type="button">Brief me</button><a class="command-link" href="/trace">Trace obligations</a><button class="home-ask" id="home2300Recovery" type="button">Survival &amp; recovery</button></div>

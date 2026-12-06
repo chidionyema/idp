@@ -43,6 +43,8 @@ export async function proveFounderBrowser({base,token,sessionWitness=null}){
    if(sessionWitness){
     await until(()=>ev('document.readyState==="complete"&&!!document.getElementById("homeSessionsOpen")&&!document.getElementById("appWorkspace").classList.contains("hidden")&&!document.getElementById("homeView").classList.contains("hidden")&&/^[0-9]+$/.test(document.getElementById("homeSessionBound").textContent)'));
     await ev('document.documentElement.dataset.theme="'+theme+'";localStorage.setItem("aei_edge_theme","'+theme+'")');
+    const home=await ev('(()=>{const h=document.getElementById("homeView"),r=h.getBoundingClientRect(),head=document.querySelector(".hud-top").getBoundingClientRect(),dock=document.querySelector(".voice-stage").getBoundingClientRect();return {revision:document.getElementById("homeDeployedRevision")?.textContent,axes:[...document.querySelectorAll("#home2300Axes [data-axis]")].map(b=>b.dataset.axis),overflow:h.scrollWidth>h.clientWidth+1||document.documentElement.scrollWidth>innerWidth+1,overlap:r.top<head.bottom-1||r.bottom>dock.top+1,certification:document.getElementById("home2300Status")?.textContent}})()');
+    if(home.revision!==sessionWitness.commit_sha||home.axes.join(",")!=="Time,Identity,Capability,State,Causality,Authority,Cost"||home.overflow||home.overlap||!home.certification?.includes("certification not established"))throw Error("AEI-2300 home acceptance failed "+JSON.stringify({w,h,theme,home}));
     await ev('document.getElementById("homeSessionsOpen").click()');
     const sid=sessionWitness.credential_session_id;
     const select='(()=>{const row=[...document.querySelectorAll("#sessListBody tr")].find(r=>r.cells[0]?.textContent==='+JSON.stringify(sid)+');if(!row||!row.textContent.includes("CREDENTIAL BOUND"))return false;row.click();return true})()';
@@ -52,7 +54,7 @@ export async function proveFounderBrowser({base,token,sessionWitness=null}){
     if(account.overflow||account.unknown!==2||account.cost!==null||account.tokens!==null||!account.certification.startsWith("UNCERTIFIED")||account.theme!==theme||!account.receipt)throw Error("session account rendering failed "+JSON.stringify({w,h,theme,account}));
     await ev('document.getElementById("sessLineageRead").click()');
     await until(()=>ev('(()=>{try{const x=JSON.parse(document.getElementById("sessLineageRaw").textContent);return !!x.receipt_sha256&&Array.isArray(x.evidence?.links)&&x.evidence.operational_certified===false}catch{return false}})()'),45000);
-    results.push({width:w,height:h,theme,session:"PASS",account:"PASS",lineage:"PASS",last_receipt_hash:account.receipt});
+    results.push({width:w,height:h,theme,home:"PASS",seven_axes:"PASS",revision:home.revision,session:"PASS",account:"PASS",lineage:"PASS",last_receipt_hash:account.receipt});
     continue;
    }
    await until(()=>ev('document.readyState==="complete"&&!!document.getElementById("homeIssueStatus")&&!document.getElementById("appWorkspace").classList.contains("hidden")&&!document.getElementById("homeView").classList.contains("hidden")&&/^Observed/.test(document.getElementById("homeIssueStatus").textContent)'));

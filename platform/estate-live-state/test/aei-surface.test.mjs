@@ -49,7 +49,7 @@ function rig(secrets = {}) {
     LIVE_STATE: { idFromName: (n) => n, get: () => ({ fetch: (req) => obj.fetch(req) }) },
     LIVE_STATE_READ_TOKEN: "read" in secrets ? secrets.read : "r-secret",
     LIVE_STATE_INGEST_TOKEN: "ingest" in secrets ? secrets.ingest : "i-secret",
-    COMMIT_SHA: "abc123",
+    COMMIT_SHA: secrets.sha ?? "abc123",
     DEPLOYMENT_ZONE: "zone-b-cloudflare-edge",
   };
   const call = (path, { method = "GET", headers = {}, body } = {}) =>
@@ -81,6 +81,8 @@ test("GET / serves AEI-2300 HTML with strict security headers and leaks zero pri
   const html = await r.text();
   assert.ok(!html.includes("secret_metric_xyz"), "unauthenticated GET / must never leak DO subjects");
   assert.ok(!html.includes("r-secret"), "unauthenticated GET / must never leak read secret");
+  assert.ok(html.includes('id="homeDeployedRevision" title="Exact deployed source identity">UNKNOWN</span>'));
+  assert.ok(!html.includes("__AEI_RELEASE_IDENTITY__"));
 });
 
 test("POST /auth/session fails closed and exchanges read token for HttpOnly cookie that cannot write", async () => {
@@ -180,4 +182,15 @@ test("AEI-2300 home has seven non-compensatory axes and never certifies from tel
  snap.subjects["control:economics"].ts=now-400000;
  assert.equal(projectFounder2300(snap,true,true,now).axes[6].status,"UNKNOWN");
  for(const id of ["home2300Axes","home2300Voice","home2300Brief","home2300Recovery"])assert.ok(AEI_PAGE.includes('id="'+id+'"'));
+});
+
+test("Founder home exposes exact safe deployed revision, never an injected value",async()=>{
+ const sha="a".repeat(40);
+ const {call}=rig({sha});
+ const html=await (await call("/")).text();
+ assert.ok(html.includes('id="homeDeployedRevision" title="Exact deployed source identity">'+sha+'</span>'));
+ const health=await (await call("/health")).json();
+ assert.equal(health.commit_sha,sha);
+ const invalid=await (await rig({sha:"<script>bad()</script>"}).call("/")).text();
+ assert.ok(!invalid.includes("<script>bad()</script>"));
 });

@@ -213,7 +213,8 @@ export default {
     }
 
     if ((pathname === "/" || pathname === "/pulse") && request.method === "GET") {
-      return new Response(AEI_PAGE, {
+      const revision=/^[a-f0-9]{40}$/.test(env.COMMIT_SHA??"")?env.COMMIT_SHA:"UNKNOWN";
+      return new Response(AEI_PAGE.replace("__AEI_RELEASE_IDENTITY__",revision), {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
