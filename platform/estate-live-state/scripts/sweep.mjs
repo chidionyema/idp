@@ -10,7 +10,7 @@
 // Runs where the repo is checked out, from the repo root (CI), not on the laptop.
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { expectedDeploymentSha, isCloudLiveStateOrigin, metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
+import { expectedDeploymentSha, isCloudLiveStateOrigin, metricsOf, post, runMeasure, sweep, tally, runAcceptanceChecks } from "./sweep-lib.mjs";
 import { registryBlind, registryEvents } from "./registry-lib.mjs";
 import { proveCloudSession } from "./prove-cloud-session.mjs";
 import { probeSyncs } from "./sync-probe-lib.mjs";
@@ -27,16 +27,20 @@ const rat = args.indexOf("--registry");
 const registryPath = rat >= 0 ? args[rat + 1] : "catalog/estate-capability-registry.json";
 const base = process.env.LIVE_STATE_URL ?? "https://live.meridianlabs.cloud";
 
-// Fail before the broad sweep if the specific deployed founder capability is absent.
+// A red acceptance must not suppress independent telemetry or turn the release green.
+let acceptance = [];
 if (!dry && isCloudLiveStateOrigin(base)) {
-  const expectedClasses=JSON.parse(readFileSync(new URL("../../../catalog/issue-classes.json",import.meta.url),"utf8")).classes;
-  const witness=await proveIssueIntelligence({base,readToken:process.env.LIVE_STATE_READ_TOKEN,ingestToken:process.env.LIVE_STATE_INGEST_TOKEN,expectedClasses,expectedSha:expectedDeploymentSha(process.env)});
-  if(!witness.ok){console.error("FAIL issue-intelligence "+witness.error);process.exit(1);}
-  console.log("ok issue-intelligence "+JSON.stringify(witness));
-  if(process.env.GITHUB_EVENT_NAME==="push"||process.env.GITHUB_EVENT_NAME==="workflow_dispatch"){
-    const ui=await proveFounderBrowser({base,token:process.env.LIVE_STATE_READ_TOKEN});
-    if(!ui.ok){console.error("FAIL founder-browser "+ui.error);process.exit(1);}
-    console.log("ok founder-browser "+JSON.stringify(ui.results));
+  const checks = [["issue-intelligence", async () => {
+    const expectedClasses=JSON.parse(readFileSync(new URL("../../../catalog/issue-classes.json",import.meta.url),"utf8")).classes;
+    return proveIssueIntelligence({base,readToken:process.env.LIVE_STATE_READ_TOKEN,ingestToken:process.env.LIVE_STATE_INGEST_TOKEN,expectedClasses,expectedSha:expectedDeploymentSha(process.env)});
+  }]];
+  if(["push","workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME)){
+    checks.push(["founder-browser", () => proveFounderBrowser({base,token:process.env.LIVE_STATE_READ_TOKEN})]);
+  }
+  acceptance=await runAcceptanceChecks(checks);
+  for(const row of acceptance){
+    if(!row.ok)console.error("FAIL "+row.name+" "+row.error);
+    else console.log("ok "+row.name+" "+JSON.stringify(row.result.results??row.result));
   }
 }
 let metrics;
@@ -160,4 +164,4 @@ if (isCloudLiveStateOrigin(base) && process.env.CERTIFY_DELIVERY !== "0") {
     );
   }
 }
-process.exit(0);
+process.exit(acceptance.some(row=>!row.ok)?1:0);

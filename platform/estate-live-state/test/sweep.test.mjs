@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BATCH, eventFor, expectedDeploymentSha, isCloudLiveStateOrigin, metricsOf, parseMeasure, post, runMeasure, sweep, tally } from "../scripts/sweep-lib.mjs";
+import { BATCH, eventFor, expectedDeploymentSha, isCloudLiveStateOrigin, metricsOf, parseMeasure, post, runMeasure, sweep, tally, runAcceptanceChecks } from "../scripts/sweep-lib.mjs";
 
 const M = (name, over = {}) => ({ name, measure: ["x", name], unit: "files", better: "lower", owner: "o", ...over });
 const res = (over = {}) => ({ code: 0, stdout: "", stderr: "", timedOut: false, ms: 5, ...over });
@@ -200,4 +200,18 @@ test("release proof binds the selected revision, not the original trigger", () =
   assert.equal(expectedDeploymentSha({GITHUB_EVENT_NAME:"schedule",GITHUB_SHA:old,RELEASE_SHA:selected}),undefined);
   const workflow=readFileSync(new URL("../../../.github/workflows/estate-live-state-release.yml",import.meta.url),"utf8");
   assert.match(workflow.split("Sweep every Optimus metric")[1].split("Proof - read the snapshot")[0],/RELEASE_SHA: /);
+});
+
+
+test("a red acceptance cannot suppress independent checks or become a green verdict",async()=>{
+  const seen=[];
+  const results=await runAcceptanceChecks([["browser",async()=>{seen.push("browser");return {ok:false,error:"condition timeout"};}],
+    ["api",async()=>{seen.push("api");return {ok:true,results:[]};}],
+    ["transport",async()=>{seen.push("transport");throw Error("HTTP 503");}],
+    ["malformed",async()=>({ok:"true"})]]);
+  assert.deepEqual(seen,["browser","api","transport"]);
+  assert.deepEqual(results.map(r=>r.ok),[false,true,false,false]);
+  assert.equal(results[0].error,"condition timeout");
+  assert.equal(results[2].error,"HTTP 503");
+  assert.equal(results.some(r=>!r.ok),true);
 });

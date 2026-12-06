@@ -166,3 +166,17 @@ export function expectedDeploymentSha(env) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw Error("missing or invalid selected release identity");
   return sha;
 }
+
+// Keep every independent acceptance verdict; a failed check cannot suppress another.
+export async function runAcceptanceChecks(checks) {
+  const results=[];
+  for(const [name,check] of checks){
+    try{
+      const result=await check();
+      results.push(result?.ok===true?{name,ok:true,result}:{name,ok:false,error:String(result?.error??"missing successful verdict").slice(0,400)});
+    }catch(e){
+      results.push({name,ok:false,error:String(e?.message??e).slice(0,400)});
+    }
+  }
+  return results;
+}

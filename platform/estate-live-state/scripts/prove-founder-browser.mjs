@@ -10,7 +10,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,ms=20000){const deadline=Date.now()+ms;let last;while(Date.now()<deadline){try{const v=await fn();if(v)return v;}catch(e){last=e;}await sleep(200);}throw Error("browser condition timeout"+(last?": "+last.message:""));}
 export async function proveFounderBrowser({base,token,sessionWitness=null}){
  const dir=await mkdtemp(join(tmpdir(),"founder-browser-"));let child,ws;const results=[];
- const fail=error=>({ok:false,error,results});
+ let phase="setup";
+ const fail=error=>({ok:false,error:phase+": "+error,results});
+ const wait=async(name,fn,ms)=>{phase=name;return until(fn,ms);};
  try{
   const checkRevision=async()=>{
    if(!sessionWitness)return;
@@ -26,8 +28,9 @@ export async function proveFounderBrowser({base,token,sessionWitness=null}){
   const cookie=auth.headers.get("set-cookie")?.match(/(?:^|,\s*)aei_session=([^;]+)/)?.[1];if(!cookie)return fail("session cookie missing");
   child=spawn(executable,["--headless=new","--no-sandbox","--disable-dev-shm-usage","--no-first-run","--no-default-browser-check","--remote-debugging-port=0","--user-data-dir="+dir,"about:blank"],{stdio:"ignore"});
   child.on("error",()=>{});
-  const port=await until(async()=>Number((await readFile(join(dir,"DevToolsActivePort"),"utf8")).split("\n")[0]));
-  const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
+  const port=await wait("chrome-devtools",async()=>Number((await readFile(join(dir,"DevToolsActivePort"),"utf8")).split("\n")[0]));
+  phase="chrome-target";
+  const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(15000)})).json();
   const tab=tabs.find(x=>x.type==="page");if(!tab)throw Error("browser target absent");
   ws=new WebSocket(tab.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=()=>reject(Error("CDP connection refused"));});
   let id=0;const pending=new Map();const runtimeErrors=[];
@@ -38,32 +41,34 @@ export async function proveFounderBrowser({base,token,sessionWitness=null}){
   const set=await cdp("Network.setCookie",{name:"aei_session",value:cookie,url:base+"/",secure:true,httpOnly:true,sameSite:"Strict",path:"/"});if(!set.success)throw Error("browser session refused");
   const dims=[[390,844],[768,1024],[1440,900]];
   for(const [w,h] of dims)for(const theme of ["dark","light"]){
+   const label=w+"x"+h+"/"+theme;
+   phase=label+"/navigate-home";
    await cdp("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:false});
    await cdp("Page.navigate",{url:base+"/"});
    if(sessionWitness){
-    await until(()=>ev('document.readyState==="complete"&&!!document.getElementById("homeSessionsOpen")&&!document.getElementById("appWorkspace").classList.contains("hidden")&&!document.getElementById("homeView").classList.contains("hidden")&&/^[0-9]+$/.test(document.getElementById("homeSessionBound").textContent)'));
+    await wait(label+"/home-session", ()=>ev('document.readyState==="complete"&&!!document.getElementById("homeSessionsOpen")&&!document.getElementById("appWorkspace").classList.contains("hidden")&&!document.getElementById("homeView").classList.contains("hidden")&&/^[0-9]+$/.test(document.getElementById("homeSessionBound").textContent)'));
     await ev('document.documentElement.dataset.theme="'+theme+'";localStorage.setItem("aei_edge_theme","'+theme+'")');
     const home=await ev('(()=>{const h=document.getElementById("homeView"),r=h.getBoundingClientRect(),head=document.querySelector(".hud-top").getBoundingClientRect(),dock=document.querySelector(".voice-stage").getBoundingClientRect();return {revision:document.getElementById("homeDeployedRevision")?.textContent,axes:[...document.querySelectorAll("#home2300Axes [data-axis]")].map(b=>b.dataset.axis),overflow:h.scrollWidth>h.clientWidth+1||document.documentElement.scrollWidth>innerWidth+1,overlap:r.top<head.bottom-1||r.bottom>dock.top+1,certification:document.getElementById("home2300Status")?.textContent}})()');
     if(home.revision!==sessionWitness.commit_sha||home.axes.join(",")!=="Time,Identity,Capability,State,Causality,Authority,Cost"||home.overflow||home.overlap||!home.certification?.includes("certification not established"))throw Error("AEI-2300 home acceptance failed "+JSON.stringify({w,h,theme,home}));
     await ev('document.getElementById("homeSessionsOpen").click()');
     const sid=sessionWitness.credential_session_id;
     const select='(()=>{const row=[...document.querySelectorAll("#sessListBody tr")].find(r=>r.cells[0]?.textContent==='+JSON.stringify(sid)+');if(!row||!row.textContent.includes("CREDENTIAL BOUND"))return false;row.click();return true})()';
-    await until(()=>ev(select));
-    await until(()=>ev('(()=>{try{const a=JSON.parse(document.getElementById("sessAccountRaw").textContent);return a.session_id==='+JSON.stringify(sid)+'&&a.sealed_receipts===2&&a.verified_receipts===2}catch{return false}})()'));
+    await wait(label+"/session-select", ()=>ev(select));
+    await wait(label+"/session-account", ()=>ev('(()=>{try{const a=JSON.parse(document.getElementById("sessAccountRaw").textContent);return a.session_id==='+JSON.stringify(sid)+'&&a.sealed_receipts===2&&a.verified_receipts===2}catch{return false}})()'));
     const account=await ev('(()=>{const a=JSON.parse(document.getElementById("sessAccountRaw").textContent);const root=document.documentElement;return {receipt:a.last_receipt_hash,unknown:document.getElementById("sessAccountMetrics").textContent.match(/UNKNOWN/g)?.length||0,cost:a.cost_micro,tokens:a.token_count,overflow:root.scrollWidth>innerWidth+1,certification:document.getElementById("sessAssurance").textContent,theme:root.dataset.theme}})()');
     if(account.overflow||account.unknown!==2||account.cost!==null||account.tokens!==null||!account.certification.startsWith("UNCERTIFIED")||account.theme!==theme||!account.receipt)throw Error("session account rendering failed "+JSON.stringify({w,h,theme,account}));
     await ev('document.getElementById("sessLineageRead").click()');
-    await until(()=>ev('(()=>{try{const x=JSON.parse(document.getElementById("sessLineageRaw").textContent);return !!x.receipt_sha256&&Array.isArray(x.evidence?.links)&&x.evidence.operational_certified===false}catch{return false}})()'),45000);
+    await wait(label+"/session-lineage", ()=>ev('(()=>{try{const x=JSON.parse(document.getElementById("sessLineageRaw").textContent);return !!x.receipt_sha256&&Array.isArray(x.evidence?.links)&&x.evidence.operational_certified===false}catch{return false}})()'),45000);
     results.push({width:w,height:h,theme,home:"PASS",seven_axes:"PASS",revision:home.revision,session:"PASS",account:"PASS",lineage:"PASS",last_receipt_hash:account.receipt});
     continue;
    }
-   await until(()=>ev('document.readyState==="complete"&&!!document.getElementById("homeIssueStatus")&&!document.getElementById("appWorkspace").classList.contains("hidden")&&!document.getElementById("homeView").classList.contains("hidden")&&/^Observed/.test(document.getElementById("homeIssueStatus").textContent)'));
+   await wait(label+"/home-intelligence", ()=>ev('document.readyState==="complete"&&!!document.getElementById("homeIssueStatus")&&!document.getElementById("appWorkspace").classList.contains("hidden")&&!document.getElementById("homeView").classList.contains("hidden")&&/^Observed/.test(document.getElementById("homeIssueStatus").textContent)'));
    await ev('document.documentElement.dataset.theme="'+theme+'";localStorage.setItem("aei_edge_theme","'+theme+'")');
    await sleep(300);
    const home=await ev('(()=>{const box=s=>document.querySelector(s).getBoundingClientRect();const h=box("#homeView"),head=box(".hud-top"),dock=box(".voice-stage");return {width:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth+1||document.querySelector("#homeView").scrollWidth>document.querySelector("#homeView").clientWidth+1,overlap:h.top<head.bottom-1||h.bottom>dock.top+1,classes:document.getElementById("homeClassTotal").textContent,theme:document.documentElement.dataset.theme}})()');
    if(home.overflow||home.overlap||!/^\d+$/.test(home.classes)||home.theme!==theme)throw Error("home geometry/data failed "+JSON.stringify({w,h,theme,home}));
    await cdp("Page.navigate",{url:base+"/issue-audit"});
-   await until(()=>ev('document.readyState==="complete"&&!!document.getElementById("mClasses")&&/^\\d+$/.test(document.getElementById("mClasses").textContent)&&document.querySelectorAll("#classRows tr").length>0'));
+   await wait(label+"/issue-catalogue", ()=>ev('document.readyState==="complete"&&!!document.getElementById("mClasses")&&/^\\d+$/.test(document.getElementById("mClasses").textContent)&&document.querySelectorAll("#classRows tr").length>0'));
    const issue=await ev('(()=>{const root=document.documentElement;const n=document.querySelectorAll("#classRows tr").length;const next=document.getElementById("classNext");const first=document.querySelector("#classRows tr").textContent;if(!next.disabled){next.click();if(first===document.querySelector("#classRows tr").textContent)throw Error("class pagination did not advance");}document.querySelector("[data-tab=history]").click();const history=!document.getElementById("history").hidden;document.querySelector("[data-tab=issues]").click();const issues=!document.getElementById("issues").hidden;return {overflow:root.scrollWidth>innerWidth+1,classes:document.getElementById("mClasses").textContent,theme:root.dataset.theme,history,issues,rows:n}})()');
    if(issue.overflow||issue.classes!==home.classes||issue.theme!==theme||!issue.history||!issue.issues||issue.rows>25)throw Error("issue layout/navigation failed "+JSON.stringify({w,h,theme,issue}));
    results.push({width:w,height:h,theme,home:"PASS",issue:"PASS",classes:Number(issue.classes)});
