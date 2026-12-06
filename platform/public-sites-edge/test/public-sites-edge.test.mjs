@@ -358,3 +358,16 @@ test("falsifier #9048: upstream Location is rewritten to the public host only fo
   const r2 = await handleRequest(new Request("https://example-meridian.test/a"), TEST_ENV, fetchOther);
   assert.equal(r2.headers.get("location"), "https://elsewhere.test/next");
 });
+
+
+test("public commerce denominator cannot shrink when origin discovery fails",()=>{
+ const targets=buildSiteTargets("example-meridian.test","mumchimp.test",{includeShop:false});
+ for(const id of ["mumchimp.test","www.mumchimp.test","api.mumchimp.test:catalog"])assert.ok(targets.some(t=>t.id===id));
+ const target=targets.find(t=>t.catalog);
+ for(const body of ["<html>Mumchimp</html>","[]","{}",'[{"id":"x","title":"Pack","price":null}]','[{"id":"x","title":"Pack","price":"£19.99"},{"id":"x","title":"Duplicate","price":"£19.99"}]'])assert.equal(evaluateProbeResult(target,200,body,10).ok,false);
+ const result=evaluateProbeResult(target,200,'[{"id":"x","title":"Pack","price":"£19.99"}]',10);
+ assert.equal(result.ok,true);
+ assert.equal(result.catalog_count,1);
+ assert.equal(buildLiveStateEvents([result])[0].value.catalog_count,1);
+ assert.equal(evaluateProbeResult(target,503,"[]",10).ok,false);
+});

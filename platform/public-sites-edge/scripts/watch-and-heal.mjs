@@ -31,10 +31,9 @@ export function readEstateZoneFromRepo(repoRoot) {
   return match[1].trim().toLowerCase();
 }
 
-export function buildSiteTargets(estateZone, brandZone = "mumchimp.com", opts = {}) {
+export function buildSiteTargets(estateZone, brandZone = "mumchimp.com") {
   const ez = String(estateZone || "").trim().toLowerCase();
   const bz = String(brandZone || "mumchimp.com").trim().toLowerCase();
-  const includeShop = Boolean(opts.includeShop);
   if (!ez) throw new Error("estateZone is required");
   const targets = [
     {
@@ -83,8 +82,8 @@ export function buildSiteTargets(estateZone, brandZone = "mumchimp.com", opts = 
       healable: true,
     },
   ];
-  if (includeShop) {
-    targets.push(
+  // Public obligations do not disappear when the origin resolver is blind.
+  targets.push(
       {
         id: bz,
         name: "Mumchimp Storefront (apex)",
@@ -103,13 +102,35 @@ export function buildSiteTargets(estateZone, brandZone = "mumchimp.com", opts = 
         forbidMarkers: FORBIDDEN_MARKERS,
         healable: true,
       },
+      {
+        id: `api.${bz}:catalog`,
+        name: "Mumchimp public catalogue",
+        url: `https://api.${bz}/catalog`,
+        expectStatus: 200,
+        catalog: true,
+        forbidMarkers: FORBIDDEN_MARKERS,
+        healable: true,
+      },
     );
-  }
   return targets;
+}
+
+// A 200/brand marker does not establish a working catalogue. Validate the public wire contract.
+export function catalogEvidence(body) {
+  let rows;
+  try { rows=JSON.parse(body); } catch { return {ok:false,reason:"catalog_invalid_json"}; }
+  if(!Array.isArray(rows)||rows.length===0)return {ok:false,reason:"catalog_empty_or_invalid"};
+  const ids=new Set();
+  for(const p of rows){
+    if(!p||typeof p.id!=="string"||!p.id.trim()||ids.has(p.id)||typeof p.title!=="string"||!p.title.trim()||typeof p.price!=="string"||!p.price.trim())return {ok:false,reason:"catalog_invalid_or_duplicate_pack"};
+    ids.add(p.id);
+  }
+  return {ok:true,count:ids.size};
 }
 
 export function evaluateProbeResult(target, status, body, latencyMs, networkError = null) {
   const reasons = [];
+  let catalog = null;
   if (networkError) {
     reasons.push(`network:${networkError}`);
   } else {
@@ -121,6 +142,10 @@ export function evaluateProbeResult(target, status, body, latencyMs, networkErro
       if (text.includes(bad)) {
         reasons.push(`forbidden_content:${bad}`);
       }
+    }
+    if(target.catalog && status===200){
+      catalog=catalogEvidence(text);
+      if(!catalog.ok)reasons.push(catalog.reason);
     }
     for (const req of target.requireMarkers || []) {
       if (!text.includes(req)) {
@@ -137,6 +162,7 @@ export function evaluateProbeResult(target, status, body, latencyMs, networkErro
     status: networkError ? 0 : status,
     latency_ms: Math.round(latencyMs),
     reasons,
+    ...(catalog?.ok?{catalog_count:catalog.count}:{}),
   };
 }
 
@@ -183,6 +209,7 @@ export function buildLiveStateEvents(results, nowMs = Date.now(), evidence = "pu
           http_status: r.status,
           latency_ms: r.latency_ms,
           ok: true,
+          ...(Number.isSafeInteger(r.catalog_count)?{catalog_count:r.catalog_count}:{}),
         },
         evidence,
       };
@@ -271,9 +298,7 @@ async function main() {
   const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "..");
   const estateZone = readEstateZoneFromRepo(repoRoot);
   const brandZone = process.env.BRAND_ZONE || "mumchimp.com";
-  const targets = buildSiteTargets(estateZone, brandZone, {
-    includeShop: Boolean(String(process.env.MUMCHIMP_SHOP_ORIGIN || "").trim()),
-  });
+  const targets = buildSiteTargets(estateZone, brandZone);
   const results = await probeAllTargets(targets);
 
   const outIdx = args.indexOf("--json-out");
