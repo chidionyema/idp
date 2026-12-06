@@ -24,6 +24,36 @@ const GH_RES_MS = 1000;
  * The reader. Every call returns {ok:true, data} or {ok:false, error}; a refusal is a value the
  * caller records as BLIND, never a silent empty list.
  */
+// Complete, bounded enumeration before admitting a failure batch. Newest-only pages
+// starve older unhandled runs when producers outpace the four-run consumer.
+export async function readFailedRuns(rest, repo, sinceIso, untilMs, maxPages = 10) {
+  const start = Date.parse(sinceIso);
+  if (!Number.isFinite(start) || !Number.isFinite(untilMs) || start > untilMs) return { ok: false, error: "invalid failure window" };
+  const range = encodeURIComponent(new Date(start).toISOString() + ".." + new Date(untilMs).toISOString());
+  const due = new Map();
+  for (const conclusion of ["failure", "timed_out", "startup_failure"]) {
+    let expected = null;
+    const seen = new Set();
+    for (let page = 1; page <= maxPages; page++) {
+      const result = await rest("GET", `/repos/${repo}/actions/runs?status=${conclusion}&created=${range}&per_page=100&page=${page}`);
+      if (!result.ok) return result;
+      const rows = result.data?.workflow_runs;
+      const total = result.data?.total_count;
+      if (!Array.isArray(rows) || !Number.isSafeInteger(total) || total < 0 || total > 1000 || (expected !== null && total !== expected)) return { ok: false, error: "failure enumeration invalid, truncated or changed: " + conclusion };
+      expected = total;
+      for (const run of rows) {
+        if (!Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 || !Number.isFinite(Date.parse(run.created_at)) || seen.has(run.id) || due.has(run.id)) return { ok: false, error: "failure identity invalid or changed: " + conclusion };
+        seen.add(run.id);
+        due.set(run.id, run);
+      }
+      if (seen.size === expected) break;
+      if (rows.length < 100 || seen.size > expected || page === maxPages) return { ok: false, error: "failure enumeration incomplete: " + conclusion };
+    }
+  }
+  const workflow_runs = [...due.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);
+  return { ok: true, data: { total_count: workflow_runs.length, workflow_runs } };
+}
+
 export function githubReader({ repo, appId, privateKeyPem, fetchImpl = (u, i) => fetch(u, i), now = Date.now }) {
   if (!repo || !appId || !privateKeyPem) return null;
   const [owner, name] = repo.split("/");
@@ -94,7 +124,7 @@ export function githubReader({ repo, appId, privateKeyPem, fetchImpl = (u, i) =>
     dispatchWorkflow: (file) => rest("POST", `/repos/${repo}/actions/workflows/${file}/dispatches`, { ref: "main" }),
     workflowRuns: (file, sinceIso) => rest("GET", `/repos/${repo}/actions/workflows/${file}/runs?created=%3E%3D${encodeURIComponent(sinceIso)}&per_page=30`),
     repoInfo: () => rest("GET", `/repos/${repo}`),
-    failedRuns: (sinceIso) => rest("GET", `/repos/${repo}/actions/runs?status=failure&created=%3E%3D${encodeURIComponent(sinceIso)}&per_page=50`),
+    failedRuns: (sinceIso) => readFailedRuns(rest, repo, sinceIso, now()),
     runJobs: (id) => rest("GET", `/repos/${repo}/actions/runs/${id}/jobs?per_page=50`),
     commit: (sha) => rest("GET", `/repos/${repo}/commits/${sha}`),
     tokenPermissions: async () => {
