@@ -218,7 +218,9 @@ jobs:
           - { suite: acceptance, shard: render }
           - { suite: acceptance, shard: 1/2 }
           - { suite: acceptance, shard: 2/2 }
-          - { suite: tests, shard: all }
+          - { suite: tests, shard: 1/3 }
+          - { suite: tests, shard: 2/3 }
+          - { suite: tests, shard: 3/3 }
     # idp#9137: no ceiling let a stalled test hold #9399's run 44 minutes in silence (GitHub's
     # default is 6 hours). The per-test --timeout below names the test; this bounds the job.
     timeout-minutes: 30
@@ -380,6 +382,9 @@ jobs:
           # `30 passed` while the full suite had five failures. TESTS_FOR_ALL=1 runs every cheap
           # file (all but tests/slow-files.txt) plus the slow files the diff selects.
           TESTS_FOR_ALL: "1"
+          # A third of the blanket per runner (bin/idp-tests-for TESTS_FOR_SHARD, d278826): the
+          # whole suite stopped fitting this step's 22 minutes, and the timeout is not raised.
+          TESTS_FOR_SHARD: ${{ matrix.shard }}
           # In parallel, as offline-gate's pr-tests runs: serially the whole suite ran 40+ minutes
           # on #9399. bin/idp-tests-for honours an explicit worker count in CI (idp#9137).
           TESTS_FOR_WORKERS: "auto"
