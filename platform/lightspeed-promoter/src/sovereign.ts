@@ -433,7 +433,7 @@ interface SqlStorageLike {
   exec(query: string, ...bindings: unknown[]): SqlCursor;
 }
 interface DoStateLike {
-  storage: { sql: SqlStorageLike; setAlarm(ms: number): Promise<void> | void };
+  storage: { sql: SqlStorageLike; setAlarm(ms: number): Promise<void> | void; transactionSync?<T>(fn:()=>T):T };
 }
 
 export class LightspeedBranchDO {
@@ -458,6 +458,7 @@ export class LightspeedBranchDO {
       "CREATE INDEX IF NOT EXISTS idx_candidates_deadline ON candidates(deadline_ms)",
       "CREATE TABLE IF NOT EXISTS candidate_identity (candidate_id TEXT PRIMARY KEY, commit_sha TEXT NOT NULL, tree_sha TEXT NOT NULL, base_sha TEXT NOT NULL, manifest_sha TEXT NOT NULL)",
       "CREATE TABLE IF NOT EXISTS candidate_execution_model (candidate_id TEXT PRIMARY KEY, model_sha TEXT NOT NULL, model_json TEXT NOT NULL, deadline_ms INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS candidate_effect (candidate_id TEXT PRIMARY KEY, commit_sha TEXT NOT NULL, base_sha TEXT NOT NULL, model_sha TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL, updated_ms INTEGER NOT NULL)",
       `CREATE TABLE IF NOT EXISTS receipt_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id TEXT NOT NULL,
          instruction_id TEXT NOT NULL, outcome TEXT NOT NULL, es256_sig TEXT NOT NULL, payload_json TEXT NOT NULL, acked_at_ms INTEGER)`,
       `CREATE TABLE IF NOT EXISTS custody_checkpoints (instruction_id TEXT PRIMARY KEY, deadline_ms INTEGER NOT NULL,
@@ -482,6 +483,7 @@ export class LightspeedBranchDO {
     const ds = [c, k].filter((x): x is number => typeof x === "number");
     // The queue ticks on its own clock once a target is registered: no cron, no Actions tick.
     if (this.one("SELECT COUNT(*) AS n FROM queue_state")?.n) ds.push(this.now() + this.queueTickMs());
+    if(Number(this.one("SELECT COUNT(*) AS n FROM candidate_effect WHERE state='ATTEMPTED'")?.n??0)>0)ds.push(this.now()+this.queueTickMs());
     if (ds.length) await this.ctx.storage.setAlarm(Math.min(...ds));
   }
 
@@ -718,89 +720,93 @@ export class LightspeedBranchDO {
     // No await between this lookup and insert. The DO serialises the synchronous SQL operations.
     const competing = this.one("SELECT candidate_id, state FROM candidates WHERE instruction_id = ? AND repo = ? AND tested_base_oid = ? AND exact_tree_sha = ?", String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree);
     if (competing) return json(409, { ok: false, error: "CANDIDATE_ALREADY_RESERVED", candidateId: competing.candidate_id, state: competing.state });
-    this.sql.exec(
-      `INSERT INTO candidates (candidate_id, instruction_id, repo, tested_base_oid, exact_tree_sha, actor_role, state,
-         deadline_ms, d1_guarded_hash, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      candidateId, String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree,
-      String(body.actor_role || "role:unknown"), state, deadlineMs, guardedHash, nowMs,
-    );
-    if(candidateCommit){
-      this.sql.exec("INSERT INTO candidate_identity (candidate_id,commit_sha,tree_sha,base_sha,manifest_sha) VALUES (?,?,?,?,?)",candidateId,candidateCommit,tree,String(body.tested_base_oid),manifestSha);
-      this.sql.exec("INSERT INTO candidate_execution_model (candidate_id,model_sha,model_json,deadline_ms) VALUES (?,?,?,?)",candidateId,modelSha,modelJson,modelDeadline);
-    }
+    // For a consequential candidate, all intent, model and signed custody records
+    // commit together. Legacy non-materialisable submissions remain recoverable.
+    if(candidateCommit&&!this.ctx.storage.transactionSync)return json(503,{ok:false,error:"ATOMIC_RESERVATION_UNAVAILABLE"});
+    const reserve=()=>{
+      this.sql.exec(
+        `INSERT INTO candidates (candidate_id, instruction_id, repo, tested_base_oid, exact_tree_sha, actor_role, state,
+           deadline_ms, d1_guarded_hash, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        candidateId, String(body.instruction_id), String(body.repo), String(body.tested_base_oid), tree,
+        String(body.actor_role || "role:unknown"), state, deadlineMs, guardedHash, nowMs,
+      );
+      if(candidateCommit){
+        this.sql.exec("INSERT INTO candidate_identity (candidate_id,commit_sha,tree_sha,base_sha,manifest_sha) VALUES (?,?,?,?,?)",candidateId,candidateCommit,tree,String(body.tested_base_oid),manifestSha);
+        this.sql.exec("INSERT INTO candidate_execution_model (candidate_id,model_sha,model_json,deadline_ms) VALUES (?,?,?,?)",candidateId,modelSha,modelJson,modelDeadline);
+      }
+        if(candidateCommit)this.sql.exec("INSERT INTO candidate_effect (candidate_id,commit_sha,base_sha,model_sha,state,reason,updated_ms) VALUES (?,?,?,?,'READY','',?)",candidateId,candidateCommit,String(body.tested_base_oid),modelSha,this.now());
+      this.sql.exec("INSERT INTO receipt_outbox (candidate_id, instruction_id, outcome, es256_sig, payload_json) VALUES (?, ?, ?, ?, ?)",candidateId,String(body.instruction_id),state,sig,JSON.stringify({candidateId,state,exactTreeSha:tree,modelSha,operationalYield:0}));
+    };
+    if(this.ctx.storage.transactionSync)this.ctx.storage.transactionSync(reserve);else reserve();
     await this.scheduleEarliestDeadline();
-    let candidateRef = "not_materialised";
-    if (state === "ADMITTED" && this.env.GH_DISPATCHER_APP_TOKEN && body.candidate_commit_sha) {
-      const r = await this.fetchImpl(`https://api.github.com/repos/${body.repo}/git/refs`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.env.GH_DISPATCHER_APP_TOKEN}`,
-          Accept: "application/vnd.github+json",
-          "User-Agent": "lightspeed-ring1-dispatcher",
-        },
-        body: JSON.stringify({ ref: `refs/lightspeed/candidates/${candidateId}`, sha: body.candidate_commit_sha }),
-      });
-      candidateRef = r.ok ? `refs/lightspeed/candidates/${candidateId}` : `http_${r.status}`;
-    }
-    await this.scheduleEarliestDeadline();
-    this.sql.exec(
-      "INSERT INTO receipt_outbox (candidate_id, instruction_id, outcome, es256_sig, payload_json) VALUES (?, ?, ?, ?, ?)",
-      candidateId, String(body.instruction_id), state, sig, JSON.stringify({ candidateId, state, exactTreeSha: tree }),
-    );
-    return json(201, { ok: true, receiptType: "SubmissionCustodyReceipt", candidateId, state, exactTreeSha: tree, candidateRef, es256Signature: sig });
+    // Existing checks/queue own candidate CI. Do not create another branch or trigger
+    // a second workflow from this submission; the alarm consumes existing evidence.
+    return json(201, { ok: true, receiptType: "SubmissionCustodyReceipt", candidateId, state, exactTreeSha: tree, candidateRef: "existing_evidence_only", es256Signature: sig, operationalYield:0 });
+  }
+
+  private automaticTarget(repo:string):boolean{
+    return parseQueueTargets(this.env.QUEUE_TARGETS,this.env.QUEUE_REQUIRED_CHECKS).some(t=>t.repo===repo&&t.branch==="main");
   }
 
   private async verifyAndPromote(candidateId: string): Promise<Response> {
-    const cand = this.one("SELECT * FROM candidates WHERE candidate_id = ?", candidateId);
-    if (!cand) return json(404, { ok: false, error: "UNKNOWN_CANDIDATE" });
-    if (cand.state !== "ADMITTED" || Number(cand.deadline_ms) <= this.now()) return json(409, { ok: false, error: "CANDIDATE_NOT_ACTIVE" });
-    if (!this.env.GH_DISPATCHER_APP_TOKEN || !this.env.GH_PROMOTER_APP_TOKEN) {
-      return json(503, { ok: false, error: "PROMOTER_APP_UNPROVISIONED" });
-    }
-    const gh = (url: string, token: string, init: RequestInit = {}) =>
-      this.fetchImpl(url, {
-        ...init,
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "lightspeed-ring1", ...(init.headers ?? {}) },
+    const cand=this.one("SELECT * FROM candidates WHERE candidate_id = ?",candidateId);
+    if(!cand)return json(404,{ok:false,error:"UNKNOWN_CANDIDATE"});
+    const effect=this.one("SELECT * FROM candidate_effect WHERE candidate_id = ?",candidateId);
+    if(!effect)return json(409,{ok:false,error:"ATOMIC_EFFECT_RESERVATION_REQUIRED"});
+    const commit=String(effect.commit_sha),base=String(effect.base_sha),repo=String(cand.repo);
+    if(effect.state==="OBSERVED")return json(200,{ok:true,candidateId,state:"PROMOTED",operationalYield:0,replayed:true});
+    if(effect.state==="FROZEN")return json(409,{ok:false,error:"EFFECT_FROZEN",reason:effect.reason});
+    const gh=this.queueGh(repo);
+    if(!gh?.request||!gh.contains)return json(503,{ok:false,error:"PROMOTER_APP_UNPROVISIONED"});
+    const atomic=this.ctx.storage.transactionSync?.bind(this.ctx.storage);
+    if(!atomic)return json(503,{ok:false,error:"ATOMIC_RESERVATION_UNAVAILABLE"});
+    const finish=async()=>{
+      const canonical=JSON.stringify({candidateId,commit,base,modelSha:effect.model_sha,state:"PROMOTED",operationalYield:0});
+      const sig=await signEs256Receipt(this.env.LIGHTSPEED_RECEIPT_ES256_PRIV_JWK,canonical);
+      if(!sig)return json(503,{ok:false,error:"RECEIPT_KEY_UNPROVISIONED"});
+      atomic(()=>{
+        if(this.one("SELECT state FROM candidate_effect WHERE candidate_id = ?",candidateId)?.state==="OBSERVED")return;
+        this.sql.exec("UPDATE candidate_effect SET state='OBSERVED',reason='',updated_ms=? WHERE candidate_id=?",this.now(),candidateId);
+        this.sql.exec("UPDATE candidates SET state='PROMOTED' WHERE candidate_id=?",candidateId);
+        this.sql.exec("INSERT INTO receipt_outbox (candidate_id,instruction_id,outcome,es256_sig,payload_json) VALUES (?,?,?,?,?)",candidateId,String(cand.instruction_id),"PROMOTED",sig,canonical);
       });
+      return json(200,{ok:true,candidateId,state:"PROMOTED",operationalYield:0});
+    };
+    // A crash or ambiguous write never causes another mutation. First reconcile
+    // against the exact immutable candidate; a descendant also proves containment.
+    if(effect.state==="ATTEMPTED"){
+      const main=await gh.getRef("main");
+      if(main===commit||await gh.contains(commit,main))return finish();
+      if(Number(cand.deadline_ms)<=this.now()||main!==base){
+        atomic(()=>{if(this.one("SELECT state FROM candidate_effect WHERE candidate_id = ?",candidateId)?.state!=="ATTEMPTED")return;this.sql.exec("UPDATE candidate_effect SET state='FROZEN',reason='UNPROVEN_EFFECT',updated_ms=? WHERE candidate_id=?",this.now(),candidateId);this.sql.exec("UPDATE candidates SET state='RECOVERY_FAILED_FROZEN' WHERE candidate_id=?",candidateId);});
+      }
+      return json(409,{ok:false,error:"PROMOTION_RECONCILIATION_REQUIRED"});
+    }
+    if(!this.automaticTarget(repo))return json(409,{ok:false,error:"MAIN_QUEUE_AUTHORITY_NOT_ENABLED"});
+    if(cand.state!=="ADMITTED"||Number(cand.deadline_ms)<=this.now())return json(409,{ok:false,error:"CANDIDATE_NOT_ACTIVE"});
     const identity=this.one("SELECT * FROM candidate_identity WHERE candidate_id = ?",candidateId);
-    if(!identity||identity.tree_sha!==cand.exact_tree_sha||identity.base_sha!==cand.tested_base_oid)return json(409,{ok:false,error:"VERIFIED_CANDIDATE_IDENTITY_REQUIRED"});
     const model=this.one("SELECT * FROM candidate_execution_model WHERE candidate_id = ?",candidateId);
-    if(!model||Number(model.deadline_ms)<=this.now()||await sha256Hex(String(model.model_json))!==model.model_sha)return json(409,{ok:false,error:"EXECUTION_MODEL_MISSING_EXPIRED_OR_CORRUPT"});
-    const commit=String(identity.commit_sha);
+    if(!identity||identity.commit_sha!==commit||identity.tree_sha!==cand.exact_tree_sha||identity.base_sha!==base||base!==cand.tested_base_oid||!model||model.model_sha!==effect.model_sha||Number(model.deadline_ms)<=this.now()||await sha256Hex(String(model.model_json))!==model.model_sha)return json(409,{ok:false,error:"EXECUTION_CUSTODY_INVALID"});
     const required=(this.env.QUEUE_REQUIRED_CHECKS??"ci-success").split(",").map(x=>x.trim()).filter(Boolean);
     const [verdict,reason]=await readRequiredChecks(async page=>{
-      const r=await gh(`https://api.github.com/repos/${cand.repo}/commits/${commit}/check-runs?filter=all&per_page=100&page=${page}`,this.env.GH_DISPATCHER_APP_TOKEN as string);
+      const r=await gh.request!(`/commits/${commit}/check-runs?filter=all&per_page=100&page=${page}`);
       if(!r.ok)throw Error("CHECK_CENSUS_UNREADABLE");
       return await r.json() as Awaited<ReturnType<Parameters<typeof readRequiredChecks>[0]>>;
     },required);
     if(verdict!=="green")return json(verdict==="red"?422:409,{ok:false,error:"REQUIRED_CHECKS_NOT_GREEN",reason});
-    const [owner, name] = String(cand.repo).split("/");
-    const gql = (query: string, variables: Record<string, unknown>) =>
-      gh("https://api.github.com/graphql", this.env.GH_PROMOTER_APP_TOKEN as string, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, variables }),
-      }).then((r) => r.json() as Promise<{ data?: Record<string, any>; errors?: unknown }>);
-    const refRes = await gql(
-      "query($o:String!,$n:String!){repository(owner:$o,name:$n){ref(qualifiedName:\"refs/heads/main\"){id target{oid}}}}",
-      { o: owner, n: name },
-    );
-    const ref = refRes.data?.repository?.ref;
-    if (!ref?.id) return json(502, { ok: false, error: "MAIN_REF_UNRESOLVED", details: refRes.errors ?? null });
-    if (ref.target?.oid !== cand.tested_base_oid) {
-      return json(409, { ok: false, error: "CAS_BASE_MOVED_RETRY_REQUIRED", main: ref.target?.oid, tested: cand.tested_base_oid });
-    }
-    // The clock and candidate state must still admit the effect immediately before it.
-    if(Number(model.deadline_ms)<=this.now()||this.one("SELECT state FROM candidates WHERE candidate_id = ?",candidateId)?.state!=="ADMITTED")return json(409,{ok:false,error:"EXECUTION_ADMISSION_EXPIRED"});
-    const cas = await gql(
-      `mutation($refId:ID!,$newOid:GitObjectID!){updateRef(input:{refId:$refId,oid:$newOid,force:false}){ref{target{oid}}}}`,
-      { refId: ref.id, newOid: commit },
-    );
-    if (cas.errors||cas.data?.updateRef?.ref?.target?.oid!==commit) return json(409, { ok: false, error: "PROMOTION_RECONCILIATION_REQUIRED", details: cas.errors });
-    const readback=await gql("query($o:String!,$n:String!){repository(owner:$o,name:$n){ref(qualifiedName:\"refs/heads/main\"){target{oid}}}}",{o:owner,n:name});
-    if(readback.errors||readback.data?.repository?.ref?.target?.oid!==commit)return json(409,{ok:false,error:"PROMOTION_READBACK_UNPROVEN"});
-    this.sql.exec("UPDATE candidates SET state = 'PROMOTED' WHERE candidate_id = ?", candidateId);
-    return json(200, { ok: true, candidateId, state: "PROMOTED", operationalYield: 0 });
+    if(await gh.getRef("main")!==base)return json(409,{ok:false,error:"CAS_BASE_MOVED_RETRY_REQUIRED"});
+    // Check again after every awaited read; reserve the external attempt exactly once.
+    const reserved=atomic(()=>{
+      if(Number(model.deadline_ms)<=this.now()||this.one("SELECT state FROM candidates WHERE candidate_id = ?",candidateId)?.state!=="ADMITTED"||this.one("SELECT state FROM candidate_effect WHERE candidate_id = ?",candidateId)?.state!=="READY")return false;
+      this.sql.exec("UPDATE candidate_effect SET state='ATTEMPTED',reason='',updated_ms=? WHERE candidate_id=?",this.now(),candidateId);return true;
+    });
+    if(!reserved)return json(409,{ok:false,error:"EFFECT_ALREADY_RESERVED_OR_EXPIRED"});
+    try{
+      await gh.advance("main",commit);
+      const main=await gh.getRef("main");
+      if(main===commit||await gh.contains(commit,main))return finish();
+    }catch{/* the durable ATTEMPTED record survives every transport failure */}
+    return json(409,{ok:false,error:"PROMOTION_RECONCILIATION_REQUIRED"});
   }
 
   private reap(body: Record<string, unknown>): Response {
@@ -831,6 +837,8 @@ export class LightspeedBranchDO {
     for (const r of this.sql.exec("SELECT target FROM queue_state").toArray()) {
       await this.queueTick(String(r.target)).catch(() => null); // a failed tick is recorded in last_error
     }
+    const pending=this.sql.exec("SELECT e.candidate_id FROM candidate_effect e JOIN candidates c ON c.candidate_id=e.candidate_id WHERE e.state='ATTEMPTED' OR (e.state='READY' AND c.state='ADMITTED') ORDER BY c.created_at_ms LIMIT 4").toArray();
+    for(const row of pending)await this.verifyAndPromote(String(row.candidate_id)).catch(()=>null);
     const nowMs = this.now();
     const due = this.sql.exec("SELECT instruction_id, checkpoint_count FROM custody_checkpoints WHERE deadline_ms <= ?", nowMs).toArray();
     for (const cp of due) {
@@ -848,6 +856,8 @@ export class LightspeedBranchDO {
       .exec("SELECT candidate_id, instruction_id, state FROM candidates WHERE deadline_ms <= ? AND state IN ('SUBMITTED', 'ADMITTED')", nowMs)
       .toArray();
     for (const e of expired) {
+      // An ambiguous external effect is never converted to a harmless expiry.
+      if(this.one("SELECT state FROM candidate_effect WHERE candidate_id=?",e.candidate_id)?.state==="ATTEMPTED")continue;
       this.sql.exec("UPDATE candidates SET state = 'REJECTED_GATE' WHERE candidate_id = ?", e.candidate_id);
       if (telegramReady(this.env)) {
         await this.fetchImpl(telegramMethodUrl(String(this.env.TELEGRAM_BOT_TOKEN), "sendMessage"), {
