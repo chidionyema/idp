@@ -185,3 +185,14 @@ test("immutable capture accepts exact causal enrichment but rejects foreign or m
   const wrong = structuredClone(e); wrong.value.investigation.dependency.commit="b".repeat(40);
   assert.equal(count([f,wrong]),1);
 });
+
+
+test("historical causal enrichment remains exact-attempt and authority bound",()=>{
+  const head="a".repeat(40);
+  const f={id:"gh:run:123:2:failed",source:"github-live",kind:"workflow.failed",entity:"run:123",t:{committed:NOW-1000},value:{head_sha:head,branch:"main",attempt:2,failed:null}};
+  const e={id:"g2:123:2:investigation:causal-repair",source:"generaliser",kind:"failure.investigation",entity:"obl:x",t:{committed:NOW},links:[{rel:"evaluates",to:f.id}],value:{class:"workflow-run-failed",investigation:{located_at:{job:"test",job_id:456},dependency:{commit:head,branch:"main"},cause:null}}};
+  const count=events=>certify(base({events})).predicates.find(p=>p.id==="failures_without_causal_trace").value;
+  assert.equal(count([f,e]),0);
+  assert.equal(count([f,{...e,id:"g2:123:1:investigation:causal-repair"}]),1);
+  assert.equal(count([f,{...e,source:"foreign"}]),1);
+});

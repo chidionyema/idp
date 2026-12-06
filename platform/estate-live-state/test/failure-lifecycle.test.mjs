@@ -111,3 +111,48 @@ test("G3: a silent producer gets D, C, R and O once per silence", async () => {
 });
 
 test("complete observation capture is independent of the four-run causal budget; no acknowledgement on failed custody",async()=>{const storage=memoryStorage(),runs=Array.from({length:12},(_,i)=>({...RUN,id:RUN.id+i}));let captured=[],committed=[];const t=await tickFailures({storage,gh:gh({runs}),nowMs:NOW,sinceMs:0,capture:async rows=>{captured=rows;return {total:rows.length}},commitLifecycle:async rows=>{committed.push(...rows)}});assert.equal(captured.length,12);assert.equal(t.report.failures,4);assert.equal(committed.filter(x=>x.kind==="failure.investigation").length,4);assert.equal(t.events.length,0);assert.ok(captured.every(x=>x.kind==="workflow.failed"&&traceEventProblem(x)===null));const f=await tickFailures({storage:memoryStorage(),gh:gh(),nowMs:NOW,sinceMs:0,capture:async()=>{throw Error("write refused")},commitLifecycle:async()=>{throw Error("must not run")}});assert.equal(f.report.failures,0);assert.equal(f.report.refusals[0].by,"observation-custody");});
+
+
+test("unreadable evidence never acknowledges an attempt, and cooldown permits later work", async () => {
+  const storage = memoryStorage();
+  const second = {...RUN, id: RUN.id + 1};
+  const reader = gh({ runs: [RUN, second] });
+  reader.runJobs = async id => id === RUN.id ? {ok:false,error:"HTTP 503"} : {ok:true,data:JOBS};
+  const commits = [];
+  const options = {storage, gh:reader, nowMs:NOW, sinceMs:0, capture:async()=>({}), commitLifecycle:async rows=>commits.push(...rows)};
+  const first = await tickFailures(options);
+  assert.equal(await storage.get(`g2:seen:${RUN.id}:1`), undefined);
+  assert.equal(commits.filter(x=>x.kind==="failure.investigation").length,1);
+  assert.equal(first.report.refusals[0].by,"causal-evidence");
+  reader.runJobs = async()=>({ok:true,data:JOBS});
+  await tickFailures({...options,nowMs:NOW+60_000});
+  assert.equal(await storage.get(`g2:seen:${RUN.id}:1`), undefined);
+  await tickFailures({...options,nowMs:NOW+16*60_000});
+  assert.ok(await storage.get(`g2:seen:${RUN.id}:1`));
+});
+
+test("historical unlocated investigation is enriched without replacing it", async () => {
+  const storage=memoryStorage(), id=`g2:${RUN.id}:1:investigation`;
+  await storage.put(`g2:seen:${RUN.id}:1`, NOW-1000);
+  const old = {id, source:"generaliser", kind:"failure.investigation", entity:"obl:historical",
+    links:[{rel:"evaluates",to:`gh:run:${RUN.id}:1:failed`}],
+    value:{class:CLASS_G2,investigation:{status:"unlocated",located_at:null,cause:null,dependency:{commit:RUN.head_sha,branch:RUN.head_branch}}}};
+  const written=[];
+  const opts={storage,gh:gh(),nowMs:NOW,sinceMs:0,capture:async()=>({}),readInvestigation:async()=>old,commitLifecycle:async rows=>written.push(...rows)};
+  const result=await tickFailures(opts);
+  assert.equal(result.report.causal_repairs,1);
+  assert.equal(written[0].id,id+":causal-repair");
+  assert.equal(written[0].entity,old.entity);
+  assert.equal(written[0].value.investigation.located_at.job,"promote");
+  assert.equal(old.value.investigation.located_at,null);
+  await tickFailures({...opts,nowMs:NOW+60_000});
+  assert.equal(written.length,1);
+});
+
+test("timeout and startup job conclusions can locate a causal trace without inventing a cause",()=>{
+  for(const conclusion of ["timed_out","startup_failure"]){
+    const job={id:42,name:"runner",conclusion,steps:[]};
+    assert.equal(failedStep([job]).job_id,42);
+    assert.equal(lifecycle(RUN,[job],COMMIT,null,NOW).investigation.cause,null);
+  }
+});

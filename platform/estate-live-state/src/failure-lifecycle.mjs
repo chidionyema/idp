@@ -33,8 +33,9 @@ const ms = (iso) => {
 /** The failed step that ended the run, from GitHub's job record: the causal trace's first link. */
 export function failedStep(jobs) {
   for (const j of jobs ?? []) {
-    if (j.conclusion !== "failure") continue;
-    const step = (j.steps ?? []).find((s) => s.conclusion === "failure");
+    if (!["failure", "timed_out", "startup_failure"].includes(j.conclusion)) continue;
+    if (!Number.isSafeInteger(j.id) || j.id < 1 || typeof j.name !== "string" || !j.name.trim()) continue;
+    const step = (j.steps ?? []).find((s) => ["failure", "timed_out", "startup_failure"].includes(s.conclusion));
     return { job: String(j.name ?? "?"), job_id: j.id, step: step ? String(step.name) : null, started_at: step?.started_at ?? j.started_at ?? null, ended_at: step?.completed_at ?? j.completed_at ?? null };
   }
   return null;
@@ -96,7 +97,7 @@ export function lifecycle(run, jobs, commit, priorSignature, nowMs, surfaces = n
  * The tick for G2: read completed failed runs of the gates since the cursor, and carry each one
  * through D, C, R and O. `gh` needs failedRuns(file, sinceIso), runJobs(id) and commit(sha).
  */
-export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = null, capture = null, commitLifecycle = null }) {
+export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = null, capture = null, commitLifecycle = null, readInvestigation = null }) {
   const events = [];
   const report = { class: CLASS_G2, failures: 0, obligations: 0, unchanged_retries: 0, orphans: 0, unmapped: 0, refusals: [] };
   if (!gh) return { events, report };
@@ -127,10 +128,70 @@ export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = nul
   for (const run of r.data?.workflow_runs ?? []) {
     if (handled >= MAX_PER_TICK) break;
     const seenKey = `${SEEN}${run.id}:${run.run_attempt ?? 1}`;
-    if (await storage.get(seenKey)) continue;
+    const seen = await storage.get(seenKey);
+    const attempt = run.run_attempt ?? 1;
+    const investigationId = `g2:${run.id}:${attempt}:investigation`;
+    const repairKey = `g2:causal-repair:${run.id}:${attempt}`;
+    const retryKey = `g2:evidence-retry:${run.id}:${attempt}`;
+    let previous = null;
+    if (seen) {
+      if (!readInvestigation || await storage.get(repairKey)) continue;
+      previous = await readInvestigation(investigationId);
+      if (!previous) {
+        report.refusals.push({ by: "causal-custody", reason: `run ${run.id}: acknowledged investigation missing` });
+        continue;
+      }
+      if (previous.value?.investigation?.located_at?.job_id) {
+        await storage.put(repairKey, true);
+        continue;
+      }
+    }
+    if ((await storage.get(retryKey) ?? 0) > nowMs) continue;
     handled += 1;
-    const jobs = await gh.runJobs(run.id, run.run_attempt ?? 1);
+    const jobs = await gh.runJobs(run.id, attempt);
+    const step = jobs.ok && Array.isArray(jobs.data?.jobs) ? failedStep(jobs.data.jobs) : null;
+    // Preserve observation custody, but never acknowledge causal work on unreadable evidence.
+    // A per-attempt cooldown prevents a permanently unlocated run starving later runs.
+    if (!step) {
+      await storage.put(retryKey, nowMs + 15 * 60_000);
+      report.refusals.push({ by: "causal-evidence", reason: `run ${run.id} attempt ${attempt}: failed job not located` });
+      if (!capture && !seen) events.push(lifecycle(run, null, null, null, nowMs, surfaces).failure);
+      continue;
+    }
     const commit = await gh.commit(run.head_sha);
+    if (!commit.ok) {
+      await storage.put(retryKey, nowMs + 15 * 60_000);
+      report.refusals.push({ by: "dependency-evidence", reason: `run ${run.id}: commit unreadable` });
+      if (!capture && !seen) events.push(lifecycle(run, jobs.data.jobs, null, null, nowMs, surfaces).failure);
+      continue;
+    }
+    if (previous) {
+      const dep = previous.value?.investigation?.dependency;
+      const failId = `gh:run:${run.id}:${attempt}:failed`;
+      if (previous.id !== investigationId || previous.source !== "generaliser" ||
+          previous.kind !== "failure.investigation" || previous.value?.class !== CLASS_G2 ||
+          !String(previous.entity).startsWith("obl:") ||
+          !previous.links?.some(l => l.rel === "evaluates" && l.to === failId) ||
+          dep?.commit !== run.head_sha || dep?.branch !== run.head_branch) {
+        report.refusals.push({ by: "causal-custody", reason: `run ${run.id}: historical identity mismatch` });
+        await storage.put(retryKey, nowMs + 15 * 60_000);
+        continue;
+      }
+      const repair = ev(`${investigationId}:causal-repair`, "failure.investigation", previous.entity, nowMs, {
+        claim: "evaluation", stage: "captured", links: [{ rel: "evaluates", to: failId }],
+        value: { ...previous.value, investigation: { ...previous.value.investigation,
+          located_at: step, status: "located" } },
+      });
+      if (!commitLifecycle) continue;
+      try { await commitLifecycle([repair]); }
+      catch (err) {
+        report.refusals.push({ by: "causal-custody", reason: `run ${run.id}: ${String(err?.message ?? err)}` });
+        continue;
+      }
+      await storage.put(repairKey, true);
+      report.causal_repairs = (report.causal_repairs ?? 0) + 1;
+      continue;
+    }
     const sigKey = `${SIG}${run.head_sha}|${run.path}`;
     const lc = lifecycle(run, jobs.ok ? jobs.data?.jobs : null, commit.ok ? commit.data : null, (await storage.get(sigKey)) ?? null, nowMs, surfaces);
     report.failures += 1;
@@ -164,6 +225,7 @@ export async function tickFailures({ storage, gh, nowMs, sinceMs, surfaces = nul
     }else events.push(...localEvents);
     if (lc.signature) await storage.put(sigKey, lc.signature);
     await storage.put(seenKey, nowMs);
+    await storage.put(repairKey, true);
   }
   return { events, report };
 }

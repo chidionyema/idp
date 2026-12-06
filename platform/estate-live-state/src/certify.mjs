@@ -45,7 +45,8 @@ export function certify({ events, surfaces, coverage, invariant, secondHomeLastM
           inv.dependency?.commit !== f.value.head_sha ||
           inv.dependency?.branch !== f.value.branch ||
           !Number.isSafeInteger(f.value.attempt) || f.value.attempt < 1 ||
-          e.id !== `g2:${f.entity.slice(4)}:${f.value.attempt}:investigation` ||
+          ![`g2:${f.entity.slice(4)}:${f.value.attempt}:investigation`,
+            `g2:${f.entity.slice(4)}:${f.value.attempt}:investigation:causal-repair`].includes(e.id) ||
           !f.entity.startsWith("run:") ||
           f.id !== `gh:${f.entity}:${f.value.attempt}:failed` ||
           !Number.isFinite(e.t?.committed) || !Number.isFinite(f.t?.committed) ||

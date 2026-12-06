@@ -456,6 +456,7 @@ export class EstateLiveStateDO {
     const since = (await this.state.storage.get("g2:since")) ?? Date.now() - 2 * 86_400_000;
     const f = await tickFailures({ storage: this.state.storage, gh, nowMs: Date.now(), sinceMs: since, surfaces: SURFACES.surfaces,
       capture: (rows)=>this.persistFailureObservations(rows),
+      readInvestigation: (id)=>this.state.storage.get(`${TRACE_EV}${id}`),
       commitLifecycle: async(rows)=>{
         // A replay after a crash must not mark a conflicting record as a success.
         const out=await this.appendTrace(rows);
