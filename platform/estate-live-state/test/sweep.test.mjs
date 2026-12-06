@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BATCH, eventFor, isCloudLiveStateOrigin, metricsOf, parseMeasure, post, runMeasure, sweep, tally } from "../scripts/sweep-lib.mjs";
+import { BATCH, eventFor, expectedDeploymentSha, isCloudLiveStateOrigin, metricsOf, parseMeasure, post, runMeasure, sweep, tally } from "../scripts/sweep-lib.mjs";
 
 const M = (name, over = {}) => ({ name, measure: ["x", name], unit: "files", better: "lower", owner: "o", ...over });
 const res = (over = {}) => ({ code: 0, stdout: "", stderr: "", timedOut: false, ms: 5, ...over });
@@ -188,4 +188,16 @@ test("isCloudLiveStateOrigin enforces exact https://live.meridianlabs.cloud orig
   }
   const sweepSource = readFileSync(script, "utf8");
   assert.doesNotMatch(sweepSource, /base\.startsWith\(/, "sweep.mjs must not use startsWith URL substring matching");
+});
+
+test("release proof binds the selected revision, not the original trigger", () => {
+  const old = "a".repeat(40), selected = "b".repeat(40);
+  for (const event of ["push", "workflow_dispatch"]) {
+    assert.equal(expectedDeploymentSha({GITHUB_EVENT_NAME:event,GITHUB_SHA:old,RELEASE_SHA:selected}),selected);
+    assert.equal(expectedDeploymentSha({GITHUB_EVENT_NAME:event,GITHUB_SHA:old}),old);
+    assert.throws(()=>expectedDeploymentSha({GITHUB_EVENT_NAME:event,GITHUB_SHA:old,RELEASE_SHA:"bad"}));
+  }
+  assert.equal(expectedDeploymentSha({GITHUB_EVENT_NAME:"schedule",GITHUB_SHA:old,RELEASE_SHA:selected}),undefined);
+  const workflow=readFileSync(new URL("../../../.github/workflows/estate-live-state-release.yml",import.meta.url),"utf8");
+  assert.match(workflow.split("Sweep every Optimus metric")[1].split("Proof - read the snapshot")[0],/RELEASE_SHA: /);
 });

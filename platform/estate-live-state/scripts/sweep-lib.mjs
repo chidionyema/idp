@@ -157,3 +157,12 @@ export function isCloudLiveStateOrigin(base) {
     parsed.password === ""
   );
 }
+
+// A consolidated publisher tests/deploys a selected main revision, not necessarily
+// its triggering SHA. Periodic observation is not a deployment assertion.
+export function expectedDeploymentSha(env) {
+  if (!["push", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME)) return undefined;
+  const sha = env.RELEASE_SHA ?? env.GITHUB_SHA;
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw Error("missing or invalid selected release identity");
+  return sha;
+}

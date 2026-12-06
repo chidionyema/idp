@@ -10,7 +10,7 @@
 // Runs where the repo is checked out, from the repo root (CI), not on the laptop.
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isCloudLiveStateOrigin, metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
+import { expectedDeploymentSha, isCloudLiveStateOrigin, metricsOf, post, runMeasure, sweep, tally } from "./sweep-lib.mjs";
 import { registryBlind, registryEvents } from "./registry-lib.mjs";
 import { proveCloudSession } from "./prove-cloud-session.mjs";
 import { probeSyncs } from "./sync-probe-lib.mjs";
@@ -30,7 +30,7 @@ const base = process.env.LIVE_STATE_URL ?? "https://live.meridianlabs.cloud";
 // Fail before the broad sweep if the specific deployed founder capability is absent.
 if (!dry && isCloudLiveStateOrigin(base)) {
   const expectedClasses=JSON.parse(readFileSync(new URL("../../../catalog/issue-classes.json",import.meta.url),"utf8")).classes;
-  const witness=await proveIssueIntelligence({base,readToken:process.env.LIVE_STATE_READ_TOKEN,ingestToken:process.env.LIVE_STATE_INGEST_TOKEN,expectedClasses,expectedSha:process.env.GITHUB_EVENT_NAME==="push"?process.env.GITHUB_SHA:undefined});
+  const witness=await proveIssueIntelligence({base,readToken:process.env.LIVE_STATE_READ_TOKEN,ingestToken:process.env.LIVE_STATE_INGEST_TOKEN,expectedClasses,expectedSha:expectedDeploymentSha(process.env)});
   if(!witness.ok){console.error("FAIL issue-intelligence "+witness.error);process.exit(1);}
   console.log("ok issue-intelligence "+JSON.stringify(witness));
   if(process.env.GITHUB_EVENT_NAME==="push"||process.env.GITHUB_EVENT_NAME==="workflow_dispatch"){
