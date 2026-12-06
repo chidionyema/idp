@@ -10,5 +10,9 @@ workers_dev = false
 COMMIT_SHA = "dev-local"
 DEPLOYMENT_ZONE = "zone-b-cloudflare-edge"
 BRAND_ZONE = "mumchimp.com"
-MERIDIAN_ORIGINS = "https://meridian-intelligence-uk.vercel.app,https://merdian-intelligence.vercel.app,https://merian-intelligence.vercel.app"
+MERIDIAN_NATIVE_REQUIRED = "true"
 MUMCHIMP_CONCIERGE_ORIGIN = "https://chidionyema--mums-concierge-web-web.us-east.modal.run"
+
+[[services]]
+binding = "MERIDIAN_WEB"
+service = "meridian-public-web"

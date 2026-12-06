@@ -7,8 +7,13 @@ on:
     paths:
       - "platform/public-sites-edge/**"
       - ".github/workflows/public-sites-edge.yml"
+  workflow_call:
+    inputs:
+      release_meridian:
+        type: boolean
+        required: true
   workflow_run:
-    workflows: [argon-guardian-relay, Merdian public release assurance, mumchimp-deploy]
+    workflows: [argon-guardian-relay, mumchimp-deploy]
     types: [completed]
   # The 5-minute tick (idp#9048): GitHub fired argon-guardian-relay's */10 schedule twice on
   # 2026-12-04, so the estate-live-state Worker's own cron sends this every 5 minutes
@@ -34,7 +39,7 @@ jobs:
   watch-and-heal:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     env:
       BRAND_ZONE: mumchimp.com
     steps:
@@ -137,6 +142,7 @@ jobs:
           WR_NAME: ${{ github.event.workflow_run.name }}
           WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           ORIGINS: ${{ steps.origins.outputs.resolved }}
+          RELEASE_MERIDIAN: ${{ inputs.release_meridian }}
         run: |
           set +e
           node platform/public-sites-edge/scripts/watch-and-heal.mjs --check --json-out /tmp/probe1.json
@@ -144,7 +150,9 @@ jobs:
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           # A green mumchimp-deploy is a new origin pair to roll out, even when every probe passes
           # on the old one (the placeholder answers 200 too).
-          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$WR_NAME" = "mumchimp-deploy" ] \
+          if [ "$RELEASE_MERIDIAN" = "true" ]; then
+            echo "need_heal=yes" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_run" ] && [ "$WR_NAME" = "mumchimp-deploy" ] \
             && [ "$WR_CONCLUSION" = "success" ] && [ "$ORIGINS" = "yes" ]; then
             echo "need_heal=yes" >> "$GITHUB_OUTPUT"
           elif [ "$rc" -eq 0 ] && [ "${{ github.event_name }}" = "workflow_run" ]; then
@@ -156,6 +164,30 @@ jobs:
           else
             echo "need_heal=yes" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Build and test native Meridian application before obtaining deployment credentials
+        if: inputs.release_meridian == true
+        working-directory: web
+        env:
+          MERIDIAN_SITE_URL: https://${{ steps.cfg.outputs.estate_zone }}
+          MERIDIAN_EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm install --no-save --package-lock=false --no-audit --no-fund @opennextjs/cloudflare@1.20.20 wrangler@4.131.0
+          git diff --exit-code -- package.json package-lock.json
+          npm test
+          node --test tests/cloudflare-ingress.test.mjs
+          printf '%s\n' 'import { defineCloudflareConfig } from "@opennextjs/cloudflare";' 'export default defineCloudflareConfig();' > open-next.config.ts
+          npx --no-install opennextjs-cloudflare build
+          npx --no-install wrangler dev --local --port 8792 --var "COMMIT_SHA:$MERIDIAN_EXPECTED_SHA" --var CONTACT_WEBHOOK_URL:https://example.invalid > "$RUNNER_TEMP/meridian-worker-preview.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -80 "$RUNNER_TEMP/meridian-worker-preview.log"' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8792/ -o /dev/null; then break; fi
+            sleep 2
+          done
+          MERIDIAN_CANARY_ORIGINS=http://127.0.0.1:8792 node scripts/merdian-public-canary.mjs
 
       - name: Mint ephemeral Cloudflare token for edge deploy & DNS/route self-heal
         id: mint
@@ -216,6 +248,40 @@ jobs:
           echo "::add-mask::$value"
           { echo "id=$id"; echo "token=$value"; } >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  ephemeral edge token minted for $ESTATE_ZONE + $BRAND_ZONE"
+
+      - name: Deploy exact tested Meridian Worker (no Vercel origin)
+        if: inputs.release_meridian == true && steps.probe1.outputs.need_heal == 'yes'
+        working-directory: web
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          CONTACT_WEBHOOK_URL: ${{ secrets.CONTACT_WEBHOOK_URL }}
+          CONTACT_WEBHOOK_TOKEN: ${{ secrets.CONTACT_WEBHOOK_TOKEN }}
+          MAILJET_API_KEY: ${{ secrets.MAILJET_API_KEY }}
+          MAILJET_SECRET_KEY: ${{ secrets.MAILJET_SECRET_KEY }}
+          MERDIAN_ENQUIRIES_FROM: ${{ secrets.MERDIAN_ENQUIRIES_FROM }}
+          MERDIAN_ENQUIRIES_TO: ${{ secrets.MERDIAN_ENQUIRIES_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          tree() { gh api "repos/$GITHUB_REPOSITORY/git/trees/$1" --jq '.tree[] | select(.path=="web" and .type=="tree") | .sha'; }
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          expected=$(tree "$GITHUB_SHA")
+          [[ "$expected" =~ ^[a-f0-9]{40}$ && "$expected" = "$(tree "$current")" ]] || { echo "SUPERSEDED: native application candidate is not the current web tree"; exit 1; }
+          umask 077
+          secret_file=$(mktemp); trap 'rm -f "$secret_file"' EXIT
+          node --input-type=module - "$secret_file" <<'JS'
+          import {writeFileSync} from "node:fs";
+          const env=process.env;
+          const sets=[["CONTACT_WEBHOOK_URL","CONTACT_WEBHOOK_TOKEN"],["MAILJET_API_KEY","MAILJET_SECRET_KEY","MERDIAN_ENQUIRIES_FROM","MERDIAN_ENQUIRIES_TO"],["TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID"]];
+          const keys=sets.find(s=>s.every(k=>env[k]?.trim()));
+          if(!keys) throw Error("Commercial destination is not provisioned; refusing public cutover.");
+          if(keys[0]==="CONTACT_WEBHOOK_URL" && new URL(env.CONTACT_WEBHOOK_URL).protocol!=="https:") throw Error("Commercial webhook must use HTTPS");
+          writeFileSync(process.argv[2],JSON.stringify(Object.fromEntries(keys.map(k=>[k,env[k]]))),{mode:0o600});
+          JS
+          npx --no-install wrangler deploy --var "COMMIT_SHA:$GITHUB_SHA" --secrets-file "$secret_file"
 
       - name: Deploy public-sites-edge Worker and reconcile DNS + Worker Routes
         if: steps.probe1.outputs.need_heal == 'yes'
