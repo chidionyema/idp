@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../src/index.mjs";
-import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, parseInstructionBlock, parseClaimComment, surfaceFor, pathMatchesClaim, runInstructionIntake } from "../src/tool-gateway.mjs";
+import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, executionProvenance, parseInstructionBlock, parseClaimComment, surfaceFor, pathMatchesClaim, runInstructionIntake } from "../src/tool-gateway.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
 import { canonicalJson, sha256Hex } from "../src/instruction-custody.mjs";
 import { GITHUB_OIDC_ISSUER, OIDC_AUDIENCE } from "../src/oidc.mjs";
@@ -226,6 +226,8 @@ test("AC-G4 receipts form one hash chain that recomputes from canonical JSON", a
     const rec = (await rig.rpc("receipts/get", { receipt_id: id }, { bearer: rig.oidc })).body.result.receipt;
     assert.equal(rec.seq, i + 1);
     assert.equal(rec.prev_receipt_hash, prev);
+    assert.equal(rec.execution_provenance.scope_id,"gha-9");
+    assert.equal(rec.execution_provenance.agent_session_verified,false);
     const { receipt_hash, output, ...rest } = rec;
     assert.equal(await sha256Hex(canonicalJson(rest)), receipt_hash, "the hash covers every sealed field");
     prev = receipt_hash;
@@ -689,4 +691,24 @@ test("receipt readback cannot disclose another principal or a formerly authorise
   }
   const approved=await rig.rpc("receipts/get",{receipt_id:id},{cookie:await founderCookie()});
   assert.equal(approved.body.result.receipt.receipt_id,id);
+});
+
+test("execution provenance distinguishes credentials, workflow attempts and unknown physical sessions",()=>{
+ const gid="12345678-1234-1234-1234-123456789abc";
+ const g=executionProvenance({kind:"grant",principal:"grant:worker",grant_id:gid,session_id:"forged"});
+ assert.equal(g.scope_id,"grant-"+gid);
+ assert.equal(g.agent_session_id,null);
+ assert.equal(g.agent_session_verified,false);
+ assert.equal(executionProvenance({kind:"oidc",principal:"gha:test",run_id:"42",run_attempt:"2"}).scope_id,"gha-42-2");
+ assert.equal(executionProvenance({kind:"oidc",principal:"gha:test",run_id:"invalid"}).scope_id,null);
+ assert.equal(executionProvenance({kind:"founder",principal:"founder:passkey"}).scope_kind,"PRINCIPAL_ONLY");
+});
+test("gateway replay preserves original workflow-run provenance and never executes twice",async()=>{
+ const rig=await makeRig();
+ const args={repo:REPO,issue:9300,body:"session provenance",idempotency_key:"session-proof-replay"};
+ const result=(await rig.rpc("tools/call",{name:"github.issue.comment",arguments:args},{bearer:rig.oidc})).body.result;
+ assert.equal(result.structuredContent.receipt.execution_provenance.scope_id,"gha-9");
+ const replay=(await rig.rpc("tools/call",{name:"github.issue.comment",arguments:args},{bearer:rig.oidc})).body.result;
+ assert.equal(replay.structuredContent.replayed,true);
+ assert.deepEqual(replay.structuredContent.receipt.execution_provenance,result.structuredContent.receipt.execution_provenance);
 });

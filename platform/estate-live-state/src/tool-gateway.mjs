@@ -476,7 +476,7 @@ async function identifyCaller(request, env, identify, nowMs) {
     return { ok: true, kind: "grant", principal: g.principal, grant_id: g.grant_id, tools: g.tools, prefix: g.prefix, tier: g.tier };
   }
   const v = await identify(request, env);
-  return v.ok ? { ok: true, kind: v.identity === "founder:passkey" ? "founder" : "oidc", principal: v.identity } : { ok: false, error: v.error ?? "unauthorized" };
+  return v.ok ? { ok: true, kind: v.identity === "founder:passkey" ? "founder" : "oidc", principal: v.identity, run_id: v.run_id, run_attempt: v.run_attempt } : { ok: false, error: v.error ?? "unauthorized" };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -504,6 +504,22 @@ function journalClient(env) {
     const r = await stub.fetch(new Request(`https://tool-gateway${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }));
     return r.json();
   };
+}
+
+// Credential-derived execution scope, never supplied by tool arguments or
+// request headers. A grant is NOT a physical agent session; a workflow run
+// is NOT an individual job. Do not promote either to verified QUAD identity.
+export function executionProvenance(caller){
+ const base={schema:"meridian.execution.provenance.v1",principal:caller.principal,
+   authority_kind:caller.kind,agent_session_id:null,agent_session_verified:false};
+ if(caller.kind==="grant"&&GRANT_ID_RE.test(caller.grant_id??""))
+   return {...base,scope_kind:"GRANT_LIFETIME",scope_id:"grant-"+caller.grant_id,grant_id:caller.grant_id};
+ if(caller.kind==="oidc"&&/^[1-9][0-9]{0,19}$/.test(String(caller.run_id??""))){
+   const attempt=/^[1-9][0-9]{0,9}$/.test(String(caller.run_attempt??""))?String(caller.run_attempt):null;
+   return {...base,scope_kind:attempt?"WORKFLOW_RUN_ATTEMPT":"WORKFLOW_RUN",
+     scope_id:"gha-"+caller.run_id+(attempt?"-"+attempt:""),run_id:String(caller.run_id),run_attempt:attempt};
+ }
+ return {...base,scope_kind:"PRINCIPAL_ONLY",scope_id:null};
 }
 
 async function callTool(params, caller, scope, env, request, nowMs) {
@@ -547,7 +563,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   delete effective.idempotency_key;
   const argsSha = await sha256Hex(canonicalJson({ tool: name, args: effective }));
 
-  const begin = await journal("POST", "/begin", { principal: caller.principal, grant_id: caller.grant_id ?? null, key, tool: name, target, tier: tool.tier, args_sha256: argsSha, at: nowMs });
+  const begin = await journal("POST", "/begin", { principal: caller.principal, grant_id: caller.grant_id ?? null, execution_provenance: executionProvenance(caller), key, tool: name, target, tier: tool.tier, args_sha256: argsSha, at: nowMs });
   if (begin.state === "replay") return { result: toolResult(begin.receipt, true) };
   if (begin.state !== "acquired") return { error: [-32009, begin.error ?? "journal refused the call"] };
 
@@ -861,7 +877,7 @@ export class ToolGatewayDO {
         }
         return reply({ state: "replay", receipt: await s.get(`r:${ex.receipt_id}`) });
       }
-      await s.put(xk, { principal: body.principal, key: body.key, tool: body.tool, target: body.target, tier: body.tier, args_sha256: body.args_sha256, status: "EXECUTING", started_at: body.at, receipt_id: null });
+      await s.put(xk, { principal: body.principal, key: body.key, tool: body.tool, target: body.target, tier: body.tier, args_sha256: body.args_sha256, execution_provenance: body.execution_provenance ?? null, status: "EXECUTING", started_at: body.at, receipt_id: null });
       return reply({ state: "acquired" });
     }
 
@@ -890,6 +906,7 @@ export class ToolGatewayDO {
         receipt_id: crypto.randomUUID(),
         seq: head.seq + 1,
         principal: ex.principal,
+        execution_provenance: ex.execution_provenance ?? null,
         idempotency_key: ex.key,
         tool: ex.tool,
         resource_target: ex.target,

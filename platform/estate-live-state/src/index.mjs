@@ -150,7 +150,7 @@ async function fleetIdentity(request, env) {
   const header = request.headers.get("authorization") ?? "";
   if (header.startsWith("Bearer ") && header.slice(7).split(".").length === 3) {
     const v = await verifyGithubOidc(header.slice(7), { jwks: env.__jwks ?? GITHUB_JWKS, repository: env.FLEET_REPO ?? FLEET_REPO });
-    return v.ok ? { ok: true, identity: v.identity, run_id: v.claims.run_id } : { ok: false, status: 401, error: v.error };
+    return v.ok ? { ok: true, identity: v.identity, run_id: v.claims.run_id, run_attempt: v.claims.run_attempt } : { ok: false, status: 401, error: v.error };
   }
   if (header) return { ok: false, status: 401, error: "fleet calls take a GitHub OIDC token or the founder session" };
   const founder = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
