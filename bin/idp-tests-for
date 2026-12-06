@@ -132,6 +132,26 @@ if [ "${TESTS_FOR_ALL:-${CI:+1}}" = 1 ] && [ -f "$slow" ]; then
 else
   echo "tests-for: selection only (every cheap file runs in CI, where a clean runner can answer its own subprocesses); TESTS_FOR_ALL=1 forces the full set here"
 fi
+# TESTS_FOR_SHARD=I/N -- one deterministic share of the selection (idp, d278826). The blanket is 744
+# files and one runner stopped finishing it inside the leg's 22 minutes, on every main push since
+# 738d483: timeout, no hang, no failing test. A file belongs to share (cksum(path) % N) + 1, so the
+# shares are disjoint, together they are the whole selection, and a file never moves because another
+# was added. The matrix in ci.yml runs 1/3, 2/3 and 3/3; unset or `all` is the whole selection.
+shard="${TESTS_FOR_SHARD:-all}"
+if [ "$shard" != all ]; then
+  if [[ ! "$shard" =~ ^([1-9])/([1-9])$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+    echo "FAIL tests-for: TESTS_FOR_SHARD must be I/N with 1 <= I <= N <= 9, or all (got '$shard')" >&2; exit 2
+  fi
+  shard_i=${BASH_REMATCH[1]}; shard_n=${BASH_REMATCH[2]}
+  mine=''
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    h=$(printf '%s' "$f" | cksum | cut -d' ' -f1)
+    if [ $((h % shard_n + 1)) -eq "$shard_i" ]; then mine="$mine$f"$'\n'; fi
+  done <<<"$sel"
+  sel=$(printf '%s' "$mine" | grep -v '^$' || true)
+  echo "tests-for: share $shard"
+fi
 if [ -z "$sel" ]; then echo "ok    tests-for: $(printf '%s\n' "$changed" | wc -l | tr -d ' ') changed file(s), no test names them (CI runs the suite)"; exit 0; fi
 n=$(printf '%s\n' "$sel" | wc -l | tr -d ' ')
 echo "tests-for: $n test file(s) read the changed files"
