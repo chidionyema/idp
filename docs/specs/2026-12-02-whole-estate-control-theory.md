@@ -40,7 +40,7 @@ Every control domain maps onto exactly one existing Meridian layer:
 | State component | Regulated quantities | Canonical owner / module | Authoritative runtime home |
 |---|---|---|---|
 | $I_t$ **Intent & Obligations** | Desired vs. verified outcomes; conserved obligations $U_t$ | `platform/estate/continuity/` (`#8415`) | Cloudflare Edge + durable ledger |
-| $K_t$ **Knowledge & Epistemic** | Freshness, contradiction, provenance, negative memory | `estate-graph` (`growmos`), `#8184` LIG, `intake/mitp-consolidationd-v1/` (`#8802`) | Federated graph + cloud memory (`#9005`) |
+| $K_t$ **Knowledge & Epistemic** | Freshness, contradiction, provenance, negative memory | `estate-graph` (`growmos`), `#8184` LIG, `platform/meridian-core-engines/crates/mitp-consolidationd/` (`#8802`, promoted via `#9046`) | Federated graph + cloud memory (`#9005`) |
 | $W_t$ **Workforce** | Agent capacity, lease fencing, quality, stagnation | `platform/estate-live-state/src/agent-session-do.mjs` (`#9014`/`#9016`), `meridian-legion` | `live.meridianlabs.cloud` |
 | $R_t$ **Resources & Infra** | Disk/swap headroom, provider diversity, route truth | `platform/estate/gates/cbf_barriers.py` (CBF-2/3/6), `meridian-control` (CBF-7), `platform/router-edge/` | `llm.meridianlabs.cloud` + GitHub Actions |
 | $D_t$ **Delivery** | Merge throughput, queue stability $\rho < 1$, verified settlement | `platform/lightspeed-promoter/` (`#9012`), `#8877` consolidated landing | `lightspeed.meridianlabs.cloud` |
