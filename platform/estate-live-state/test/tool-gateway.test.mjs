@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import worker from "../src/index.mjs";
 import { ToolGatewayDO, GENESIS_HASH, GRANT_PREFIX, mintGrant, executionProvenance, parseInstructionBlock, parseClaimComment, surfaceFor, pathMatchesClaim, runInstructionIntake } from "../src/tool-gateway.mjs";
 import { EstateLiveStateDO } from "../src/live-state-do.mjs";
+import { AgentSessionDO } from "../src/agent-session-do.mjs";
 import { canonicalJson, sha256Hex } from "../src/instruction-custody.mjs";
 import { GITHUB_OIDC_ISSUER, OIDC_AUDIENCE } from "../src/oidc.mjs";
 
@@ -711,4 +712,29 @@ test("gateway replay preserves original workflow-run provenance and never execut
  const replay=(await rig.rpc("tools/call",{name:"github.issue.comment",arguments:args},{bearer:rig.oidc})).body.result;
  assert.equal(replay.structuredContent.replayed,true);
  assert.deepEqual(replay.structuredContent.receipt.execution_provenance,result.structuredContent.receipt.execution_provenance);
+});
+
+test("grant execution admission binds receipt and fences interrupted session",async()=>{
+ const rig=await makeRig(),sessions=new Map();
+ rig.env.SESSION_BINDING_REQUIRED="1";
+ rig.env.AGENT_SESSIONS={idFromName:n=>n,get:n=>{
+  if(!sessions.has(n))sessions.set(n,new AgentSessionDO({storage:makeStorage(),getWebSockets:()=>[]},rig.env));
+  return {fetch:r=>sessions.get(n).fetch(r)};
+ }};
+ const g=await mintGrant(rig.env,{sub:"bound-worker",tools:["github.issue.comment"],tier:1,prefix:REPO});
+ const sid="grant-"+g.claims.gid;
+ const invoke=key=>rig.rpc("tools/call",{name:"github.issue.comment",arguments:{repo:REPO,issue:5,body:"binding proof",idempotency_key:key}},{bearer:g.grant});
+ const first=await invoke("bound-1");
+ assert.equal(first.body.result.structuredContent.receipt.execution_provenance.agent_session_id,sid);
+ assert.equal(first.body.result.structuredContent.receipt.execution_provenance.credential_session_bound,true);
+ assert.equal(first.body.result.structuredContent.receipt.execution_provenance.agent_session_verified,false);
+ const before=rig.gh.comments.size;
+ assert.equal((await rig.http("/sessions/"+sid+"/interrupt",{bearer:INGEST,body:{}})).status,200);
+ assert.match((await invoke("bound-2")).body.error.message,/SESSION_INTERRUPTED/);
+ assert.equal(rig.gh.comments.size,before);
+ assert.equal((await rig.http("/sessions/"+sid+"/event",{bearer:INGEST,body:{kind:"session.completed"}})).status,403);
+ assert.equal((await rig.http("/sessions/"+sid+"/resume",{bearer:INGEST,body:{}})).status,200);
+ assert.equal((await invoke("bound-2")).body.result.structuredContent.receipt.execution_provenance.agent_session_id,sid);
+ delete rig.env.AGENT_SESSIONS;
+ assert.match((await invoke("bound-3")).body.error.message,/SESSION_AUTHORITY_UNAVAILABLE/);
 });

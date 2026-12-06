@@ -11,6 +11,8 @@ workers_dev = false
 EDGE_CLOCKED = "aistudio-apps-sync.yml"
 COMMIT_SHA = "dev-local"
 DEPLOYMENT_ZONE = "zone-b-cloudflare-edge"
+# Grant calls and external-surface introspection require canonical session admission.
+SESSION_BINDING_REQUIRED = "1"
 
 [[routes]]
 pattern = "live.meridianlabs.cloud/*"

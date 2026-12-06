@@ -509,11 +509,13 @@ function journalClient(env) {
 // Credential-derived execution scope, never supplied by tool arguments or
 // request headers. A grant is NOT a physical agent session; a workflow run
 // is NOT an individual job. Do not promote either to verified QUAD identity.
-export function executionProvenance(caller){
+export function executionProvenance(caller,admission=null){
  const base={schema:"meridian.execution.provenance.v1",principal:caller.principal,
    authority_kind:caller.kind,agent_session_id:null,agent_session_verified:false};
  if(caller.kind==="grant"&&GRANT_ID_RE.test(caller.grant_id??""))
-   return {...base,scope_kind:"GRANT_LIFETIME",scope_id:"grant-"+caller.grant_id,grant_id:caller.grant_id};
+   return {...base,scope_kind:"GRANT_LIFETIME",scope_id:"grant-"+caller.grant_id,grant_id:caller.grant_id,
+     ...(validCredentialAdmission(caller,admission)?{agent_session_id:admission.session_id,
+       credential_session_bound:true,session_event_seq:admission.event_seq}:{credential_session_bound:false})};
  if(caller.kind==="oidc"&&/^[1-9][0-9]{0,19}$/.test(String(caller.run_id??""))){
    const attempt=/^[1-9][0-9]{0,9}$/.test(String(caller.run_attempt??""))?String(caller.run_attempt):null;
    return {...base,scope_kind:attempt?"WORKFLOW_RUN_ATTEMPT":"WORKFLOW_RUN",
@@ -522,6 +524,24 @@ export function executionProvenance(caller){
  return {...base,scope_kind:"PRINCIPAL_ONLY",scope_id:null};
 }
 
+export function validCredentialAdmission(caller,a){
+ return caller?.kind==="grant"&&GRANT_ID_RE.test(caller.grant_id??"")&&a?.ok===true&&
+  a.session_id==="grant-"+caller.grant_id&&a.grant_id===caller.grant_id&&a.principal===caller.principal&&
+  Number.isSafeInteger(a.event_seq)&&a.event_seq>0&&a.identity_verified===false;
+}
+async function admitGrantSession(caller,env){
+ if(caller.kind!=="grant"||env.SESSION_BINDING_REQUIRED!=="1")return {ok:true,admission:null};
+ if(!env.AGENT_SESSIONS)return {ok:false,error:"SESSION_AUTHORITY_UNAVAILABLE"};
+ try{
+  const sid="grant-"+caller.grant_id;
+  const target=env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sid));
+  const res=await target.fetch(new Request("https://agent-session/credential-admit",{method:"POST",
+   headers:{"content-type":"application/json"},body:JSON.stringify({session_id:sid,grant_id:caller.grant_id,
+    principal:caller.principal,tier:caller.tier})}));
+  const a=await res.json();
+  return res.ok&&validCredentialAdmission(caller,a)?{ok:true,admission:a}:{ok:false,error:a?.error??"SESSION_ADMISSION_REFUSED"};
+ }catch{return {ok:false,error:"SESSION_AUTHORITY_UNAVAILABLE"};}
+}
 async function callTool(params, caller, scope, env, request, nowMs) {
   const name = String(params?.name ?? "");
   const args = params?.arguments && typeof params.arguments === "object" ? params.arguments : {};
@@ -544,6 +564,8 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   const solomon = solomonDecide(caller, tool, target);
   if (!solomon.allow) return { error: [-32003, solomon.reason] };
 
+  const binding=await admitGrantSession(caller,env);
+  if(!binding.ok)return {error:[-32003,binding.error]};
   const gh = githubClient(env, nowMs);
   if (tool.journal === false) {
     try {
@@ -563,7 +585,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   delete effective.idempotency_key;
   const argsSha = await sha256Hex(canonicalJson({ tool: name, args: effective }));
 
-  const begin = await journal("POST", "/begin", { principal: caller.principal, grant_id: caller.grant_id ?? null, execution_provenance: executionProvenance(caller), key, tool: name, target, tier: tool.tier, args_sha256: argsSha, at: nowMs });
+  const begin = await journal("POST", "/begin", { principal: caller.principal, grant_id: caller.grant_id ?? null, execution_provenance: executionProvenance(caller,binding.admission), key, tool: name, target, tier: tool.tier, args_sha256: argsSha, at: nowMs });
   if (begin.state === "replay") return { result: toolResult(begin.receipt, true) };
   if (begin.state !== "acquired") return { error: [-32009, begin.error ?? "journal refused the call"] };
 
@@ -735,9 +757,11 @@ export async function handleToolGateway(request, env, { identify, authorizeInges
     if (!who.ok) return json({ active: false, error: who.error }, 401);
     // Solomon for the asker (#8925, #8302): with ?tool= and ?target= the surface that was handed the
     // grant gets the SAME default-deny decision /v1/mcp would make, so no surface keeps its own rules.
+    const binding=await admitGrantSession(who,env);
+    if(!binding.ok)return json({active:false,error:binding.error},403);
     const qs = new URL(request.url).searchParams;
     const tool = qs.get("tool");
-    const body = { active: true, principal: who.principal, grant_id: who.grant_id, tools: who.tools, tier: who.tier, prefix: who.prefix };
+    const body = { active: true, principal: who.principal, grant_id: who.grant_id, tools: who.tools, tier: who.tier, prefix: who.prefix, execution_provenance:executionProvenance(who,binding.admission) };
     if (tool) {
       const tier = Number.isInteger(Number(qs.get("tier"))) ? Number(qs.get("tier")) : 1;
       body.solomon = solomonDecide(who, { name: tool, tier }, qs.get("target") ?? "");

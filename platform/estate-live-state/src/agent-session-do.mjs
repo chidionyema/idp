@@ -16,6 +16,7 @@ const PROJECTION_KEY = "session_projection_pending";
 const MAX_EVENTS = 500;
 const ALLOWED_AUTHORITIES = new Set(["read-only", "supervised", "autonomous-bounded"]);
 const TERMINAL = new Set(["COMPLETED", "FAILED"]);
+const GRANT_SESSION_RE=/^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -36,6 +37,7 @@ export class AgentSessionDO {
   async fetch(request) {
     const { pathname } = new URL(request.url);
     if (pathname === "/create" && request.method === "POST") return this.create(request);
+    if (pathname === "/credential-admit" && request.method === "POST") return this.admitCredential(request);
     if (pathname === "/state" && request.method === "GET") return this.getState();
     if (pathname === "/evidence" && request.method === "POST") return this.readEvidence(request);
     if (pathname === "/event" && request.method === "POST") return this.appendEvent(request);
@@ -63,6 +65,62 @@ export class AgentSessionDO {
     return { verified: true, quad_id: quadId, agent, model };
   }
 
+  // Internal-only gateway admission. Credential ownership is distinct from
+  // verified QUAD identity. No new permission is granted by creating a session.
+  // A single storage transaction orders admissions against session state.
+  async admitCredential(request){
+    let b;try{b=await request.json();}catch{return json({error:"invalid JSON"},400);}
+    const sid=b?.session_id,gid=b?.grant_id,principal=b?.principal;
+    if(typeof sid!=="string"||!GRANT_SESSION_RE.test(sid)||sid!=="grant-"+gid||
+      typeof principal!=="string"||!/^grant:[a-z0-9][a-z0-9._:-]{1,63}$/.test(principal)||
+      ![0,1].includes(b.tier))return json({error:"INVALID_CREDENTIAL_SCOPE"},422);
+    // Do not bypass a deployment's stricter QUAD admission policy.
+    if(this.env?.REQUIRE_VERIFIED_QUAD==="1")return json({error:"QUAD_IDENTITY_REQUIRED"},403);
+    let admitted=null,error=null;
+    await this.state.storage.transaction(async txn=>{
+      let meta=await txn.get(META_KEY);
+      const now=new Date().toISOString();
+      if(!meta){
+        meta={session_id:sid,agent:principal,model:"UNRESOLVED",mission:"Authenticated gateway execution scope",
+          authority:b.tier===0?"read-only":"supervised",quad_id:null,identity_verified:false,
+          credential_binding:{kind:"grant",grant_id:gid,principal,tier:b.tier},
+          status:"RUNNING",created_at:now,updated_at:now,runtime:"cloudflare-edge-do"};
+        await txn.put(STEER_KEY,[]);
+      }
+      const binding=meta.credential_binding;
+      if(meta.session_id!==sid||binding?.kind!=="grant"||binding.grant_id!==gid||
+         binding.principal!==principal||binding.tier!==b.tier){error="SESSION_CREDENTIAL_MISMATCH";return;}
+      if(meta.status!=="RUNNING"){error="SESSION_"+meta.status;return;}
+      const seq=((await txn.get(SEQ_KEY))??0)+1;
+      const event={seq,ts:now,kind:"gateway.admitted",actor:principal,quad_id:null,identity_verified:false,
+        payload:{credential_scope:"grant",grant_id:gid}};
+      meta.updated_at=now;
+      await txn.put(META_KEY,meta);
+      await txn.put(SEQ_KEY,seq);
+      await txn.put(`${EV_PREFIX}${padSeq(seq)}`,event);
+      await txn.put(PROJECTION_KEY,this._projection(meta,event));
+      admitted={session_id:sid,event_seq:seq,grant_id:gid,principal,identity_verified:false,event};
+    });
+    if(!admitted)return json({error:error??"SESSION_ADMISSION_UNKNOWN"},409);
+    await this._flushProjection();
+    await this._broadcast({type:"session.event",session_id:sid,status:"RUNNING",event:admitted.event});
+    const {event,...receipt}=admitted;
+    return json({ok:true,...receipt});
+  }
+
+  _projection(meta,event){
+    return {source:"agent-session-do",kind:"agent-session",subject:meta.session_id,
+      ts:Date.parse(event.ts),interval_s:150,status:"DIRECT",
+      evidence:`sessions/${meta.session_id}#event-${event.seq}`,value:{
+        schema:"meridian.agent-session.lifecycle.v1",session_id:meta.session_id,
+        agent:meta.agent,model:meta.model,authority:meta.authority,status:meta.status,
+        quad_id:meta.quad_id,identity_verified:meta.identity_verified===true,
+        credential_binding:meta.credential_binding??null,
+        event_seq:event.seq,event_kind:event.kind,event_at:event.ts,
+        worker_observed:event.identity_verified===true&&event.kind!=="session.admitted",
+        operational_certified:false}};
+  }
+
   async _recordEvent(kind, actor, payload, identity = null) {
     let event = null;
     await this.state.storage.transaction(async (txn) => {
@@ -82,15 +140,7 @@ export class AgentSessionDO {
       if(meta){
         // Store the redacted projection in the same transaction as the event.
         // No prompt, tool payload, or claimed mission result is exported.
-        await txn.put(PROJECTION_KEY,{source:"agent-session-do",kind:"agent-session",
-          subject:meta.session_id,ts:Date.parse(event.ts),interval_s:150,status:"DIRECT",
-          evidence:`sessions/${meta.session_id}#event-${seq}`,value:{
-            schema:"meridian.agent-session.lifecycle.v1",session_id:meta.session_id,
-            agent:meta.agent,model:meta.model,authority:meta.authority,status:meta.status,
-            quad_id:meta.quad_id,identity_verified:meta.identity_verified===true,
-            event_seq:seq,event_kind:event.kind,event_at:event.ts,
-            worker_observed:event.identity_verified===true&&event.kind!=="session.admitted",
-            operational_certified:false}});
+        await txn.put(PROJECTION_KEY,this._projection(meta,event));
       }
     });
     await this._flushProjection();
@@ -155,6 +205,7 @@ export class AgentSessionDO {
     const sessionId = String(body?.session_id ?? "").trim();
 
     if (!sessionId) return json({ error: "session_id is required" }, 422);
+    if (GRANT_SESSION_RE.test(sessionId)) return json({error:"RESERVED_CREDENTIAL_SESSION"},403);
     if (!mission) return json({ error: "mission is required" }, 422);
     if (!ALLOWED_AUTHORITIES.has(authority)) {
       return json({ error: `invalid authority '${authority}'`, allowed: [...ALLOWED_AUTHORITIES] }, 422);
@@ -227,6 +278,7 @@ export class AgentSessionDO {
     const meta = await this.state.storage.get(META_KEY);
     if (!meta) return json({ error: "session not found" }, 404);
 
+    if(meta.credential_binding)return json({error:"CREDENTIAL_SESSION_EVENTS_INTERNAL_ONLY"},403);
     let body;
     try {
       body = await request.json();
