@@ -1694,6 +1694,17 @@
         "telegram"
       ],
       "status": "fixed-pending-landing"
+    },
+    {
+      "class": "exporter-shares-trainer-interpreter",
+      "first_seen": "2026-12-03",
+      "instances": [
+        "idp#8410: runs 34401515600, 34597942691, 34623164859 and two more passed both Forge gates (agreement 0.977-0.985) and published nothing: llama.cpp's converter ran on the trainer's transformers 4.57.2 (AttributeError 'dict' object has no attribute 'model_type'); the later fix passed --tokenizer-json, a flag b10883 does not define"
+      ],
+      "gap": "a post-training step shared the training interpreter, so a pin chosen for training broke export, and nothing exercised the real converter before the GPU was billed",
+      "compensating_action": "forge/export_toolchain.py: converter in its own venv from llama.cpp's pinned requirements, one install list for every GPU home, preflight of the failing tokenizer load before training",
+      "falsifier": "forge/tests/test_export_gguf.py; optimus.forge.export_guards_failing target 0",
+      "owner": "claude-forge"
     }
   ]
 }

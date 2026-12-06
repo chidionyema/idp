@@ -33,13 +33,14 @@ ORAS_VERSION = "1.2.0"
 # and the export dies after the GPU has already been paid for. Run 34401515600 (2026-09-09)
 # trained, passed both gates -- agreement 0.9773, abstain 0.175 -- and then lost the model to
 # "RuntimeError: Unsloth: GGUF conversion failed: EOF when reading a line".
-LLAMA_CPP_TAG = "b10883"
-LLAMA_CPP_DIR = "/opt/llama.cpp"
 REMOTE = "/root/forge"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(REMOTE)
 from common import compute_plan, cost_gate, modal_spend_gate, usd_for  # noqa: E402
+from export_toolchain import DEFAULT_DIR, install_commands  # noqa: E402
+
+LLAMA_CPP_DIR = DEFAULT_DIR
 
 GPU = "T4"  # the decorator default; main() rebinds gpu and timeout from the task's compute block
 
@@ -50,17 +51,10 @@ image = (
     .run_commands(
         f"curl -sSL https://github.com/oras-project/oras/releases/download/v{ORAS_VERSION}/oras_{ORAS_VERSION}_linux_amd64.tar.gz"
         " | tar -zx -C /usr/local/bin oras",
-        f"git clone --depth 1 --branch {LLAMA_CPP_TAG} https://github.com/ggml-org/llama.cpp {LLAMA_CPP_DIR}",
-        # Only the quantiser is built, and with curl off: nothing here fetches a model, so the
-        # rest of llama.cpp is minutes of build time for a binary no run opens. The converter is
-        # the checked-out convert_hf_to_gguf.py, which needs no build at all.
-        f"cmake -S {LLAMA_CPP_DIR} -B {LLAMA_CPP_DIR}/build -DCMAKE_BUILD_TYPE=Release"
-        " -DLLAMA_CURL=OFF -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF"
-        " -DLLAMA_BUILD_SERVER=OFF",
-        f"cmake --build {LLAMA_CPP_DIR}/build --target llama-quantize -j 4",
-        # The converter's own requirements pin torch and transformers; installing them would
-        # move the versions unsloth trained against. It runs on the image's existing torch,
-        # numpy and transformers, and finds gguf through the checkout's own gguf-py.
+        # The export toolchain: llama.cpp at its pinned tag, its converter in ITS OWN venv from
+        # llama.cpp's own pinned requirements, and the quantiser. One definition for every
+        # home (forge/export_toolchain.py); Kaggle builds the same list at first use.
+        *install_commands(LLAMA_CPP_DIR),
     )
     .add_local_dir(os.path.dirname(os.path.abspath(__file__)), remote_path=REMOTE)
 )
