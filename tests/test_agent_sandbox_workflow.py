@@ -697,3 +697,19 @@ def test_issue_mission_preserves_scope_at_first_body_line():
     assert module.declared_scope("Issue title\n" + body) == ["app.py", "lib.rs"]
     with pytest.raises(ValueError, match="SCOPE_AMBIGUOUS"):
         module.declared_scope("Issue title\n" + body + "\nScope: other.py")
+
+
+def test_pi_admitted_alternative_uses_generic_route_launcher():
+    """The pinned harness cannot discard a fitness-admitted non-MiniMax provider."""
+    source = _step("agent", "Run the agent")["run"]
+    gate = source[source.index('case "$HARNESS:$ADMITTED_PROVIDER" in'):]
+    gate = gate[:gate.index("esac") + len("esac")]
+    env = {"HARNESS": "pi", "ADMITTED_PROVIDER": "zai",
+           "ADMITTED_KEY_ENV": "ZAI_API_KEY", "LEGION_SELECTED_KEY": "fixture-only"}
+    result = subprocess.run(["bash", "-c", gate + '\nprintf "%s" "$HARNESS"'],
+                            env=env, capture_output=True, text=True)
+    assert result.returncode == 0 and result.stdout == "auto"
+    for missing in ("ADMITTED_KEY_ENV", "LEGION_SELECTED_KEY"):
+        result = subprocess.run(["bash", "-c", gate], env=dict(env, **{missing: ""}),
+                                capture_output=True, text=True)
+        assert result.returncode == 2
