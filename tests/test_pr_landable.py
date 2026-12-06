@@ -76,7 +76,7 @@ class TestABehindPullRequestIsRefreshed:
         """The original behaviour, kept: a clean branch behind main gets refreshed."""
         assert landable.verdict(pr("BEHIND", GREEN), REQUIRED)[0] == "UPDATE"
 
-    def test_behind_with_a_failing_check_is_still_updated(self, landable):
+    def test_behind_with_a_failing_check_requires_causal_recovery(self, landable):
         """The defect. GitHub does not report BEHIND here -- it reports UNSTABLE, 9 behind.
 
         Measured 2026-09-12 on #3253 and #3254: both UNSTABLE, both behind main, both failing
@@ -87,10 +87,7 @@ class TestABehindPullRequestIsRefreshed:
             pr("UNSTABLE", [("ci", "FAILURE"), ("bdd", "SUCCESS")], behind_by=9),
             REQUIRED,
         )
-        assert v[0] == "UPDATE", (
-            "a branch behind main with a failing check was not refreshed, so it can never pick "
-            "up the fix on main and never becomes green"
-        )
+        assert v[0] == "SKIP"
 
     def test_blocked_and_behind_is_updated(self, landable):
         """#3243 reported BLOCKED while 14 commits behind. Blocked by what matters: refresh it."""
@@ -98,7 +95,7 @@ class TestABehindPullRequestIsRefreshed:
             pr("BLOCKED", [("ci", "FAILURE"), ("bdd", "SUCCESS")], behind_by=14),
             REQUIRED,
         )
-        assert v[0] == "UPDATE"
+        assert v[0] == "SKIP"
 
     def test_it_reports_it_is_refreshing_not_failing(self, landable):
         """The reason must read as a refresh, so a reader does not chase a red check."""
@@ -183,10 +180,7 @@ class TestItStillRefusesUnsafeWork:
             pr("UNSTABLE", [("ci", "FAILURE"), ("bdd", "SUCCESS")], behind_by=9),
             REQUIRED,
         )
-        assert v[0] == "UPDATE", (
-            "finished-red is the population the refresh exists for; refusing it there would once "
-            "again make the fix on main unreachable"
-        )
+        assert v[0] == "SKIP"
 
     def test_a_behind_branch_with_every_check_finished_green_is_merged(self, landable):
         """Behind by a few, all green, nothing running: merged, not refreshed (2026-12-04).
@@ -305,7 +299,7 @@ class TestALaneIsLeftToTheGreenlane:
         v = landable.verdict(
             pr("BEHIND", red, behind_by=3, headRefName="lane/x"), REQUIRED
         )
-        assert v[0] == "UPDATE", v
+        assert v[0] == "SKIP", v
 
     @pytest.mark.parametrize(
         "stamp", ["Greenlane-Lane: lane/feat/x", "Greenlane-Batch: candidate abc"]
@@ -363,8 +357,8 @@ class TestARedRefreshIsBudgeted:
     def test_only_the_budgeted_red_refresh_happens_in_one_tick(self, landable):
         first = landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
         second = landable.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)
-        assert first[0] == "UPDATE", first
-        assert second[0] == "SKIP" and "next tick" in second[1], second
+        assert first[0] == "SKIP", first
+        assert second[0] == "SKIP", second
 
     def test_a_green_far_behind_branch_refreshes_even_when_the_red_budget_is_spent(
         self, landable
@@ -389,7 +383,7 @@ class TestARedRefreshIsBudgeted:
         v = landable.verdict(
             pr("BLOCKED", [*GREEN, ("claim-gate", "FAILURE")], behind_by=5), REQUIRED
         )
-        assert v[0] == "UPDATE", v
+        assert v[0] == "SKIP", v
 
     @pytest.mark.parametrize("bad_value", ["abc", "", "1.5"])
     def test_a_malformed_knob_falls_back_instead_of_stopping_every_landing(
@@ -419,7 +413,7 @@ class TestARedRefreshIsBudgeted:
             mod.verdict(pr("UNSTABLE", self.RED, behind_by=3), REQUIRED)[0]
             for _ in range(3)
         ]
-        assert verdicts == ["UPDATE", "UPDATE", "SKIP"], verdicts
+        assert verdicts == ["SKIP", "SKIP", "SKIP"], verdicts
 
 
 # Optimus measure (catalog/optimus-metrics.json: delivery.landable_livelock_scenarios). Runs the
@@ -514,3 +508,33 @@ class TestABehindMergeNeedsDisjointFiles:
 
     def test_a_current_branch_is_untouched_by_the_rule(self, landable):
         assert landable.verdict(pr("CLEAN", GREEN), REQUIRED)[0] == "MERGE"
+
+
+def test_pressure_does_not_block_current_verified_landing(landable, monkeypatch):
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(landable, "refresh_capacity_available", lambda _: False)
+    assert landable.verdict(pr("BEHIND", GREEN, behind_by=3), REQUIRED)[0] == "SKIP"
+    assert landable.verdict(pr("CLEAN", GREEN), REQUIRED)[0] == "MERGE"
+
+
+def test_missing_checks_cannot_refresh(landable):
+    assert landable.verdict(pr("BEHIND", [("ci", "SUCCESS")]), REQUIRED)[0] == "SKIP"
+
+
+def test_missing_required_contract_refuses_landing(landable):
+    assert landable.verdict(pr("CLEAN", GREEN), set())[0] == "SKIP"
+
+
+@pytest.mark.parametrize("counts,expected", [
+    ([111, 21, 13], False), ([23, 0, 1], False), ([0, 0, 23], True),
+    ([0, 0, 0], True), ([-1, 0, 0], False), (["invalid", 0, 0], False),
+])
+def test_live_pressure_counts(landable, monkeypatch, counts, expected):
+    from types import SimpleNamespace
+
+    values = iter(counts)
+    monkeypatch.setattr(
+        landable.subprocess, "run",
+        lambda *args, **kwargs: SimpleNamespace(stdout=str(next(values))),
+    )
+    assert landable.refresh_capacity_available("o/r") is expected

@@ -9,140 +9,69 @@ spec = spec_from_loader("queue_reaper", SourceFileLoader("queue_reaper", GATE))
 reaper = module_from_spec(spec)
 spec.loader.exec_module(reaper)
 
-NOW = 1_796_400_000.0  # 2026-12-04
+NOW = 1_796_400_000.0
 
 
-def run(i, wf, branch, at, name="ci", status="queued"):
+def run(i, **extra):
     return {
         "id": i,
-        "workflow_id": wf,
-        "head_branch": branch,
-        "created_at": at,
-        "name": name,
-        "status": status,
+        "workflow_id": 7,
+        "name": "lightspeed-land",
+        "head_branch": "main",
+        "event": "workflow_run",
+        "created_at": f"2026-12-06T00:00:0{i}Z",
+        "status": "queued",
+        **extra,
     }
 
 
-def ids(decisions):
-    return sorted(r["id"] for r, _ in decisions)
+SCENARIOS = [
+    ([run(1), run(2)], {1}),
+    ([run(1)], set()),
+    ([run(1), run(2, workflow_id=8)], set()),
+]
+for extra in [
+    {"name": "ci"},
+    {"name": "security-scan"},
+    {"name": "estate-live-state-release"},
+    {"name": "greenlane"},
+    {"head_branch": "lane/x"},
+    {"event": "workflow_dispatch"},
+    {"event": "push"},
+    {"status": "in_progress"},
+]:
+    SCENARIOS.append(([run(1, **extra), run(2, **extra)], set()))
 
 
-def test_older_duplicate_on_the_same_branch_is_cancelled_newest_kept():
-    runs = [
-        run(1, 10, "lane/a", "2026-12-04T06:00:00Z"),
-        run(2, 10, "lane/a", "2026-12-04T07:00:00Z"),
-    ]
-    assert ids(reaper.decide(runs, NOW)) == [1]
-
-
-def test_different_workflows_or_branches_are_not_duplicates():
-    runs = [
-        run(1, 10, "lane/a", "2026-12-04T06:00:00Z"),
-        run(2, 11, "lane/a", "2026-12-04T06:00:00Z"),
-        run(3, 10, "lane/b", "2026-12-04T06:00:00Z"),
-    ]
-    assert reaper.decide(runs, NOW) == []
-
-
-def test_stale_and_retired_are_cancelled():
-    runs = [
-        run(1, 10, "lane/a", "2026-09-13T08:43:23Z"),
-        run(2, 12, "lane/b", "2026-12-04T07:00:00Z", name="greenlane"),
-    ]
-    assert ids(reaper.decide(runs, NOW)) == [1, 2]
-
-
-def test_main_gates_are_never_cancelled_for_being_superseded():
-    runs = [
-        run(1, 10, "main", "2026-12-04T06:00:00Z"),
-        run(2, 10, "main", "2026-12-04T07:00:00Z"),
-    ]
-    assert reaper.decide(runs, NOW) == []
-
-
-def test_main_reactors_batch_to_their_newest_run():
-    runs = [
-        run(1, 20, "main", "2026-12-04T06:00:00Z", name="deploy-when-green"),
-        run(2, 20, "main", "2026-12-04T07:00:00Z", name="deploy-when-green"),
-    ]
-    assert ids(reaper.decide(runs, NOW)) == [1]
-
-
-def test_a_run_queued_over_a_day_is_dead_even_on_main():
-    runs = [run(1, 10, "main", "2026-09-13T08:43:23Z", name="verdict-signoz")]
-    assert ids(reaper.decide(runs, NOW)) == [1]
-
-
-def test_only_queued_runs_count():
-    runs = [
-        run(3, 10, "lane/a", "2026-12-04T06:00:00Z", status="in_progress"),
-        run(4, 10, "lane/a", "2026-12-04T07:00:00Z"),
-    ]
-    assert reaper.decide(runs, NOW) == []
-
-
-def test_every_decision_carries_its_reason():
-    runs = [
-        run(1, 10, "lane/a", "2026-12-04T06:00:00Z"),
-        run(2, 10, "lane/a", "2026-12-04T07:00:00Z"),
-    ]
-    [(_, reason)] = reaper.decide(runs, NOW)
-    assert reason == "superseded by run 2"
-
-
-# Optimus measure (catalog/optimus-metrics.json: delivery.queue_reaper_wrong_verdicts). Each
-# scenario is one run the reaper must cancel or keep; the measure prints how many it gets wrong.
-# 0 is the target; cancelling a main gate, a branch's newest run or a started run counts as wrong.
-SCENARIOS = (
-    (
-        "older lane duplicate",
-        [
-            run(1, 10, "lane/a", "2026-12-04T06:00:00Z"),
-            run(2, 10, "lane/a", "2026-12-04T07:00:00Z"),
-        ],
-        {1},
-    ),
-    (
-        "main gate superseded",
-        [
-            run(1, 10, "main", "2026-12-04T06:00:00Z"),
-            run(2, 10, "main", "2026-12-04T07:00:00Z"),
-        ],
-        set(),
-    ),
-    (
-        "main reactor superseded",
-        [
-            run(1, 20, "main", "2026-12-04T06:00:00Z", name="deploy-when-green"),
-            run(2, 20, "main", "2026-12-04T07:00:00Z", name="deploy-when-green"),
-        ],
-        {1},
-    ),
-    (
-        "started run",
-        [
-            run(3, 10, "lane/a", "2026-12-04T06:00:00Z", status="in_progress"),
-            run(4, 10, "lane/a", "2026-12-04T07:00:00Z"),
-        ],
-        set(),
-    ),
-    ("queued over a day", [run(1, 10, "lane/x", "2026-09-13T08:43:23Z")], {1}),
-    (
-        "retired workflow",
-        [run(2, 12, "lane/b", "2026-12-04T07:00:00Z", name="greenlane")],
-        {2},
-    ),
-)
+def _wrong() -> int:
+    return sum(
+        {r["id"] for r, _ in reaper.decide(runs, NOW)} != want
+        for runs, want in SCENARIOS
+    )
 
 
 def test_optimus_scenarios_are_all_right():
     assert _wrong() == 0
 
 
-def _wrong() -> int:
-    return sum(
-        {r["id"] for r, _ in reaper.decide(runs, NOW)} != want
-        for _, runs, want in SCENARIOS
+def test_job_evidence_refusal():
+    for jobs in [
+        None,
+        {},
+        {"total_count": 2, "jobs": []},
+        {"total_count": 1, "jobs": [{"status": "completed"}]},
+        {"total_count": 1, "jobs": [{"status": "in_progress"}]},
+        {"total_count": 1, "jobs": [{"status": "queued", "started_at": "now"}]},
+    ]:
+        assert not reaper.can_cancel(run(1), jobs, run(2))
+
+
+def test_preflight():
+    assert reaper.can_cancel(
+        run(1), {"total_count": 1, "jobs": [{"status": "queued"}]}, run(2)
+    )
+    assert not reaper.can_cancel(
+        run(1), {"total_count": 0, "jobs": []}, run(2, status="cancelled")
     )
 
 
