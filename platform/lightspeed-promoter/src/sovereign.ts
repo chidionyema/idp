@@ -29,6 +29,7 @@
 import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 import { Engine as QueueEngine, emptyState, type State as QueueState } from "./queue-engine.ts";
 import { policyPayload, validPolicy, verifyPolicy, nextPolicyEpoch } from "./signed-policy.mjs";
+import { D1_GUARDED_PREFIXES, detectD1GuardedPaths } from "./path-fence.mjs";
 import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, readRequiredChecks, type QueueTarget } from "./queue-github.ts";
 import { githubAppClient, githubClient, type Gh } from "./github.ts";
 import { evaluateStaticTokenFallback, staticFenceMode } from "./static-token-fence.ts";
@@ -85,19 +86,7 @@ export type CandidateState =
   | "RECOVERY_FAILED_FROZEN"
   | "EXPIRED_D1_SEAL";
 
-export const D1_GUARDED_PREFIXES = [
-  ".github/",
-  "platform/lightspeed-promoter/",
-  "platform/lifeboat/",
-  "platform/estate/governance/",
-  "cage/i8096/",
-  "bin/pre-push-wall.py",
-  "bin/pre-push-wall.mjs",
-  "bin/idp-pr-landable",
-  "bin/pr-parity-checks",
-  "bin/verify_three_proofs.py",
-  "GENESIS_SPORE.dna",
-];
+export { D1_GUARDED_PREFIXES, detectD1GuardedPaths } from "./path-fence.mjs";
 
 export const VENDOR_COLONISER_REGEX = /^(claude-|anthropic-|chatgpt-|openai-|gemini-|kimi-)/i;
 export const ROLE_NAMESPACES = ["role:architect", "role:coder", "role:verifier", "role:triage", "role:concierge", "role:scout"];
@@ -191,21 +180,7 @@ export function constantTimeBearerMatch(header: string | null, expected: string 
   return diff === 0;
 }
 
-export function detectD1GuardedPaths(changed: Array<{ previous_filename?: string; filename: string }>): string[] {
-  const hits = new Set<string>();
-  for (const entry of changed) {
-    for (const raw of [entry.previous_filename, entry.filename]) {
-      if (!raw) continue;
-      const normalized = raw.replace(/^\/+/, "").replace(/\/\.\//g, "/");
-      if (normalized.includes("..") || normalized.includes("\\")) {
-        hits.add(`TRAVERSAL_GUARD:${raw}`);
-        continue;
-      }
-      if (D1_GUARDED_PREFIXES.some((p) => normalized === p.replace(/\/$/, "") || normalized.startsWith(p))) hits.add(normalized);
-    }
-  }
-  return [...hits].sort();
-}
+
 
 // A materialisable candidate must be a single, exact, fast-forward commit on the tested base.
 // GitHub, not the submitting agent, supplies the complete manifest and tree identity.

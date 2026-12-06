@@ -12,6 +12,7 @@
 //   foreign PRs  an open pull request into the target is closed and kept as a lane (I3)
 import type { Backend, Member, Status, Verdict, CheckObservation } from "./queue-engine.ts";
 import type { Gh } from "./github.ts";
+import { exactPathManifest, assessPathFence } from "./path-fence.mjs";
 
 export interface QueueTarget {
   repo: string; // owner/name
@@ -219,6 +220,15 @@ export class GithubQueueBackend implements Backend {
     } catch {
       return false;
     }
+  }
+
+  async candidateFence(base:string,tip:string):Promise<{ok:boolean;reason:string;paths:string[]}> {
+    if(!SHA.test(base)||!SHA.test(tip))return assessPathFence(null);
+    if(base===tip)return assessPathFence([]);
+    try {
+      const compare=await this.json<unknown>("/compare/"+base+"..."+tip+"?per_page=100&page=1");
+      return assessPathFence(exactPathManifest(compare,base,tip));
+    }catch{return assessPathFence(null);}
   }
 
   async pushCandidate(id: string, tip: string): Promise<void> {

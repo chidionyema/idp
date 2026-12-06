@@ -79,6 +79,12 @@ class FakeGitHub implements Gh {
     const ok = (j: unknown, status = 200) => new Response(JSON.stringify(j), { status });
     let m: RegExpMatchArray | null;
     if (method === "GET" && path.startsWith("/actions/runs?")) return ok({ total_count: 0 });
+    if(method==="GET"&&(m=path.match(/^\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})\?/))){
+      const [,base,tip]=m,mb=this.mergeBase(base,tip),a=this.commits.get(base)!.tree,b=this.commits.get(tip)!.tree;
+      const commits=[...this.ancestors(tip)].filter(x=>!this.ancestors(base).has(x)).reverse().map(sha=>({sha}));
+      const files=[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>a[k]!==b[k]).map(filename=>({filename,status:a[filename]===undefined?"added":b[filename]===undefined?"removed":"modified"}));
+      return ok({status:"ahead",base_commit:{sha:base},merge_base_commit:{sha:mb},ahead_by:commits.length,total_commits:commits.length,behind_by:0,commits,files});
+    }
     if (method === "GET" && (m = path.match(/^\/git\/matching-refs\/heads\/(.*)$/))) {
       return ok([...this.refs].filter(([r]) => r.startsWith(`heads/${m![1]}`)).map(([r, s]) => ({ ref: `refs/${r}`, object: { sha: s } })));
     }
@@ -369,4 +375,17 @@ test("concurrent HTTP and alarm wakes share one queue flight across GitHub await
   await Promise.all([dos.get(key)!.alarm(), call("/v1/queue/tick"), call("/v1/queue/tick")]);
   assert.equal(laneReads, 2);
   assert.equal(gh.advances.length, 1);
+});
+
+test("legacy queue cannot land a green guarded-path candidate without sovereign seal",async()=>{
+ const {gh,lane}=world();
+ lane("guarded",{".github/workflows/unsafe.yml":"changed"});
+ lane("ordinary",{"docs/ordinary.md":"ok"});
+ const {call}=rig(gh);
+ for(let i=0;i<12;i++)await call("/v1/queue/tick");
+ const tip=gh.refs.get("heads/lightspeed-canary")!;
+ assert.equal(gh.commits.get(tip)!.tree[".github/workflows/unsafe.yml"],undefined);
+ assert.equal(gh.commits.get(tip)!.tree["docs/ordinary.md"],"ok");
+ const state=await(await call("/v1/queue/state")).json() as any;
+ assert.match(state.queues[REPO+":lightspeed-canary"].lanes_detail.find((l:any)=>l.name==="guarded").reason,/D1_SEAL_REQUIRED/);
 });

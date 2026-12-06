@@ -130,6 +130,7 @@ export interface Backend {
   capacitySample?(): { at: number; counts: number[] } | null;
   checkObservations?(tip: string): CheckObservation[];
   candidateCapacity?(): Maybe<boolean>; // production admission; never blocks existing verdicts
+  candidateFence?(base:string,tip:string): Maybe<{ok:boolean;reason:string;paths:string[]}>;
   pushCandidate(id: string, tip: string): Maybe<void>; // the candidate ref CI grades
   checks(tip: string): Maybe<[Verdict, string]>;
   recoveryEvidence?(batch: Batch, reason: string): Maybe<RetryEvidence | null>;
@@ -301,6 +302,16 @@ export class Engine {
       outcome = "timeout";
     }
     if (verdict === "green") {
+      // An older in-flight candidate must satisfy the current exact-tree fence too.
+      if(this.b.candidateFence){
+        const fence=await this.b.candidateFence(b.base,b.tip);
+        if(!fence.ok||b.members.length>1){
+          this.record(b,"path-fence-hold","requeued",fence.reason||"DEPENDENCY_EVIDENCE_REQUIRED");
+          this.requeue(live.map(m=>m[0]));
+          this.s.batch=null;
+          return;
+        }
+      }
       try {
         await this.b.land(b.members, b.tip, b.base);
       } catch (e) {
@@ -410,6 +421,11 @@ export class Engine {
       }
     }
     names = names.filter((n) => this.s.lanes[n]?.status === PENDING);
+    // Previously queued splits are preserved but cannot bypass the current ceiling.
+    if(this.b.candidateFence&&names.length>this.batchSize){
+      this.s.queued.unshift(names.slice(this.batchSize));
+      names=names.slice(0,this.batchSize);
+    }
     if (!names.length) return;
     let tip = base;
     const members: Member[] = [];
@@ -426,6 +442,24 @@ export class Engine {
         this.s.conflicts += 1;
         continue;
       }
+      if(this.b.candidateFence){
+        const fence=await this.b.candidateFence(base,onBase);
+        if(!fence.ok){
+          const why=fence.reason+(fence.paths.length?": "+fence.paths.join(", "):"");
+          // A missing proof is a hold, not a model label or a failure strike.
+          if(lane.reason!==why)await this.b.report(n,lane.head,TESTING,why);
+          lane.reason=why;
+          if(fence.reason==="D1_SEAL_REQUIRED"){
+            // Preserve branch custody. Only the sovereign submission door may admit a D1 seal.
+            lane.status=RED;lane.judgedOn="";
+            await this.b.report(n,lane.head,RED,why);
+          }else{
+            // A readback failure is not a source verdict. Rejoin the end of the queue.
+            lane.seq=++this.s.seq;
+          }
+          continue;
+        }
+      }
       const next = tip === base ? onBase : await this.b.rebase(lane.head, tip, n);
       if (next === null) {
         // Applies to main, not after a batch-mate: a batch-order collision, not a conflict.
@@ -436,6 +470,12 @@ export class Engine {
       tip = next;
     }
     if (!members.length) return;
+    if(this.b.candidateFence&&members.length>1){
+      // Dependency-disjointness has not yet been independently established.
+      this.s.queued.unshift(...members.map(m=>[m[0]]));
+      this.log.push("SPECULATION_HELD_DEPENDENCY_EVIDENCE_REQUIRED");
+      return;
+    }
     this.s.candidates += 1;
     const id = `b${this.s.candidates}`;
     await this.b.pushCandidate(id, tip);
