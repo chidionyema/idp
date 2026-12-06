@@ -120,7 +120,7 @@ export function buildLedger({ custody, repo }) {
 export function heartbeatsOf(ledger, now = Date.now()) {
   return (ledger.items || []).map((i) => ({
     entity_id: `item:aistudio:${i.kind}:${i.id}`.slice(0, 96).replace(/[^a-zA-Z0-9._:/-]/g, "-"),
-    tempo_kind: i.stage === "MERGED" || i.stage === "LIVE" ? "beat" : "anomaly",
+    tempo_kind: i.stage === "MERGED" || i.stage === "LIVE" ? "heartbeat" : "anomaly",
     verdict: i.stage, exit_code: i.stage === "MERGED" || i.stage === "LIVE" ? 0 : 1,
     source: "aistudio-ledger", device_ts: now, interval_s: 1800,
     metrics: {

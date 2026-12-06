@@ -15,7 +15,7 @@ export function gradeDrive(result, committed, commitOutcome = "success") {
   if (!result) return { tempo_kind: "anomaly", verdict: "UNCONFIGURED", exit_code: 1, metrics: {} };
   if (result.verdict !== "OK") return { tempo_kind: "anomaly", verdict: result.verdict, exit_code: 1, metrics: { files: 0 } };
   if (commitOutcome !== "success") return { tempo_kind: "anomaly", verdict: "CUSTODY_PUSH_FAILED", exit_code: 1, metrics: { files: result.files } };
-  return { tempo_kind: "beat", verdict: "OK", exit_code: 0, metrics: { files: result.files, skipped: result.skipped, newest_modified: result.newest, committed: committed || "unchanged" } };
+  return { tempo_kind: "heartbeat", verdict: "OK", exit_code: 0, metrics: { files: result.files, skipped: result.skipped, newest_modified: result.newest, committed: committed || "unchanged" } };
 }
 
 if (mode === "pull") {

@@ -83,7 +83,7 @@ test("every item becomes one heartbeat with a legal entity id; anything short of
   const beats = heartbeatsOf(buildLedger(f), 1);
   assert.equal(beats.length, 2);
   for (const b of beats) assert.match(b.entity_id, /^item:aistudio:[a-zA-Z0-9._:/-]{1,80}$/);
-  assert.deepEqual(beats.map((b) => b.tempo_kind).sort(), ["anomaly", "beat"]);
+  assert.deepEqual(beats.map((b) => b.tempo_kind).sort(), ["anomaly", "heartbeat"]);
   assert.ok(STAGES.includes(beats[0].verdict));
 });
 

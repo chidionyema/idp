@@ -15,7 +15,7 @@ const result = (counts) => {
 
 test("only references: every artifact has a verdict and nothing is left to operate, so it beats", () => {
   const g = gradeCustody(result({ REFERENCE: 6 }));
-  assert.equal(g.tempo_kind, "beat");
+  assert.equal(g.tempo_kind, "heartbeat");
   assert.equal(g.verdict, "OK");
   assert.equal(g.metrics.awaiting_operation, 0);
 });
@@ -91,7 +91,7 @@ const ledger = (o = {}) => ({ cursor_before: "2026-11-25T00:00:00.000Z", cursor_
 test("the sync: a fresh run that moved the cursor is DRAINING with its lag and backlog on the surface", () => {
   const g = gradeSync(ledger(), NOW);
   assert.equal(g.verdict, "DRAINING");
-  assert.equal(g.tempo_kind, "beat");
+  assert.equal(g.tempo_kind, "heartbeat");
   assert.equal(g.metrics.lag_hours, Math.round(((NOW - Date.parse("2026-11-26T00:00:00.000Z")) / 3600000) * 10) / 10);
   assert.equal(g.metrics.backlog_remaining, 5);
   assert.equal(g.metrics.run_age_min, 2);

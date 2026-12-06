@@ -34,7 +34,7 @@ export function gradeCustody(result) {
   const awaiting = counts.CANDIDATE + counts.NEEDS_DECISION + counts.FAILING + counts.UNPROVEN + counts.UNPACKABLE;
   metrics.awaiting_operation = awaiting;
   if (awaiting > 0) return { tempo_kind: "anomaly", verdict: "ATTENTION", exit_code: 1, metrics };
-  return { tempo_kind: "beat", verdict: "OK", exit_code: 0, metrics };
+  return { tempo_kind: "heartbeat", verdict: "OK", exit_code: 0, metrics };
 }
 
 // The Drive sync's own verdict, from the ledger it commits every run (_sync-state.json). Deterministic:
@@ -67,8 +67,8 @@ export function gradeSync(state, nowMs) {
   if (state.note === "drive_error") return bad("DRIVE_ERROR", metrics);
   if (state.note === "window_halved") return bad("CANNOT_SCAN_WINDOW", metrics);
   if (state.window_drained === false && metrics.committed === 0 && state.cursor_after === state.cursor_before) return bad("NO_PROGRESS", metrics);
-  if (state.window_drained === true && state.at_head === true) return { tempo_kind: "beat", verdict: "AT_HEAD", exit_code: 0, metrics };
-  return { tempo_kind: "beat", verdict: "DRAINING", exit_code: 0, metrics };
+  if (state.window_drained === true && state.at_head === true) return { tempo_kind: "heartbeat", verdict: "AT_HEAD", exit_code: 0, metrics };
+  return { tempo_kind: "heartbeat", verdict: "DRAINING", exit_code: 0, metrics };
 }
 
 if (process.argv[2] === "post") {

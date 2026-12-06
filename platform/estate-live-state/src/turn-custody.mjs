@@ -275,7 +275,7 @@ export class TurnCustodyDO {
     const healthy = s.writer === "PROVISIONED" && s.queued === 0;
     const hb = {
       entity_id: "sync:turn-custody",
-      tempo_kind: healthy ? "beat" : "anomaly",
+      tempo_kind: healthy ? "heartbeat" : "anomaly",
       verdict: healthy ? "KEPT" : (s.writer === "PROVISIONED" ? "QUEUED" : "UNPROVISIONED"),
       exit_code: healthy ? 0 : 1,
       source: "turn-custody",
