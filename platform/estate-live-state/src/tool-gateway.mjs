@@ -349,7 +349,7 @@ export const TOOLS = Object.freeze([
     journal: false,
     async execute(a, ctx) {
       const r = await ctx.journal("GET", `/receipt?id=${encodeURIComponent(String(a?.receipt_id ?? ""))}`);
-      if (!r.receipt) throw new ToolInputError("no such receipt");
+      if (!receiptVisible(r.receipt, ctx.caller)) throw new ToolInputError("no accessible receipt");
       return { output: r.receipt };
     },
   },
@@ -434,6 +434,17 @@ export const TOOLS = Object.freeze([
 ]);
 
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
+
+// Receipts contain original output (including source bytes). A receipt id is not
+// a bearer capability. Both the RPC alias and the tool use this same authority check.
+function receiptVisible(receipt, caller) {
+  if (!receipt || !caller) return false;
+  if (caller.kind === "founder" && caller.principal === "founder:passkey") return true;
+  if (receipt.principal !== caller.principal) return false;
+  const original = TOOL_BY_NAME.get(receipt.tool);
+  if (!original || !solomonDecide(caller, original, receipt.resource_target).allow) return false;
+  return true;
+}
 
 /** Tools other estate surfaces decide with this grant (#8925, #9315): they are not served by /v1/mcp, so a
  *  grant may name them without the gateway registering them, and Solomon scopes them by name. */
@@ -520,7 +531,7 @@ async function callTool(params, caller, scope, env, request, nowMs) {
   const gh = githubClient(env, nowMs);
   if (tool.journal === false) {
     try {
-      const { output } = await tool.execute(args, { gh, journal, principal: caller.principal, env });
+      const { output } = await tool.execute(args, { gh, journal, principal: caller.principal, caller, env });
       return { result: { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output, isError: false } };
     } catch (e) {
       return { error: [e instanceof ToolInputError || e?.inputError ? -32602 : -32010, e.message] };
@@ -583,6 +594,7 @@ async function dispatch(msg, caller, env, request, nowMs) {
   const isNotification = !("id" in msg);
   const id = msg.id ?? null;
   const scope = scopeFor(caller);
+  if (scope.deny) return isNotification ? null : rpcErr(id, -32003, scope.deny);
   let out;
   switch (msg.method) {
     case "initialize":
@@ -631,7 +643,7 @@ async function dispatch(msg, caller, env, request, nowMs) {
     }
     case "receipts/get": {
       const r = await journalClient(env)("GET", `/receipt?id=${encodeURIComponent(String(msg.params?.receipt_id ?? ""))}`);
-      out = rpcOk(id, { receipt: r.receipt ?? null });
+      out = rpcOk(id, { receipt: receiptVisible(r.receipt, caller) ? r.receipt : null });
       break;
     }
     default:

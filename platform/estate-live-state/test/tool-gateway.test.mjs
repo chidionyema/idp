@@ -671,3 +671,22 @@ test("#8925 a grant may name the tools other surfaces decide with it, and still 
   assert.equal(bad.status, 422);
   assert.match((await bad.json()).error, /unknown tools: lightspeed\.nothing/);
 });
+
+
+test("receipt readback cannot disclose another principal or a formerly authorised scope", async () => {
+  const rig = await makeRig();
+  const owner = await mintGrant(rig.env,{sub:"owner-agent",tools:["github.repo.read","gateway.receipt.read"],tier:0,prefix:REPO});
+  const foreign = await mintGrant(rig.env,{sub:"other-agent",tools:["github.repo.read","gateway.receipt.read"],tier:0,prefix:REPO});
+  const narrow = await mintGrant(rig.env,{sub:"owner-agent",tools:["gateway.receipt.read"],tier:0,prefix:REPO});
+  const created = await rig.rpc("tools/call",{name:"github.repo.read",arguments:{repo:REPO}},{bearer:owner.grant});
+  const id = created.body.result.structuredContent.receipt.receipt_id;
+  const get = async grant => rig.rpc("receipts/get",{receipt_id:id},{bearer:grant});
+  assert.equal((await get(owner.grant)).body.result.receipt.receipt_id,id);
+  for(const grant of [foreign.grant,narrow.grant]) {
+    assert.equal((await get(grant)).body.result.receipt,null);
+    const denied=await rig.rpc("tools/call",{name:"gateway.receipt.read",arguments:{receipt_id:id}},{bearer:grant});
+    assert.match(denied.body.error.message,/no accessible receipt/);
+  }
+  const approved=await rig.rpc("receipts/get",{receipt_id:id},{cookie:await founderCookie()});
+  assert.equal(approved.body.result.receipt.receipt_id,id);
+});
