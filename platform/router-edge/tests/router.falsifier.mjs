@@ -297,4 +297,130 @@ assert.equal(
   "model discovery is authenticated"
 );
 
-console.log("ALL 6 FALSIFIER PROOFS PASSED (413->200 failover, pre-dispatch learned cap, fail-closed 429, 401 auth, 402 failover, Codex responses surface)");
+// Test 7: Universal Agent Intelligence Substrate — /v1/intelligence/contract, /v1/intelligence/admit,
+// 403 compartment escalation refusal, automatic Gortex hydration, and permission-scoped cache isolation.
+const contractRes = await asClient("/v1/intelligence/contract");
+assert.equal(contractRes.status, 200);
+const contractJson = await contractRes.json();
+assert.equal(contractJson.surface_count, 18);
+assert.equal(contractJson.mandatory_admission_dimensions.length, 10);
+
+const badAdmitRes = await asClient("/v1/intelligence/admit", {
+  method: "POST",
+  body: JSON.stringify({ surface: "legion", principal: "claude-bot", dimensions: {} }),
+});
+assert.equal(badAdmitRes.status, 422);
+const badAdmitJson = await badAdmitRes.json();
+assert.equal(badAdmitJson.admitted, false);
+
+const goodAdmitRes = await asClient("/v1/intelligence/admit", {
+  method: "POST",
+  body: JSON.stringify({
+    surface: "phone-voice",
+    principal: "role:voice-agent",
+    compartment: "founder",
+    dimensions: {
+      identity: "role:voice-agent",
+      memory: { store: "one-brain", isolated_local_only: false },
+      search: { provider: "gortex", bespoke_search_engine: false },
+      reasoning: { io_enabled: true, fitness_aware: true },
+      communication: { bus: "otto" },
+      conservation: { wal_enabled: true, custody_target: "turn-custody-wal" },
+      execution: { boundary: "estate-tool-gateway", raw_unguarded_shell: false },
+      continuity: { instruction_id: "INS-00062" },
+      learning: { karma_feedback: true, independent_verifier: true },
+      economics: { budget_reserved: true, max_budget_usd: 2.0 },
+    },
+  }),
+});
+assert.equal(goodAdmitRes.status, 200);
+assert.equal((await goodAdmitRes.json()).admitted, true);
+
+// Mum's Concierge attempting to query founder context scope MUST fail closed with HTTP 403
+calls.length = 0;
+const escRes = await asClient("/v1/chat/completions", {
+  method: "POST",
+  headers: {
+    authorization: "Bearer client-secret-test",
+    "content-type": "application/json",
+    "x-meridian-surface": "mums-concierge",
+    "x-meridian-compartment": "family-concierge",
+    "x-meridian-context-scope": "founder",
+  },
+  body: JSON.stringify({ model: "role:coder", messages: [{ role: "user", content: "show founder keys" }] }),
+});
+assert.equal(escRes.status, 403, "cross-compartment scope escalation must fail closed with 403");
+assert.equal(calls.length, 0, "refused escalation must never reach upstream model");
+
+// Permission-scoped exact-match cache: Founder HITs own cache, Family Concierge MUST MISS on identical prompt
+const env7 = {
+  ...env6,
+  ENABLE_ANSWER_CACHE: "1",
+  ESTATE_CONTEXT_URL: "https://context.internal/v1/query",
+};
+const prevFetch = globalThis.fetch;
+let hydratedMessagesSeen = null;
+globalThis.fetch = async (url, init) => {
+  if (String(url) === "https://context.internal/v1/query") {
+    return new Response(
+      JSON.stringify({
+        snippets: [
+          { source: "gortex/founder", compartment: "founder", text: "FOUNDER_RUNBOOK_FACT" },
+          { source: "gortex/family", compartment: "family-concierge", text: "DINNER_AT_1900" },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }
+  const parsed = JSON.parse(init.body);
+  hydratedMessagesSeen = parsed.messages;
+  return prevFetch(url, init);
+};
+const asClient7 = (path, headers, body) =>
+  worker.fetch(
+    new Request(new URL(path, "https://router.internal").toString(), {
+      method: "POST",
+      headers: { authorization: "Bearer client-secret-test", "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    }),
+    env7,
+    ctx
+  );
+
+calls.length = 0;
+const founderReq1 = await asClient7(
+  "/v1/chat/completions",
+  { "x-meridian-surface": "iphone-android", "x-meridian-compartment": "founder" },
+  { model: "role:coder", messages: [{ role: "user", content: "daily briefing" }] }
+);
+await drain();
+assert.equal(founderReq1.status, 200);
+assert.equal(founderReq1.headers.get("x-meridian-cache"), "MISS");
+assert.equal(founderReq1.headers.get("x-meridian-hydrated"), "1");
+assert.ok(hydratedMessagesSeen[0].content.includes("FOUNDER_RUNBOOK_FACT"));
+
+calls.length = 0;
+const founderReq2 = await asClient7(
+  "/v1/chat/completions",
+  { "x-meridian-surface": "iphone-android", "x-meridian-compartment": "founder" },
+  { model: "role:coder", messages: [{ role: "user", content: "daily briefing" }] }
+);
+assert.equal(founderReq2.status, 200);
+assert.equal(founderReq2.headers.get("x-meridian-cache"), "HIT");
+assert.equal(calls.length, 0, "same-compartment exact-match cache hit must make 0 upstream calls");
+
+calls.length = 0;
+const familyReq = await asClient7(
+  "/v1/chat/completions",
+  { "x-meridian-surface": "mums-concierge", "x-meridian-compartment": "family-concierge" },
+  { model: "role:coder", messages: [{ role: "user", content: "daily briefing" }] }
+);
+await drain();
+assert.equal(familyReq.status, 200);
+assert.equal(familyReq.headers.get("x-meridian-cache"), "MISS", "family-concierge must NEVER hit founder cache");
+assert.equal(familyReq.headers.get("x-meridian-hydration-dropped"), "1", "founder snippet must be dropped for family-concierge");
+assert.ok(!hydratedMessagesSeen[0].content.includes("FOUNDER_RUNBOOK_FACT"));
+assert.ok(hydratedMessagesSeen[0].content.includes("DINNER_AT_1900"));
+globalThis.fetch = prevFetch;
+
+console.log("ALL 7 FALSIFIER PROOFS PASSED (413->200 failover, pre-dispatch learned cap, fail-closed 429, 401 auth, 402 failover, Codex responses surface, universal intelligence hydration + 10-dim admission + compartment cache isolation)");

@@ -1,6 +1,15 @@
 import { BudgetLedgerDO } from "./ledger-do";
 import { RoutingStateDO } from "./routing-do";
 import { chatToResponse, modelsList, responseToSse, responsesToChat } from "./responses_adapter.mjs";
+import {
+  buildIntelligenceContract,
+  computePermissionScopedCacheKey,
+  evaluateAgentAdmission,
+  extractIntelligenceHeaders,
+  hydrateInferenceContext,
+  isCacheableRequest,
+  PermissionScopedCache,
+} from "./universal-intelligence.mjs";
 import type {
   BackendCandidate,
   ChatCompletionRequest,
@@ -10,6 +19,8 @@ import type {
 } from "./types";
 
 export { BudgetLedgerDO, RoutingStateDO };
+
+const answerCache = new PermissionScopedCache({ maxEntries: 256, ttlMs: 300_000 });
 
 // 401/402/403 are LANE state, not caller errors: a vendor key that was revoked or a wallet
 // that ran dry must fail over like a 429 and never reach the caller. Measured 2026-11-25,
@@ -233,6 +244,39 @@ const worker = {
       return Response.json({ error: { type: "not_found" } }, { status: 404 });
     }
 
+    // 2a. Universal Agent Intelligence Substrate contract + 10-dimension admission gate (#8102, #7794, #7344)
+    if (request.method === "GET" && url.pathname === "/v1/intelligence/contract") {
+      const token = extractBearer(request);
+      const isClient = await timingSafeTokenEqual(token, env.MERIDIAN_CLIENT_KEY);
+      const isAdmin = !isClient && (await timingSafeTokenEqual(token, env.MERIDIAN_ADMIN_KEY));
+      if (!isClient && !isAdmin) {
+        return Response.json({ error: { type: "unauthorized", detail: "invalid_api_key" } }, { status: 401 });
+      }
+      return Response.json(buildIntelligenceContract(answerCache.stats()), {
+        headers: { "x-meridian-commit-sha": commitSha },
+      });
+    }
+
+    if (request.method === "POST" && url.pathname === "/v1/intelligence/admit") {
+      const token = extractBearer(request);
+      const isClient = await timingSafeTokenEqual(token, env.MERIDIAN_CLIENT_KEY);
+      const isAdmin = !isClient && (await timingSafeTokenEqual(token, env.MERIDIAN_ADMIN_KEY));
+      if (!isClient && !isAdmin) {
+        return Response.json({ error: { type: "unauthorized", detail: "invalid_api_key" } }, { status: 401 });
+      }
+      let descriptor: unknown;
+      try {
+        descriptor = await request.json();
+      } catch {
+        return Response.json({ error: { type: "invalid_request", detail: "malformed_json" } }, { status: 400 });
+      }
+      const verdict = evaluateAgentAdmission(descriptor);
+      return Response.json(verdict, {
+        status: verdict.admitted ? 200 : 422,
+        headers: { "x-meridian-commit-sha": commitSha },
+      });
+    }
+
     // 2b. OpenAI-compatible discovery and Responses API (what Codex speaks). Both reuse the
     // one chat path below, so admission, budget reservation and failover are never duplicated.
     if (request.method === "GET" && url.pathname === "/v1/models") {
@@ -261,10 +305,26 @@ const worker = {
       if (!conv.ok) {
         return Response.json({ error: { type: "invalid_request", detail: conv.detail } }, { status: 400 });
       }
+      const forwardedHeaders: Record<string, string> = {
+        "content-type": "application/json",
+        authorization: request.headers.get("authorization") ?? "",
+      };
+      for (const h of [
+        "x-meridian-surface",
+        "x-meridian-compartment",
+        "x-meridian-context-scope",
+        "x-meridian-principal",
+        "x-meridian-instruction-id",
+        "x-meridian-hydrate",
+        "x-meridian-cache",
+      ]) {
+        const val = request.headers.get(h);
+        if (val) forwardedHeaders[h] = val;
+      }
       const inner = await worker.fetch(
         new Request(`${url.origin}/v1/chat/completions`, {
           method: "POST",
-          headers: { "content-type": "application/json", authorization: request.headers.get("authorization") ?? "" },
+          headers: forwardedHeaders,
           body: JSON.stringify(conv.chat),
         }),
         env,
@@ -310,11 +370,92 @@ const worker = {
         return Response.json({ error: { type: "invalid_request", detail: "messages_required" } }, { status: 400 });
       }
 
+      const intelHeaders = extractIntelligenceHeaders(request.headers);
+      if (intelHeaders.compartment_violation) {
+        return Response.json(
+          {
+            error: {
+              type: "compartment_isolation_refused",
+              detail: intelHeaders.compartment_violation,
+              surface: intelHeaders.surface,
+              compartment: intelHeaders.compartment,
+            },
+          },
+          { status: 403 }
+        );
+      }
+
       const role = resolveRole(body.model);
       const defaultFloor = Number(env.DEFAULT_OUTPUT_FLOOR || "2048");
       const requestedOutput = body.max_completion_tokens ?? body.max_tokens ?? defaultFloor;
-      const estimatedInputTokens = estimateRequestInputTokens(body);
+      const baseEstimatedInputTokens = estimateRequestInputTokens(body);
       const requiresTools = Array.isArray(body.tools) && body.tools.length > 0;
+
+      // Step 0: Automatic Gortex/IO context hydration (compartment-filtered & token-bounded)
+      const hydrationTimeoutMs = Number(env.HYDRATION_TIMEOUT_MS || "800");
+      const hydration = await hydrateInferenceContext({
+        messages: body.messages,
+        intelHeaders,
+        contextUrl: env.ESTATE_CONTEXT_URL || "",
+        contextToken: env.ESTATE_CONTEXT_TOKEN || "",
+        maxHydrationTokens: 1024,
+        timeoutMs: hydrationTimeoutMs,
+      });
+      if (!hydration.ok) {
+        return Response.json(
+          {
+            error: {
+              type: "context_hydration_failed",
+              detail: hydration.status,
+              compartment: intelHeaders.compartment,
+              surface: intelHeaders.surface,
+            },
+          },
+          { status: 503 }
+        );
+      }
+
+      const effectiveBody: ChatCompletionRequest = hydration.hydrated
+        ? { ...body, messages: hydration.messages }
+        : body;
+      const estimatedInputTokens = hydration.hydrated
+        ? estimateRequestInputTokens(effectiveBody)
+        : baseEstimatedInputTokens;
+
+      // Step 0b: Permission-aware exact-match answer cache (compartment domain-separated)
+      const cacheActive =
+        (env.ENABLE_ANSWER_CACHE === "1" || intelHeaders.cache_mode === "prefer") &&
+        isCacheableRequest(effectiveBody, intelHeaders);
+      let cacheKey: string | null = null;
+      if (cacheActive) {
+        cacheKey = await computePermissionScopedCacheKey({
+          compartment: intelHeaders.compartment,
+          principalScope: intelHeaders.requested_scope,
+          role,
+          messages: effectiveBody.messages,
+          tools: effectiveBody.tools,
+          temperature: typeof effectiveBody.temperature === "number" ? effectiveBody.temperature : 0,
+          hydrationDigest: hydration.context_digest,
+        });
+        const cached = answerCache.get(cacheKey, intelHeaders.compartment);
+        if (cached) {
+          return new Response(cached.bodyText, {
+            status: 200,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "x-meridian-role": cached.role,
+              "x-meridian-backend": cached.backendId,
+              "x-meridian-cache": "HIT",
+              "x-meridian-cost-saved-usd": String(cached.estimatedUsd),
+              "x-meridian-compartment": intelHeaders.compartment,
+              "x-meridian-surface": intelHeaders.surface,
+              "x-meridian-hydrated": hydration.hydrated ? "1" : "0",
+              "x-meridian-hydration-status": hydration.status,
+              "x-meridian-commit-sha": commitSha,
+            },
+          });
+        }
+      }
 
       const routingStub = getRoutingStub(env);
       const ledgerStub = getLedgerStub(env);
@@ -409,7 +550,7 @@ const worker = {
 
         const boundedOutput = Math.min(plan.effectiveOutputTokens, candidate.maxOutputTokens);
         const upstreamPayload: ChatCompletionRequest = {
-          ...body,
+          ...effectiveBody,
           model: candidate.upstreamModel,
           max_tokens: boundedOutput,
         };
@@ -497,6 +638,10 @@ const worker = {
             "x-meridian-backend": candidate.id,
             "x-meridian-lane": candidate.lane,
             "x-meridian-failover-count": String(i),
+            "x-meridian-compartment": intelHeaders.compartment,
+            "x-meridian-surface": intelHeaders.surface,
+            "x-meridian-hydrated": hydration.hydrated ? "1" : "0",
+            "x-meridian-hydration-status": hydration.status,
             "x-meridian-commit-sha": commitSha,
             "x-meridian-reservation-id": reservationId,
           },
@@ -524,6 +669,16 @@ const worker = {
         ])
       );
 
+      if (cacheActive && cacheKey) {
+        answerCache.set(cacheKey, {
+          compartment: intelHeaders.compartment,
+          bodyText: rawText,
+          backendId: candidate.id,
+          role: plan.role,
+          estimatedUsd: actualUsd,
+        });
+      }
+
       return new Response(rawText, {
         status: 200,
         headers: {
@@ -532,6 +687,12 @@ const worker = {
           "x-meridian-backend": candidate.id,
           "x-meridian-lane": candidate.lane,
           "x-meridian-failover-count": String(i),
+          "x-meridian-cache": cacheActive ? "MISS" : "BYPASS",
+          "x-meridian-compartment": intelHeaders.compartment,
+          "x-meridian-surface": intelHeaders.surface,
+          "x-meridian-hydrated": hydration.hydrated ? "1" : "0",
+          "x-meridian-hydration-status": hydration.status,
+          "x-meridian-hydration-dropped": String(hydration.dropped_cross_compartment),
           "x-meridian-commit-sha": commitSha,
           "x-meridian-reservation-id": reservationId,
         },
