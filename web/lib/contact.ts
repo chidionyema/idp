@@ -222,3 +222,15 @@ export function clientKey(headers: Headers): string {
   if (forwarded) return forwarded.split(",")[0].trim();
   return headers.get("x-real-ip")?.trim() || "unidentified";
 }
+
+/** Provider acknowledgement must bind to the exact destination and submitted text. */
+export function telegramReceipt(body: unknown, chatId: string, text: string): number | null {
+  if (!body || typeof body !== "object") return null;
+  const response = body as {ok?: unknown; result?: {message_id?: unknown; chat?: {id?: unknown; username?: unknown}; text?: unknown}};
+  const result = response.result;
+  if (response.ok !== true || !result || !Number.isSafeInteger(result.message_id) || Number(result.message_id) <= 0 || result.text !== text) return null;
+  const chat = result.chat;
+  if (!chat) return null;
+  const matches = chatId.startsWith("@") ? typeof chat.username === "string" && "@"+chat.username.toLowerCase() === chatId.toLowerCase() : String(chat.id) === chatId;
+  return matches ? Number(result.message_id) : null;
+}

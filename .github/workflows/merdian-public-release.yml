@@ -150,9 +150,29 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/merdian-readback.json"
           exit 0
+      - name: Prove a tagged synthetic enquiry reaches its authorised destination
+        id: contact_receipt
+        if: github.event_name != 'schedule' && steps.probe.outputs.code == '0'
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          const sha=process.env.GITHUB_SHA;
+          if(!/^[a-f0-9]{40}$/.test(sha)) throw Error("Missing exact release revision");
+          const tag="MERIDIAN-SYNTHETIC-"+process.env.GITHUB_RUN_ID+"-"+process.env.GITHUB_RUN_ATTEMPT;
+          const url="https://meridianlabs.cloud/api/contact";
+          const ready=await fetch(url,{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
+          if(!ready.ok||ready.headers.get("x-meridian-revision")!==sha||(await ready.json()).acceptingEnquiries!==true)throw Error("Exact contact readiness refused");
+          // One explicitly labelled internal test, no customer information, no blind retries.
+          const result=await fetch(url,{method:"POST",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify({name:"Meridian release assurance (synthetic)",email:"release-proof@example.invalid",message:"Synthetic release acceptance test; no customer action required. "+tag}),signal:AbortSignal.timeout(20000)});
+          const body=await result.json().catch(()=>null);
+          if(!result.ok||result.headers.get("x-meridian-revision")!==sha||body?.ok!==true||!/^[a-f0-9]{64}$/.test(body.deliveryReceipt??""))throw Error("Provider-confirmed contact receipt missing or wrong revision");
+          console.log(JSON.stringify({tag,revision:sha,provider_receipt_sha256:body.deliveryReceipt,verdict:"PROVIDER_ACKNOWLEDGED"}));
+          JS
       - name: Open one P0 incident on regression; close only after independent recovery
+        if: always()
         shell: bash
         env:
+          CONTACT_PROOF: ${{ steps.contact_receipt.outcome }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RESULT: ${{ steps.probe.outputs.code }}
@@ -161,7 +181,7 @@ jobs:
           set -euo pipefail
           marker="P0 MERDIAN_PUBLIC_REGRESSION - customer-facing identity"
           existing="$(gh issue list --state open --limit 200 --json number,title --jq ".[] | select(.title == \"$marker\") | .number" | head -1)"
-          if [[ "$RESULT" != "0" ]]; then
+          if [[ "$RESULT" != "0" || ( "$GITHUB_EVENT_NAME" != schedule && "$CONTACT_PROOF" != success ) ]]; then
             if [[ -z "$existing" ]]; then
               {
                 printf 'Independent public readback detected a customer-facing Meridian website regression.\n\n'
@@ -180,10 +200,11 @@ jobs:
             exit 1
           fi
           if [[ -n "$existing" ]]; then
-            # A read-only GET can prove page readiness but cannot prove a real
-            # enquiry was delivered to the approved commercial inbox.
-            gh issue comment "$existing" --body "Read-only visitor canary is green on checked origins. This is NOT closure: independently verify a synthetic, tagged enquiry receipt and the exact production deployment before closing. Evidence: $RUN_URL"
-            echo "Public page probe green; P0 incident remains open pending contact delivery and deployment proof."
+            if [[ "$GITHUB_EVENT_NAME" != schedule && "$CONTACT_PROOF" == success ]]; then
+              gh issue comment "$existing" --body "Exact production revision, public route acceptance and tagged provider-acknowledged enquiry passed. Evidence: $RUN_URL. Recipient-side independent readback remains required before final closure."
+            else
+              gh issue comment "$existing" --body "Read-only visitor canary green; no new contact receipt on this scheduled run. Evidence: $RUN_URL"
+            fi
           else
             echo "Public visitor readback green; no existing incident."
           fi

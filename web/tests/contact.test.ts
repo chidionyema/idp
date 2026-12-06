@@ -8,6 +8,7 @@ import {
   scrub,
   telegramPayload,
   telegramTarget,
+  telegramReceipt,
   validateContact,
 } from "../lib/contact.ts";
 
@@ -205,4 +206,12 @@ test("telegram payload is plain text, carries the enquiry, and stays inside Tele
   assert.equal("parse_mode" in body, false);
   const long = telegramPayload("42", { name: "A", email: "a@b.co", message: "x".repeat(10_000) }, "t");
   assert.ok(long.text.length <= 4096);
+});
+
+
+test("Telegram acknowledgement binds exact chat, text and provider message id",()=>{
+ const body={ok:true,result:{message_id:123,chat:{id:-42,username:"approved_channel"},text:"tagged enquiry"}};
+ assert.equal(telegramReceipt(body,"-42","tagged enquiry"),123);
+ assert.equal(telegramReceipt(body,"@Approved_Channel","tagged enquiry"),123);
+ for(const bad of [null,{}, {...body,ok:false},{...body,result:{...body.result,message_id:0}},{...body,result:{...body.result,chat:{id:43}}},{...body,result:{...body.result,text:"different"}}]) assert.equal(telegramReceipt(bad,"-42","tagged enquiry"),null);
 });

@@ -8,6 +8,7 @@ import {
   deliveryTarget,
   telegramPayload,
   telegramTarget,
+  telegramReceipt,
   clientKey,
   validateContact,
   type SecretReader,
@@ -122,6 +123,7 @@ export async function POST(req: NextRequest) {
     body = JSON.stringify(telegramPayload(telegram!.chatId, result.value, receivedAt));
   }
 
+  let receipt: string | null = null;
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -134,6 +136,17 @@ export async function POST(req: NextRequest) {
       console.error(`[contact] delivery failed: upstream returned ${res.status}`);
       return NextResponse.json({ ok: false, error: "delivery_failed" }, { status: 502 });
     }
+    if (provider === "telegram") {
+      const messageId = telegramReceipt(await res.json().catch(() => null), telegram!.chatId, JSON.parse(body).text);
+      if (messageId === null) {
+        console.error("[contact] Telegram acknowledgement did not bind to the submitted message and destination");
+        return NextResponse.json({ ok: false, error: "delivery_failed" }, { status: 502 });
+      }
+      // Opaque evidence; never disclose the chat, token, provider message ID or customer content.
+      const bytes = new TextEncoder().encode(JSON.stringify([messageId, receivedAt, JSON.parse(body).text]));
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      receipt = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+    }
     if (provider === "mailjet" && !mailjetAccepted(await res.json().catch(() => null), mailjet!.recipientEmail)) {
       console.error("[contact] Mailjet did not accept the message");
       return NextResponse.json({ ok: false, error: "delivery_failed" }, { status: 502 });
@@ -143,7 +156,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "delivery_failed" }, { status: 502 });
   }
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, ...(receipt ? { deliveryReceipt: receipt } : {}) });
 }
 
 // A non-sensitive readiness signal for the customer form. No credentials, delivery
