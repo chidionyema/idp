@@ -797,7 +797,11 @@ export async function recordCertification(storage, body, nowMs = Date.now()) {
   const target_url = String(body?.target_url ?? "").trim();
   const transport_mode = String(body?.transport_mode ?? "unknown").trim();
   const providers_tested = Array.isArray(body?.providers_tested) ? body.providers_tested.map(String) : [];
-  const certified = passedCount === COMPULSORY_CERT_TESTS.length && founder_interventions === 0;
+  // This endpoint accepts a single ingestion principal and caller-declared test
+  // flags. Hash-shaped strings and distinct actor labels are not independent
+  // authenticated witnesses. Preserve diagnostic evidence, never mint authority.
+  const synthetic_passed = passedCount === COMPULSORY_CERT_TESTS.length && founder_interventions === 0;
+  const certified = false;
 
   const receipt_sha256 = await sha256Hex(
     canonicalJson({ run_id, evaluated, founder_interventions, target_url, transport_mode, providers_tested }),
@@ -813,8 +817,10 @@ export async function recordCertification(storage, body, nowMs = Date.now()) {
     founder_interventions,
     passed_count: passedCount,
     total_count: COMPULSORY_CERT_TESTS.length,
+    synthetic_passed,
+    evidence_scope: "single-principal-transport-diagnostic",
     certified,
-    verdict: certified ? "CERTIFIED" : "UNCERTIFIED",
+    verdict: "UNCERTIFIED",
     tests: evaluated,
     receipt_sha256,
   };
@@ -903,8 +909,10 @@ export async function getDeliverySummary(storage, nowMs = Date.now()) {
 
   const certs = [...certMap.values()].sort((a, b) => b.recorded_at_ms - a.recorded_at_ms);
   const latestCert = certs[0] ?? null;
-  const certFresh = latestCert ? nowMs - latestCert.recorded_at_ms <= 3_600_000 : false;
-  const certified = Boolean(latestCert && latestCert.certified === true && certFresh);
+  const certFresh = latestCert ? latestCert.recorded_at_ms <= nowMs && nowMs - latestCert.recorded_at_ms <= 3_600_000 : false;
+  // Historical receipts used the same self-reported, single-principal contract.
+  // A fresh legacy green flag cannot serve as independent operational proof.
+  const certified = false;
 
   return {
     schema: DELIVERY_SCHEMA,
