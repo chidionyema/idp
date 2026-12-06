@@ -1051,6 +1051,13 @@
       "critical": false,
       "capture": "gha-workflow",
       "ref": ".github/workflows/solomon-live-proof.yml"
+    },
+    {
+      "id": "workflow:estate-dsh-door.yml",
+      "kind": "pipeline",
+      "critical": false,
+      "capture": "gha-workflow",
+      "ref": ".github/workflows/estate-dsh-door.yml"
     }
   ]
 }

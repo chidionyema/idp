@@ -1,0 +1,35 @@
+# button: Prove the DSH Solomon door builds and refuses what it must
+# founder: The door in front of the DSH web surface is Rust. Every change to it is built and tested here;
+#   a red run means the door's refusals no longer hold. Nothing needs you.
+#
+# idp#8325, #8061: replaces platform/estate/web/door.py and net_bind.py (#9006) with crates/estate-dsh-door.
+name: estate-dsh-door
+on:
+  pull_request:
+    paths: ["crates/estate-dsh-door/**", ".github/workflows/estate-dsh-door.yml"]
+  push:
+    branches: [main]
+    paths: ["crates/estate-dsh-door/**", ".github/workflows/estate-dsh-door.yml"]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: estate-dsh-door-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  door:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: crates/estate-dsh-door
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: cargo test --locked
+        run: cargo test --locked --all-targets
+      - name: cargo clippy -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: The bind contract holds for the defaults
+        run: cargo run --locked --quiet -- check-bind

@@ -1,0 +1,9 @@
+[package]
+name = "estate-dsh-door"
+version = "0.1.0"
+edition = "2021"
+description = "Solomon mtg1_ boundary door for estate.dsh-web: loopback upstream, grant introspection before any byte is forwarded (idp#8325, #8061)"
+publish = false
+
+# No dependencies on purpose: no Cargo.lock drift, nothing to fetch, nothing to audit but this tree.
+[dependencies]
