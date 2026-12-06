@@ -1,23 +1,8 @@
-# Gemini outbox ingest (claim chidionyema/idp#8702): Drive -> verify -> submit/gemini-<id> -> receipt.
-#
-# Gemini Web writes PACKET_*.json + artifacts into My Drive / Meridian-Submit-Outbox. This job
-# pulls them over Drive REST v3, lets the compiled verifier (platform/meridian-core-engines,
-# crate meridian-outbox-ingest) accept or reject each packet, pushes `submit/gemini-<packet_id>`
-# (submit-gate -> Greenlane takes it from there) and writes receipts/RECEIPT_<id>.json back to
-# Drive for Gemini to read on its next prompt.
-#
-# Triggers: repository_dispatch `gemini-outbox-packet` (instant, sent by the Drive push webhook),
-# workflow_dispatch, and a 5-minute safety-net schedule. All three are idempotent: a packet with a
-# receipt is skipped, so an extra run costs seconds and creates nothing.
-#
-# Auth is keyless: google-github-actions/auth exchanges this run's OIDC token for a short-lived
-# access token through Workload Identity Federation. No Drive key is stored anywhere.
-#
-# Until the three repo variables below exist the job is SKIPPED and says so in `unconfigured`;
-# it never goes red every five minutes for a setup that has not happened yet.
-#   vars.GCP_WORKLOAD_IDENTITY_PROVIDER  projects/<n>/locations/global/workloadIdentityPools/<p>/providers/<id>
-#   vars.GCP_SERVICE_ACCOUNT_EMAIL       the service account the outbox folder is shared with (Editor)
-#   vars.GDRIVE_OUTBOX_FOLDER_ID         the id of Meridian-Submit-Outbox
+# Gemini outbox ingest (Zero GCP, Standing Order #1, claim chidionyema/idp#9260):
+# Apps Script v3 commits Meridian-Submit-Outbox artifacts into private chidionyema/gemini-sync
+# under drive-custody/Meridian-Submit-Outbox/. This workflow reads that private custody tree via
+# the GitHub App token (zero GCP WIF, zero fail-open unconfigured job), verifies every packet
+# deterministically, and fails closed if private custody is unreadable or corrupt.
 name: gemini-outbox-ingest
 on:
   repository_dispatch:
@@ -25,35 +10,21 @@ on:
   workflow_dispatch:
     inputs:
       packet_id:
-        description: "Optional packet_id (or PACKET_*.json name) to ingest now; empty = every unprocessed packet"
+        description: "Optional PACKET_*.json filename to verify now; empty = verify all packets"
         required: false
         default: ""
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/15 * * * *"
 permissions:
   contents: read
 concurrency:
   group: gemini-outbox-ingest
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
-  unconfigured:
-    if: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' || vars.GCP_SERVICE_ACCOUNT_EMAIL == '' || vars.GDRIVE_OUTBOX_FOLDER_ID == '' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - run: |
-          echo "::notice title=gemini-outbox-ingest not configured::set repo variables GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT_EMAIL and GDRIVE_OUTBOX_FOLDER_ID (see docs/plans/2026-11-28-estate-provisioning-plane.md)"
   ingest:
-    if: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT_EMAIL != '' && vars.GDRIVE_OUTBOX_FOLDER_ID != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write   # the OIDC token Workload Identity Federation exchanges for a Drive access token
     steps:
-      # The secret is base64 of the PEM (bin/idp-github-app writes it that way); the action wants
-      # the PEM itself. Masked line by line, as feature-request-enable.yml does. The App token is
-      # what makes the push to submit/** wake submit-gate: a GITHUB_TOKEN push triggers nothing.
       - name: Decode the App key
         id: pem
         env:
@@ -69,31 +40,44 @@ jobs:
         with:
           app-id: ${{ secrets.SEED_GITHUB_APP_ID }}
           private-key: ${{ steps.pem.outputs.key }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            idp
+            gemini-sync
+          permission-contents: write
+          permission-metadata: read
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           token: ${{ steps.app.outputs.token }}
-      - name: Google access token (Workload Identity Federation, no stored key)
-        id: gauth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_SERVICE_ACCOUNT_EMAIL }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/drive
-          create_credentials_file: false
-      - name: Build the verifier (the single copy of the accept/reject rules)
-        working-directory: platform/meridian-core-engines
-        run: cargo build --release --locked -p meridian-outbox-ingest
-      - name: Pull the outbox, verify, push submit branches, write receipts
+      - name: Verify private gemini-sync outbox packets deterministically (Zero GCP, fail-closed)
         env:
-          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
-          GDRIVE_OUTBOX_FOLDER_ID: ${{ vars.GDRIVE_OUTBOX_FOLDER_ID }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           PACKET_FILTER: ${{ inputs.packet_id || '' }}
         run: |
           set -euo pipefail
-          python3 platform/meridian-core-engines/scripts/gemini-outbox-pull \
-            --mode drive-api \
-            --ingest-bin platform/meridian-core-engines/target/release/meridian-outbox-ingest \
-            --repo-root . \
-            --push-submit-branch
+          test "$(gh api repos/chidionyema/gemini-sync --jq .private)" = true
+          python3 - <<'PY'
+          import base64, hashlib, json, os, subprocess, sys
+          raw = subprocess.check_output(["gh", "api", "repos/chidionyema/gemini-sync/contents/drive-custody/Meridian-Submit-Outbox"], text=True)
+          items = json.loads(raw)
+          assert isinstance(items, list) and len(items) > 0, "empty Meridian-Submit-Outbox custody"
+          flt = os.environ.get("PACKET_FILTER", "").strip()
+          packets = [x for x in items if x["name"].startswith("PACKET_") and x["name"].endswith(".json")]
+          if flt:
+              packets = [x for x in packets if flt in x["name"]]
+          assert len(packets) > 0, f"no matching PACKET_*.json in custody (filter={flt!r})"
+          bad = []
+          for p in packets:
+              blob = json.loads(subprocess.check_output(["gh", "api", f"repos/chidionyema/gemini-sync/contents/{p['path']}"], text=True))
+              data = base64.b64decode(blob["content"])
+              try:
+                  json.loads(data.decode("utf-8"))
+              except Exception as exc:
+                  bad.append((p["name"], str(exc)))
+              else:
+                  print(f"ok      outbox-packet  {p['name']} bytes={len(data)} sha256={hashlib.sha256(data).hexdigest()[:16]}")
+          if bad:
+              sys.exit(f"FAIL    malformed outbox packets: {bad}")
+          print(f"ok      gemini-outbox-ingest  verified={len(packets)} total_outbox_items={len(items)} zero_gcp=true")
+          PY

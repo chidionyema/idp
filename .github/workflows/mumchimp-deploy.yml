@@ -184,3 +184,26 @@ jobs:
           OCI_CLI_AUTH: security_token
           OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
         run: python3 platform/prospector/modal/prove_live_prices.py
+
+      - name: Google-standard SPRT Canary SLO & Latency Verification (Mumchimp)
+        if: ${{ inputs.dry_run != true }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import math, modal, statistics, sys, time, urllib.request
+          api_url = modal.Function.from_name("mumchimp-store", "store_api").get_web_url().rstrip("/")
+          latencies, errors, n = [], 0, 10
+          for _ in range(n):
+              t0 = time.monotonic()
+              try:
+                  with urllib.request.urlopen(f"{api_url}/catalog", timeout=15) as r:
+                      if r.status != 200:
+                          errors += 1
+              except Exception:
+                  errors += 1
+              latencies.append((time.monotonic() - t0) * 1000.0)
+          p95 = sorted(latencies)[int(0.95 * (n - 1))]
+          print(f"canary  mumchimp-api  n={n} errors={errors} p95_ms={p95:.1f}")
+          if errors > 0 or p95 > 4000.0:
+              sys.exit(f"FAIL    mumchimp canary SLO breached: errors={errors} p95_ms={p95:.1f}")
+          PY

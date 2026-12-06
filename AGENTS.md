@@ -7,9 +7,14 @@ founder names is where they look, not where it runs. Homes, in order: Cloudflare
 (`llm.meridianlabs.cloud` router, `live.meridianlabs.cloud` live state: new surfaces go here),
 GitHub Actions (jobs that must run with the laptop off), ARM k3s (ADR 0048, operational only
 once inventory and a real probe verify it). A host is a home only while its probe answers 200.
-OKE is retired. Delivery is GitHub Actions and Greenlane only. Sources, in idp: decisions 0048,
-2026-11-17 (no single device), 2026-11-28 (open infra) and issue #7387; they beat runbooks,
-search hits and old labels.
+OKE is retired. Delivery is Single-Trunk (`main` and `Lightspeed` `refs/lightspeed/candidates/*`
+via `POST https://lightspeed.meridianlabs.cloud/v1/submissions`) and GitHub Actions only — `lane/**`
+and Greenlane v1 are permanently retired (Standing Order #4). Google Cloud (`gcloud`, Cloud Shell,
+`bin/aistudio-drive-bootstrap`, GCP WIF) is permanently banned (Standing Order #1); Drive custody
+flows via Google Apps Script -> `chidionyema/gemini-sync`. Claude is permanently banned (Standing
+Order #2, #9327); Solomon (`/Library/Estate/solomon`) is immutable (Standing Order #3). Sources, in
+idp: decisions 0048, 2026-11-17 (no single device), 2026-11-28 (open infra), `MERIDIAN-DAX-001` and
+issue #7387/#9398; they beat runbooks, search hits and old labels.
 <!-- ESTATE_SUBSTRATE_AUTHORITY_END -->
 
 # AGENTS.md — estate-wide. Every agent on this machine, and every product.
@@ -27,8 +32,10 @@ This is an honour and a preference, not an exemption from any estate law or auth
 
 ## Laws for every task
 
-1. Never hand-apply: `kubectl apply` by hand is forbidden. Never raise a PR or push main;
-   push `lane/<name>` with `estate-execute lane-submit` and the Greenlane lands it.
+1. Never hand-apply: `kubectl apply` by hand is forbidden. Never push directly to `main` or
+   retired `lane/**`; submit changes via Lightspeed (`refs/heads/submit/<name>` or
+   `POST https://lightspeed.meridianlabs.cloud/v1/submissions`) carrying `Claim`, `Agent` (role
+   lease, never vendor name), `Proof-Command`, `Certification-Plan`, and `.githooks/commit-msg` stamp.
 2. Proof, not assertion: every claim carries its command, exit status and printed line.
    "Built" and "operating" are different facts; a real production log line proves operating.
 3. Secrets by name only, from the vault. Never print, paste or commit a value.

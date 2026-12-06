@@ -323,6 +323,23 @@ export async function handleSovereign(request: Request, env: SovereignEnv): Prom
 
   if (request.method === "GET" && url.pathname === "/v1/onboarding/bootstrap") return json(200, onboardingContract());
 
+  if (request.method === "POST" && url.pathname === "/v1/grants/introspect") {
+    const auth = request.headers.get("Authorization");
+    if (!isGrant(auth)) return json(401, { ok: false, error: "UNAUTHORIZED_GRANT" });
+    if (!env.LIVE_STATE_HTTP) return json(503, { ok: false, error: "SOLOMON_AUTHORITY_UNBOUND" });
+    const tool = url.searchParams.get("tool") ?? "lightspeed.submit";
+    const target = url.searchParams.get("target") ?? "";
+    const tier = url.searchParams.get("tier") ?? "1";
+    const upstream = `https://live.meridianlabs.cloud/v1/mcp/grants/introspect?tool=${encodeURIComponent(tool)}&target=${encodeURIComponent(target)}&tier=${encodeURIComponent(tier)}`;
+    try {
+      const r = await env.LIVE_STATE_HTTP.fetch(new Request(upstream, { method: "POST", headers: { authorization: auth! } }));
+      const body = await r.text();
+      return new Response(body, { status: r.status, headers: { "content-type": "application/json; charset=utf-8" } });
+    } catch {
+      return json(503, { ok: false, error: "SOLOMON_AUTHORITY_UNREACHABLE" });
+    }
+  }
+
   const mutating = ["/v1/custody/prompt", "/v1/submissions", "/v1/reconciler/reap-zombie-claims"];
   if (mutating.includes(url.pathname) && !telegramReady(env)) {
     return json(503, { ok: false, error: "CRITICAL_READINESS_FAIL_TELEGRAM_3327_UNBOUND" });

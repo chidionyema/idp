@@ -1,12 +1,14 @@
 # button: Collect CI observations into private custody (no inferred training labels)
 name: forge-collect-ci-runs
 on:
+  schedule:
+    - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
       since:
         description: first day of runs to read (YYYY-MM-DD)
-        required: true
-        default: "2026-08-01"
+        required: false
+        default: ""
       until:
         description: last day (YYYY-MM-DD, default today)
         required: false
@@ -47,9 +49,13 @@ jobs:
           UNTIL: ${{ inputs.until }}
         run: |
           set -euo pipefail
+          since_val="$SINCE"
+          if [ -z "$since_val" ]; then
+            since_val=$(date -u -d '24 hours ago' +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)
+          fi
           until_arg=(); [ -n "$UNTIL" ] && until_arg=(--until "$UNTIL")
           rc=0
-          python forge/collect_ci_runs.py --repo "$GITHUB_REPOSITORY" --since "$SINCE" "${until_arg[@]}" --output "$OUTPUT" --workers 8 || rc=$?
+          python forge/collect_ci_runs.py --repo "$GITHUB_REPOSITORY" --since "$since_val" "${until_arg[@]}" --output "$OUTPUT" --workers 8 || rc=$?
           test "$rc" = 2
           test -f "$OUTPUT.observations.jsonl"
           test -s "$OUTPUT.observations.receipt.json"
