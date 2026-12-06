@@ -11,6 +11,12 @@
 # repository (chidionyema/gemini-sync, branch aistudio/drive), never this one, and is never executed.
 name: aistudio-drive-sync
 on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/estate-live-state/scripts/aistudio-drive*.mjs"
+      - "platform/estate-live-state/test/aistudio-drive.test.mjs"
+      - ".github/workflows/aistudio-drive-sync.yml"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -32,6 +38,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      - name: Verify Drive custody regression contract
+        run: node --test platform/estate-live-state/test/aistudio-drive.test.mjs
       - name: Decode the App key
         id: pem
         env:
@@ -70,38 +78,56 @@ jobs:
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT_EMAIL }}
           access_token_scopes: https://www.googleapis.com/auth/drive.readonly
           create_credentials_file: false
+      - name: Read independently observed private Drive root baseline
+        if: ${{ steps.gauth.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/chidionyema/gemini-sync --jq .private)" = true
+          umask 077
+          gh api 'repos/chidionyema/gemini-sync/contents/drive-root-expectations.json?ref=aistudio-census' --jq .content | base64 -d > "$RUNNER_TEMP/aistudio-root-baseline.json"
+          jq -e '(.root_ids | type == "array" and length > 0)' "$RUNNER_TEMP/aistudio-root-baseline.json" >/dev/null
       - name: Read the AI Studio folder from Drive
         id: pull
         if: ${{ steps.gauth.outcome == 'success' }}
         env:
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.gauth.outputs.access_token }}
           OUT_DIR: ${{ runner.temp }}/aistudio
+          AISTUDIO_EXPECTED_ROOT_FILE: ${{ runner.temp }}/aistudio-root-baseline.json
         run: node platform/estate-live-state/scripts/aistudio-drive.mjs pull
       - name: Commit the folder to private custody when it changed
         id: commit
         if: ${{ steps.pull.outcome == 'success' }}
         env:
           APP_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           OUT_DIR: ${{ runner.temp }}/aistudio
         run: |
           set -euo pipefail
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth"
+          test "$(gh api repos/chidionyema/gemini-sync --jq .private)" = true
           c="$RUNNER_TEMP/custody"; url=https://github.com/chidionyema/gemini-sync
           git init -q "$c"; cd "$c"
           git config user.name estate-agents; git config user.email estate-agents@users.noreply.github.com
-          if git fetch -q --depth=1 "$url" aistudio/drive 2>/dev/null; then git checkout -q -B drive FETCH_HEAD; else git checkout -q --orphan drive; fi
+          rc=0; prior=$(git ls-remote --exit-code "$url" refs/heads/aistudio/drive) || rc=$?
+          if [ "$rc" = 0 ]; then git fetch -q --depth=1 "$url" refs/heads/aistudio/drive; git checkout -q -B drive FETCH_HEAD; elif [ "$rc" = 2 ]; then git checkout -q --orphan drive; else exit "$rc"; fi
           find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           cp -a "$OUT_DIR"/. .
-          git add -A
+          git add -f -A
           if git diff --cached --quiet; then
-            echo "ok      aistudio-drive  no change since the last custody commit"; echo "sha=" >> "$GITHUB_OUTPUT"
+            echo "ok      aistudio-drive  no change since the last custody commit"
           else
             git commit -qm "custody: AI Studio Drive folder at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             git push -q "$url" HEAD:refs/heads/aistudio/drive
-            echo "ok      aistudio-drive  custody committed $(git rev-parse --short HEAD)"; echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+            echo "ok      aistudio-drive  custody committed $(git rev-parse --short HEAD)"
           fi
+          expected=$(git rev-parse HEAD)
+          actual=$(git ls-remote --exit-code "$url" refs/heads/aistudio/drive | cut -f1)
+          test "$expected" = "$actual"
+          echo "sha=$actual" >> "$GITHUB_OUTPUT"
       - name: Google identity for the direct inbox (keyless, write scope for receipts)
         id: gauth_inbox
         if: ${{ steps.gauth.outcome == 'success' }}
@@ -128,7 +154,7 @@ jobs:
           LIVE_STATE_INGEST_TOKEN: ${{ steps.tokens.outputs.ingest }}
         run: node platform/estate-live-state/scripts/aistudio-drive.mjs post
       - name: Send the founder the one-time Google setup on Telegram (unconfigured only, once a day)
-        if: ${{ steps.gauth.outcome == 'skipped' }}
+        if: ${{ always() && steps.gauth.outcome == 'skipped' }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.SEED_HERMES_TELEGRAM_BOT_TOKEN }}
           TELEGRAM_HOME_CHANNEL: ${{ secrets.SEED_HERMES_TELEGRAM_HOME_CHANNEL }}

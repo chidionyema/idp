@@ -12,7 +12,7 @@ import { join } from "node:path";
 export const APP_PREFIX = "ais-";
 export const CUSTODY_REPO = "chidionyema/gemini-sync";
 export const CUSTODY_REF_PREFIX = "aistudio/";
-export const MIRROR_CAP = 25;
+export const MIRROR_CAP = 64;
 const API = "https://api.github.com";
 
 // AI Studio names an app ais-<8 hex>-<slug>, and an app with no title yet ais-<8 hex> alone: both are apps.
