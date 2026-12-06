@@ -1,0 +1,19 @@
+# Separate script and SQLite DO namespace. Never inherit production secrets, routes or triggers.
+name = "estate-live-state-staging"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+keep_names = false
+
+[vars]
+DEPLOYMENT_RING = "staging"
+DEPLOYMENT_ZONE = "zone-b-cloudflare-staging"
+COMMIT_SHA = "dev-local"
+
+[[durable_objects.bindings]]
+name = "LIVE_STATE"
+class_name = "EstateLiveStateDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["EstateLiveStateDO"]

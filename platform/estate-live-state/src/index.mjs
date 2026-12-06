@@ -1,5 +1,6 @@
 import { SCHEMA } from "./fold.mjs";
 import { EstateLiveStateDO } from "./live-state-do.mjs";
+import { handleStaging } from "./staging-ring.mjs";
 import { AgentSessionDO } from "./agent-session-do.mjs";
 import { BatchGrantDO } from "../../founder-passkey/batch-grant-do.mjs";
 import { REGISTRY_PAGE } from "./registry-page.mjs";
@@ -192,6 +193,7 @@ async function handleExchange(request, env, pathname) {
 
 export default {
   async fetch(request, env) {
+    if(env.DEPLOYMENT_RING==="staging")return handleStaging(request,env,authorize);
     const url = new URL(request.url);
     const { pathname } = url;
 
@@ -1154,6 +1156,7 @@ export default {
 
   /** The edge's own clock (wrangler.toml [triggers]): redeliver lapsed fleet exchanges every minute. */
   async scheduled(_event, env, ctx) {
+    if(env.DEPLOYMENT_RING==="staging")return;
     // The edge keeps the clocks GitHub's cron cannot (idp#9260): a clocked workflow's own declared cron decides when it is dispatched;
     // a refusal is logged by name and the minute's beat goes to /syncs so the founder sees the clock alive or dead.
     ctx.waitUntil((async () => {

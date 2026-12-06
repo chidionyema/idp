@@ -142,6 +142,38 @@ jobs:
           echo "id=$minted_id" >> "$GITHUB_OUTPUT"
           echo "ok      cloudflare  Workers token minted (Scripts@account + ZoneRead/Routes@$ZONE_NAME), expires $expires"
 
+      - name: Isolate and prove the staging ring before production changes
+        if: github.event_name != 'schedule'
+        working-directory: platform/estate-live-state
+        env:
+          RELEASE_SHA: ${{ steps.batch.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ steps.mint.outputs.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.SEED_R2_ACCOUNT_ID }}
+          PROD_READ_T: ${{ steps.tokens.outputs.read }}
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
+          ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
+          stage=$(printf '%s' "estate-live-state:staging-probe:v1" | openssl dgst -sha256 -hmac "$ROOT" -r | cut -d' ' -f1)
+          echo "::add-mask::$stage"
+          test -n "$stage"
+          test "$stage" != "$PROD_READ_T"
+          sub=$(curl -fsS --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -er '.result.subdomain | select(test("^[a-z0-9-]+$"))')
+          url="https://estate-live-state-staging.$sub.workers.dev"
+          ./node_modules/.bin/wrangler deploy --config wrangler.staging.toml --var "COMMIT_SHA:$RELEASE_SHA"
+          printf '%s' "$stage" | ./node_modules/.bin/wrangler secret put STAGING_PROBE_TOKEN --config wrangler.staging.toml
+          curl -fsS --max-time 20 "$url/health" | jq -e --arg sha "$RELEASE_SHA" '.ring=="staging" and .commit_sha==$sha and .production_doors=="disabled" and .operational_certified==false'
+          for path in /v1/mcp /append /api/instructions/telegram /auth/session /snapshot; do
+            code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $stage" "$url$path")
+            test "$code" = 403
+          done
+          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $PROD_READ_T" "$url/api/staging/probe")
+          test "$code" = 401
+          curl -fsS --max-time 20 -X POST -H "Authorization: Bearer $stage" "$url/api/staging/probe" | jq -e --arg sha "$RELEASE_SHA" '.ring=="staging" and .observed_value==$sha and .operational_certified==false'
+          curl -fsS --max-time 20 -H "Authorization: Bearer $stage" "$url/api/staging/probe" | jq -e --arg sha "$RELEASE_SHA" '.observed_value==$sha'
+          curl -fsS --max-time 20 -H "Authorization: Bearer $PROD_READ_T" "https://live.meridianlabs.cloud/snapshot" | jq -e --arg key "optimus:staging-probe-$RELEASE_SHA" '(.subjects | type)=="object" and (.subjects | has($key) | not)'
+          echo "staging isolated state write/readback verified: $RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Deploy the exact main commit (only when the worker's own files changed)
         if: github.event_name != 'schedule'
         working-directory: platform/estate-live-state
@@ -157,7 +189,6 @@ jobs:
           TG_CHAT: ${{ secrets.NOTIFY_TELEGRAM_CHAT_ID }}
         run: |
           set -euo pipefail
-          npm install --no-save --package-lock=false --no-audit --no-fund wrangler@4.131.0
           ./node_modules/.bin/wrangler --version | grep -Eq '(^|[^[:digit:]])4\.131\.0([^[:digit:]]|$)'
           ./node_modules/.bin/wrangler deploy --var "COMMIT_SHA:$RELEASE_SHA"
           printf '%s' "$READ_T" | ./node_modules/.bin/wrangler secret put LIVE_STATE_READ_TOKEN

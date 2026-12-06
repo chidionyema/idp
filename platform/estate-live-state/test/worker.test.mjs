@@ -112,3 +112,19 @@ test("bad JSON and oversize batches are 400, unknown paths 404", async () => {
   assert.equal(big.status, 400);
   assert.equal((await call("/nope")).status, 404);
 });
+
+test("isolated staging admits only its dedicated probe and keeps production doors closed",async()=>{
+ const obj=new EstateLiveStateDO(memoryState(),{});
+ const sha="a".repeat(40);
+ const env={DEPLOYMENT_RING:"staging",COMMIT_SHA:sha,STAGING_PROBE_TOKEN:"staging-secret",LIVE_STATE:{idFromName:n=>n,get:()=>({fetch:req=>obj.fetch(req)})}};
+ const call=(path,method="GET",token)=>worker.fetch(new Request("https://staging.example"+path,{method,headers:token?{authorization:"Bearer "+token}:{}}),env);
+ assert.equal((await call("/health")).status,200);
+ for(const path of ["/","/v1/mcp","/append","/api/instructions/telegram","/snapshot","/auth/session","/ws"])assert.equal((await call(path,"POST","staging-secret")).status,403,path);
+ assert.equal((await call("/api/staging/probe","POST")).status,401);
+ assert.equal((await call("/api/staging/probe","POST","production-secret")).status,401);
+ const result=await call("/api/staging/probe","POST","staging-secret");
+ assert.equal(result.status,200);assert.equal((await result.json()).observed_value,sha);
+ assert.equal((await call("/api/staging/probe","GET","staging-secret")).status,200);
+ assert.equal((await worker.fetch(new Request("https://staging.example/health"),{...env,LIVE_STATE_INGEST_TOKEN:"unexpected"})).status,503);
+ let work=0;await worker.scheduled({},env,{waitUntil:()=>work++});assert.equal(work,0);
+});
