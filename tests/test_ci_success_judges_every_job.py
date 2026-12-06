@@ -69,3 +69,20 @@ def test_primary_ci_owns_overlapping_guard_checks():
     assert set(trigger) == {"push", "workflow_dispatch"}
     assert set(trigger["push"]["branches-ignore"]) == {"main", "queue/**"}
     assert "bin/idp-ci-guarded-paths" in CI.read_text()
+
+
+def test_every_concrete_ci_job_has_a_finite_runtime_budget():
+    for name, job in jobs().items():
+        if "runs-on" in job:
+            assert 0 < job.get("timeout-minutes", 0) <= 30, name
+    root = next(s for s in jobs()["bdd-suites"]["steps"] if s.get("name", "").startswith("pytest tests"))
+    assert root["timeout-minutes"] <= 22
+    assert root["env"]["TESTS_FOR_WORKERS"] == "auto"
+    assert "bin/idp-ci-base" in root["run"]
+
+
+def test_explicit_ci_parallelism_is_not_silently_discarded():
+    script = (CI.parents[2] / "bin/idp-tests-for").read_text()
+    assert 'workers=(-n "$requested")' in script
+    assert "explicitly requested parallelism unavailable" in script
+    assert 'required cheap-suite inventory missing' in script

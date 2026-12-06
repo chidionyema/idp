@@ -78,7 +78,7 @@ jobs:
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
     # Provisioning now has a finite budget; no gate may hang unbounded or skip.
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }   # bin/law32-gate diffs the PR against origin/main
@@ -180,6 +180,7 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     # idp#6606: a Greenlane candidate's gitleaks walk covers the commits it adds to main; every
     # older commit was scanned in the candidate that landed it. The push to main walks it all.
     env:
@@ -218,7 +219,7 @@ jobs:
           - { suite: tests, shard: all }
     # idp#9137: no ceiling let a stalled test hold #9399's run 44 minutes in silence (GitHub's
     # default is 6 hours). The per-test --timeout below names the test; this bounds the job.
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # bin/idp-tests-for diffs origin/main...HEAD; a depth-1 checkout has no origin/main
@@ -366,6 +367,7 @@ jobs:
         run: pip install -q ruff==0.15.18 && ruff check .
       - name: pytest tests (every cheap file, plus the slow ones the diff selects, via bin/idp-tests-for)
         if: matrix.suite == 'tests'
+        timeout-minutes: 22
         env:
           IDP_KYVERNO_POLICIES: ${{ runner.temp }}/kyverno-policies/deploy/k8s/policies
           CI: "1"
@@ -379,6 +381,12 @@ jobs:
           # In parallel, as offline-gate's pr-tests runs: serially the whole suite ran 40+ minutes
           # on #9399. bin/idp-tests-for honours an explicit worker count in CI (idp#9137).
           TESTS_FOR_WORKERS: "auto"
+          ESTATE_CI_EVENT_NAME: ${{ github.event_name }}
+          ESTATE_CI_REF: ${{ github.ref }}
+          ESTATE_CI_BASE_REF: ${{ github.base_ref }}
+          ESTATE_CI_BEFORE: ${{ github.event.before }}
+          ESTATE_CI_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ESTATE_CI_MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           # A hung test fails after 300 s with its own stack trace (pytest-timeout is in
           # sovereign/requirements-dev.txt), instead of holding the leg silent until the ceiling.
           PYTEST_ADDOPTS: "--timeout=300"
@@ -387,7 +395,8 @@ jobs:
           # selects only the tests that name/read the changed files (plus the cheap set in CI) and
           # runs nothing when the diff touches no test surface. This is the canonical scoper, not a
           # hand-rolled grep, and it is the same selector the local fast-gate prints.
-          bin/idp-tests-for --base origin/main
+          base=$(bin/idp-ci-base) || { echo "FAIL root tests: CI base unproven"; exit 2; }
+          bin/idp-tests-for --base "$base"
 
   # The merge rule on main (repository ruleset, required_status_checks) waits for a check named
   # exactly `bdd`. GitHub publishes a matrix job's checks as `bdd (acceptance)` and `bdd (tests)`,
@@ -401,6 +410,7 @@ jobs:
   messaging-demo:
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     # crew#639 CP9, founder 2026-08-30: the messaging demos run on every push, both of them, against
     # an embedded nats-server (the chart's version) and an embedded Postgres. No cluster, no Docker:
     # a red here means the outbox, the duplicate window, the idempotent consumer, the DLQ or the
@@ -432,6 +442,7 @@ jobs:
   migrate-domain:
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
@@ -459,6 +470,7 @@ jobs:
   ui-kit:
     needs: [fast-gate]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
@@ -518,6 +530,7 @@ jobs:
     needs: bdd-suites
     if: always()   # a red leg must report a red `bdd`, not a skipped one the rule would wait on forever
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: every bdd suite passed
         run: |
@@ -558,6 +571,7 @@ jobs:
   feature-request-plan:
     if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }   # need the base sha to diff requests.yaml
@@ -602,6 +616,7 @@ jobs:
   executes-gate:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/heads/queue/')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
@@ -631,6 +646,7 @@ jobs:
     # queue/ too: the Greenlane lands work by pushing queue/<batch>, the same trigger executes-gate uses
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/heads/queue/')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions: { contents: read, issues: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -655,6 +671,7 @@ jobs:
   law-gate:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/heads/queue/')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions: { contents: read, issues: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -670,6 +687,7 @@ jobs:
   dof-gate:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/heads/queue/')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions: { contents: read, issues: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -714,6 +732,7 @@ jobs:
     # other lanes get an instant green job.
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }   # `repo lint --since origin/main` and `repo test` diff the base
@@ -799,6 +818,7 @@ jobs:
   portal-phone:
     needs: [fast-gate, verifier]
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }   # the base diff below
@@ -902,6 +922,7 @@ jobs:
     needs: [portal-build, portal-phone]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: the portal built and tested (the phone run against the live portal is advisory)
         run: |
@@ -955,6 +976,7 @@ jobs:
   no-harness-folders:
     if: github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: refuse any .claude path
@@ -970,6 +992,7 @@ jobs:
   ruff-required:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/ruff-action@v3
@@ -999,6 +1022,7 @@ jobs:
     # tests/test_ci_success_judges_every_job.py fails if a job in this file is missing from it.
     needs: [fast-gate, verifier, offline-gate, bdd, bdd-suites, messaging-demo, migrate-domain, executes-gate, feature-request-plan, ui-kit, claim-gate, security-scan, law-gate, dof-gate, production-readiness, deploy-rehearsal, portal-build, portal-phone, portal-app, guarded-paths, no-harness-folders, ruff-required]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: every required job in this workflow is success or skipped
         env:
@@ -1038,6 +1062,7 @@ jobs:
   estate-graph-sync:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: dispatch sync to estate-graph repo
         continue-on-error: true   # 404 when estate-graph repo is absent; notification, not a gate

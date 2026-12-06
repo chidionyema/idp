@@ -38,7 +38,7 @@ if [ -n "$forced" ]; then
 else
   changed=$( { git -C "$IDP" diff --name-only "$base"...HEAD; git -C "$IDP" diff --name-only HEAD; git -C "$IDP" ls-files --others --exclude-standard; } | sort -u )
 fi
-if [ -z "$changed" ]; then echo "ok    tests-for: nothing changed against $base, nothing to run"; exit 0; fi
+if [ -z "$changed" ] && [ "${TESTS_FOR_ALL:-${CI:+1}}" != 1 ]; then echo "ok    tests-for: nothing changed against $base, nothing to run"; exit 0; fi
 # SKIP_TESTS_ON_TRIVIAL (founder 2026-08-28, crew#584: "if you change only docs, comments, or trivial
 # files, the hook skips tests entirely"). A file is trivial when it is prose (.md/.txt/.rst, docs/,
 # reports/, LICENSE) or when every changed line in it is blank or a comment (#, //, --). Trivial files
@@ -57,7 +57,7 @@ if [ "${SKIP_TESTS_ON_TRIVIAL:-1}" = 1 ]; then
     if trivial "$f"; then dropped=$((dropped + 1)); else kept="$kept$f"$'\n'; fi
   done
   changed=$(printf '%s' "$kept" | sort -u)
-  if [ -z "$changed" ]; then echo "ok    tests-for: $dropped changed file(s), all docs or comment-only (SKIP_TESTS_ON_TRIVIAL), nothing to run"; exit 0; fi
+  if [ -z "$changed" ] && [ "${TESTS_FOR_ALL:-${CI:+1}}" != 1 ]; then echo "ok    tests-for: $dropped changed file(s), all docs or comment-only (SKIP_TESTS_ON_TRIVIAL), nothing to run"; exit 0; fi
   [ "$dropped" -gt 0 ] && echo "tests-for: $dropped docs/comment-only file(s) skipped (SKIP_TESTS_ON_TRIVIAL)"
 fi
 # Build one fixed-string pattern set, then scan the test tree once. Previously each
@@ -73,7 +73,9 @@ sel=$(
     case "$f" in tests/test_*.py|sovereign/tests/*/*.py) [ -f "$IDP/$f" ] && echo "$f" ;; esac
   done
   # grep -F -f is the union of the former per-file literal searches.
-  grep -rlF --include='*.py' -f "$patterns" "$IDP/tests" "$IDP/sovereign/tests" 2>/dev/null | sed "s#^$IDP/##" | grep -vE '/fixtures/|^tests/browser/' || true
+  if [ -s "$patterns" ]; then
+    grep -rlF --include='*.py' -f "$patterns" "$IDP/tests" "$IDP/sovereign/tests" 2>/dev/null | sed "s#^$IDP/##" | grep -vE '/fixtures/|^tests/browser/' || true
+  fi
   # A class fence names a DIRECTORY, never a file: tests/test_incident_a_script_under_bin_pipes_into_grep_q.py
   # rglobs bin/ and refuses `| grep -q` in any script there. Selecting on the changed path or its
   # basename can never reach it, so on 2026-08-29 bin/idp-kyverno-dirs was written with that exact
@@ -117,6 +119,9 @@ sel=$(
 # runner it does not, so the blanket runs where it works: CI sets CI=1 and gets every cheap file,
 # a laptop gets the selection. Set TESTS_FOR_ALL=1 to force it anywhere.
 slow="$IDP/tests/slow-files.txt"
+if [ "${TESTS_FOR_ALL:-${CI:+1}}" = 1 ] && [ ! -f "$slow" ]; then
+  echo "FAIL tests-for: required cheap-suite inventory missing" >&2; exit 2
+fi
 if [ "${TESTS_FOR_ALL:-${CI:+1}}" = 1 ] && [ -f "$slow" ]; then
   cheap=$(
     { cd "$IDP" && git ls-files 'tests/test_*.py' 'sovereign/tests/*/test_*.py'; } \
@@ -159,12 +164,22 @@ rc=0
 # refused with 4-6 TimeoutExpired and 0 real failures, and the same files pass alone (17 passed, 126 s).
 # CI runners are clean and few-cored, so this only binds a laptop: outside CI, at most
 # TESTS_FOR_WORKERS (default 4) workers. Overrides pyproject because the last -n wins.
-workers=""
-if [ -z "${CI:-}" ]; then workers="-n ${TESTS_FOR_WORKERS:-4}"; fi
-# -n needs pytest-xdist; without it pytest refuses the whole run as a usage error (rc 4), which a
-# gate would read as a failing test that never ran. Serial is slower and still a verdict.
-if [ -n "$workers" ] && ! "$py" -c 'import xdist' >/dev/null 2>&1; then workers=""; fi
-if [ -n "$root_sel" ]; then (cd "$IDP" && "$py" -m pytest -q $workers $root_sel) || rc=$?; fi
+workers=()
+# CI explicitly opts in; pyproject no longer enables xdist by default.
+requested="${TESTS_FOR_WORKERS:-}"
+if [ -z "$requested" ] && [ -z "${CI:-}" ]; then requested=4; fi
+if [ -n "$requested" ]; then
+  if [[ "$requested" != auto && ! "$requested" =~ ^([1-9]|1[0-6])$ ]]; then
+    echo "FAIL tests-for: invalid worker count" >&2; exit 2
+  fi
+  if "$py" -c 'import xdist' >/dev/null 2>&1; then
+    workers=(-n "$requested")
+  elif [ -n "${TESTS_FOR_WORKERS:-}" ]; then
+    echo "FAIL tests-for: explicitly requested parallelism unavailable (xdist missing)" >&2; exit 2
+  fi
+fi
+printf 'tests-for: workers=%s\n' "${workers[*]:-serial}"
+if [ -n "$root_sel" ]; then (cd "$IDP" && "$py" -m pytest -q "${workers[@]}" $root_sel) || rc=$?; fi
 # shellcheck disable=SC2086
-if [ -n "$sov_sel" ]; then (cd "$IDP/sovereign" && "$py" -m pytest -q $workers $sov_sel) || rc=$?; fi
+if [ -n "$sov_sel" ]; then (cd "$IDP/sovereign" && "$py" -m pytest -q "${workers[@]}" $sov_sel) || rc=$?; fi
 exit $rc
