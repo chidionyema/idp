@@ -1,19 +1,8 @@
 name: ruff-required
 
+# Primary CI owns the main/PR checks; this entrypoint is only for explicit diagnostics.
 on:
-  pull_request:
-    paths:
-      - "**.py"
-      - "pyproject.toml"
-      - "ruff.toml"
-      - ".github/workflows/ruff-required.yml"
-  push:
-    branches: [main]
-    paths:
-      - "**.py"
-      - "pyproject.toml"
-      - "ruff.toml"
-      - ".github/workflows/ruff-required.yml"
+  workflow_dispatch: {}
 
 # idp#9221: a pull request's newer head cancels its older run; a push is judged per commit.
 concurrency:

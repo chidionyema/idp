@@ -55,3 +55,17 @@ def test_portal_uses_same_ci_gate_without_duplicate_push_workflow():
     assert 'case "$build" in success)' in runner
     verdict = "\n".join(s.get("run", "") for s in all_jobs["ci-success"]["steps"])
     assert 'portal-phone' in verdict and 'portal-app' in verdict and 'portal-build' in verdict
+
+
+def test_primary_ci_owns_overlapping_guard_checks():
+    all_jobs = jobs()
+    for name in ("guarded-paths", "no-harness-folders", "ruff-required"):
+        assert name in all_jobs["ci-success"]["needs"]
+    for name in ("guarded-paths", "ruff-required"):
+        doc = yaml.safe_load(CI.with_name(name + ".yml").read_text())
+        assert set(doc.get(True, doc.get("on"))) == {"workflow_dispatch"}
+    doc = yaml.safe_load(CI.with_name("no-harness-folders.yml").read_text())
+    trigger = doc.get(True, doc.get("on"))
+    assert set(trigger) == {"push", "workflow_dispatch"}
+    assert set(trigger["push"]["branches-ignore"]) == {"main", "queue/**"}
+    assert "bin/idp-ci-guarded-paths" in CI.read_text()

@@ -7,21 +7,10 @@
 #   (b) a blind-accept merge trailer, (c) a commit that lacks the X-Idp-Signed HMAC the commit-msg
 #   hook stamps on every legitimate commit (defeats --no-verify).
 name: guarded-paths
+# Primary CI owns the main/PR checks; this entrypoint is only for explicit diagnostics.
 on:
-  pull_request:
-  merge_group:
-  push:
-    branches:
-      - 'queue/**'          # the Greenlane candidate, graded against origin/main before it becomes main
-      # main itself. The ruleset required-checks-main (24071703) lists `guarded-paths` as a
-      # required status check on ~DEFAULT_BRANCH, but this workflow only ever ran on
-      # pull_request/merge_group/queue/**. Every candidate was graded on queue/bNNN and passed;
-      # then main fast-forwarded and the check stayed behind on a queue branch the engine deletes.
-      # So on main the required context was permanently ABSENT (measured 2026-10-04 on
-      # 9bd03a78a840: check-runs carried ci-success/bdd/land/tick and no guarded-paths run at all),
-      # and bin/idp-greenlane status reported main_green:false with alarm:true forever. The
-      # grading is unchanged -- this only gives it the trigger the ruleset already assumes.
-      - main
+  workflow_dispatch: {}
+
 permissions:
   contents: read
 concurrency:

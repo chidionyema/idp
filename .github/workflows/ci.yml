@@ -916,6 +916,66 @@ jobs:
           esac
           case "$build" in success) ;; *) exit 1 ;; esac
 
+  # Shared admission checks: unchanged canonical commands, one automatic CI trigger.
+  guarded-paths:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # For pull_request events the default checkout is the GitHub test-merge commit,
+          # which is never stamped by commit-msg. Check out the PR branch tip directly so
+          # git rev-parse HEAD returns the commit the author actually signed.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: run bin/idp-ci-guarded-paths against the base
+        env:
+          ESTATE_CI_EVENT_NAME: ${{ github.event_name }}
+          ESTATE_CI_REF: ${{ github.ref }}
+          ESTATE_CI_BASE_REF: ${{ github.base_ref }}
+          ESTATE_CI_BEFORE: ${{ github.event.before }}
+          ESTATE_CI_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ESTATE_CI_MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -uo pipefail
+          # idp#7710 (2026-11-05): the base is named in ONE place now (bin/idp-ci-base). It used
+          # to be named here as "the commit main was at before this push", with a first push
+          # falling back to HEAD~1 -- which grades only the LAST commit of a batch, so a
+          # candidate's other lanes were invisible to this gate. A Greenlane candidate grades
+          # against origin/main, like a pull request from the same branch would.
+          base="$(bin/idp-ci-base)" || base=""
+          if [ -z "$base" ]; then
+            echo "BLIND   guarded-paths  no base could be named: refusing to pass unproven"
+            exit 1
+          fi
+          bin/idp-ci-guarded-paths "$base"
+
+  no-harness-folders:
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: refuse any .claude path
+        run: |
+          found=$(git ls-files | grep -E '(^|/)\.claude(/|$)' || true)
+          if [ -n "$found" ]; then
+            echo "::error::harness folder in the tree (founder 2026-09-30: no .claude anywhere):"
+            echo "$found"
+            exit 1
+          fi
+          echo "no .claude path in $(git ls-files | wc -l) tracked files"
+
+  ruff-required:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: check --select=E9,F63,F7,F82 --output-format=github
+
   ci-success:
     if: always()
     # security-scan is judged here since 2026-10-12. It sat outside this list for as long as the
@@ -937,7 +997,7 @@ jobs:
     # greenlane status read "success proven", and main fast-forwarded red -- four pushes in a row.
     # The loop now judges every key of `needs`, so this is the one list, and
     # tests/test_ci_success_judges_every_job.py fails if a job in this file is missing from it.
-    needs: [fast-gate, verifier, offline-gate, bdd, bdd-suites, messaging-demo, migrate-domain, executes-gate, feature-request-plan, ui-kit, claim-gate, security-scan, law-gate, dof-gate, production-readiness, deploy-rehearsal, portal-build, portal-phone, portal-app]
+    needs: [fast-gate, verifier, offline-gate, bdd, bdd-suites, messaging-demo, migrate-domain, executes-gate, feature-request-plan, ui-kit, claim-gate, security-scan, law-gate, dof-gate, production-readiness, deploy-rehearsal, portal-build, portal-phone, portal-app, guarded-paths, no-harness-folders, ruff-required]
     runs-on: ubuntu-24.04
     steps:
       - name: every required job in this workflow is success or skipped

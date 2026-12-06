@@ -2,9 +2,12 @@
 # estate is model-agnostic; knowledge hidden in a harness folder is invisible to every other
 # model. The branch ruleset requires this check with no bypass, so GitHub refuses the merge.
 name: no-harness-folders
+# Primary CI owns the main/PR checks; this entrypoint is only for other branch pushes and explicit diagnostics.
 on:
-  pull_request:
   push:
+    branches-ignore: [main, 'queue/**']
+  workflow_dispatch: {}
+
 # idp#9221: a pull request's newer head cancels its older run; a push is judged per commit.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
