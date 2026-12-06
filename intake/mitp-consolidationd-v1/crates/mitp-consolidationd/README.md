@@ -1,3 +1,4 @@
+<!-- estate:historical current=platform/meridian-core-engines/crates/mitp-consolidationd/README.md -->
 # mitp-consolidationd
 
 The estate's sleep cycle: staged evidence-gated promotion, episodic→semantic
