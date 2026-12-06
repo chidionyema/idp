@@ -114,3 +114,50 @@ test("invalid, stale, duplicate or unmodelled probability inputs cannot create a
  assert.equal(evaluateContinuityV2({...x,risk:{...x.risk,observed_at_ms:now-300001}},now).risk.state,"UNKNOWN");
  assert.equal(evaluateContinuityV2(fixture(),now).risk.essential_failure_upper,null);
 });
+
+function twinFixture(){
+ const x=fixture();
+ x.risk={...riskBase,masses:[{kind:"nominal",id:"nominal",mass_ppb:999999000},{kind:"pool",id:"a",mass_ppb:1000}]};
+ const rows=Array.from({length:8},(_,i)=>({evidence_id:"e"+i,failure_ms:100,detect_ms:10,decide_ms:10,fence_ms:10,
+  substitute_ms:i<4?60:20,verify_ms:10,recovered:true}));
+ x.recovery_timing={schema:"meridian.continuity.recovery-timing.v1",observed_at_ms:now,seed:42,draws_per_stratum:256,strata:[{kind:"pool",id:"a",rows}]};
+ return x;
+}
+test("rare one-per-million fault is sampled and exact benchmark retained",()=>{
+ const x=twinFixture(),r=evaluateContinuityV2(x,now).twin;
+ assert.equal(r.state,"CONDITIONAL_RECOVERY_TWIN");assert.equal(r.draws,256);
+ assert.equal(r.empirical_lower,0.0000005);assert.equal(r.empirical_upper,0.0000005);
+ assert.ok(r.simulated_lower<=r.empirical_lower&&r.simulated_upper>=r.empirical_upper);
+ assert.equal(r.operational_certified,false);
+ assert.equal(JSON.stringify(r),JSON.stringify(evaluateContinuityV2(x,now).twin));
+});
+test("paired timing correlation and deadline equality remain adverse",()=>{
+ const x=twinFixture(),rows=x.recovery_timing.strata[0].rows;
+ rows.forEach((r,i)=>{r.substitute_ms=i<4?60:0;r.detect_ms=i<4?10:70;});
+ assert.equal(evaluateContinuityV2(x,now).twin.empirical_lower,0.000001);
+ rows.forEach(r=>{r.detect_ms=0;r.substitute_ms=0;r.recovered=false;});
+ assert.equal(evaluateContinuityV2(x,now).twin.empirical_lower,0.000001);
+});
+test("missing evidence and residual mass are unresolved not safe",()=>{
+ const x=twinFixture();x.recovery_timing.strata[0].rows.pop();x.risk.masses[0].mass_ppb=999998000;
+ const r=evaluateContinuityV2(x,now).twin;
+ assert.equal(r.empirical_lower,0);assert.equal(r.empirical_upper,0.000002);assert.equal(r.draws,0);
+});
+test("capacity failure counts independently of recovery history",()=>{
+ const x=twinFixture();x.pools[1].ready=false;x.pools[2].ready=false;
+ const r=evaluateContinuityV2(x,now).twin;
+ assert.equal(r.empirical_lower,0.000001);assert.equal(r.draws,0);
+ x.pools[0].ready=false;
+ assert.equal(evaluateContinuityV2(x,now).twin.empirical_lower,1);
+});
+test("invalid seed, stale input, duplicate rows, unknown strata and invalid timing abstain",()=>{
+ for(const mutate of [t=>t.seed=0,t=>t.observed_at_ms=now-300001,t=>t.draws_per_stratum=1025,
+  t=>t.strata[0].rows.push(t.strata[0].rows[0]),t=>t.strata[0].id="foreign",t=>t.strata[0].rows[0].verify_ms=-1]){
+  const x=twinFixture();mutate(x.recovery_timing);assert.equal(evaluateContinuityV2(x,now).twin.state,"UNKNOWN");
+ }
+});
+test("wire ordering does not affect Monte Carlo reproducibility",()=>{
+ const x=twinFixture(),r=evaluateContinuityV2(x,now).twin;
+ x.risk.masses.reverse();x.recovery_timing.strata[0].rows.reverse();
+ assert.equal(JSON.stringify(evaluateContinuityV2(x,now).twin),JSON.stringify(r));
+});

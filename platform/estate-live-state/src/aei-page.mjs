@@ -1147,7 +1147,7 @@ $('homeSurvivalRead').addEventListener('click',async()=>{
   const r=await fetch('/control/state',{credentials:'same-origin',cache:'no-store'});
   if(!r.ok)throw Error('HTTP '+r.status);
   const data=await r.json(),d=data.decision||{};
-  status.textContent=(d.continuity?.state||'UNKNOWN')+' / '+(d.survival?.state||'UNKNOWN')+' / not production certified';
+  status.textContent=(d.overall_status||'UNKNOWN')+' / '+(d.continuity?.state||'UNKNOWN')+' / '+(d.survival?.state||'UNKNOWN')+' / twin: '+(d.continuity?.twin?.state||'UNKNOWN')+' / not production certified';
   out.textContent=JSON.stringify({as_of:data.as_of,receipt_sha256:data.receipt_sha256,continuity:d.continuity,survival:d.survival},null,2);
  }catch(e){status.textContent='UNKNOWN: '+String(e.message||e);out.textContent='No current evidence';}
  finally{btn.disabled=false;}

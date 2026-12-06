@@ -802,6 +802,7 @@ export function evaluateContinuityV2(input, now) {
     essential_feasible:essential,full_feasible:full,scenario_count:scenarios.length,dimensions,
     failed_essential_scenarios:failures,scenarios,search_budget_remaining:Math.max(0,budget),
     risk: continuityRisk(scenarios,input.risk,now),
+    twin: simulateRecoveryTwin(scenarios,input.risk,input.recovery_timing,now),
     authority:"simulation_only",operational_certified:false,
     limitations:"conditional on declared capacity, demand, fault domains and eligibility; does not establish real readiness, data integrity, quorum, fencing or recovery time"};
 }
@@ -874,4 +875,79 @@ export function continuityDecision({unsafe,withdrawal,placement,clock,unsettled_
   // service/revision binding; require the existing authority to validate receipts.
   return result("REVIEW_TRANSFER",Number.isSafeInteger(independent_proofs)&&independent_proofs>=3?
     "REQUEST_EXISTING_AUTHORITY_VALIDATE_EXACT_RECOVERY_RECEIPTS":"OBTAIN_INDEPENDENT_RECOVERY_RECEIPTS");
+}
+
+// Stratified Monte Carlo of joint fault scenarios and paired recovery traces.
+// Every positive-mass fault is sampled, including rare events. Paired traces
+// preserve timing correlation. Exact empirical bounds remain the benchmark;
+// sampling error is not uncertainty about future production reliability.
+export function simulateRecoveryTwin(scenarios,risk,timing,now){
+ const unknown=reason=>({state:"UNKNOWN",reason,authority:"simulation_only",operational_certified:false});
+ const distribution=continuityRisk(scenarios,risk,now);
+ if(distribution.state!=="CONDITIONAL_RISK_BOUNDS")return unknown("joint fault distribution unavailable");
+ if(!timing||timing.schema!=="meridian.continuity.recovery-timing.v1"||
+  !Number.isSafeInteger(timing.observed_at_ms)||timing.observed_at_ms<=0||timing.observed_at_ms>now||now-timing.observed_at_ms>300000||
+  !Number.isSafeInteger(timing.seed)||timing.seed<1||timing.seed>4294967295||
+  !Number.isSafeInteger(timing.draws_per_stratum)||timing.draws_per_stratum<32||timing.draws_per_stratum>1024||
+  !Array.isArray(timing.strata)||timing.strata.length>64)return unknown("invalid timing model or simulation budget");
+ const key=(kind,id)=>JSON.stringify([kind,id]);
+ const byKey=new Map(scenarios.map(s=>[key(s.failure.kind,s.failure.id),s])),strata=new Map();
+ const fields=["failure_ms","detect_ms","decide_ms","fence_ms","substitute_ms","verify_ms"];
+ const validTime=v=>Number.isSafeInteger(v)&&v>=0&&v<=31536000000;
+ const validId=v=>typeof v==="string"&&/^[A-Za-z0-9._:/-]{1,100}$/.test(v);
+ let rowCount=0;
+ for(const s of timing.strata){
+  if(!s||!byKey.has(key(s.kind,s.id))||strata.has(key(s.kind,s.id))||!Array.isArray(s.rows)||s.rows.length>256)
+   return unknown("invalid or duplicate timing stratum");
+  const seen=new Set();
+  for(const row of s.rows){
+   if(!row||!validId(row.evidence_id)||seen.has(row.evidence_id)||!fields.every(k=>validTime(row[k]))||typeof row.recovered!=="boolean")
+    return unknown("invalid or duplicate paired recovery trajectory");
+   seen.add(row.evidence_id);
+  }
+  rowCount+=s.rows.length;if(rowCount>4096)return unknown("timing evidence budget exceeded");
+  strata.set(key(s.kind,s.id),s.rows);
+ }
+ let rng=timing.seed>>>0;
+ const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296;};
+ const missed=r=>!r.recovered||r.detect_ms+r.decide_ms+r.fence_ms+r.substitute_ms+r.verify_ms>=r.failure_ms;
+ const details=[];
+ let exact=0,simulated=0,unresolved=distribution.unmodelled_mass,weightSquares=0,draws=0;
+ const masses=[...risk.masses].sort((a,b)=>key(a.kind,a.id).localeCompare(key(b.kind,b.id)));
+ for(const m of masses){
+  if(m.mass_ppb===0)continue;
+  const k=key(m.kind,m.id),scenario=byKey.get(k),p=m.mass_ppb/1000000000;
+  const record={kind:m.kind,id:m.id,mass:p};
+  if(scenario.essential.state==="INFEASIBLE"){
+   exact+=p;simulated+=p;details.push({...record,state:"CAPACITY_SHORTFALL",empirical_miss:1,simulated_miss:1});continue;
+  }
+  if(scenario.essential.state!=="FEASIBLE"){
+   unresolved+=p;details.push({...record,state:"UNRESOLVED_CAPACITY"});continue;
+  }
+  if(m.kind==="nominal"){
+   details.push({...record,state:"NOMINAL_PLACEMENT_ONLY",empirical_miss:0,simulated_miss:0});continue;
+  }
+  const rows=strata.get(k);
+  if(!rows||rows.length<8){
+   unresolved+=p;details.push({...record,state:"INSUFFICIENT_TIMING_EVIDENCE",observations:rows?.length??0});continue;
+  }
+  const outcomes=[...rows].sort((a,b)=>a.evidence_id.localeCompare(b.evidence_id)).map(missed);
+  const empirical=outcomes.filter(Boolean).length/outcomes.length;
+  let failures=0;
+  for(let i=0;i<timing.draws_per_stratum;i++)if(outcomes[Math.floor(random()*outcomes.length)])failures++;
+  const estimated=failures/timing.draws_per_stratum;
+  exact+=p*empirical;simulated+=p*estimated;
+  weightSquares+=p*p/timing.draws_per_stratum;draws+=timing.draws_per_stratum;
+  details.push({...record,state:"PAIRED_EMPIRICAL_RESAMPLING",observations:rows.length,draws:timing.draws_per_stratum,
+   empirical_miss:empirical,simulated_miss:estimated});
+ }
+ const cap=v=>Math.min(1,Math.max(0,v));
+ // Weighted Hoeffding bound for ideal independent Monte Carlo draws only.
+ const error=Math.sqrt(Math.log(40)*weightSquares/2);
+ return {state:"CONDITIONAL_RECOVERY_TWIN",authority:"simulation_only",operational_certified:false,
+  horizon_ms:risk.horizon_ms,seed:timing.seed,draws,observations:rowCount,
+  empirical_lower:cap(exact),empirical_upper:cap(exact+unresolved),unresolved_mass:cap(unresolved),
+  simulated_lower:cap(simulated-error),simulated_upper:cap(simulated+error+unresolved),
+  simulation_error_95:error,scenarios:details,
+  assumptions:"caller-supplied joint masses and paired timing rows; nominal placement excludes unmodelled hazards; no independent validation or production guarantee"};
 }
