@@ -54,6 +54,35 @@ export async function readFailedRuns(rest, repo, sinceIso, untilMs, maxPages = 1
   return { ok: true, data: { total_count: workflow_runs.length, workflow_runs } };
 }
 
+// Exact-attempt evidence is complete or explicitly unavailable. The first page is
+// not the job census, and the latest attempt cannot witness an earlier failure.
+export async function readRunJobs(read, repo, id, attempt, maxPages = 10) {
+  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(attempt) || attempt < 1 ||
+      !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 20)
+    return {ok:false,error:"invalid exact-attempt job census"};
+  const jobs = new Map();
+  let expected = null;
+  for (let page=1;page<=maxPages;page++) {
+    const result=await read(`/repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100&page=${page}`);
+    if (!result?.ok) return {ok:false,error:result?.error??"job census refused"};
+    const rows=result.data?.jobs,total=result.data?.total_count;
+    if (!Array.isArray(rows)||rows.length>100||!Number.isSafeInteger(total)||total<0||
+        total>maxPages*100||(expected!==null&&total!==expected))
+      return {ok:false,error:"job census malformed, truncated or changed"};
+    expected=total;
+    for (const job of rows) {
+      if (!Number.isSafeInteger(job?.id)||job.id<1||jobs.has(job.id)||
+          (job.run_id!==undefined&&job.run_id!==id)||
+          (job.run_attempt!==undefined&&job.run_attempt!==attempt))
+        return {ok:false,error:"job identity invalid, duplicated or mismatched"};
+      jobs.set(job.id,job);
+    }
+    if(jobs.size===expected)return {ok:true,data:{total_count:expected,jobs:[...jobs.values()]}};
+    if(jobs.size>expected||rows.length<100)return {ok:false,error:"incomplete job census"};
+  }
+  return {ok:false,error:"job census bound exhausted"};
+}
+
 export function githubReader({ repo, appId, privateKeyPem, fetchImpl = (u, i) => fetch(u, i), now = Date.now }) {
   if (!repo || !appId || !privateKeyPem) return null;
   const [owner, name] = repo.split("/");
@@ -126,7 +155,7 @@ export function githubReader({ repo, appId, privateKeyPem, fetchImpl = (u, i) =>
     repoInfo: () => rest("GET", `/repos/${repo}`),
     failedRuns: (sinceIso) => readFailedRuns(rest, repo, sinceIso, now()),
     runAttempt: (id, attempt) => rest("GET", `/repos/${repo}/actions/runs/${id}/attempts/${attempt}`),
-    runJobs: (id, attempt) => rest("GET", `/repos/${repo}/actions/runs/${id}${Number.isSafeInteger(attempt) && attempt > 0 ? `/attempts/${attempt}` : ""}/jobs?per_page=100`),
+    runJobs: (id, attempt) => readRunJobs(path=>rest("GET",path),repo,id,attempt),
     commit: (sha) => rest("GET", `/repos/${repo}/commits/${sha}`),
     tokenPermissions: async () => {
       try {

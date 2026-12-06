@@ -227,3 +227,20 @@ test("future-dated second-home evidence does not satisfy coverage",()=>{
   const cert=certify(base({surfaces:[{id:"surface:watchdog",critical:true,capture:"watchdog-heartbeat"}],secondHomeLastMs:NOW+1}));
   assert.equal(cert.predicates.find(p=>p.id==="independently_verified_coverage").value,0);
 });
+
+
+test("both homes can read exact-attempt job evidence beyond page one and reject partial or mismatched pages",async()=>{
+  const {readRunJobs}=await import("../src/trace-github.mjs");
+  const rows=Array.from({length:101},(_,i)=>({id:i+1,run_id:123,run_attempt:2,name:"job-"+i,conclusion:i===100?"failure":"success",steps:[]}));
+  const paths=[];
+  const read=async p=>{paths.push(p);return {ok:true,data:{total_count:101,jobs:p.endsWith("page=1")?rows.slice(0,100):rows.slice(100)}}};
+  const result=await readRunJobs(read,"fixture/repo",123,2);
+  assert.equal(result.ok,true);
+  assert.equal(result.data.jobs[100].conclusion,"failure");
+  assert.equal(paths.length,2);
+  assert.ok(paths.every(p=>p.includes("/runs/123/attempts/2/jobs")));
+  assert.equal((await readRunJobs(read,"fixture/repo",123,2,1)).ok,false);
+  assert.equal((await readRunJobs(async p=>({ok:true,data:{total_count:101,jobs:p.endsWith("page=1")?rows.slice(0,100):[rows[0]]}}),"fixture/repo",123,2)).ok,false);
+  assert.equal((await readRunJobs(async p=>({ok:true,data:{total_count:101,jobs:p.endsWith("page=1")?rows.slice(0,100):[{...rows[100],run_attempt:3}]}}),"fixture/repo",123,2)).ok,false);
+  assert.equal((await readRunJobs(async()=>({ok:true,data:{total_count:2,jobs:[rows[0]]}}),"fixture/repo",123,2)).ok,false);
+});

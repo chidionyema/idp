@@ -82,7 +82,7 @@ export async function failoverEvents(runs, readJobs, readCommit, nowMs, surfaces
   const { lifecycle } = await import("../src/failure-lifecycle.mjs");
   const out = [];
   for (const run of runs.slice(0, 20)) {
-    const jobs = await readJobs(run.id);
+    const jobs = await readJobs(run.id, run.run_attempt ?? 1);
     const commit = await readCommit(run.head_sha);
     const lc = lifecycle(run, jobs, commit, null, nowMs, surfaces);
     out.push({ ...lc.failure, source: "second-home-failover" });
@@ -143,7 +143,8 @@ export async function reconcileMissingFailures(census, readGithub, append, repo,
         !["failure", "timed_out", "startup_failure"].includes(run.conclusion) ||
         !/^[0-9a-f]{40}$/.test(run.head_sha ?? "") || !Number.isFinite(Date.parse(run.updated_at)) ||
         Date.parse(run.updated_at) > nowMs) continue;
-    const j = await readGithub(`/repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`);
+    const {readRunJobs}=await import("../src/trace-github.mjs");
+    const j = await readRunJobs(readGithub,repo,id,attempt);
     if (!j?.ok || !Array.isArray(j.data?.jobs) || j.data.total_count !== j.data.jobs.length) continue;
     const c = await readGithub(`/repos/${repo}/commits/${run.head_sha}`);
     if (!c?.ok || c.data?.sha !== run.head_sha) continue;
@@ -314,7 +315,7 @@ async function gha() {
     const runs = await github(`/repos/${REPO}/actions/runs?status=failure&created=%3E%3D${encodeURIComponent(since)}&per_page=30`);
     const surfaces = JSON.parse((await import("node:fs")).readFileSync("catalog/failure-surfaces.json", "utf8")).surfaces;
     const evs = runs.ok
-      ? await failoverEvents(runs.data.workflow_runs ?? [], async (id) => (await github(`/repos/${REPO}/actions/runs/${id}/jobs`)).data?.jobs ?? null, async (sha) => (await github(`/repos/${REPO}/commits/${sha}`)).data ?? null, Date.now(), surfaces)
+      ? await failoverEvents(runs.data.workflow_runs ?? [], async (id,attempt) => (await (await import("../src/trace-github.mjs")).readRunJobs(github,REPO,id,attempt)).data?.jobs ?? null, async (sha) => (await github(`/repos/${REPO}/commits/${sha}`)).data ?? null, Date.now(), surfaces)
       : [];
     const body = `${FAILOVER_MARK}\nedge unreachable (HTTP ${health.status}); ${evs.length} failure(s) captured by the second home, run ${process.env.GITHUB_RUN_ID ?? "local"}\n\n\`\`\`json\n${JSON.stringify({ events: evs })}\n\`\`\``;
     const r = await githubWrite(`/repos/${REPO}/issues/${CUSTODY_ISSUE}/comments`, { body });
