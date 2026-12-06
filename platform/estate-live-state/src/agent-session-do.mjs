@@ -37,6 +37,7 @@ export class AgentSessionDO {
     const { pathname } = new URL(request.url);
     if (pathname === "/create" && request.method === "POST") return this.create(request);
     if (pathname === "/state" && request.method === "GET") return this.getState();
+    if (pathname === "/evidence" && request.method === "POST") return this.readEvidence(request);
     if (pathname === "/event" && request.method === "POST") return this.appendEvent(request);
     if (pathname === "/steer" && request.method === "POST") return this.steer(request);
     if (pathname === "/interrupt" && request.method === "POST") return this.setControl("INTERRUPTED", "session.interrupted", request);
@@ -195,6 +196,27 @@ export class AgentSessionDO {
     return json({ ok: true, session: meta, event: ev }, 201);
   }
 
+  // Internal readback of exact immutable event identities; never export the
+  // underlying tool payload, prompt, or a bearer credential.
+  async readEvidence(request){
+    let body;try{body=await request.json();}catch{return json({error:"invalid JSON"},400);}
+    const seqs=body?.event_seqs;
+    if(!Array.isArray(seqs)||!seqs.length||seqs.length>64||
+       !seqs.every(s=>Number.isSafeInteger(s)&&s>0)||new Set(seqs).size!==seqs.length)
+      return json({error:"invalid evidence sequence set"},422);
+    const meta=await this.state.storage.get(META_KEY);
+    if(!meta)return json({error:"session not found"},404);
+    const events=await Promise.all(seqs.map(async seq=>{
+      const e=await this.state.storage.get(`${EV_PREFIX}${padSeq(seq)}`);
+      if(!e||e.seq!==seq)return {event_seq:seq,state:"UNKNOWN_EVENT"};
+      const verified=meta.identity_verified===true&&typeof meta.quad_id==="string"&&!!meta.quad_id&&
+        e.identity_verified===true&&e.quad_id===meta.quad_id&&e.actor===meta.agent&&e.kind!=="session.admitted";
+      return {event_seq:seq,event_at:e.ts,event_kind:e.kind,quad_id:verified?e.quad_id:null,
+        state:verified?"VERIFIED_WORKER_EVENT":"UNVERIFIED_OR_CONTROLLER_EVENT",operational_certified:false};
+    }));
+    return json({session_id:meta.session_id,events,authority:"observation_only",operational_certified:false});
+  }
+
   async getState() {
     const snap = await this._snapshot();
     if (!snap.meta) return json({ error: "session not found" }, 404);
@@ -222,7 +244,7 @@ export class AgentSessionDO {
       if (quad.quad_id !== meta.quad_id) {
         return json({ error: "QUAD_IDENTITY_MISMATCH", expected_quad_id: meta.quad_id, actual_quad_id: quad.quad_id }, 403);
       }
-      if (bodyActor && bodyActor !== quad.agent) {
+      if (quad.agent !== meta.agent || (bodyActor && bodyActor !== quad.agent)) {
         return json({ error: "QUAD_ACTOR_MISMATCH", verified_agent: quad.agent, claimed_actor: bodyActor }, 403);
       }
     }

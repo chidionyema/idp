@@ -399,3 +399,21 @@ test("session lifecycle projects completion, rejects forged overwrite and stale 
  assert.equal((await post("/append",{...replay,value:{status:"RUNNING"}})).status,409);
  assert.equal((await liveSnapshot(env)).subjects["agent-session:sess-life"].value.status,"COMPLETED");
 });
+
+test("historical session evidence is exact, redacted and does not certify effects",async()=>{
+ const {getSessionDO}=makeRig(),s=getSessionDO("sess-history").inst;
+ const headers={"content-type":"application/json","x-quad-verified":"1","x-quad-id":"quad-history","x-quad-agent":"worker-a"};
+ const post=(path,body,h=headers)=>s.fetch(new Request("https://agent-session"+path,{method:"POST",headers:h,body:JSON.stringify(body)}));
+ assert.equal((await post("/create",{session_id:"sess-history",mission:"test"})).status,201);
+ assert.equal((await post("/event",{kind:"tool.result",payload:{private:"not exported"}})).status,200);
+ assert.equal((await post("/event",{kind:"tool.result"},{...headers,"x-quad-agent":"impostor"})).status,403);
+ assert.equal((await post("/event",{kind:"session.completed"})).status,200);
+ const r=await (await post("/evidence",{event_seqs:[1,2,3,999]})).json();
+ assert.equal(r.events[0].state,"UNVERIFIED_OR_CONTROLLER_EVENT");
+ assert.equal(r.events[1].state,"VERIFIED_WORKER_EVENT");
+ assert.equal(r.events[2].state,"VERIFIED_WORKER_EVENT");
+ assert.equal(r.events[3].state,"UNKNOWN_EVENT");
+ assert.equal(r.operational_certified,false);
+ assert.equal(JSON.stringify(r).includes("not exported"),false);
+ assert.equal((await post("/evidence",{event_seqs:[2,2]})).status,422);
+});

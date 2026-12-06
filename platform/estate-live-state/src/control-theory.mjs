@@ -976,14 +976,50 @@ export function projectSessionEvidence(snapshot){
   const linked=!!v&&v.identity_verified===true&&typeof v.quad_id==="string"&&!!v.quad_id&&
     ref?.quad_id===v.quad_id&&Number.isSafeInteger(ref?.event_seq)&&ref.event_seq===v.event_seq;
   return {subject,session_id:typeof ref?.session_id==="string"?ref.session_id:null,
-    state:linked?"CURRENT_IDENTITY_MATCH_ONLY":"UNATTRIBUTED",operational_certified:false};
+    event_seq:Number.isSafeInteger(ref?.event_seq)?ref.event_seq:null,
+    state:linked?"CURRENT_IDENTITY_MATCH_ONLY":ref?.session_id?"REFERENCE_UNVERIFIED":"UNATTRIBUTED",operational_certified:false};
  };
  for(const [key,r] of Object.entries(subjects)){
-  if(!key.startsWith("learning:")&&!key.startsWith("control:"))continue;
+  if(!key.startsWith("learning:")&&!key.startsWith("control:")&&!key.startsWith("heartbeat:"))continue;
   if(!fresh(r,300000)){links.push({subject:key,session_id:null,state:"STALE_OR_UNKNOWN",operational_certified:false});continue;}
   links.push(attribute(key,r.value?.session_ref));
  }
  return {schema:"meridian.session-evidence.v1",counts,links,
   attributed:links.filter(x=>x.state==="CURRENT_IDENTITY_MATCH_ONLY").length,
   authority:"observation_only",operational_certified:false};
+}
+
+// Exact historical lookup through the existing session DO, grouped per session.
+// Bounded fan-out; unresolved references remain visible. Matching an event
+// proves only that the referenced event exists, not that the telemetry was
+// emitted by it or that an external effect was independently verified.
+export async function resolveSessionLineage(snapshot,projection,readEvents){
+ const subjects=snapshot?.subjects??{},groups=new Map(),links=projection.links.map(x=>({...x}));
+ const id=/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
+ const eligible=l=>["REFERENCE_UNVERIFIED","CURRENT_IDENTITY_MATCH_ONLY"].includes(l.state);
+ let requests=0;
+ for(const l of links){
+  if(!eligible(l))continue;
+  const r=subjects[l.subject],ref=r?.value?.session_ref;
+  if(!id.test(ref?.session_id??"")||!Number.isSafeInteger(ref?.event_seq)||ref.event_seq<1||
+    typeof ref.quad_id!=="string"||!ref.quad_id){l.state="INCOMPLETE_REFERENCE";continue;}
+  if(requests>=64||(!groups.has(ref.session_id)&&groups.size>=16)){l.state="LOOKUP_BUDGET_EXCEEDED";continue;}
+  if(!groups.has(ref.session_id))groups.set(ref.session_id,[]);
+  groups.get(ref.session_id).push({l,ref,r});requests++;
+ }
+ await Promise.all([...groups].map(async([sid,items])=>{
+  let data;
+  try{data=await readEvents(sid,[...new Set(items.map(x=>x.ref.event_seq))]);}catch{}
+  if(data?.session_id!==sid||!Array.isArray(data.events)){for(const {l} of items)l.state="SESSION_READBACK_UNAVAILABLE";return;}
+  for(const {l,ref,r} of items){
+   const matches=data.events.filter(e=>e.event_seq===ref.event_seq);
+   const e=matches.length===1?matches[0]:null,t=Date.parse(e?.event_at);
+   l.state=e?.state==="VERIFIED_WORKER_EVENT"&&e.quad_id===ref.quad_id&&Number.isFinite(t)&&t<=r.ts?
+    "HISTORICAL_EVENT_MATCH_ONLY":"REFERENCE_NOT_VERIFIED";
+   if(l.state==="HISTORICAL_EVENT_MATCH_ONLY")l.event_at=e.event_at;
+  }
+ }));
+ return {...projection,links,attributed:links.filter(x=>x.state==="HISTORICAL_EVENT_MATCH_ONLY").length,
+  historical_matches:links.filter(x=>x.state==="HISTORICAL_EVENT_MATCH_ONLY").length,
+  attempted_references:requests,authority:"observation_only",operational_certified:false};
 }

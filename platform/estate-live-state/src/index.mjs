@@ -32,6 +32,7 @@ import { projectFleetReactor } from "./fleet-reactor.mjs";
 import { projectGreaterBeast } from "./greater-beast.mjs";
 import {
   deriveEstateStateFromSnapshot,
+  resolveSessionLineage,
   identifyLinearDynamics,
   evaluateContinuity,
   evaluateContinuityV2,
@@ -809,6 +810,13 @@ export default {
       if (!auth.ok) return json({ error: auth.error }, auth.status);
       const snap = await (await stub.fetch(new Request("https://live-state/snapshot"))).json();
       const estimatedState = deriveEstateStateFromSnapshot(snap);
+      estimatedState.session_evidence=await resolveSessionLineage(snap,estimatedState.session_evidence,async(sid,seqs)=>{
+        if(!env.AGENT_SESSIONS)return null;
+        const s=env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(sid));
+        const r=await s.fetch(new Request("https://agent-session/evidence",{method:"POST",
+          headers:{"content-type":"application/json"},body:JSON.stringify({event_seqs:seqs})}));
+        return r.ok?r.json():null;
+      });
       const decision = superviseEstate(estimatedState);
       const digestBuf = await crypto.subtle.digest(
         "SHA-256",

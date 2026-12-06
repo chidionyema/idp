@@ -1024,6 +1024,7 @@ export class EstateLiveStateDO {
             latency_ms: chained.cost.latency_ms,
             receipt_sha256: chained.authority.receipt_sha256,
             atom_hash: chained.atom_hash,
+            session_ref: {session_id:chained.identity.session_id},
           },
         };
         await txn.put(`${PREFIX}${keyOf(foldEvent)}`, foldEvent);
