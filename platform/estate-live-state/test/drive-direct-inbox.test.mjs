@@ -12,7 +12,7 @@ function fakeDrive({ inbox = [], studio = [], files = {}, noInbox = false }) {
     written,
     findFolderByName: async (n) => (n === DIRECT_INBOX_FOLDER_NAME ? (noInbox ? null : "INBOX") : n === AISTUDIO_FOLDER_NAME ? "STUDIO" : null),
     listFolderItems: async (id) => (id === "INBOX" ? [...inbox, ...Object.keys(written).map((name) => ({ id: `r-${name}`, name, mimeType: "application/json", owners: mine }))] : studio),
-    downloadText: async (id) => files[id],
+    downloadText: async (id) => id.startsWith("r-") ? JSON.stringify(written[id.slice(2)]) : files[id],
     writeJsonFile: async (_f, name, data) => { written[name] = data; },
   };
 }
@@ -109,4 +109,59 @@ test("prompt parsing: untitled builds get a title from their first line, bad JSO
   assert.equal(x.inferred_title, "Summarise the quarterly numbers");
   assert.equal(x.prompt_sha256, await sha256Hex(JSON.stringify({ chunkedPrompt: { chunks: [{ text: "Summarise the quarterly numbers" }] } })));
   assert.equal((await parseMakersuitePromptMedia("n.prompt", "plain words")).extracted_text, "plain words");
+});
+
+test("changed packet cannot hide behind a previous receipt or execute under reused task id", async () => {
+  const files = { "t1.meridian-task.json": packet() };
+  const drive = fakeDrive({ inbox: [item("t1.meridian-task.json")], files });
+  const net = fakeNet();
+  await run(drive, net);
+  const old = drive.written["t1.receipt.json"].packet_sha256;
+  files["t1.meridian-task.json"] = packet({ payload: { target_branch: "different" } });
+  const r = await run(drive, net);
+  assert.equal(r.verdict, "RECOVERY_REQUIRED");
+  assert.equal(r.tasks[0].detail, "ERR_RECEIPT_REVISION_CONFLICT");
+  assert.equal(drive.written["t1.receipt.json"].packet_sha256, old);
+  assert.notEqual(r.tasks[0].packet_sha256, old);
+  assert.equal(net.calls.filter(c => c.url.endsWith("/v1/submissions")).length, 1);
+});
+test("duplicate Drive entries in one drain execute once", async () => {
+  const drive = fakeDrive({ inbox: [item("t1.meridian-task.json"), item("t1.meridian-task.json")], files: { "t1.meridian-task.json": packet() } });
+  const net = fakeNet();
+  await run(drive, net);
+  assert.equal(net.calls.filter(c => c.url.endsWith("/v1/submissions")).length, 1);
+});
+test("a malformed prior receipt does not establish settlement or permit duplicate dispatch", async () => {
+  const drive = fakeDrive({ inbox: [item("t1.meridian-task.json"), item("t1.receipt.json")], files: { "t1.meridian-task.json": packet(), "t1.receipt.json": "{}" } });
+  const net = fakeNet();
+  const r = await run(drive, net);
+  assert.equal(r.verdict, "RECOVERY_REQUIRED");
+  assert.equal(r.tasks[0].detail, "ERR_RECEIPT_REVISION_CONFLICT");
+  assert.equal(net.calls.length, 0);
+});
+test("prior denied attempt is visible as unresolved, not silently settled", async () => {
+  const drive = fakeDrive({ inbox: [item("t1.meridian-task.json")], files: { "t1.meridian-task.json": packet() } });
+  await run(drive, fakeNet({ allow: false }));
+  const net = fakeNet();
+  const r = await run(drive, net);
+  assert.equal(r.verdict, "RECOVERY_REQUIRED");
+  assert.equal(r.tasks[0].detail, "ERR_PRIOR_ATTEMPT_REQUIRES_RECONCILIATION");
+  assert.equal(net.calls.length, 0);
+});
+
+
+test("packet digest is the real SHA-256 of exact source bytes", async () => {
+  const { createHash } = await import("node:crypto");
+  const raw = packet({ payload: { text: "revision caf\u00e9" } });
+  assert.equal(await sha256Hex(raw), createHash("sha256").update(raw, "utf8").digest("hex"));
+});
+
+test("an unrelated owner's receipt cannot establish settlement", async () => {
+  const raw = packet();
+  const drive = fakeDrive({ inbox: [item("t1.meridian-task.json"), item("t1.receipt.json", [{ emailAddress: "unrelated@example.com" }])], files: { "t1.meridian-task.json": raw, "t1.receipt.json": JSON.stringify({ schema: "MERIDIAN-TASK-RECEIPT-V1", task_id: "t1", packet_sha256: await sha256Hex(raw), status: "SUBMITTED" }) } });
+  const net = fakeNet();
+  const r = await run(drive, net);
+  assert.equal(r.verdict, "RECOVERY_REQUIRED");
+  assert.equal(r.tasks[0].packet_sha256, await sha256Hex(raw));
+  assert.equal(net.calls.length, 0);
 });

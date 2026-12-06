@@ -50,19 +50,56 @@ export async function drainDirectInbox({ drive, ownerEmail, introspectUrl, submi
   const inbox = await drive.findFolderByName(DIRECT_INBOX_FOLDER_NAME);
   if (!inbox) return { verdict: "INBOX_NOT_VISIBLE", tasks: [], prompts: [] };
   const items = await drive.listFolderItems(inbox);
-  const settled = new Set(items.filter((i) => i.name.endsWith(".receipt.json")).map((i) => i.name));
+  // A receipt filename is not proof of which revision was admitted. Inspect its
+  // exact digest and provenance; keep changed or ambiguous packets in custody.
+  const receipts = new Map();
+  for (const item of items.filter((i) => i.name.endsWith(".receipt.json"))) {
+    const rows = receipts.get(item.name) ?? [];
+    let data = null;
+    if (ownedBy(item, ownerEmail)) {
+      try { data = JSON.parse(await drive.downloadText(item.id)); } catch { /* unreadable receipt is not settlement */ }
+    }
+    rows.push(data);
+    receipts.set(item.name, rows);
+  }
+  const lookup = (name, task, digest) => {
+    const rows = receipts.get(name);
+    if (!rows) return "NEW";
+    if (rows.length !== 1 || rows[0]?.schema !== RECEIPT_SCHEMA ||
+        rows[0]?.task_id !== task || rows[0]?.packet_sha256 !== digest) return "CONFLICT";
+    return rows[0].status === "SUBMITTED" ? "SUBMITTED" : "RECOVERY_REQUIRED";
+  };
+  const remember = async (name, data) => {
+    await drive.writeJsonFile(inbox, name, data);
+    receipts.set(name, [data]);
+  };
   const out = { verdict: "OK", tasks: [], prompts: [] };
   let budget = MAX_PER_RUN;
 
   for (const item of items.filter((i) => i.name.endsWith(".meridian-task.json"))) {
     if (budget <= 0) { out.verdict = "BUDGET_REACHED"; break; }
     const fileTask = item.name.replace(/\.meridian-task\.json$/, "");
-    if (!TASK_ID.test(fileTask) || settled.has(`${fileTask}.receipt.json`)) continue;
-    budget -= 1;
-    const finish = async (r) => { await drive.writeJsonFile(inbox, `${fileTask}.receipt.json`, r); out.tasks.push(r); };
-    if (!ownedBy(item, ownerEmail)) { await finish(receipt(fileTask, "", "DENIED", 403, "ERR_UNTRUSTED_DRIVE_OWNER", now)); continue; }
+    if (!TASK_ID.test(fileTask)) continue;
+    const name = `${fileTask}.receipt.json`;
+    const finish = async (r) => { await remember(name, r); out.tasks.push(r); };
+    if (!ownedBy(item, ownerEmail)) {
+      if (!receipts.has(name)) { budget -= 1; await finish(receipt(fileTask, "", "DENIED", 403, "ERR_UNTRUSTED_DRIVE_OWNER", now)); }
+      continue;
+    }
     const raw = await drive.downloadText(item.id);
     const packet_sha256 = await sha256Hex(raw);
+    const prior = lookup(name, fileTask, packet_sha256);
+    if (prior === "SUBMITTED") continue;
+    if (prior !== "NEW") {
+      budget -= 1;
+      out.verdict = "RECOVERY_REQUIRED";
+      const conflictName = `${fileTask}-${packet_sha256}.recovery.receipt.json`;
+      const rec = receipt(fileTask, packet_sha256, "PENDING", 409, prior === "CONFLICT" ? "ERR_RECEIPT_REVISION_CONFLICT" : "ERR_PRIOR_ATTEMPT_REQUIRES_RECONCILIATION", now);
+      if (!receipts.has(conflictName)) await remember(conflictName, rec);
+      out.tasks.push(rec);
+      continue;
+    }
+    budget -= 1;
     let p = null;
     try { p = JSON.parse(raw); } catch { /* malformed */ }
     if (!p || typeof p !== "object" || Array.isArray(p)) { await finish(receipt(fileTask, packet_sha256, "DENIED", 400, "ERR_MALFORMED_TASK_JSON", now)); continue; }
@@ -83,8 +120,17 @@ export async function drainDirectInbox({ drive, ownerEmail, introspectUrl, submi
       const raw = await drive.downloadText(item.id);
       const sha = await sha256Hex(raw);
       const name = `prompt-${sha.slice(0, 16)}.receipt.json`;
-      if (settled.has(name)) continue;
+      const prior = lookup(name, `prompt-${sha.slice(0, 16)}`, sha);
+      if (prior === "SUBMITTED") continue;
       budget -= 1;
+      if (prior !== "NEW") {
+        out.verdict = "RECOVERY_REQUIRED";
+        const rec = receipt(`prompt-${sha.slice(0, 16)}`, sha, "PENDING", 409, "ERR_PROMPT_RECEIPT_REQUIRES_RECONCILIATION", now);
+        const recoveryName = `prompt-${sha}.recovery.receipt.json`;
+        if (!receipts.has(recoveryName)) await remember(recoveryName, rec);
+        out.prompts.push(rec);
+        continue;
+      }
       const x = await parseMakersuitePromptMedia(item.name, raw);
       let r;
       if (!x.extracted_text) r = receipt(`prompt-${sha.slice(0, 16)}`, sha, "DENIED", 422, "ERR_EMPTY_PROMPT", now);
@@ -92,7 +138,7 @@ export async function drainDirectInbox({ drive, ownerEmail, introspectUrl, submi
         const c = await post(fetchImpl, custodyUrl, custodyGrant, { prompt_verbatim: x.extracted_text, surface: "aistudio-drive", session_id: String(item.id), instruction_id: `I-aistudio-${sha.slice(0, 16)}` });
         r = receipt(`prompt-${sha.slice(0, 16)}`, sha, c.ok ? "SUBMITTED" : "DENIED", c.status, c.ok ? "CUSTODY_SEALED" : "ERR_CUSTODY_REFUSED", now);
       }
-      await drive.writeJsonFile(inbox, name, { ...r, file_name: x.file_name, inferred_title: x.inferred_title });
+      await remember(name, { ...r, file_name: x.file_name, inferred_title: x.inferred_title });
       out.prompts.push(r);
     }
   }
