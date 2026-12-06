@@ -6,6 +6,12 @@ export interface Env {
   DEFAULT_OUTPUT_FLOOR: string;
   UPSTREAM_TIMEOUT_MS: string;
   RESERVATION_TTL_MS: string;
+  // Optional Universal Agent Intelligence Substrate bindings (Gortex/IO hydration + permission-scoped cache)
+  ESTATE_CONTEXT_URL?: string;
+  ESTATE_CONTEXT_TOKEN?: string;
+  HYDRATION_TIMEOUT_MS?: string;
+  ENABLE_ANSWER_CACHE?: string;
+  CACHE_TTL_MS?: string;
   // Secrets (set via `wrangler secret put`)
   MERIDIAN_CLIENT_KEY: string;
   MERIDIAN_ADMIN_KEY: string;
