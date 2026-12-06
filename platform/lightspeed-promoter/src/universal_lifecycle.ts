@@ -55,6 +55,7 @@ export interface OptimusFitnessCertificate {
   readonly instructionId: string;
   readonly serviceClass: ServiceClass;
   readonly exactTreeSha: string;
+  readonly deploymentId: string;
   readonly verifierAuthorityId: string;
   readonly chronosClockId: string;
   readonly es256Signature: string;
@@ -87,6 +88,7 @@ export interface DeliveryTransaction {
   preVerifyChecksSha?: string;
   promotionTransport?: PromotionTransport;
   deploymentId?: string;
+  deployedAtMs?: number;
   certificates: Record<string, OptimusFitnessCertificate>;
   sustainClocks: string[];
   failureCode?: string;
@@ -98,7 +100,52 @@ const FORBIDDEN_SELF_VERIFIERS = new Set([
   "lightspeed-dispatcher",
 ]);
 
+export type OptimusTrust = Readonly<Record<string, { readonly publicJwk: JsonWebKey; readonly services: readonly ServiceClass[] }>>;
+const MAX_CERT_AGE_MS = 15 * 60_000;
+const nonblank = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0;
+const digest = (x: unknown) => typeof x === "string" && /^[a-f0-9]{64}$/.test(x);
+
+// Versioned, domain-separated signature covers every consequential claim and every proof.
+export function certificatePayload(c: OptimusFitnessCertificate): string {
+  return JSON.stringify(["meridian.optimus.fitness.v1", c.certificateId, c.candidateId,
+    c.instructionId, c.serviceClass, c.exactTreeSha, c.deploymentId, c.verifierAuthorityId,
+    c.chronosClockId, c.issuedAtMs, c.proofs.map(p => [p.proofClass, p.provenanceSource,
+      p.observerPlane, p.observedArtifactSha, p.passed, p.observedAtMs, p.evidenceDigest])]);
+}
+
+export async function verifyOptimusCertificate(c: OptimusFitnessCertificate, tx: DeliveryTransaction, trust: OptimusTrust, now: number): Promise<boolean> {
+  try {
+    if (!c || !Object.hasOwn(trust, c.verifierAuthorityId) ||
+        FORBIDDEN_SELF_VERIFIERS.has(c.verifierAuthorityId.toLowerCase()) ||
+        !nonblank(c.certificateId) || !nonblank(c.chronosClockId) ||
+        c.candidateId !== tx.candidateId || c.instructionId !== tx.instructionId ||
+        c.exactTreeSha !== tx.exactTreeSha || !/^[a-f0-9]{40}$/.test(c.exactTreeSha) ||
+        !nonblank(tx.deploymentId) || c.deploymentId !== tx.deploymentId ||
+        !tx.affectedServices.includes(c.serviceClass) ||
+        !Number.isSafeInteger(tx.deployedAtMs) || !Number.isSafeInteger(c.issuedAtMs) ||
+        c.issuedAtMs < tx.deployedAtMs! || c.issuedAtMs > now || now - c.issuedAtMs > MAX_CERT_AGE_MS ||
+        !Array.isArray(c.proofs) || c.proofs.length !== 3) return false;
+    const a = trust[c.verifierAuthorityId];
+    if (!a.services.includes(c.serviceClass) || a.publicJwk.kty !== "EC" ||
+        a.publicJwk.crv !== "P-256" || a.publicJwk.d !== undefined) return false;
+    const classes = new Set(c.proofs.map(p => p.proofClass));
+    if (classes.size !== 3 || !["artifact_identity", "operational_behaviour", "independent_effect"].every(x => classes.has(x as ConvergingProof["proofClass"]))) return false;
+    if (new Set(c.proofs.map(p => p.provenanceSource)).size !== 3 ||
+        new Set(c.proofs.map(p => p.observerPlane)).size !== 3 ||
+        new Set(c.proofs.map(p => p.evidenceDigest)).size !== 3 ||
+        !c.proofs.every(p => p.passed === true && p.observedArtifactSha === tx.exactTreeSha &&
+          nonblank(p.provenanceSource) && nonblank(p.observerPlane) && digest(p.evidenceDigest) &&
+          Number.isSafeInteger(p.observedAtMs) && p.observedAtMs >= tx.deployedAtMs! &&
+          p.observedAtMs <= c.issuedAtMs)) return false;
+    if (!/^[A-Za-z0-9_-]{86}$/.test(c.es256Signature)) return false;
+    const sig = Uint8Array.from(atob(c.es256Signature.replace(/-/g, "+").replace(/_/g, "/") + "=="), x => x.charCodeAt(0));
+    const key = await crypto.subtle.importKey("jwk", a.publicJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, sig, new TextEncoder().encode(certificatePayload(c)));
+  } catch { return false; }
+}
+
 export class UniversalDeliveryCoordinator {
+  constructor(private readonly optimusTrust: OptimusTrust = {}, private readonly now: () => number = Date.now) {}
   private seqCounter = 0;
   public readonly outbox: OutboxEnvelope[] = [];
 
@@ -170,35 +217,44 @@ export class UniversalDeliveryCoordinator {
       return;
     }
     tx.deploymentId = deploymentId;
+    tx.deployedAtMs = this.now();
     tx.stage = "05_DEPLOYED";
   }
 
-  public proveAndCertify(
+  public async proveAndCertify(
     tx: DeliveryTransaction,
     certs: readonly OptimusFitnessCertificate[]
-  ): void {
+  ): Promise<void> {
     this.assertStage(tx, "05_DEPLOYED");
-
-    for (const svc of tx.affectedServices) {
-      const cert = certs.find((c) => c.serviceClass === svc);
-      if (!cert) {
-        this.triggerRecovery(tx, `STAGE_06_MISSING_CERTIFICATE_${svc.toUpperCase()}`, true);
-        return;
-      }
-      if (FORBIDDEN_SELF_VERIFIERS.has(cert.verifierAuthorityId)) {
-        this.triggerRecovery(tx, "STAGE_07_SELF_CERTIFICATION_FORBIDDEN", true);
-        return;
-      }
-      if (cert.exactTreeSha !== tx.exactTreeSha || !cert.es256Signature) {
-        this.triggerRecovery(tx, "STAGE_06_ARTIFACT_IDENTITY_MISMATCH", true);
-        return;
-      }
-      if (!this.validateThreeOrthogonalProofs(cert.proofs, tx.exactTreeSha)) {
-        this.triggerRecovery(tx, "STAGE_06_NON_ORTHOGONAL_OR_FAILED_PROOFS", true);
-        return;
-      }
-      tx.certificates[svc] = cert;
+    // Validate a snapshot; never partially admit service certificates or trust mutable inputs across awaits.
+    const snapshot = structuredClone(tx);
+    const received = structuredClone(certs);
+    const admitted: Record<string, OptimusFitnessCertificate> = Object.create(null);
+    const failure = (code: string) => {
+      this.assertStage(tx, "05_DEPLOYED");
+      this.triggerRecovery(tx, code, true);
+    };
+    if (received.length !== snapshot.affectedServices.length ||
+        new Set(snapshot.affectedServices).size !== snapshot.affectedServices.length ||
+        new Set(received.map(c => c.certificateId)).size !== received.length) {
+      failure("STAGE_06_CERTIFICATE_COVERAGE_INVALID"); return;
     }
+    for (const svc of snapshot.affectedServices) {
+      const cert = received.find(c => c.serviceClass === svc);
+      if (!cert) { failure("STAGE_06_MISSING_CERTIFICATE"); return; }
+      if (FORBIDDEN_SELF_VERIFIERS.has(cert.verifierAuthorityId.toLowerCase())) {
+        failure("STAGE_07_SELF_CERTIFICATION_FORBIDDEN"); return;
+      }
+      if (!(await verifyOptimusCertificate(cert, snapshot, this.optimusTrust, this.now()))) {
+        failure("STAGE_06_CERTIFICATE_UNVERIFIED"); return;
+      }
+      admitted[svc] = cert;
+    }
+    this.assertStage(tx, "05_DEPLOYED");
+    if (JSON.stringify(tx) !== JSON.stringify(snapshot)) {
+      failure("STAGE_06_TRANSACTION_CHANGED"); return;
+    }
+    tx.certificates = admitted;
 
     tx.stage = "06_PROVED";
     tx.stage = "07_CERTIFIED";
