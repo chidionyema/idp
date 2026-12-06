@@ -30,7 +30,7 @@ Regenerate with `bin/estate-clocks`; the test tests/test_estate_clocks.py fails 
 | `estate-truth` | GitHub Actions | */15 * * * * | `.github/workflows/estate-truth.yml` | estate-truth |
 | `estate-watch` | GitHub Actions | */15 * * * * | `.github/workflows/estate-watch.yml` | button: Watch the estate |
 | `estate-watch` | GitHub Actions | 41 5 * * * | `.github/workflows/estate-watch.yml` | button: Watch the estate |
-| `factory-ci` | GitHub Actions | 17 * * * * | `.github/workflows/factory-ci.yml` | button: Test and publish the factory package |
+| `factory-ci` | GitHub Actions | 17 * * * * | `.github/workflows/factory-ci.yml` | button: Test the factory package |
 | `flux-board-reconcile` | GitHub Actions | */15 * * * * | `.github/workflows/flux-board-reconcile.yml` | button: Reconcile the Flux alarm's board against the cluster |
 | `gemini-outbox-ingest` | GitHub Actions | */5 * * * * | `.github/workflows/gemini-outbox-ingest.yml` | Gemini outbox ingest (claim chidionyema/idp#8702): Drive -> verify -> submit/gemini-<id> -> receipt. |
 | `incident-loop` | GitHub Actions | 4,19,34,49 * * * * | `.github/workflows/incident-loop.yml` | button: Run the estate incident loop now |
