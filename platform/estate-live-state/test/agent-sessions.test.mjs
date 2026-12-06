@@ -47,7 +47,7 @@ function makeRig({ read = "r-secret", ingest = "i-secret" } = {}) {
       const socks = [];
       const inst = new AgentSessionDO(
         { storage: makeStorage(), getWebSockets: () => socks, acceptWebSocket(s, tags = []) { s.tags = tags; socks.push(s); }, getTags(s) { return s.tags ?? []; } },
-        {},
+        { LIVE_STATE: { idFromName: n=>n, get:()=>({fetch:req=>liveDO.fetch(req)}) } },
       );
       sessions.set(name, { inst, socks });
     }
@@ -64,6 +64,9 @@ function makeRig({ read = "r-secret", ingest = "i-secret" } = {}) {
   return { env, liveDO, getSessionDO };
 }
 
+async function liveSnapshot(env){
+ return (await worker.fetch(new Request("https://live.meridianlabs.cloud/snapshot",{headers:{authorization:"Bearer r-secret"}}),env)).json();
+}
 function withMockWs(fn) {
   const origPair = globalThis.WebSocketPair;
   const origResponse = globalThis.Response;
@@ -166,6 +169,8 @@ test("AC-S2..AC-S6: end-to-end live session admission, real-time WS push, mid-fl
       )
     ).json();
     assert.ok(snap.subjects["agent-session:sess-alpha"], "new session must appear in EstateLiveStateDO");
+    assert.equal(snap.subjects["agent-session:sess-alpha"].value.event_seq,1);
+    assert.equal(snap.subjects["agent-session:sess-alpha"].value.identity_verified,false);
 
     // AC-S3: phone connects via authenticated WS subprotocol and receives live worker tool event
     const ws1Res = await worker.fetch(
@@ -224,6 +229,7 @@ test("AC-S2..AC-S6: end-to-end live session admission, real-time WS push, mid-fl
       env,
     );
     assert.equal(intRes.status, 200);
+    assert.equal((await liveSnapshot(env)).subjects["agent-session:sess-alpha"].value.status,"INTERRUPTED");
 
     const blockedEv = await worker.fetch(
       new Request("https://live.meridianlabs.cloud/sessions/sess-alpha/event", {
@@ -244,6 +250,7 @@ test("AC-S2..AC-S6: end-to-end live session admission, real-time WS push, mid-fl
       env,
     );
     assert.equal(resRes.status, 200);
+    assert.equal((await liveSnapshot(env)).subjects["agent-session:sess-alpha"].value.status,"RUNNING");
 
     // AC-S6: second device reconnects and gets complete durable history replay
     const ws2Res = await worker.fetch(
@@ -373,4 +380,22 @@ test("AC-Q1..AC-Q3 (#8336): AgentSessionDO binds admission and events to verifie
   assert.equal(evBody.event.actor, "real-agent");
   assert.equal(evBody.event.quad_id, "quad-abc");
   assert.equal(evBody.event.identity_verified, true);
+});
+
+test("session lifecycle projects completion, rejects forged overwrite and stale sequence",async()=>{
+ const {env,liveDO}=makeRig();
+ const post=(path,body)=>worker.fetch(new Request("https://live.meridianlabs.cloud"+path,{method:"POST",
+  headers:{authorization:"Bearer i-secret","content-type":"application/json"},body:JSON.stringify(body)}),env);
+ assert.equal((await post("/sessions",{session_id:"sess-life",mission:"test"})).status,201);
+ const prior=(await liveSnapshot(env)).subjects["agent-session:sess-life"];
+ assert.equal((await post("/sessions/sess-life/event",{kind:"session.completed",payload:{secret:"not exported"}})).status,200);
+ const row=(await liveSnapshot(env)).subjects["agent-session:sess-life"];
+ assert.equal(row.value.status,"COMPLETED");assert.equal(row.value.event_seq,2);
+ assert.equal(JSON.stringify(row).includes("not exported"),false);
+ const replay={...prior,kind:"agent-session",subject:"sess-life"};
+ const stale=await liveDO.fetch(new Request("https://live-state/session-projection",{method:"POST",body:JSON.stringify(replay)}));
+ assert.equal((await stale.json()).accepted,0);
+ assert.equal((await post("/append",replay)).status,403);
+ assert.equal((await post("/append",{...replay,value:{status:"RUNNING"}})).status,409);
+ assert.equal((await liveSnapshot(env)).subjects["agent-session:sess-life"].value.status,"COMPLETED");
 });

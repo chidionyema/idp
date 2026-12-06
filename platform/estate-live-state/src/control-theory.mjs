@@ -560,6 +560,7 @@ export function superviseEstate(state, cfg = DEFAULT_CBF_CONFIG) {
     cbf_verdict: cbf,
     continuity,
     survival,
+    session_evidence: s.session_evidence ?? null,
     directives,
   };
 }
@@ -588,15 +589,11 @@ export function deriveEstateStateFromSnapshot(snapshot) {
   const wfRec = liveVal("control:workforce");
   const infraRec = liveVal("control:infra");
 
-  // Also count live agent-session records already emitted by AgentSessionDO
-  let activeSessions = 0;
-  let stagnantSessions = 0;
-  for (const [k, rec] of entries) {
-    if (!k.startsWith("agent-session:") || rec.status === "BLIND") continue;
-    const st = rec.value?.status;
-    if (st === "RUNNING" || st === "ACTIVE") activeSessions += 1;
-    if (st === "STAGNANT" || st === "STALLED") stagnantSessions += 1;
-  }
+  const sessionEvidence=projectSessionEvidence(snapshot);
+  // Session activity and verified mission progress are distinct. An admission,
+  // steering command or heartbeat cannot establish progress or fitness.
+  const activeSessions=sessionEvidence.counts.running;
+  const stagnantSessions=null;
 
   return {
     intent: oblRec || {},
@@ -617,6 +614,7 @@ export function deriveEstateStateFromSnapshot(snapshot) {
           stagnant_agents: Number.isInteger(wfRec.stagnant_agents) ? wfRec.stagnant_agents : stagnantSessions,
         }
       : {},
+    session_evidence: sessionEvidence,
     resources: hostRec || {},
     delivery: delRec || {},
     economics: econRec || {},
@@ -950,4 +948,42 @@ export function simulateRecoveryTwin(scenarios,risk,timing,now){
   simulated_lower:cap(simulated-error),simulated_upper:cap(simulated+error+unresolved),
   simulation_error_95:error,scenarios:details,
   assumptions:"caller-supplied joint masses and paired timing rows; nominal placement excludes unmodelled hazards; no independent validation or production guarantee"};
+}
+
+// Join existing telemetry to the canonical session index. A current identity
+// match is attribution only; it does not certify an effect, historical event,
+// lease, training label or mission outcome. Unknown references stay visible.
+export function projectSessionEvidence(snapshot){
+ const subjects=snapshot?.subjects??{},now=typeof snapshot?.as_of==="string"?Date.parse(snapshot.as_of):snapshot?.as_of;
+ const counts={registered:0,running:0,interrupted:0,completed:0,failed:0,unknown:0,identity_verified:0};
+ const sessions=new Map(),links=[];
+ const fresh=(r,ttl)=>r?.status==="DIRECT"&&Number.isFinite(now)&&Number.isFinite(r.ts)&&r.ts<=now&&now-r.ts<=ttl;
+ for(const [k,r] of Object.entries(subjects)){
+  if(!k.startsWith("agent-session:"))continue;
+  counts.registered++;
+  const v=r?.value,id=k.slice("agent-session:".length);
+  if(!fresh(r,300000)||r.source!=="agent-session-do"||v?.schema!=="meridian.agent-session.lifecycle.v1"||
+     v.session_id!==id||!Number.isSafeInteger(v.event_seq)||v.event_seq<1||
+     !["RUNNING","INTERRUPTED","COMPLETED","FAILED"].includes(v.status)){
+   counts.unknown++;continue;
+  }
+  counts[v.status.toLowerCase()]++;
+  if(v.identity_verified===true&&typeof v.quad_id==="string"&&v.quad_id)counts.identity_verified++;
+  sessions.set(id,v);
+ }
+ const attribute=(subject,ref)=>{
+  const v=sessions.get(ref?.session_id);
+  const linked=!!v&&v.identity_verified===true&&typeof v.quad_id==="string"&&!!v.quad_id&&
+    ref?.quad_id===v.quad_id&&Number.isSafeInteger(ref?.event_seq)&&ref.event_seq===v.event_seq;
+  return {subject,session_id:typeof ref?.session_id==="string"?ref.session_id:null,
+    state:linked?"CURRENT_IDENTITY_MATCH_ONLY":"UNATTRIBUTED",operational_certified:false};
+ };
+ for(const [key,r] of Object.entries(subjects)){
+  if(!key.startsWith("learning:")&&!key.startsWith("control:"))continue;
+  if(!fresh(r,300000)){links.push({subject:key,session_id:null,state:"STALE_OR_UNKNOWN",operational_certified:false});continue;}
+  links.push(attribute(key,r.value?.session_ref));
+ }
+ return {schema:"meridian.session-evidence.v1",counts,links,
+  attributed:links.filter(x=>x.state==="CURRENT_IDENTITY_MATCH_ONLY").length,
+  authority:"observation_only",operational_certified:false};
 }

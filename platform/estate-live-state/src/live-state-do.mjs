@@ -103,6 +103,7 @@ export class EstateLiveStateDO {
   async fetch(request) {
     const { pathname } = new URL(request.url);
     if (pathname === "/append" && request.method === "POST") return this.append(request);
+    if (pathname === "/session-projection" && request.method === "POST") return this.append(request,true);
     if (pathname === "/snapshot" && request.method === "GET") return json(await this.snapshot());
     if (pathname === "/heartbeats" && request.method === "POST") return this.appendHeartbeats(request);
     if (pathname === "/heartbeats" && request.method === "GET") return json(await this.listHeartbeats());
@@ -916,7 +917,7 @@ export class EstateLiveStateDO {
     return { ...snap, hash: await snapshotHash(snap) };
   }
 
-  async append(request) {
+  async append(request, sessionProjection = false) {
     let body;
     try {
       body = await request.json();
@@ -931,17 +932,40 @@ export class EstateLiveStateDO {
     // All or nothing: a producer that sends one bad event learns it, and none of the batch half-lands.
     if (refused.length > 0) return json({ error: "events refused", refused }, 422);
 
-    let head = 0;
-    await this.state.storage.transaction(async (txn) => {
-      head = (await txn.get(HEAD)) ?? 0;
-      for (const e of staged) {
-        head += 1;
-        await txn.put(`${PREFIX}${keyOf(e)}`, { ...e, seq: head });
+    const schema="meridian.agent-session.lifecycle.v1";
+    const canonical=e=>e?.kind==="agent-session"&&e?.value?.schema===schema;
+    if(sessionProjection){
+      if(staged.length!==1||!canonical(staged[0]))return json({error:"invalid session projection"},422);
+      const e=staged[0],v=e.value;
+      if(e.source!=="agent-session-do"||e.status!=="DIRECT"||
+        !/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/.test(e.subject)||v.session_id!==e.subject||
+        !Number.isSafeInteger(v.event_seq)||v.event_seq<1||Date.parse(v.event_at)!==e.ts||
+        !["RUNNING","INTERRUPTED","COMPLETED","FAILED"].includes(v.status)||
+        typeof v.identity_verified!=="boolean"||v.operational_certified!==false)
+        return json({error:"invalid session lifecycle"},422);
+    }else if(staged.some(canonical))return json({error:"session projection requires internal session authority"},403);
+    let head=0,accepted=0,conflict=false;
+    await this.state.storage.transaction(async txn=>{
+      head=(await txn.get(HEAD))??0;
+      // No generic producer can overwrite the authoritative session lifecycle.
+      if(!sessionProjection){
+        for(const e of staged){
+          if(e.kind==="agent-session"&&canonical(await txn.get(`${PREFIX}${keyOf(e)}`))){conflict=true;return;}
+        }
       }
-      await txn.put(HEAD, head);
+      for(const e of staged){
+        if(sessionProjection){
+          const old=await txn.get(`${PREFIX}${keyOf(e)}`);
+          if(canonical(old)&&old.value.event_seq>=e.value.event_seq)continue;
+        }
+        head+=1;accepted+=1;
+        await txn.put(`${PREFIX}${keyOf(e)}`,{...e,seq:head});
+      }
+      if(accepted)await txn.put(HEAD,head);
     });
-    await this.broadcast("event");
-    return json({ accepted: staged.length, seq: head });
+    if(conflict)return json({error:"canonical session lifecycle cannot be overwritten"},409);
+    if(accepted)await this.broadcast("event");
+    return json({accepted,seq:head});
   }
 
   async appendHeartbeats(request) {

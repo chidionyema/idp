@@ -12,6 +12,7 @@ const META_KEY = "meta";
 const SEQ_KEY = "seq";
 const EV_PREFIX = "ev:";
 const STEER_KEY = "steer_queue";
+const PROJECTION_KEY = "session_projection_pending";
 const MAX_EVENTS = 500;
 const ALLOWED_AUTHORITIES = new Set(["read-only", "supervised", "autonomous-bounded"]);
 const TERMINAL = new Set(["COMPLETED", "FAILED"]);
@@ -76,9 +77,46 @@ export class AgentSessionDO {
       };
       await txn.put(SEQ_KEY, seq);
       await txn.put(`${EV_PREFIX}${padSeq(seq)}`, event);
+      const meta=await txn.get(META_KEY);
+      if(meta){
+        // Store the redacted projection in the same transaction as the event.
+        // No prompt, tool payload, or claimed mission result is exported.
+        await txn.put(PROJECTION_KEY,{source:"agent-session-do",kind:"agent-session",
+          subject:meta.session_id,ts:Date.parse(event.ts),interval_s:150,status:"DIRECT",
+          evidence:`sessions/${meta.session_id}#event-${seq}`,value:{
+            schema:"meridian.agent-session.lifecycle.v1",session_id:meta.session_id,
+            agent:meta.agent,model:meta.model,authority:meta.authority,status:meta.status,
+            quad_id:meta.quad_id,identity_verified:meta.identity_verified===true,
+            event_seq:seq,event_kind:event.kind,event_at:event.ts,
+            worker_observed:event.identity_verified===true&&event.kind!=="session.admitted",
+            operational_certified:false}});
+      }
     });
+    await this._flushProjection();
     return event;
   }
+
+  async _flushProjection() {
+    if(!this.env?.LIVE_STATE)return;
+    const pending=await this.state.storage.get(PROJECTION_KEY);
+    if(!pending)return;
+    try{
+      const target=this.env.LIVE_STATE.get(this.env.LIVE_STATE.idFromName("estate"));
+      const result=await target.fetch(new Request("https://live-state/session-projection",{
+        method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(pending)}));
+      if(!result.ok)throw Error("projection rejected");
+      await this.state.storage.transaction(async txn=>{
+        const latest=await txn.get(PROJECTION_KEY);
+        if(latest?.value?.event_seq===pending.value.event_seq)await txn.put(PROJECTION_KEY,null);
+      });
+    }catch{
+      // Retry only an unpublished committed event; not a heartbeat or polling
+      // loop. The original timestamp is kept, so retry cannot freshen a session.
+      await this.state.storage.setAlarm(Date.now()+15000);
+    }
+  }
+
+  async alarm(){await this._flushProjection();}
 
   async _snapshot() {
     const meta = (await this.state.storage.get(META_KEY)) ?? null;

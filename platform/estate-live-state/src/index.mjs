@@ -707,30 +707,6 @@ export default {
           body: JSON.stringify({ ...body, session_id: sessionId }),
         }),
       );
-      if (created.status === 201) {
-        const payload = await created.clone().json();
-        await stub.fetch(
-          new Request("https://live-state/append", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              source: "agent-session-do",
-              kind: "agent-session",
-              subject: sessionId,
-              ts: Date.now(),
-              status: "DIRECT",
-              value: {
-                agent: payload.session.agent,
-                model: payload.session.model,
-                authority: payload.session.authority,
-                status: payload.session.status,
-                mission: payload.session.mission.slice(0, 140),
-              },
-              evidence: `sessions/${sessionId}`,
-            }),
-          }),
-        );
-      }
       return created;
     }
 
