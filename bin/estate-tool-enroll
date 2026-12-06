@@ -57,13 +57,14 @@ def fleet() -> list[str]:
     return [f"fleet-{n}" for n in names] + ["fleet-local"]
 
 
-def http(path: str, body: dict) -> tuple[int, dict]:
+def http(path: str, body: dict, *, bearer: str = "") -> tuple[int, dict]:
     req = urllib.request.Request(
         f"{ORIGIN}{path}",
         data=json.dumps(body).encode(),
         headers={
             "content-type": "application/json",
             "user-agent": "estate-tool-enroll",
+            **({"authorization": f"Bearer {bearer}"} if bearer else {}),
         },
         method="POST",
     )
@@ -141,19 +142,39 @@ def save_state(state: dict) -> None:
         json.dump(state, fh)
 
 
+def live_grant(principal: str, grant: str) -> tuple[bool, str]:
+    """A local expiry is not proof of signature, revocation or runtime authority."""
+    claims = claims_of(grant)
+    if not isinstance(claims, dict) or not grant.startswith("mtg1_") or claims.get("sub") != principal:
+        return False, "missing or wrong-principal grant"
+    exp = claims.get("exp")
+    if not isinstance(exp, (int, float)) or exp <= time.time():
+        return False, "expired or invalid grant"
+    try:
+        status, observed = http("/v1/mcp/grants/introspect", {}, bearer=grant)
+    except (OSError, ValueError):
+        return False, "authority unreachable"
+    if status != 200 or not isinstance(observed, dict) or observed.get("active") is not True:
+        return False, "authority refused or unknown"
+    if observed.get("principal") != f"grant:{principal}":
+        return False, "authority returned a different principal"
+    return True, "verified"
+
+
 def check() -> int:
     held = vault_get()
-    now = time.time()
     missing = 0
     for p in fleet():
-        c = claims_of(held.get(p, ""))
-        if c.get("exp", 0) > now:
+        grant = held.get(p, "")
+        valid, reason = live_grant(p, grant) if isinstance(grant, str) else (False, "invalid vault record")
+        c = claims_of(grant) if valid else {}
+        if valid:
             print(
                 f"ok      {p:24} grant until {time.strftime('%Y-%m-%d', time.gmtime(c['exp']))} tier {c.get('tier')}"
             )
         else:
             missing += 1
-            print(f"MISSING {p:24} no live grant: run bin/estate-tool-enroll")
+            print(f"MISSING {p:24} {reason}: run bin/estate-tool-enroll")
     return 0 if missing == 0 else 1
 
 

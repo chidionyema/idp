@@ -43,6 +43,7 @@ class Gateway:
         self.requests = []
         self.decision = "PENDING"
         self.calls = []
+        self.revoked = set()
         gw = self
 
         class H(BaseHTTPRequestHandler):
@@ -89,6 +90,17 @@ class Gateway:
                     if gw.decision == "PENDING":
                         return self._send(202, {"status": "PENDING"})
                     return self._send(410, {"status": gw.decision})
+                if self.path == "/v1/mcp/grants/introspect":
+                    auth = self.headers.get("authorization", "")
+                    grant = auth.removeprefix("Bearer ")
+                    if not grant.startswith("mtg1_"):
+                        return self._send(401, {"active": False})
+                    raw = grant[5:].split(".")[0]
+                    claims = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+                    sub = claims["sub"]
+                    if sub in gw.revoked:
+                        return self._send(401, {"active": False})
+                    return self._send(200, {"active": True, "principal": f"grant:{sub}"})
                 if self.path == "/v1/mcp":
                     auth = self.headers.get("authorization", "")
                     gw.calls.append((auth, body))
@@ -192,6 +204,10 @@ def test_ac_e1_e2_one_request_one_link_resume_then_vault(tmp_path):
         assert "mtg1_" not in done.stdout + done.stderr, "no grant is ever printed"
         check = run_enroll(tmp_path, gw, "--check")
         assert check.returncode == 0 and "MISSING" not in check.stdout
+        gw.revoked.add("fleet-pi")
+        check = run_enroll(tmp_path, gw, "--check")
+        assert check.returncode == 1 and "MISSING fleet-pi" in check.stdout
+        assert "mtg1_" not in check.stdout + check.stderr
     finally:
         gw.close()
 
