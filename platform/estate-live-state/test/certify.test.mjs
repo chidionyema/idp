@@ -244,3 +244,41 @@ test("both homes can read exact-attempt job evidence beyond page one and reject 
   assert.equal((await readRunJobs(async p=>({ok:true,data:{total_count:101,jobs:p.endsWith("page=1")?rows.slice(0,100):[{...rows[100],run_attempt:3}]}}),"fixture/repo",123,2)).ok,false);
   assert.equal((await readRunJobs(async()=>({ok:true,data:{total_count:2,jobs:[rows[0]]}}),"fixture/repo",123,2)).ok,false);
 });
+
+
+test("a workflow census cannot certify an unrelated runtime surface", () => {
+  const surfaces = [
+    { id: "workflow:ci.yml", critical: true, capture: "gha-workflow" },
+    { id: "surface:io-oracle", critical: true, capture: "gha-workflow" },
+    { id: "surface:kokoro-voice", critical: true, capture: "gha-workflow" },
+  ];
+  const result = certify(base({ surfaces }));
+  assert.equal(result.denominator.critical, 3);
+  assert.equal(result.predicates.find(p => p.id === "independently_verified_coverage").value, 1 / 3);
+  assert.equal(result.certified, false);
+});
+
+function fixture(mode) {
+  const rows = [];
+  const rev = {commit_sha:"a".repeat(40),artifact_sha256:"b".repeat(64)};
+  let reads=0;
+  return async (path,e) => {
+    if(path==="/health") return {ok:true,data: mode==="unbound"?{}:mode==="drift"&&reads++?{...rev,commit_sha:"c".repeat(40)}:rev};
+    if(path.startsWith("/api/trace/entity")) return {status:200,data:{steps:mode==="ghost"?[]:rows}};
+    const reject=(problem)=>({status:422,data:{accepted:0,refused:[{problem}]}});
+    if(e.consequential) return mode==="fail-open"?{status:200,data:{accepted:1}}:reject("a consequential event carries its evidence");
+    if(e.claim==="retraction") return reject("cannot retract");
+    if(e.claim==="hypothesis") return reject("hypothesis cannot move work");
+    if(rows.length) return {status:200,data:JSON.stringify(rows[0].value)===JSON.stringify(e.value)?{accepted:0,duplicates:1}:{accepted:0,conflicts:[e.id]}};
+    rows.push({...e,t:{...e.t,committed:1001}});return {status:200,data:{accepted:1,conflicts:[]}};
+  };
+}
+
+test("Conscience runtime witness fails closed under changed revision, false acceptance and missing readback", async () => {
+  const { probeConscience } = await import("../scripts/trace-proof.mjs");
+  for (const [mode, status] of [["healthy","PASS"],["fail-open","FAIL"],["ghost","FAIL"],["drift","BLIND"],["unbound","BLIND"]]) {
+    const result = await probeConscience(fixture(mode), "canary-test", () => 1000);
+    assert.equal(result.status, status, mode);
+    if (status === "PASS") assert.equal(result.checks.length, 7);
+  }
+});

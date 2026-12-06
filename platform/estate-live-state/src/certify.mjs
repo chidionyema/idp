@@ -79,7 +79,7 @@ export function certify({ events, surfaces, coverage, invariant, secondHomeLastM
   const homeFresh = Number.isSafeInteger(secondHomeLastMs) && secondHomeLastMs > 0 &&
     secondHomeLastMs <= nowMs && nowMs - secondHomeLastMs < 45 * 60 * 1000;
   const verified = critical.filter(
-    (s) => (s.capture === "gha-workflow" && fresh && (coverage.missing ?? []).length === 0) || (s.capture === "watchdog-heartbeat" && homeFresh),
+    (s) => (s.id.startsWith("workflow:") && s.capture === "gha-workflow" && fresh && (coverage.missing ?? []).length === 0) || (s.capture === "watchdog-heartbeat" && homeFresh),
   );
   const predicates = [
     P("uncaptured_failures", "failures GitHub recorded that the spine did not capture (second home's count)", fresh ? (coverage.missing ?? []).length : null, 0, fresh && (coverage.missing ?? []).length === 0, fresh ? null : "no fresh complete bounded census from the second home"),

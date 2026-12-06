@@ -277,6 +277,51 @@ async function probeLatency(read, ingest) {
   return { ok: a.ok && visible !== null, ack_ms: a.ok ? ack : null, visible_ms: visible, push_ms: pushAt !== null ? pushAt - t0 : null, ws: wsOk };
 }
 
+// Independently exercise the actual trace door, without touching founder instructions.
+export async function probeConscience(call, nonce, now = Date.now) {
+  const started = now();
+  if (!/^[a-z0-9-]{8,64}$/.test(nonce)) throw Error("invalid conscience probe nonce");
+  const entity = `watchdog:conscience:${nonce}`;
+  const event = { id: `${entity}:positive`, entity, kind: "watchdog.probe", source: "watchdog-gha",
+    t: { occurred: started, observed: started }, value: { nonce, canary: true } };
+  const checks = [];
+  const check = (id, ok) => checks.push({ id, ok: ok === true });
+  const before = await call("/health");
+  const sha = before.data?.commit_sha;
+  const artifact = before.data?.artifact_sha256;
+  if (!before.ok || !/^[a-f0-9]{40}$/.test(sha ?? "") || !/^[a-f0-9]{64}$/.test(artifact ?? "")) {
+    return { status: "BLIND", checks, reason: "unbound production revision" };
+  }
+  const append = (e) => call("/api/trace/append", e);
+  const positive = await append(event);
+  check("positive-admitted", positive.status === 200 && positive.data?.accepted === 1 && positive.data?.conflicts?.length === 0);
+  const duplicate = await append(event);
+  check("exact-replay-idempotent", duplicate.status === 200 && duplicate.data?.accepted === 0 && duplicate.data?.duplicates === 1);
+  const conflict = await append({ ...event, value: { ...event.value, nonce: `${nonce}-changed` } });
+  check("changed-replay-conflicts", conflict.status === 200 && conflict.data?.accepted === 0 && conflict.data?.conflicts?.includes(event.id));
+  const negatives = [
+    ["missing-evidence", { ...event, id: `${entity}:missing`, consequential: true }, /carries its evidence/],
+    ["foreign-retraction", { ...event, id: `${entity}:foreign`, source: "canary-foreign", claim: "retraction", links: [{ rel: "supersedes", to: event.id }] }, /cannot retract/],
+    ["hypothesis-stage", { ...event, id: `${entity}:hypothesis`, claim: "hypothesis", stage: "yielded" }, /hypothesis cannot move work/],
+  ];
+  for (const [name, e, reason] of negatives) {
+    const result = await append(e);
+    check(name, result.status === 422 && result.data?.accepted === 0 && result.data?.refused?.some(x => reason.test(x.problem)));
+  }
+  const read = await call(`/api/trace/entity?id=${encodeURIComponent(entity)}`);
+  const rows = read.data?.steps;
+  check("immutable-readback", read.status === 200 && Array.isArray(rows) && rows.length === 1 &&
+    rows[0].id === event.id && rows[0].source === event.source && rows[0].value?.nonce === nonce &&
+    rows[0].value?.canary === true && rows[0].t?.occurred === started &&
+    Number.isSafeInteger(rows[0].t?.committed));
+  const after = await call("/health");
+  if (!after.ok || after.data?.commit_sha !== sha || after.data?.artifact_sha256 !== artifact) {
+    return { status: "BLIND", checks, reason: "production revision changed during probe" };
+  }
+  return { status: checks.every(c => c.ok) ? "PASS" : "FAIL", checks, surface: "surface:conscience",
+    target_sha: sha, artifact_sha256: artifact, challenge: nonce, started_at_ms: started, ended_at_ms: now(), scope: "trace admission, immutability and rejection only" };
+}
+
 async function gha() {
   const read = process.env.LIVE_STATE_READ_TOKEN;
   const ingest = process.env.LIVE_STATE_INGEST_TOKEN;
@@ -332,10 +377,17 @@ async function gha() {
     console.log(`reconcile failover ${c.id}: ${a.ok ? `${a.data.accepted} appended` : `HTTP ${a.status}`}`);
   }
 
-  // Conscience probe: an evidence-less consequential claim must be refused at the door.
-  const probe = await edge("/api/trace/append", { token: ingest, method: "POST", body: [{ id: `wd:gha:conscience:${Date.now()}`, source: "watchdog-gha", kind: "watchdog.probe", entity: "watchdog:gha", consequential: true, t: { occurred: Date.now(), observed: Date.now() } }] });
-  if (probe.status !== 422) fails.push(`Conscience admitted an evidence-less consequential claim (HTTP ${probe.status})`);
-  else console.log("conscience refused the unevidenced claim (422), as it must");
+  // The existing second home records a bounded runtime probe, not a declaration of certification.
+  const { randomUUID } = await import("node:crypto");
+  const nonce = randomUUID();
+  let conscience;
+  try {
+    conscience = await probeConscience((path, event) => edge(path, { token: event ? ingest : read, method: event ? "POST" : "GET", body: event }), nonce);
+  } catch (e) {
+    conscience = { status: "BLIND", checks: [], reason: String(e?.message ?? e).slice(0, 160) };
+  }
+  console.log("conscience-runtime " + JSON.stringify(conscience));
+  if (conscience.status !== "PASS") fails.push("Conscience runtime probe " + conscience.status);
 
   // Complete bounded census of the declared two-hour creation window, never a truncated sample.
   const coverageAt = Date.now();
@@ -353,6 +405,7 @@ async function gha() {
     census = { complete: false, reason: String(e?.message ?? e).slice(0, 160), window_start_ms: coverageAt - 2 * 3600_000, window_end_ms: coverageAt, github_failed: [], missing: [] };
   }
   delete census.missing_attempts; // internal repair input, not part of the certificate schema
+  census.runtime_diagnostics = { conscience }; // diagnostic only; never credit coverage from this payload
   const cov = await attest({ type: "observation", events: [{ id: `wd:gha:coverage:${coverageAt}`, kind: "coverage.check", entity: "watchdog:gha", t: { occurred: coverageAt, observed: Date.now() }, value: census }] });
   console.log(`coverage ${census.github_failed.length} due run(s), ${census.missing.length} missing; complete=${census.complete} -> ${cov.code === 0 ? "attested" : "refused"}`);
   if (!census.complete || census.missing.length || cov.code !== 0) fails.push(`coverage failed: ${census.reason ?? census.missing.join(",")}`);
