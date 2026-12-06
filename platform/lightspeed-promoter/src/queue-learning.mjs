@@ -271,3 +271,73 @@ export function checkIntelligence(history,now){
   return {state:brier<baselineBrier?"validated_shadow_ranking":"baseline_retained",train:train.length,holdout:hold.length,
     validation:{brier,baselineBrier},ranking:brier<baselineBrier?ranking.sort((a,b)=>b.probability-a.probability):[],...diagnostics};
 }
+
+// Real historical workflow learning audit, used by the authenticated Founder Surface.
+// Point-in-time source groups, separate censoring; no production promotion or causal claim.
+export function historicalLearningReport(raw,now){
+ const unknown=(reason,extra={})=>({state:"unknown",reason,authority:"research_only",...extra});
+ if(!Array.isArray(raw)||!Number.isFinite(now))return unknown("invalid source");
+ const byId=new Map(),conflicts=new Set();
+ for(const r of raw.slice(0,500)){
+  if(!Number.isSafeInteger(r?.id)||r.id<=0)continue;
+  if(byId.has(r.id)&&JSON.stringify(byId.get(r.id))!==JSON.stringify(r))conflicts.add(r.id);
+  else byId.set(r.id,r);
+ }
+ const all=[...byId.values()].filter(r=>!conflicts.has(r.id));
+ const outcomes={success:0,failure:0,cancelled:0,skipped:0,other:0};
+ for(const r of all){const c=["success","failure","cancelled","skipped"].includes(r.conclusion)?r.conclusion:"other";outcomes[c]++;}
+ const seen=new Set(),rows=[];
+ for(const r of all.sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)||a.id-b.id)){
+  const start=Date.parse(r.run_started_at),end=Date.parse(r.updated_at),created=Date.parse(r.created_at);
+  if(typeof r.path!=="string"||!/^\.github\/workflows\/[\w.-]+\.yml$/.test(r.path)||r.head_branch!=="main"||
+    r.event!=="push"||r.run_attempt!==1||r.status!=="completed"||!["success","failure"].includes(r.conclusion)||
+    typeof r.head_sha!=="string"||!SHA.test(r.head_sha)||![start,end,created].every(Number.isFinite)||
+    created>start||end<=start||end>now)continue;
+  const key=r.path+"|"+r.head_sha;
+  if(seen.has(key))continue;seen.add(key);
+  rows.push({head:r.head_sha,context:r.path,created,end,success:Number(r.conclusion==="success"),minutes:(end-start)/60000});
+ }
+ const counts={observed:all.length,conflictingIds:conflicts.size,duplicates:raw.slice(0,500).length-byId.size,
+   outcomes,eligibleRows:rows.length,excluded:all.length-rows.length};
+ const graph=new Map();
+ for(const r of rows){
+  if(r.success)continue;
+  if(!graph.has(r.head))graph.set(r.head,new Set());
+  graph.get(r.head).add(r.context);
+ }
+ const edges=new Map();
+ for(const group of graph.values()){
+  const names=[...group].sort();
+  for(let i=0;i<names.length;i++)for(let j=i+1;j<names.length;j++){
+   const k=JSON.stringify([names[i],names[j]]);
+   edges.set(k,(edges.get(k)??0)+1);
+  }
+ }
+ const associations=[...edges.entries()].filter(([,n])=>n>=2).map(([k,n])=>({workflows:JSON.parse(k),sharedFailedHeads:n}))
+  .sort((a,b)=>b.sharedFailedHeads-a.sharedFailedHeads).slice(0,20);
+ const diagnostics={...counts,associations,associationMeaning:"co-failure only, not learned causality or root cause",authority:"research_only",
+  source:"workflow outcomes, not deployment health; workflow revision equivalence unverified"};
+ if(rows.length<40)return unknown("insufficient eligible source",diagnostics);
+ const cut=rows[Math.floor(rows.length*.75)].created;
+ const hold=rows.filter(r=>r.created>=cut),holdHeads=new Set(hold.map(r=>r.head));
+ const train=rows.filter(r=>r.end<cut&&!holdHeads.has(r.head));
+ if(train.length<24||hold.length<8||new Set(train.map(r=>r.head)).size<8||holdHeads.size<4)
+  return unknown("insufficient time-separated source-disjoint evidence",{...diagnostics,train:train.length,holdout:hold.length});
+ const pooled=(train.reduce((a,r)=>a+r.success,0)+1)/(train.length+2),baseMinutes=mean(train.map(r=>r.minutes));
+ const groups=new Map();
+ for(const r of train){if(!groups.has(r.context))groups.set(r.context,[]);groups.get(r.context).push(r);}
+ const models=[];
+ for(const [name,group] of groups){
+  const test=hold.filter(r=>r.context===name);
+  if(group.length<8||test.length<4||new Set(group.map(r=>r.head)).size<8)continue;
+  const p=(group.reduce((a,r)=>a+r.success,0)+4*pooled)/(group.length+4);
+  const duration=(group.reduce((a,r)=>a+r.minutes,0)+4*baseMinutes)/(group.length+4);
+  const brier=mean(test.map(r=>(p-r.success)**2)),baseBrier=mean(test.map(r=>(pooled-r.success)**2));
+  const mae=mean(test.map(r=>Math.abs(duration-r.minutes))),baseMae=mean(test.map(r=>Math.abs(baseMinutes-r.minutes)));
+  models.push({workflow:name,train:group.length,holdout:test.length,successProbability:p,occupancyMinutes:duration,
+   classifier:{brier,baseline:baseBrier,beatsBaseline:brier<baseBrier},
+   regression:{mae,baseline:baseMae,beatsBaseline:mae<baseMae}});
+ }
+ return {...diagnostics,state:models.length?"evaluated_research":"unknown",reason:models.length?null:"no supported held-out workflow cohorts",
+  train:train.length,holdout:hold.length,unscoredHoldout:hold.length-models.reduce((a,r)=>a+r.holdout,0),models};
+}

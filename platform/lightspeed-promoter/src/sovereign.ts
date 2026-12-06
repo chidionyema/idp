@@ -28,6 +28,7 @@
 // The one JavaScript door to the Telegram Bot API (idp#9228); this file never names the API itself.
 import { telegramMethodUrl } from "../../lifeboat/src/telegram.js";
 import { Engine as QueueEngine, emptyState, type State as QueueState } from "./queue-engine.ts";
+import { queueForecast, pressureForecast, checkIntelligence } from "./queue-learning.mjs";
 import { GithubQueueBackend, QUEUE_PERMISSIONS, parseQueueTargets, readRequiredChecks, type QueueTarget } from "./queue-github.ts";
 import { githubAppClient, githubClient, type Gh } from "./github.ts";
 import { evaluateStaticTokenFallback, staticFenceMode } from "./static-token-fence.ts";
@@ -553,7 +554,9 @@ export class LightspeedBranchDO {
   private queueSummary(s: QueueState) {
     const by: Record<string, number> = {};
     for (const l of Object.values(s.lanes)) by[l.status] = (by[l.status] ?? 0) + 1;
-    return { lanes: by, batch: s.batch ? { id: s.batch.id, size: s.batch.members.length, tip: s.batch.tip } : null, landed: s.landed, candidates: s.candidates };
+    const now = this.now() / 60000;
+    return { lanes: by, batch: s.batch ? { id: s.batch.id, size: s.batch.members.length, tip: s.batch.tip } : null, landed: s.landed, candidates: s.candidates,
+      learning: { forecast: queueForecast(s.history,now,s.batch), pressure:pressureForecast(s.pressureHistory,now), checks:checkIntelligence(s.history,now), authority:"advisory_only" } };
   }
 
   private queueState(key: string): Record<string, unknown> {

@@ -9,6 +9,8 @@ import { ISSUE_AUDIT_PAGE } from "./issue-audit-page.mjs";
 import { SYNCS_PAGE } from "./syncs-page.mjs";
 import { AISTUDIO_PAGE } from "./aistudio-page.mjs";
 import { AEI_PAGE } from "./aei-page.mjs";
+import { projectLearningPortfolio } from "./founder-ui.mjs";
+import { historicalLearningReport } from "../../lightspeed-promoter/src/queue-learning.mjs";
 import { handleVoice } from "./kokoro-voice.mjs";
 import { PASSKEY_PAGE } from "./passkey-page.mjs";
 import { SEAL_PAGE, verifyFounderSeal } from "./seal-founder.mjs";
@@ -792,6 +794,33 @@ export default {
     }
     if (pathname === "/registry" && request.method === "GET") {
       return new Response(REGISTRY_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+
+    if ((pathname === "/api/learning" || pathname === "/api/learning/history") && request.method === "GET") {
+      const auth = await authorizeRead(request, env.LIVE_STATE_READ_TOKEN);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const now = Date.now();
+      if (pathname === "/api/learning") {
+        const response = await stub.fetch(new Request("https://live-state/snapshot"));
+        if (!response.ok) return json({error:"snapshot unavailable"},503);
+        const snap = await response.json();
+        return json(projectLearningPortfolio(snap,true,true,now),200,{"cache-control":"no-store"});
+      }
+      const gh = githubReader({repo:env.FLEET_REPO ?? "chidionyema/idp",appId:env.FLEET_GH_APP_ID,privateKeyPem:env.FLEET_GH_APP_PEM});
+      if (!gh) return json({error:"historical evidence reader unavailable"},503);
+      const rows=[];
+      // Explicit Founder request only. Bounded recent sample, never described as a complete census.
+      const until=encodeURIComponent(new Date(now).toISOString());
+      let reported=null;
+      for(let page=1;page<=3;page++){
+        const result=await gh.rest("GET",`/repos/${gh.repo}/actions/runs?status=completed&branch=main&created=%3C%3D${until}&per_page=100&page=${page}`);
+        if(!result.ok||!Array.isArray(result.data?.workflow_runs))return json({error:"historical evidence unavailable"},503);
+        if(reported===null)reported=result.data.total_count??null;
+        rows.push(...result.data.workflow_runs);
+        if(result.data.workflow_runs.length<100)break;
+      }
+      return json({sample:"bounded recent observations; not a complete inventory",reportedTotal:reported,
+        ...historicalLearningReport(rows,now)},200,{"cache-control":"no-store"});
     }
 
     // --- Whole-Estate Control Theory Endpoints (#8847, #8415, #8184) ---------

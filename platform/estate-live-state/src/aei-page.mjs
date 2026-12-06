@@ -1,4 +1,4 @@
-import { FOUNDER_TOKENS, homeIntelligence } from "./founder-ui.mjs";
+import { FOUNDER_TOKENS, homeIntelligence, projectLearningPortfolio } from "./founder-ui.mjs";
 // AEI-2400 Cloudflare Edge Voice-First Spatial Control Plane served at GET / and GET /pulse
 // on https://live.meridianlabs.cloud/ (Workstream 02: Face, grounded in #8415 5D Domain Model).
 // - Full-bleed 100vw x 100vh 3D volumetric orbital cosmos with spring-damped orbit, hover causal
@@ -470,7 +470,7 @@ pre.raw{margin:0;padding:12px;border-radius:var(--r-md);background:color-mix(in 
       <div><div class="command-kicker">Meridian Intelligence / Founder command</div><div class="home-hello" id="homeHello">Checking what needs you</div><div class="home-fresh" id="homeFresh">Reading the live feeds&#x2026;</div></div>
       <div><button class="home-ask" id="homeAsk" type="button">Verify fleet delivery</button><div class="home-ask-note" id="homeAskNote">A worker reads the current CI workflow; an independent agent verifies it.</div></div>
     </div>
-    <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Command pathways</div><h2>Evidence before settlement</h2><a class="command-link" href="/trace">Instruction to operational effect <span aria-hidden="true">&#x2197;</span></a><a class="command-link" href="/issue-audit#history">Closure evidence <span aria-hidden="true">&#x2197;</span></a><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div><div class="home-grid">
+    <div class="command-hero"><article class="command-focus"><div class="command-kicker">Structural assurance</div><h2>Estate issue intelligence</h2><div class="command-status" id="homeIssueStatus">BLIND / awaiting verified live intelligence</div><div class="command-metrics"><div class="command-metric"><strong id="homeClassTotal">&#x2014;</strong><span>Registered classes</span></div><div class="command-metric"><strong id="homeClassOpen">&#x2014;</strong><span>Open or unspecified</span></div><div class="command-metric"><strong id="homeIssueTotal">&#x2014;</strong><span>Observed open issues</span></div><div class="command-metric"><strong id="homeIssueDup">&#x2014;</strong><span>Duplicate candidates</span></div></div><a class="command-link" href="/issue-audit">Investigate failure classes and issues <span aria-hidden="true">&#x2197;</span></a></article><article class="command-focus"><div class="command-kicker">Command pathways</div><h2>Evidence before settlement</h2><a class="command-link" href="/trace">Instruction to operational effect <span aria-hidden="true">&#x2197;</span></a><a class="command-link" href="/issue-audit#history">Closure evidence <span aria-hidden="true">&#x2197;</span></a><button class="home-ask" id="homeResearch" type="button">Research &amp; Dreams</button></article></div><article class="command-focus"><div class="command-kicker">Estate-wide machine learning</div><h2>Learning portfolio (all 13 disciplines)</h2><div class="command-status" id="homeMlStatus">Awaiting authenticated live evidence</div><details><summary>Discipline and component coverage</summary><ul id="homeMlRows"></ul></details><button class="home-ask" id="homeMlEvaluate" type="button">Evaluate historical CI evidence</button><pre class="raw" id="homeMlResult" aria-live="polite">No evaluation requested.</pre></article><div class="home-grid">
       <article class="home-card"><h2>Needs you <span class="home-count" id="homeNeedsN">&#x2014;</span></h2><ul id="homeNeeds"></ul></article>
       <article class="home-card"><h2>Verified fleet answers (24h) <span class="home-count" id="homeLandedN">&#x2014;</span></h2><ul id="homeLanded"></ul></article>
       <article class="home-card"><h2>Observed failures <span class="home-count" id="homeBrokenN">&#x2014;</span></h2><ul id="homeBroken"></ul></article>
@@ -1108,6 +1108,7 @@ document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', 
 
 ${projectResearchDreams.toString()}
 ${homeIntelligence.toString()}
+${projectLearningPortfolio.toString()}
 ${placeLabels.toString()}
 ${countOverlaps.toString()}
 const RESEARCH_GROUPS = [['dreams','Dream topology'],['simulations','ECHO / EIDOLON / TRIAD'],['coaching','Founder coaching receipts'],['consultation','Consultant / VIP'],['research','Research experiments'],['memory','Memory & inherited learning'],['cadence','Chronos delivered cadence']];
@@ -1138,6 +1139,17 @@ function renderResearch() {
   }
 }
 $('homeResearch').addEventListener('click', () => setLens('research'));
+$('homeMlEvaluate').addEventListener('click', async () => {
+ const btn=$('homeMlEvaluate'),out=$('homeMlResult');btn.disabled=true;
+ out.textContent='Reading bounded historical workflow evidence...';
+ try {
+  const r=await fetch('/api/learning/history',{credentials:'same-origin',cache:'no-store'});
+  const data=await r.json();
+  if(!r.ok)throw Error(data.error||('HTTP '+r.status));
+  out.textContent=JSON.stringify(data,null,2);
+ }catch(e){out.textContent='BLIND: '+String(e.message||e);}
+ finally{btn.disabled=false;}
+});
 
 /* ---- FOUNDER HOME (idp#7481 E5) ----
    Needs you: decisions only the founder can make. Landed today: outcomes a second identity verified.
@@ -1184,6 +1196,9 @@ function renderHome() {
   if (S.lens !== 'home') return;
   const now = Date.now();
   const intel=homeIntelligence(S.snap, S.verified, S.wsAlive, now);
+  const ml=projectLearningPortfolio(S.snap,S.verified,S.wsAlive,now);
+  $('homeMlStatus').textContent=ml.disciplineCount+' disciplines / '+ml.targetCount+' target integrations / '+ml.observedTargets+' observed / certification not established';
+  $('homeMlRows').innerHTML=ml.disciplines.map(d=>homeItem('quiet',d.label+' - '+d.implementation,d.targets.map(t=>t.surface+': '+t.status).join(' | ')+' | '+d.methods+' | '+d.source)).join('');
   for(const [id,value] of [['homeClassTotal',intel?.classes],['homeClassOpen',intel?.unresolved],['homeIssueTotal',intel?.issues],['homeIssueDup',intel?.duplicates]]) $(id).textContent=value==null?'\\u2014':String(value);
   $('homeIssueStatus').textContent=intel?'Observed / '+intel.coverage+' / '+agoText(now-intel.ts):'BLIND / awaiting verified live intelligence';
   const feeds = homeFeeds(S.snap, now);
