@@ -124,6 +124,10 @@ async function challengeOf(m) {
     li.textContent = "PR #" + t.pr + " at " + t.head.slice(0, 12);
     $("targets").appendChild(li);
   }
+  // In an embedded webview (Telegram WKWebView, etc.) WebAuthn is refused regardless of passkey
+  // status. Hand off to Safari immediately before any network roundtrips so the tap is never
+  // raced or blocked by status/challenge fetches (idp#9156).
+  if (EMBEDDED) { showOpenInSafari(); return; }
   // 2026-12-04: a failed or early check used to read as "not set up" forever on that tab. Ask the
   // estate up to 3 times, say what actually happened, and re-check when the tab comes back.
   let status = null;
@@ -147,7 +151,6 @@ async function challengeOf(m) {
   // The challenge is ready before the tap, so the tap goes straight to Face ID: Safari grants
   // WebAuthn only while the tap's activation is fresh.
   request.challenge = await challengeOf(request.manifest);
-  if (EMBEDDED) { showOpenInSafari(); return; }
   $("go").disabled = false;
 })();
 $("go").addEventListener("click", async () => {
