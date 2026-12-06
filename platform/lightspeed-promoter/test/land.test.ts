@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { judge, requiredContexts, refreshEligibility, guardedRefresh, deliveryExitCode } from "../scripts/land.mjs";
+import { judge, requiredContexts, refreshEligibility, guardedRefresh, deliveryExitCode, refreshBudget } from "../scripts/land.mjs";
 
 const REQ = new Set(["ci-success", "bdd"]);
 const ok = (name: string) => ({ name, status: "completed", conclusion: "success", started_at: "2026-12-04T06:00:00Z" });
@@ -19,12 +19,12 @@ test("L02 green and current is READY", () => {
   assert.equal(judge(PR, [ok("ci-success"), ok("bdd")], CURRENT, REQ)[0], "READY");
 });
 
-test("L03 a finished head behind main is refreshed, never certified; a running one waits", () => {
+test("L03 only green behind-main heads may refresh; a running or red head never does", () => {
   const behind = { status: "diverged", behind_by: 3 };
   const [v, why] = judge(PR, [ok("ci-success"), ok("bdd")], behind, REQ);
   assert.equal(v, "REFRESH");
   assert.match(why, /behind main by 3/);
-  assert.equal(judge(PR, [ok("ci-success"), { ...ok("bdd"), conclusion: "failure" }], behind, REQ)[0], "REFRESH", "red only because main moved on");
+  assert.equal(judge(PR, [ok("ci-success"), { ...ok("bdd"), conclusion: "failure" }], behind, REQ)[0], "SKIP", "red is not proof of a stale-base cause");
   assert.equal(judge(PR, [ok("ci-success"), { ...ok("bdd"), status: "in_progress", conclusion: null }], behind, REQ)[0], "WAIT");
 });
 
@@ -89,4 +89,18 @@ test("L10 a conflict or blind read cannot be reported as successful delivery",()
   assert.equal(deliveryExitCode(1,0),1);
   assert.equal(deliveryExitCode(0,1),2);
   assert.equal(deliveryExitCode(2,1),2);
+});
+
+test("L11 saturation and blind capacity readings do not create refresh work", () => {
+  assert.equal(refreshBudget(111, 21, 13), 0);
+  assert.equal(refreshBudget(23, 0, 1), 0);
+  assert.equal(refreshBudget(0, 0, 23), 1);
+  assert.equal(refreshBudget(0, 0, 0), 1);
+  for (const n of [undefined, NaN, -1, 0.5, Infinity]) assert.equal(refreshBudget(n, 0, 0), 0);
+});
+test("L12 incomplete stale head cannot manufacture a new CI run", () => {
+  const behind = { status: "diverged", behind_by: 3 };
+  assert.equal(judge(PR, [], behind, REQ)[0], "WAIT");
+  assert.equal(judge(PR, [ok("ci-success")], behind, REQ)[0], "WAIT");
+  assert.equal(judge(PR, [ok("ci-success"), { ...ok("bdd"), conclusion: "skipped" }], behind, REQ)[0], "SKIP");
 });
