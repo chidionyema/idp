@@ -66,7 +66,7 @@ jobs:
           test -n "$zone"
           export MERIDIAN_SITE_URL="https://$zone"
           npm ci --no-audit --no-fund
-          npm install --save-exact --no-audit --no-fund @opennextjs/cloudflare@1.20.20 wrangler@4.131.0
+          npm install --save-exact --no-audit --no-fund @opennextjs/cloudflare@1.20.20 wrangler@4.148.0
           npm test
           node --test tests/cloudflare-ingress.test.mjs
           printf '%s\n' 'import { defineCloudflareConfig } from "@opennextjs/cloudflare";' 'export default defineCloudflareConfig();' > open-next.config.ts
